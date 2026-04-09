@@ -1,0 +1,688 @@
+[
+  {
+    "name": "Ataque sin armas",
+    "dmg": "1+MOD contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Daga",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Mellar"
+  },
+  {
+    "name": "Garrote",
+    "dmg": "1d4 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Ralentizar"
+  },
+  {
+    "name": "Hoz",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Mellar"
+  },
+  {
+    "name": "Lanza",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Debilitar"
+  },
+  {
+    "name": "Jabalina",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Ralentizar"
+  },
+  {
+    "name": "Maza",
+    "dmg": "1d6 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Debilitar"
+  },
+  {
+    "name": "Bastón",
+    "dmg": "1d6 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Derribar"
+  },
+  {
+    "name": "Hacha de mano",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": "Hostigar"
+  },
+  {
+    "name": "Espada corta",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Hostigar"
+  },
+  {
+    "name": "Espada larga",
+    "dmg": "1d8 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Debilitar"
+  },
+  {
+    "name": "Espadón",
+    "dmg": "2d6 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Rozar"
+  },
+  {
+    "name": "Gran hacha",
+    "dmg": "1d12 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Partir"
+  },
+  {
+    "name": "Gran mazo",
+    "dmg": "2d6 contundente",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Derribar"
+  },
+  {
+    "name": "Hacha de batalla",
+    "dmg": "1d8 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Derribar"
+  },
+  {
+    "name": "Lanza de guerra",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Empujar"
+  },
+  {
+    "name": "Maza estrella",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Debilitar"
+  },
+  {
+    "name": "Martillo de guerra",
+    "dmg": "1d8 contundente",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Empujar"
+  },
+  {
+    "name": "Rapiña",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Hostigar"
+  },
+  {
+    "name": "Tridente",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Derribar"
+  },
+  {
+    "name": "Látigo",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": "Ralentizar"
+  },
+  {
+    "name": "Garra (Natural)",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Mordisco (Natural)",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Honda",
+    "dmg": "1d4 contundente",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": "Ralentizar"
+  },
+  {
+    "name": "Arco corto",
+    "dmg": "1d6 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": "Hostigar"
+  },
+  {
+    "name": "Arco largo",
+    "dmg": "1d8 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": "Ralentizar"
+  },
+  {
+    "name": "Ballesta ligera",
+    "dmg": "1d8 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": "Ralentizar"
+  },
+  {
+    "name": "Ballesta pesada",
+    "dmg": "1d10 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": "Empujar"
+  },
+  {
+    "name": "Ballesta de mano",
+    "dmg": "1d6 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": "Hostigar"
+  },
+  {
+    "name": "Dardo",
+    "dmg": "1d4 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": "Hostigar"
+  },
+  {
+    "name": "Axespear",
+    "dmg": "1d8 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Barge Pole",
+    "dmg": "1d6 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Battleaxe",
+    "dmg": "1d8 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Bladed Scarf",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Blowgun",
+    "dmg": "1 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Blunderbuss",
+    "dmg": "2d4 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Bolas",
+    "dmg": "1",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Chain Hook",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Chakram",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Climbing Adze",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Clockwork Crossbow",
+    "dmg": "1d8 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Club",
+    "dmg": "1d4 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Club Shield",
+    "dmg": "1d4 contundente",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Crossbow, hand",
+    "dmg": "1d6 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Crossbow, heavy",
+    "dmg": "1d10 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Crossbow, light",
+    "dmg": "1d8 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Dagger",
+    "dmg": "1d4 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Dart",
+    "dmg": "1d4 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Double Axe",
+    "dmg": "1d8 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Dwarven Arquebus",
+    "dmg": "2d6 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Dwarven Axe",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Dwarven Revolving Musket",
+    "dmg": "1d8 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Elven Dueling Blade",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Flail",
+    "dmg": "1d8 contundente",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Glaive",
+    "dmg": "1d10 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Granite Fist",
+    "dmg": "1d4 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Greataxe",
+    "dmg": "1d12 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Greatclub",
+    "dmg": "1d8 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Greatsword",
+    "dmg": "2d6 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Halberd",
+    "dmg": "1d10 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Hand Trebuchet",
+    "dmg": "1",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Handaxe",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Javelin",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Joining Dirks",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Khopesh",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Lance",
+    "dmg": "1d12 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Light hammer",
+    "dmg": "1d4 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Light Pick",
+    "dmg": "1d4 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Longbow",
+    "dmg": "1d8 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Longsword",
+    "dmg": "1d8 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Mace",
+    "dmg": "1d6 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Maul",
+    "dmg": "2d6 contundente",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Morningstar",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Musket",
+    "dmg": "1d10 perforante",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Net",
+    "dmg": "0",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Pike",
+    "dmg": "1d10 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Pistol",
+    "dmg": "1d6 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Pneumatic War Pick",
+    "dmg": "1d4 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Quarterstaff",
+    "dmg": "1d6 contundente",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Rapier",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Scimitar",
+    "dmg": "1d6 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Shashka",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Shortbow",
+    "dmg": "1d6 perforante",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Shortsword",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Shotel",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Sickle",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Sling",
+    "dmg": "1d4 contundente",
+    "category": "ranged",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Spear",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Stone Rake",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "simple",
+    "mastery": null
+  },
+  {
+    "name": "Temple Sword",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Trident",
+    "dmg": "1d6 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "War pick",
+    "dmg": "1d8 perforante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Warhammer",
+    "dmg": "1d8 contundente",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Whip",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Whipsaw",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Wormsilk Net",
+    "dmg": "1",
+    "category": "ranged",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Wormsilk Whip",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  },
+  {
+    "name": "Wrist Knife",
+    "dmg": "1d4 cortante",
+    "category": "melee",
+    "proficiency": "martial",
+    "mastery": null
+  }
+]
