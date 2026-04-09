@@ -1,14 +1,17 @@
 import { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS } from '../constants/index.js';
+import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { CLASS_FEATURES } from '../data/classFeatures.js';
+import { SUBCLASS_FEATURES } from '../data/subclassFeatures.js';
+import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
 import SpellPanelInline from './SpellPanelInline.jsx';
 import WeaponPickerModal from './WeaponPickerModal.jsx';
 import Open5eItemPickerModal from './Open5eItemPickerModal.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getDiceIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 
-const WEAPON_MASTERY_MAP = Object.fromEntries(weaponsData.map(w => [w.name, w.mastery]));
+const WEAPON_MASTERY_MAP   = Object.fromEntries(weaponsData.map(w => [w.name, w.mastery]));
+const WEAPON_CATEGORY_MAP  = Object.fromEntries(weaponsData.map(w => [w.name, w.category]));
 
 const MASTERY_DESCRIPTIONS = {
   'Partir':     'Al impactar, atacas a otra criatura adyacente con la misma tirada de daño.',
@@ -93,13 +96,14 @@ function SelectWithPortalTooltip({ label, value, onChange, options, emptyLabel }
   );
 }
 
-function ClassProgression({ cls, currentLevel }) {
+function ClassProgression({ cls, currentLevel, subclass }) {
   const clsFeatures = CLASS_FEATURES[cls] || {};
-  const [tooltip, setTooltip] = useState(null); // { features, x, y }
+  const subclassFeatures = subclass ? (SUBCLASS_FEATURES[cls]?.[subclass] || {}) : {};
+  const [tooltip, setTooltip] = useState(null); // { classFeats, subclassFeats, x, y }
 
-  const handleEnter = useCallback((e, features) => {
+  const handleEnter = useCallback((e, classFeats, subclassFeats) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    setTooltip({ features, x: rect.left + rect.width / 2, y: rect.top });
+    setTooltip({ classFeats, subclassFeats, x: rect.left + rect.width / 2, y: rect.top });
   }, []);
 
   const handleLeave = useCallback(() => setTooltip(null), []);
@@ -110,21 +114,24 @@ function ClassProgression({ cls, currentLevel }) {
       <div className="flex gap-0.5 flex-wrap">
         {Array.from({ length: 20 }, (_, i) => {
           const lv = i + 1;
-          const features = clsFeatures[lv] || [];
+          const classFeats = clsFeatures[lv] || [];
+          const subclassFeats = subclassFeatures[lv] || [];
           const isCurrentLevel = lv === currentLevel;
           const isPast = lv <= currentLevel;
-          const hasFeatures = features.length > 0;
+          const hasClassFeats = classFeats.length > 0;
+          const hasSubclassFeats = subclassFeats.length > 0;
+          const hasFeatures = hasClassFeats || hasSubclassFeats;
           return (
             <div
               key={lv}
-              onMouseEnter={hasFeatures ? (e) => handleEnter(e, features) : undefined}
+              onMouseEnter={hasFeatures ? (e) => handleEnter(e, classFeats, subclassFeats) : undefined}
               onMouseLeave={hasFeatures ? handleLeave : undefined}
             >
               <div className={`w-6 h-6 flex items-center justify-center rounded text-[9px] font-bold select-none border transition-colors
                 ${isCurrentLevel ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]' :
                   isPast ? 'bg-[#8b6914]/20 text-[#6b4c2a] border-[#8b6914]/30' :
                   'bg-[#e8d4a8]/40 text-[#a08060] border-transparent'}
-                ${hasFeatures ? 'ring-1 ring-[#8b6914]/50 cursor-default' : ''}`}
+                ${hasSubclassFeats ? 'ring-2 ring-[#6b1a8b]/60 cursor-default' : hasClassFeats ? 'ring-1 ring-[#8b6914]/50 cursor-default' : ''}`}
               >
                 {lv}
               </div>
@@ -132,14 +139,29 @@ function ClassProgression({ cls, currentLevel }) {
           );
         })}
       </div>
+      {subclass && (
+        <div className="flex items-center gap-1 mt-1.5">
+          <span className="w-3 h-0.5 rounded bg-[#6b1a8b]/60 inline-block"></span>
+          <span className="text-[9px] text-[#6b1a8b] opacity-80">anillo doble = rasgo de subclase</span>
+        </div>
+      )}
       {tooltip && createPortal(
         <div
-          className="fixed z-[9999] w-52 bg-[#2c1a0e] text-[#f2e0b6] rounded p-2 text-[10px] shadow-xl pointer-events-none"
+          className="fixed z-[9999] w-56 bg-[#2c1a0e] text-[#f2e0b6] rounded p-2 text-[10px] shadow-xl pointer-events-none"
           style={{ left: tooltip.x, top: tooltip.y - 8, transform: 'translate(-50%, -100%)' }}
         >
-          {tooltip.features.map(f => (
+          {tooltip.classFeats.map(f => (
             <div key={f.name} className="mb-1 last:mb-0">
               <div className="font-bold text-[#d4a84b] text-[10px]">{f.name}</div>
+              <div className="leading-snug opacity-80 text-[9px]">{f.desc}</div>
+            </div>
+          ))}
+          {tooltip.subclassFeats.length > 0 && tooltip.classFeats.length > 0 && (
+            <div className="border-t border-[#6b1a8b]/40 my-1"></div>
+          )}
+          {tooltip.subclassFeats.map(f => (
+            <div key={f.name} className="mb-1 last:mb-0">
+              <div className="font-bold text-[#b87de8] text-[10px]">{f.name}</div>
               <div className="leading-snug opacity-80 text-[9px]">{f.desc}</div>
             </div>
           ))}
@@ -245,12 +267,15 @@ export default function ExpandableDetails({
         <div>
 
           {/* Weapons */}
-          <SectionHeader icon="ph-sword" imgUrl={combatIcons['melee']} label="Ataques y Armas" sectionKey="weapons" collapsed={collapsed} toggle={toggle} />
+          <SectionHeader icon="ph-crosshair" imgUrl={combatIcons['target']} label="Ataques y Armas" sectionKey="weapons" collapsed={collapsed} toggle={toggle} />
           {!collapsed.weapons && (
             <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {(creature.weapons || []).map((weapon, idx) => (
-                  <div key={idx} className="group/weapon flex flex-col gap-1 bg-[#faf4e8]/80 rounded p-1.5 border border-[#8b6914]/30">
+                {(creature.weapons || []).map((weapon, idx) => {
+                  const wCat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
+                  const borderAccent = wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]';
+                  return (
+                  <div key={idx} className={`group/weapon flex flex-col gap-1 bg-[#faf4e8]/80 rounded p-1.5 border border-[#8b6914]/30 border-l-2 ${borderAccent}`}>
                     {/* Row 1: icon | name (with tooltip) | +atq | delete */}
                     <div className="flex items-center gap-1.5">
                       <button
@@ -258,11 +283,15 @@ export default function ExpandableDetails({
                         className="text-[#7a3c10] hover:text-[#a04010] transition-colors flex-shrink-0"
                         title="Elegir arma de la lista"
                       >
-                        {combatIcons['melee'] ? (
-                          <img src={combatIcons['melee']} alt="" className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
-                        ) : (
-                          <i className="ph-bold ph-sword text-base"></i>
-                        )}
+                        {(() => {
+                          const cat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
+                          const iconUrl = combatIcons[cat] || combatIcons['melee'];
+                          return iconUrl ? (
+                            <img src={iconUrl} alt={cat} className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                          ) : (
+                            <i className="ph-bold ph-sword text-base"></i>
+                          );
+                        })()}
                       </button>
                       <div className="relative group/wdesc flex-1 min-w-0">
                         <input
@@ -360,6 +389,24 @@ export default function ExpandableDetails({
                           onChange={e => onUpdateWeapon(creature.id, idx, 'dmg', e.target.value)}
                           className="flex-1 min-w-0 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#7a1c1c] focus:outline-none focus:bg-white py-1 text-[#7a1c1c] font-mono"
                         />
+                        {(() => {
+                          const dmgStr = weapon.dmg || '';
+                          const typeKey = Object.keys(DAMAGE_TYPE_STYLES).find(t =>
+                            dmgStr.toLowerCase().includes(t.toLowerCase())
+                          );
+                          const style = typeKey ? DAMAGE_TYPE_STYLES[typeKey] : null;
+                          if (!style) return null;
+                          return (
+                            <span
+                              className="flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.5 rounded border flex-shrink-0"
+                              style={{ color: style.color, borderColor: style.color + '60', backgroundColor: style.color + '18' }}
+                              title={typeKey}
+                            >
+                              <i className={`ph-bold ${style.icon} text-[9px]`}></i>
+                              <span className="hidden sm:inline">{typeKey}</span>
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                     {/* Description — slides in on card hover */}
@@ -373,7 +420,8 @@ export default function ExpandableDetails({
                       />
                     </div>
                   </div>
-                ))}
+                  );
+                })}
             </div>
             <div className="flex gap-3 ml-1 mt-2">
               <button
@@ -562,15 +610,25 @@ export default function ExpandableDetails({
                 <i className={`ph-bold ph-caret-down text-[#6b4c2a] text-xs transition-transform duration-150 ${collapsed.spells ? '' : 'rotate-180'}`}></i>
               </button>
             </div>
-            {!collapsed.spells && (
-              <SpellPanelInline
-                creature={creature}
-                onAddSpells={onAddSpells}
-                onRemoveSpell={onRemoveSpell}
-                pickerOpen={spellPickerOpen}
-                onPickerClose={() => setSpellPickerOpen(false)}
-              />
-            )}
+            {!collapsed.spells && (() => {
+              const cls = creature.characterClass;
+              const sub = creature.characterSubclass;
+              const lv  = creature.characterLevel || 1;
+              const subSpellsByLevel = (cls && sub) ? (SUBCLASS_SPELLS[cls]?.[sub] || {}) : {};
+              const activeSubclassSpells = Object.entries(subSpellsByLevel)
+                .filter(([charLv]) => parseInt(charLv) <= lv)
+                .flatMap(([, names]) => names);
+              return (
+                <SpellPanelInline
+                  creature={creature}
+                  subclassSpells={activeSubclassSpells}
+                  onAddSpells={onAddSpells}
+                  onRemoveSpell={onRemoveSpell}
+                  pickerOpen={spellPickerOpen}
+                  onPickerClose={() => setSpellPickerOpen(false)}
+                />
+              );
+            })()}
           </div>
 
         </div>
@@ -620,7 +678,24 @@ export default function ExpandableDetails({
                   </select>
                 </div>
                 {creature.characterClass && (
-                  <div className="flex gap-1 ml-1">
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1">Subclase</label>
+                    <select
+                      value={creature.characterSubclass || ''}
+                      onChange={e => onUpdate(creature.id, { characterSubclass: e.target.value })}
+                      className="bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#6b1a8b] focus:outline-none"
+                    >
+                      <option value="">— Sin subclase —</option>
+                      {(SUBCLASSES[creature.characterClass] || []).map(sc => {
+                        const src = SUBCLASS_SOURCES[creature.characterClass]?.[sc];
+                        const label = src && src !== 'PHB' ? `${sc} [${src}]` : sc;
+                        return <option key={sc} value={sc}>{label}</option>;
+                      })}
+                    </select>
+                  </div>
+                )}
+                {creature.characterClass && (
+                  <div className="flex gap-1 self-end mb-0.5">
                     <button
                       onClick={() => onApplyRest(creature.id, 'short')}
                       title="Descanso Corto"
@@ -641,7 +716,7 @@ export default function ExpandableDetails({
 
               {/* Class feature progression */}
               {creature.characterClass && (
-                <ClassProgression cls={creature.characterClass} currentLevel={creature.characterLevel || 1} />
+                <ClassProgression cls={creature.characterClass} currentLevel={creature.characterLevel || 1} subclass={creature.characterSubclass || ''} />
               )}
 
               {/* Raza + Trasfondo */}

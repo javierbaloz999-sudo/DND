@@ -14,9 +14,11 @@ export default function SpellCard({ spellName, spellData, onRemove, defaultOpen 
       <div className="flex items-center gap-2 bg-[#faf4e8]/80 rounded p-2 border border-[#8b6914]/25 border-dashed">
         <i className="ph-bold ph-warning text-[#8b6914] text-base ml-1"></i>
         <span className="flex-1 text-xs text-[#6b4c2a] italic">{spellName} — hechizo no encontrado</span>
-        <button onClick={onRemove} className="text-[#6b4c2a] hover:text-[#7a1c1c] p-1 transition-colors" title="Quitar hechizo">
-          <i className="ph-bold ph-x text-xs"></i>
-        </button>
+        {onRemove && (
+          <button onClick={onRemove} className="text-[#6b4c2a] hover:text-[#7a1c1c] p-1 transition-colors" title="Quitar hechizo">
+            <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        )}
       </div>
     );
   }
@@ -40,9 +42,11 @@ export default function SpellCard({ spellName, spellData, onRemove, defaultOpen 
           <span className="text-[9px] flex-shrink-0 hidden sm:inline" style={{ color: schoolStyle.color }}>{spellData.school}</span>
           <i className={`ph-bold ${open ? 'ph-caret-up' : 'ph-caret-down'} text-[#6b4c2a] text-xs flex-shrink-0`}></i>
         </button>
-        <button onClick={onRemove} className="text-[#6b4c2a] hover:text-[#7a1c1c] p-1 transition-colors flex-shrink-0" title="Quitar hechizo">
-          <i className="ph-bold ph-x text-xs"></i>
-        </button>
+        {onRemove && (
+          <button onClick={onRemove} className="text-[#6b4c2a] hover:text-[#7a1c1c] p-1 transition-colors flex-shrink-0" title="Quitar hechizo">
+            <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        )}
       </div>
 
       {/* Expanded details */}

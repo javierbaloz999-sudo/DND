@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { CHARACTER_CLASSES, RACES, BACKGROUNDS } from '../constants/index.js';
+import { CHARACTER_CLASSES, RACES, BACKGROUNDS, SUBCLASSES, SUBCLASS_SOURCES } from '../constants/index.js';
 import MonsterPickerModal from './MonsterPickerModal.jsx';
 import { getClassIconUrl, raceIcons } from '../icons/index.js';
 const DndBeyondIcon = ({ className = '' }) => (
@@ -14,7 +14,7 @@ const EMPTY_STATS = { str: '', dex: '', con: '', int: '', wis: '', cha: '' };
 const EMPTY_FORM = {
   name: '', type: 'enemy', initiative: '', hp: '', ac: '',
   quantity: '1', legActCount: '3', legResCount: '3',
-  template: null, race: '', background: '', characterClass: '',
+  template: null, race: '', background: '', characterClass: '', subclass: '',
   level: '1', stats: EMPTY_STATS,
   legendaryActionsText: '', lairActionsText: '',
 };
@@ -448,7 +448,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                     {/* "None" chip */}
                     <button
                       type="button"
-                      onClick={() => setFormField('characterClass', '')}
+                      onClick={() => setForm(f => ({ ...f, characterClass: '', subclass: '' }))}
                       title="Sin clase"
                       className={`flex flex-col items-center gap-0.5 p-1 rounded border transition-all text-[8px] font-bold ${
                         !form.characterClass
@@ -466,7 +466,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                         <button
                           key={cls}
                           type="button"
-                          onClick={() => setFormField('characterClass', cls)}
+                          onClick={() => setForm(f => ({ ...f, characterClass: cls, subclass: '' }))}
                           title={cls}
                           className={`flex flex-col items-center gap-0.5 p-1 rounded border transition-all text-[8px] font-bold ${
                             isActive
@@ -492,6 +492,55 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                     })}
                   </div>
                 </div>
+
+                {/* Subclass — only when a class is selected */}
+                {form.characterClass && SUBCLASSES[form.characterClass] && (
+                  <div className="flex flex-col gap-1.5">
+                    <p className="form-field-label">
+                      <i className="ph-bold ph-sparkle text-[9px]"></i>Subclase
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {/* "None" chip */}
+                      <button
+                        type="button"
+                        onClick={() => setFormField('subclass', '')}
+                        title="Sin subclase"
+                        className={`flex items-center gap-1 px-2 py-1 rounded border transition-all text-[9px] font-bold ${
+                          !form.subclass
+                            ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-inner'
+                            : 'bg-[#e8d4a8]/60 text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#d4c090] hover:border-[#8b6914]'
+                        }`}
+                      >
+                        <i className="ph-bold ph-minus text-[10px]"></i>
+                        Ninguna
+                      </button>
+                      {SUBCLASSES[form.characterClass].map(sub => {
+                        const source = SUBCLASS_SOURCES[form.characterClass]?.[sub];
+                        const isActive = form.subclass === sub;
+                        return (
+                          <button
+                            key={sub}
+                            type="button"
+                            onClick={() => setFormField('subclass', sub)}
+                            title={source ? `${sub} (${source})` : sub}
+                            className={`flex items-center gap-1 px-2 py-1 rounded border transition-all text-[9px] font-bold ${
+                              isActive
+                                ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-inner'
+                                : 'bg-[#e8d4a8]/60 text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#d4c090] hover:border-[#8b6914]'
+                            }`}
+                          >
+                            {sub}
+                            {source && (
+                              <span className={`text-[7px] opacity-60 ${isActive ? 'text-[#f2e0b6]' : 'text-[#8b6914]'}`}>
+                                {source}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Level */}
                 <div className="w-24">

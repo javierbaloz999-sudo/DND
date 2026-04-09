@@ -7704,6 +7704,26 @@
     "concentration": true,
     "ritual": false
   },
+  "Invocar espíritu dracónico": {
+    "level": 5,
+    "school": "Conjuración",
+    "castingTime": "1 Acción",
+    "range": "60 ft",
+    "duration": "1 Hora",
+    "components": "V, S, M (un objeto con la imagen de un dragón que vale al menos 500 po)",
+    "description": "Convocas un espíritu dracónico. Se manifiesta en un espacio desocupado que puedas ver dentro del alcance. Esta forma corpórea usa el bloque de estadísticas Espíritu Dracónico. Al lanzar el conjuro, elige una familia de dragón: cromático, gema o metálico. La criatura se desvanece cuando sus puntos de golpe caen a 0 o cuando el conjuro termina.\n\nLa criatura es aliada tuya y de tus compañeros. En combate, comparte tu cuenta de iniciativa pero actúa justo después de tu turno. Obedece tus órdenes verbales (sin requerir acción). Si no recibes órdenes, usa la acción Esquivar y se mueve para evitar el peligro.\n\nEl espíritu dracónico tiene las siguientes características según la familia elegida — Cromático: resistencia a ácido, frío, fuego, relámpago y veneno; Gema: resistencia a fuerza, necrótico, psíquico, radiante y trueno; Metálico: resistencia a ácido, frío, fuego, relámpago y veneno.",
+    "damage": "Summoning",
+    "higherLevels": "Al lanzar este conjuro usando una ranura de nivel 6 o superior, usa el nivel superior siempre que el nivel del conjuro aparezca en el bloque de estadísticas.",
+    "source": "PHB",
+    "nameAlt": "Summon Draconic Spirit",
+    "classes": [
+      "Druida",
+      "Mago",
+      "Hechicero"
+    ],
+    "concentration": true,
+    "ritual": false
+  },
   "Invocar faérico": {
     "level": 3,
     "school": "Conjuración",

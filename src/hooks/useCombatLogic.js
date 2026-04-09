@@ -75,6 +75,7 @@ export function useCombatLogic() {
         ...classProfs,
         characterClass: cls,
         characterLevel: lv,
+        characterSubclass: '',
         classResources,
         savingThrowProfs: classSaveProfs,
         profBonus: PROF_BONUS[lv - 1] ?? 2,
@@ -317,7 +318,7 @@ export function useCombatLogic() {
       const lv = Math.max(1, Math.min(20, c.characterLevel || 1));
       const pb = cls ? PROF_BONUS[lv - 1] : 2;
       const spellAbility = cls ? (CLASS_SPELL_ABILITY[cls] || c.spellcastingAbility || '') : (c.spellcastingAbility || '');
-      return { ...c, characterClass: cls, classResources: resources, ...profs, savingThrowProfs: saveProfs, profBonus: pb, spellcastingAbility: spellAbility };
+      return { ...c, characterClass: cls, characterSubclass: '', classResources: resources, ...profs, savingThrowProfs: saveProfs, profBonus: pb, spellcastingAbility: spellAbility };
     }));
 
   const setCreatureLevel = (id, level) =>

@@ -87,6 +87,72 @@ export const CHARACTER_CLASSES = [
   'Paladín', 'Pícaro', 'Brujo',
 ];
 
+export const SUBCLASSES = {
+  'Artificiero': ['Alquimista', 'Artillero', 'Armero', 'Herrero de Batalla'],
+  'Bárbaro':     ['Berserker', 'Guerrero Tótem', 'Ancestro Ancestral', 'Tormenta Desatada'],
+  'Bardo':       ['Valor', 'Conocimiento', 'Espadas', 'Susurros'],
+  'Brujo':       ['el Archifey', 'el Gran Antiguo', 'el Demonio', 'Celestial', 'el Genio'],
+  'Clérigo':     ['Vida', 'Luz', 'Engaño', 'Conocimiento', 'Naturaleza', 'Tormenta', 'Guerra'],
+  'Druida':      ['Luna', 'Tierra', 'Mar', 'Estrellas', 'Esporas', 'Sueños', 'Pastor'],
+  'Explorador':  ['Cazador', 'Maestro de Bestias', 'Acechador de las Sombras', 'Viajero Feérico', 'Acechador del Horizonte'],
+  'Guerrero':    ['Campeón', 'Maestro de Batalla', 'Caballero Mágico'],
+  'Hechicero':   ['Linaje Dracónico', 'Magia Salvaje', 'Mente Aberrante', 'Alma Relojera', 'Alma de Tormenta'],
+  'Mago':        ['Abjuración', 'Evocación', 'Ilusión', 'Transmutación', 'Nigromancia', 'Adivinación', 'Encantamiento', 'Invocación'],
+  'Monje':       ['Puño Abierto', 'Sombra', 'Cuatro Elementos'],
+  'Paladín':     ['Devoción', 'Antiguos', 'Venganza', 'Corona'],
+  'Pícaro':      ['Ladrón', 'Asesino', 'Embaucador Arcano'],
+};
+
+// Fuente de cada subclase: 'PHB' = PHB 2024, 'TCoE' = Tasha's CoE, 'XGtE' = Xanathar's GtE, 'SCAG' = Sword Coast AG
+export const SUBCLASS_SOURCES = {
+  'Artificiero': {
+    'Alquimista': 'TCoE', 'Artillero': 'TCoE', 'Armero': 'TCoE', 'Herrero de Batalla': 'TCoE',
+  },
+  'Bárbaro': {
+    'Berserker': 'PHB', 'Guerrero Tótem': 'PHB', 'Ancestro Ancestral': 'XGtE', 'Tormenta Desatada': 'XGtE',
+  },
+  'Bardo': {
+    'Valor': 'PHB', 'Conocimiento': 'PHB', 'Espadas': 'XGtE', 'Susurros': 'XGtE',
+  },
+  'Brujo': {
+    'el Archifey': 'PHB', 'el Gran Antiguo': 'PHB', 'el Demonio': 'PHB', 'Celestial': 'PHB',
+    'el Genio': 'TCoE',
+  },
+  'Clérigo': {
+    'Vida': 'PHB', 'Luz': 'PHB', 'Engaño': 'PHB', 'Conocimiento': 'PHB',
+    'Naturaleza': 'PHB', 'Tormenta': 'PHB', 'Guerra': 'PHB',
+  },
+  'Druida': {
+    'Luna': 'PHB', 'Tierra': 'PHB', 'Mar': 'PHB', 'Estrellas': 'PHB',
+    'Esporas': 'TCoE',
+    'Sueños': 'XGtE', 'Pastor': 'XGtE',
+  },
+  'Explorador': {
+    'Cazador': 'PHB', 'Maestro de Bestias': 'PHB', 'Acechador de las Sombras': 'PHB', 'Viajero Feérico': 'PHB',
+    'Acechador del Horizonte': 'XGtE',
+  },
+  'Guerrero': {
+    'Campeón': 'PHB', 'Maestro de Batalla': 'PHB', 'Caballero Mágico': 'PHB',
+  },
+  'Hechicero': {
+    'Linaje Dracónico': 'PHB', 'Magia Salvaje': 'PHB', 'Mente Aberrante': 'PHB', 'Alma Relojera': 'PHB',
+    'Alma de Tormenta': 'XGtE',
+  },
+  'Mago': {
+    'Abjuración': 'PHB', 'Evocación': 'PHB', 'Ilusión': 'PHB', 'Transmutación': 'PHB',
+    'Nigromancia': 'PHB', 'Adivinación': 'PHB', 'Encantamiento': 'PHB', 'Invocación': 'PHB',
+  },
+  'Monje': {
+    'Puño Abierto': 'PHB', 'Sombra': 'PHB', 'Cuatro Elementos': 'PHB',
+  },
+  'Paladín': {
+    'Devoción': 'PHB', 'Antiguos': 'PHB', 'Venganza': 'PHB', 'Corona': 'SCAG',
+  },
+  'Pícaro': {
+    'Ladrón': 'PHB', 'Asesino': 'PHB', 'Embaucador Arcano': 'PHB',
+  },
+};
+
 // Proficiency bonus by level (index = level - 1)
 export const PROF_BONUS = [2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,6,6];
 

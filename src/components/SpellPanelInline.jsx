@@ -6,21 +6,39 @@ import { SCHOOL_COLORS } from '../constants/index.js';
 
 const LEVEL_LABELS = ['Trucos', 'Nivel 1', 'Nivel 2', 'Nivel 3', 'Nivel 4', 'Nivel 5', 'Nivel 6', 'Nivel 7', 'Nivel 8', 'Nivel 9'];
 
-export default function SpellPanelInline({ creature, onAddSpells, onRemoveSpell, pickerOpen, onPickerClose }) {
+export default function SpellPanelInline({ creature, subclassSpells = [], onAddSpells, onRemoveSpell, pickerOpen, onPickerClose }) {
   const [selected, setSelected] = useState(null);
   const spells = creature.spells || [];
 
   const toggle = (name) => setSelected(prev => prev === name ? null : name);
 
-  // Group spells by level
+  // Group regular spells by level
   const byLevel = spells.reduce((acc, name) => {
     const level = spellsData[name]?.level ?? 0;
-    (acc[level] ??= []).push(name);
+    (acc[level] ??= []).push({ name, fromSubclass: false });
     return acc;
   }, {});
-  const levels = Object.keys(byLevel).map(Number).sort((a, b) => a - b);
 
-  const Pill = ({ name }) => {
+  // Merge subclass spells into the same structure (skip duplicates already in spells[])
+  subclassSpells.forEach(name => {
+    if (spells.includes(name)) {
+      // Mark existing pill as subclass origin instead of adding duplicate
+      const level = spellsData[name]?.level ?? 0;
+      if (byLevel[level]) {
+        const existing = byLevel[level].find(e => e.name === name);
+        if (existing) existing.fromSubclass = true;
+      }
+    } else {
+      const level = spellsData[name]?.level ?? 0;
+      (byLevel[level] ??= []).push({ name, fromSubclass: true });
+    }
+  });
+
+  const levels = Object.keys(byLevel).map(Number).sort((a, b) => a - b);
+  // All spell names (regular + subclass) for SpellCard detection
+  const allSpellNames = [...new Set([...spells, ...subclassSpells])];
+
+  const Pill = ({ name, fromSubclass }) => {
     const isSelected = selected === name;
     const school = spellsData[name]?.school;
     const sc = SCHOOL_COLORS[school] || { color: '#6b4c2a', icon: 'ph-magic-wand' };
@@ -33,22 +51,29 @@ export default function SpellPanelInline({ creature, onAddSpells, onRemoveSpell,
         style={pillStyle}
         onClick={() => toggle(name)}
       >
-        <i className={`ph-bold ${sc.icon} text-[8px]`}></i>
+        {fromSubclass
+          ? <i className="ph-fill ph-star text-[8px]" style={{ color: isSelected ? '#f2e0b6' : '#b87de8' }} title="Conjuro de subclase (siempre preparado)"></i>
+          : <i className={`ph-bold ${sc.icon} text-[8px]`}></i>
+        }
         {name}
-        <button
-          onClick={e => { e.stopPropagation(); onRemoveSpell(creature.id, name); if (selected === name) setSelected(null); }}
-          className="leading-none ml-0.5 opacity-60 hover:opacity-100 transition-opacity"
-          title="Quitar hechizo"
-        >
-          <i className="ph-bold ph-x text-[8px]"></i>
-        </button>
+        {!fromSubclass && (
+          <button
+            onClick={e => { e.stopPropagation(); onRemoveSpell(creature.id, name); if (selected === name) setSelected(null); }}
+            className="leading-none ml-0.5 opacity-60 hover:opacity-100 transition-opacity"
+            title="Quitar hechizo"
+          >
+            <i className="ph-bold ph-x text-[8px]"></i>
+          </button>
+        )}
       </span>
     );
   };
 
+  const hasSubclass = subclassSpells.length > 0;
+
   return (
     <div className="flex flex-col gap-2 px-1 pb-2">
-      {spells.length === 0 && (
+      {allSpellNames.length === 0 && (
         <span className="text-[10px] text-[#a08060] italic">Sin hechizos</span>
       )}
 
@@ -58,17 +83,26 @@ export default function SpellPanelInline({ creature, onAddSpells, onRemoveSpell,
             {LEVEL_LABELS[level] ?? `Nv ${level}`}
           </span>
           <div className="flex flex-wrap gap-1">
-            {byLevel[level].map(name => <Pill key={name} name={name} />)}
+            {byLevel[level].map(({ name, fromSubclass }) => (
+              <Pill key={name} name={name} fromSubclass={fromSubclass} />
+            ))}
           </div>
         </div>
       ))}
 
-      {selected && spells.includes(selected) && (
+      {hasSubclass && (
+        <div className="flex items-center gap-1 mt-0.5">
+          <i className="ph-fill ph-star text-[8px] text-[#b87de8]"></i>
+          <span className="text-[9px] text-[#b87de8] opacity-80">conjuro de subclase (siempre preparado)</span>
+        </div>
+      )}
+
+      {selected && allSpellNames.includes(selected) && (
         <SpellCard
           key={selected}
           spellName={selected}
           spellData={spellsData[selected]}
-          onRemove={() => { onRemoveSpell(creature.id, selected); setSelected(null); }}
+          onRemove={spells.includes(selected) ? () => { onRemoveSpell(creature.id, selected); setSelected(null); } : null}
           defaultOpen={true}
         />
       )}
