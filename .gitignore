@@ -1,0 +1,10 @@
+node_modules
+dist
+public/assets/dice-box
+public/assets/ammo
+public/assets/themes
+.env
+.env.local
+.DS_Store
+Thumbs.db
+

@@ -165,49 +165,56 @@
     "dmg": "1d4 contundente",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": "Ralentizar"
+    "mastery": "Ralentizar",
+    "range": "30/120 ft"
   },
   {
     "name": "Arco corto",
     "dmg": "1d6 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": "Hostigar"
+    "mastery": "Hostigar",
+    "range": "80/320 ft"
   },
   {
     "name": "Arco largo",
     "dmg": "1d8 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": "Ralentizar"
+    "mastery": "Ralentizar",
+    "range": "150/600 ft"
   },
   {
     "name": "Ballesta ligera",
     "dmg": "1d8 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": "Ralentizar"
+    "mastery": "Ralentizar",
+    "range": "80/320 ft"
   },
   {
     "name": "Ballesta pesada",
     "dmg": "1d10 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": "Empujar"
+    "mastery": "Empujar",
+    "range": "100/400 ft"
   },
   {
     "name": "Ballesta de mano",
     "dmg": "1d6 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": "Hostigar"
+    "mastery": "Hostigar",
+    "range": "30/120 ft"
   },
   {
     "name": "Dardo",
     "dmg": "1d4 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": "Hostigar"
+    "mastery": "Hostigar",
+    "range": "20/60 ft"
   },
   {
     "name": "Axespear",
@@ -242,21 +249,24 @@
     "dmg": "1 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "25/100 ft"
   },
   {
     "name": "Blunderbuss",
     "dmg": "2d4 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "15/45 ft"
   },
   {
     "name": "Bolas",
     "dmg": "1",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "20/60 ft"
   },
   {
     "name": "Chain Hook",
@@ -284,7 +294,8 @@
     "dmg": "1d8 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": null
+    "mastery": null,
+    "range": "80/320 ft"
   },
   {
     "name": "Club",
@@ -305,21 +316,24 @@
     "dmg": "1d6 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "30/120 ft"
   },
   {
     "name": "Crossbow, heavy",
     "dmg": "1d10 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "100/400 ft"
   },
   {
     "name": "Crossbow, light",
     "dmg": "1d8 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": null
+    "mastery": null,
+    "range": "80/320 ft"
   },
   {
     "name": "Dagger",
@@ -333,7 +347,8 @@
     "dmg": "1d4 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": null
+    "mastery": null,
+    "range": "20/60 ft"
   },
   {
     "name": "Double Axe",
@@ -347,7 +362,8 @@
     "dmg": "2d6 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "100/300 ft"
   },
   {
     "name": "Dwarven Axe",
@@ -361,7 +377,8 @@
     "dmg": "1d8 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "40/120 ft"
   },
   {
     "name": "Elven Dueling Blade",
@@ -424,7 +441,8 @@
     "dmg": "1",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "60/180 ft"
   },
   {
     "name": "Handaxe",
@@ -480,7 +498,8 @@
     "dmg": "1d8 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "150/600 ft"
   },
   {
     "name": "Longsword",
@@ -515,14 +534,16 @@
     "dmg": "1d10 perforante",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "40/120 ft"
   },
   {
     "name": "Net",
     "dmg": "0",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "5/15 ft"
   },
   {
     "name": "Pike",
@@ -536,7 +557,8 @@
     "dmg": "1d6 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": null
+    "mastery": null,
+    "range": "30/90 ft"
   },
   {
     "name": "Pneumatic War Pick",
@@ -578,7 +600,8 @@
     "dmg": "1d6 perforante",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": null
+    "mastery": null,
+    "range": "80/320 ft"
   },
   {
     "name": "Shortsword",
@@ -606,7 +629,8 @@
     "dmg": "1d4 contundente",
     "category": "ranged",
     "proficiency": "simple",
-    "mastery": null
+    "mastery": null,
+    "range": "30/120 ft"
   },
   {
     "name": "Spear",
@@ -669,7 +693,8 @@
     "dmg": "1",
     "category": "ranged",
     "proficiency": "martial",
-    "mastery": null
+    "mastery": null,
+    "range": "5/15 ft"
   },
   {
     "name": "Wormsilk Whip",

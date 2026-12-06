@@ -9,9 +9,23 @@ import WeaponPickerModal from './WeaponPickerModal.jsx';
 import Open5eItemPickerModal from './Open5eItemPickerModal.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getDiceIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
+import { DieIcon } from './DiceTray.jsx';
+import { rollDice, parseDamageFormula } from '../utils/dice.js';
 
 const WEAPON_MASTERY_MAP   = Object.fromEntries(weaponsData.map(w => [w.name, w.mastery]));
 const WEAPON_CATEGORY_MAP  = Object.fromEntries(weaponsData.map(w => [w.name, w.category]));
+const WEAPON_RANGE_MAP     = Object.fromEntries(weaponsData.filter(w => w.range).map(w => [w.name, w.range]));
+
+const CONSUMABLE_KEYWORDS = [
+  'poción', 'pocion', 'vial', 'antídoto', 'antidoto',
+  'flecha', 'virote', 'bala', 'munición', 'municion',
+  'aceite', 'veneno', 'ración', 'racion', 'antorcha',
+  'pergamino', 'scroll',
+];
+function isConsumable(name) {
+  const n = name.toLowerCase();
+  return CONSUMABLE_KEYWORDS.some(k => n.includes(k));
+}
 
 const MASTERY_DESCRIPTIONS = {
   'Partir':     'Al impactar, atacas a otra criatura adyacente con la misma tirada de daño.',
@@ -54,7 +68,7 @@ function SectionHeader({ icon, imgUrl, label, sectionKey, collapsed, toggle }) {
   );
 }
 
-function SelectWithPortalTooltip({ label, value, onChange, options, emptyLabel }) {
+function SelectWithPortalTooltip({ label, value, onChange, options, emptyLabel, disabled = false }) {
   const [tooltipPos, setTooltipPos] = useState(null);
   const selectedOption = options.find(o => o.id === value);
 
@@ -73,7 +87,8 @@ function SelectWithPortalTooltip({ label, value, onChange, options, emptyLabel }
         <select
           value={value || ''}
           onChange={e => onChange(e.target.value)}
-          className="bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none"
+          disabled={disabled}
+          className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none ${disabled ? 'opacity-60 cursor-default pointer-events-none' : ''}`}
         >
           <option value="">{emptyLabel}</option>
           {options.map(o => (
@@ -173,9 +188,57 @@ function ClassProgression({ cls, currentLevel, subclass }) {
   );
 }
 
+function DamageFormulaIcons({ dmgString, large = false }) {
+  const components = parseDamageFormula(dmgString);
+  if (!components.length) return null;
+
+  const dieSize   = large ? 28 : 16;
+  const textSize  = large ? 'text-[10px]' : 'text-[9px]';
+  const iconSize  = large ? 'text-[11px]' : 'text-[9px]';
+  const badgePx   = large ? 'px-1.5 py-0.5' : 'px-1 py-0.5';
+  const gap       = large ? 'gap-2'       : 'gap-1';
+  const innerGap  = large ? 'gap-1'       : 'gap-0.5';
+  const sepSize   = large ? 'text-[10px]' : 'text-[9px]';
+
+  return (
+    <div className={`flex items-center ${gap} flex-wrap ${large ? 'mt-1' : 'mt-0.5'}`}>
+      {components.map((comp, i) => {
+        const style = comp.type ? DAMAGE_TYPE_STYLES[comp.type] : null;
+        const sides = comp.dice ? parseInt(comp.dice.match(/d(\d+)/i)?.[1]) : null;
+        return (
+          <span key={i} className={`flex items-center ${innerGap}`}>
+            {i > 0 && <span className={`text-[#8b6914]/60 ${sepSize} font-bold`}>+</span>}
+            {sides && <DieIcon sides={sides} size={dieSize} />}
+            {comp.mod && (
+              <span className={`${textSize} font-mono text-[#7a4020]`}>{comp.mod}</span>
+            )}
+            {style ? (
+              <span className={`flex items-center ${innerGap} ${textSize} font-bold ${badgePx} rounded border`}
+                style={{ color: style.color, borderColor: style.color + '60', backgroundColor: style.color + '18' }}>
+                {!comp.dice && comp.flat && (
+                  <span className="font-mono">+{comp.flat}</span>
+                )}
+                <i className={`ph-bold ${style.icon} ${iconSize}`} />
+                <span>{comp.type}</span>
+              </span>
+            ) : (
+              !comp.dice && comp.flat && (
+                <span className={`${textSize} font-mono text-[#7a4020]`}>+{comp.flat}</span>
+              )
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function ExpandableDetails({
   creature,
   activeTab,
+  readOnly = false,
+  isPlayerView = false,
+  lockClassProfile = false,
   onUpdateWeapon, onAddWeapon, onRemoveWeapon,
   onToggleResistance, onToggleImmunity, onToggleVulnerability,
   onToggleArmorProf, onToggleWeaponProf,
@@ -187,16 +250,34 @@ export default function ExpandableDetails({
   const [collapsed, setCollapsed] = useState({
     weapons: false,
     spells: false, resources: false,
-    profs: true, notes: false,
-    gold: false, items: false,
+    profs: true, notes: true,
+    gold: true, items: true,
     legActText: false, lairActText: false,
   });
   const [weaponPickerIdx, setWeaponPickerIdx] = useState(null);
+  const [dmgPopup, setDmgPopup] = useState(null); // { idx, suggestions }
+
+  function getDmgToken(value) {
+    const parts = value.split(/[\s+]+/);
+    const last = parts[parts.length - 1];
+    if (/^\d+$/.test(last)) return null;                      // plain number → no suggestions
+    if (!last || /^\d*d\d+([+-]\d+)?$/i.test(last)) return ''; // empty/dice → show all
+    return last;                                               // partial type → filter
+  }
+
+  function applyDmgSuggestion(value, token, type) {
+    if (!token) return value.trimEnd() + ' ' + type;
+    const lastIdx = value.lastIndexOf(token);
+    if (lastIdx === -1) return value;
+    return value.slice(0, lastIdx) + type;
+  }
   const [spendCoin, setSpendCoin] = useState('silver');
   const [spendAmount, setSpendAmount] = useState('');
   const [spendError, setSpendError] = useState('');
   const [spendMsg, setSpendMsg] = useState('');
   const [spendUndo, setSpendUndo] = useState(null);
+  const [addCoin, setAddCoin] = useState('gold');
+  const [addAmount, setAddAmount] = useState('');
 
   const COIN_NAMES = { gold: 'oro', electrum: 'electrum', silver: 'plata', copper: 'cobre' };
 
@@ -252,15 +333,23 @@ export default function ExpandableDetails({
     setSpendMsg('');
   }
 
+  function handleAdd() {
+    const amount = parseInt(addAmount) || 0;
+    if (amount <= 0) return;
+    onUpdate(creature.id, { [addCoin]: (creature[addCoin] || 0) + amount });
+    setAddAmount('');
+  }
+
 
   const [spellPickerOpen, setSpellPickerOpen] = useState(false);
   const [open5ePickerOpen, setOpen5ePickerOpen] = useState(false);
+  const [discardConfirm, setDiscardConfirm] = useState(null); // item id pending confirmation
 
   const toggle = key => setCollapsed(p => ({ ...p, [key]: !p[key] }));
 
 
   return (
-    <div className="col-span-4 mt-2 pt-3 border-t border-[#8b6914]/30 animate-in fade-in duration-200">
+    <div className={`col-span-4 mt-2 pt-3 border-t border-[#8b6914]/30 animate-in fade-in duration-200${readOnly ? ' pointer-events-none select-none opacity-90' : ''}`}>
 
       {/* ── COMBATE TAB ── */}
       {activeTab === 'combate' && (
@@ -272,12 +361,25 @@ export default function ExpandableDetails({
             <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {(creature.weapons || []).map((weapon, idx) => {
+                  const isSpell = weapon.isSpell === true;
+                  const spellLevelLabel = isSpell ? (weapon.spellLevel === 0 ? 'Truco' : `Nv.${weapon.spellLevel}`) : null;
+                  const rangeLabel = isSpell
+                    ? (weapon.spellRange || null)
+                    : (WEAPON_RANGE_MAP[weapon.name] || null);
                   const wCat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
-                  const borderAccent = wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]';
+                  const borderAccent = isSpell ? 'border-l-[#6b35a8]' : (wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]');
+                  const cardBg = isSpell ? 'bg-[#2a1045]/8' : 'bg-[#faf4e8]/80';
                   return (
-                  <div key={idx} className={`group/weapon flex flex-col gap-1 bg-[#faf4e8]/80 rounded p-1.5 border border-[#8b6914]/30 border-l-2 ${borderAccent}`}>
+                  <div key={idx} className={`group/weapon flex flex-row gap-2 ${cardBg} rounded p-1.5 border border-[#8b6914]/30 border-l-2 ${borderAccent}`} style={isSpell ? { background: 'color-mix(in srgb, #7a35c0 8%, #faf4e8 92%)' } : {}}>
+                    {/* Left: rows */}
+                    <div className="flex flex-col gap-1 flex-1 min-w-0">
                     {/* Row 1: icon | name (with tooltip) | +atq | delete */}
                     <div className="flex items-center gap-1.5">
+                      {isSpell ? (
+                        <span className="flex-shrink-0 w-4 h-4 flex items-center justify-center" title="Ataque de hechizo">
+                          <i className="ph-bold ph-sparkle text-sm" style={{ color: '#7a35c0' }}></i>
+                        </span>
+                      ) : (
                       <button
                         onClick={() => setWeaponPickerIdx(idx)}
                         className="text-[#7a3c10] hover:text-[#a04010] transition-colors flex-shrink-0"
@@ -293,6 +395,7 @@ export default function ExpandableDetails({
                           );
                         })()}
                       </button>
+                      )}
                       <div className="relative group/wdesc flex-1 min-w-0">
                         <input
                           type="text" placeholder="Arma / Ataque"
@@ -308,7 +411,24 @@ export default function ExpandableDetails({
                         )}
                       </div>
                       {weapon.description && (
-                        <i className="ph-bold ph-note-pencil text-[10px] text-[#8b6914]/60 flex-shrink-0" title={weapon.description}></i>
+                        <i className={`ph-bold ph-note-pencil text-[10px] flex-shrink-0 ${isSpell ? 'text-[#7a35c0]/60' : 'text-[#8b6914]/60'}`} title={weapon.description}></i>
+                      )}
+                      {spellLevelLabel && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0" style={{ color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }}>
+                          {spellLevelLabel}
+                        </span>
+                      )}
+                      {rangeLabel && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0"
+                          style={isSpell
+                            ? { color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }
+                            : { color: '#1a5c8b', backgroundColor: '#1a5c8b18', border: '1px solid #1a5c8b40' }
+                          }
+                        >
+                          <i className="ph-bold ph-arrows-out-simple text-[8px]"></i>
+                          {rangeLabel}
+                        </span>
                       )}
                       {creature.type === 'player' ? (() => {
                         const pb = creature.profBonus ?? 2;
@@ -376,37 +496,51 @@ export default function ExpandableDetails({
                           </div>
                         );
                       })()}
-                      <div className="flex items-center gap-1 flex-1 min-w-0">
-                        {(() => {
-                          const diceUrl = getDiceIconUrl(weapon.dmg);
-                          return diceUrl ? (
-                            <img src={diceUrl} alt="" className="w-4 h-4 flex-shrink-0 opacity-60" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(330deg) saturate(3)' }} />
-                          ) : null;
-                        })()}
-                        <input
-                          type="text" placeholder="Daño y tipo"
-                          value={weapon.dmg}
-                          onChange={e => onUpdateWeapon(creature.id, idx, 'dmg', e.target.value)}
-                          className="flex-1 min-w-0 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#7a1c1c] focus:outline-none focus:bg-white py-1 text-[#7a1c1c] font-mono"
-                        />
-                        {(() => {
-                          const dmgStr = weapon.dmg || '';
-                          const typeKey = Object.keys(DAMAGE_TYPE_STYLES).find(t =>
-                            dmgStr.toLowerCase().includes(t.toLowerCase())
-                          );
-                          const style = typeKey ? DAMAGE_TYPE_STYLES[typeKey] : null;
-                          if (!style) return null;
-                          return (
-                            <span
-                              className="flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.5 rounded border flex-shrink-0"
-                              style={{ color: style.color, borderColor: style.color + '60', backgroundColor: style.color + '18' }}
-                              title={typeKey}
-                            >
-                              <i className={`ph-bold ${style.icon} text-[9px]`}></i>
-                              <span className="hidden sm:inline">{typeKey}</span>
-                            </span>
-                          );
-                        })()}
+                      <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                        {!isPlayerView && (
+                          <div className="flex items-center gap-1 relative">
+                            <input
+                              type="text" placeholder="Daño y tipo"
+                              value={weapon.dmg}
+                              onChange={e => {
+                                const val = e.target.value;
+                                onUpdateWeapon(creature.id, idx, 'dmg', val);
+                                const token = getDmgToken(val);
+                                const allTypes = Object.keys(DAMAGE_TYPE_STYLES);
+                                const suggestions = token === null ? [] :
+                                  token ? allTypes.filter(t => t.toLowerCase().startsWith(token.toLowerCase()))
+                                        : allTypes;
+                                setDmgPopup(suggestions.length ? { idx, suggestions } : null);
+                              }}
+                              onBlur={() => setTimeout(() => setDmgPopup(null), 120)}
+                              onKeyDown={e => { if (e.key === 'Escape') setDmgPopup(null); }}
+                              className="flex-1 min-w-0 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#7a1c1c] focus:outline-none focus:bg-white py-1 text-[#7a1c1c] font-mono"
+                            />
+                            {dmgPopup?.idx === idx && dmgPopup.suggestions.length > 0 && (
+                              <div className="absolute top-full left-0 right-8 mt-0.5 bg-[#2c1a0e] rounded shadow-xl z-50 overflow-hidden border border-[#8b6914]/40">
+                                {dmgPopup.suggestions.map(type => {
+                                  const s = DAMAGE_TYPE_STYLES[type];
+                                  return (
+                                    <button key={type}
+                                      className="w-full flex items-center gap-1.5 px-2 py-1 text-left hover:bg-[#8b6914]/30 transition-colors"
+                                      onMouseDown={e => {
+                                        e.preventDefault();
+                                        const token = getDmgToken(weapon.dmg);
+                                        const next = applyDmgSuggestion(weapon.dmg, token, type);
+                                        onUpdateWeapon(creature.id, idx, 'dmg', next);
+                                        setDmgPopup(null);
+                                      }}
+                                    >
+                                      <i className={`ph-bold ${s.icon} text-[10px] flex-shrink-0`} style={{ color: s.color }} />
+                                      <span className="text-[11px] font-bold" style={{ color: s.color }}>{type}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <DamageFormulaIcons dmgString={weapon.dmg} large={isPlayerView} />
                       </div>
                     </div>
                     {/* Description — slides in on card hover */}
@@ -418,6 +552,51 @@ export default function ExpandableDetails({
                         placeholder="Nota especial (aparece al pasar el ratón)..."
                         className="w-full bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] focus:outline-none placeholder-[#a08060] italic"
                       />
+                    </div>
+                    </div>{/* end left column */}
+                    {/* Right column: ATQ + DMG stacked */}
+                    <div className="flex flex-col gap-1 justify-center items-end flex-shrink-0">
+                      {(() => {
+                        const pb = creature.profBonus ?? 2;
+                        const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
+                        const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
+                        const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
+                        const hitVal = weapon.hit !== '' ? weapon.hit : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : null);
+                        if (!hitVal) return null;
+                        const numericHit = parseInt(hitVal.replace('+', '')) || 0;
+                        const notation = numericHit >= 0 ? `1d20+${numericHit}` : `1d20${numericHit}`;
+                        return (
+                          <button
+                            className="dice-roll-btn dice-roll-btn-atk"
+                            title={`Tirar ataque: ${notation}`}
+                            onClick={e => { e.stopPropagation(); rollDice(notation, `Ataque — ${weapon.name || 'Arma'}`); }}
+                          >
+                            <i className="ph-bold ph-crosshair"></i>
+                            <span>ATQ</span>
+                          </button>
+                        );
+                      })()}
+                      {(() => {
+                        const comps = parseDamageFormula(weapon.dmg);
+                        if (!comps.length) return null;
+                        const parts = comps.map(c => {
+                          if (c.dice) return c.dice + (c.mod || '');
+                          if (c.flat) { const n = parseInt(c.flat); return isNaN(n) || n === 0 ? '' : n > 0 ? `+${n}` : `${n}`; }
+                          return '';
+                        }).filter(Boolean);
+                        const notation = parts.join('+').replace(/\+\+/g, '+').replace(/\+-/g, '-');
+                        if (!/\d*d\d+/i.test(notation)) return null;
+                        return (
+                          <button
+                            className="dice-roll-btn dice-roll-btn-dmg"
+                            title={`Tirar daño: ${notation}`}
+                            onClick={e => { e.stopPropagation(); rollDice(notation, `Daño — ${weapon.name || 'Arma'}`, null, comps); }}
+                          >
+                            <i className="ph-bold ph-sword"></i>
+                            <span>DMG</span>
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                   );
@@ -624,6 +803,8 @@ export default function ExpandableDetails({
                   subclassSpells={activeSubclassSpells}
                   onAddSpells={onAddSpells}
                   onRemoveSpell={onRemoveSpell}
+                  onUpdateClassResource={onUpdateClassResource}
+                  onAddWeapon={onAddWeapon}
                   pickerOpen={spellPickerOpen}
                   onPickerClose={() => setSpellPickerOpen(false)}
                 />
@@ -655,7 +836,8 @@ export default function ExpandableDetails({
                     <select
                       value={creature.characterClass || ''}
                       onChange={e => onSetCharacterClass(creature.id, e.target.value)}
-                      className="bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none"
+                      disabled={lockClassProfile}
+                      className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none ${lockClassProfile ? 'opacity-60 cursor-default pointer-events-none' : ''}`}
                     >
                       <option value="">— Sin clase —</option>
                       {CHARACTER_CLASSES.map(cls => (
@@ -669,8 +851,8 @@ export default function ExpandableDetails({
                   <select
                     value={creature.characterLevel || 1}
                     onChange={e => onSetCreatureLevel(creature.id, parseInt(e.target.value))}
-                    disabled={!creature.characterClass}
-                    className="bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none disabled:opacity-40"
+                    disabled={!creature.characterClass || lockClassProfile}
+                    className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none disabled:opacity-40 ${lockClassProfile ? 'cursor-default pointer-events-none' : ''}`}
                   >
                     {Array.from({ length: 20 }, (_, i) => i + 1).map(lv => (
                       <option key={lv} value={lv}>{lv}</option>
@@ -683,7 +865,8 @@ export default function ExpandableDetails({
                     <select
                       value={creature.characterSubclass || ''}
                       onChange={e => onUpdate(creature.id, { characterSubclass: e.target.value })}
-                      className="bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#6b1a8b] focus:outline-none"
+                      disabled={lockClassProfile}
+                      className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#6b1a8b] focus:outline-none ${lockClassProfile ? 'opacity-60 cursor-default pointer-events-none' : ''}`}
                     >
                       <option value="">— Sin subclase —</option>
                       {(SUBCLASSES[creature.characterClass] || []).map(sc => {
@@ -734,6 +917,7 @@ export default function ExpandableDetails({
                     onChange={v => onUpdate(creature.id, { race: v })}
                     options={RACES}
                     emptyLabel="— Sin raza —"
+                    disabled={lockClassProfile}
                   />
                 </div>
                 <SelectWithPortalTooltip
@@ -742,6 +926,7 @@ export default function ExpandableDetails({
                   onChange={v => onUpdate(creature.id, { background: v })}
                   options={BACKGROUNDS}
                   emptyLabel="— Sin trasfondo —"
+                  disabled={lockClassProfile}
                 />
               </div>
 
@@ -930,13 +1115,15 @@ export default function ExpandableDetails({
                   <i className="ph-bold ph-user text-[#8b6914] text-2xl"></i>
                 </div>
               )}
-              <input
-                type="text"
-                placeholder="URL foto..."
-                value={creature.photoUrl || ''}
-                onChange={e => onUpdate(creature.id, { photoUrl: e.target.value })}
-                className="w-20 text-[9px] bg-[#faf4e8] border border-[#8b6914]/30 rounded px-1 py-0.5 text-[#6b4c2a] focus:outline-none focus:border-[#8b6914] truncate"
-              />
+              {!isPlayerView && (
+                <input
+                  type="text"
+                  placeholder="URL foto..."
+                  value={creature.photoUrl || ''}
+                  onChange={e => onUpdate(creature.id, { photoUrl: e.target.value })}
+                  className="w-20 text-[9px] bg-[#faf4e8] border border-[#8b6914]/30 rounded px-1 py-0.5 text-[#6b4c2a] focus:outline-none focus:border-[#8b6914] truncate"
+                />
+              )}
             </div>
             <div className="flex-1 min-w-0">
               <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">Trasfondo / Lore</label>
@@ -949,48 +1136,37 @@ export default function ExpandableDetails({
             </div>
           </div>
 
-          {/* Notes list */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Notas</span>
+          {/* ── Icon toolbar: Purse · Backpack · Scroll ── */}
+          <div className="flex justify-around gap-2">
+            {[
+              { key: 'gold',  icon: 'ph-coins',    label: 'Monedas' },
+              { key: 'items', icon: 'ph-backpack',  label: 'Objetos' },
+              { key: 'notes', icon: 'ph-scroll',    label: 'Notas'   },
+            ].map(({ key, icon, label }) => (
               <button
-                onClick={() => onAddNote && onAddNote(creature.id)}
-                className="text-[9px] font-bold text-[#1a3a6b] hover:text-[#4a1c6b] flex items-center gap-1 transition-colors"
+                key={key}
+                onClick={() => toggle(key)}
+                className={`flex flex-col items-center gap-1 flex-1 py-2.5 rounded-lg border transition-colors ${
+                  !collapsed[key]
+                    ? 'bg-[#3d2512] border-[#3d2512] text-[#f2e0b6]'
+                    : 'bg-[#e8d4a8]/60 border-[#8b6914]/30 text-[#6b4c2a] hover:bg-[#e0ccaa] hover:border-[#8b6914]'
+                }`}
+                title={label}
               >
-                <i className="ph-bold ph-plus text-[9px]"></i> Añadir
+                <i className={`ph-bold ${icon} text-xl`}></i>
+                <span className="text-[9px] font-bold uppercase tracking-wider">{label}</span>
               </button>
-            </div>
-            <div className="flex flex-col gap-1">
-              {(creature.notes || []).map(note => (
-                <div key={note.id} className="flex items-center gap-1.5">
-                  <i className="ph-bold ph-dot-outline text-[#8b6914] text-xs flex-shrink-0"></i>
-                  <input
-                    type="text"
-                    value={note.text}
-                    onChange={e => onUpdateNote && onUpdateNote(creature.id, note.id, e.target.value)}
-                    placeholder="Nota..."
-                    className="flex-1 bg-[#faf4e8]/80 border-b border-[#8b6914]/30 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none py-0.5 min-w-0"
-                  />
-                  <button
-                    onClick={() => onRemoveNote && onRemoveNote(creature.id, note.id)}
-                    className="text-[#a08060] hover:text-[#7a1c1c] text-[10px] flex-shrink-0 transition-colors"
-                    title="Eliminar nota"
-                  >
-                    <i className="ph-bold ph-x text-[9px]"></i>
-                  </button>
-                </div>
-              ))}
-              {(creature.notes || []).length === 0 && (
-                <p className="text-[9px] text-[#a08060] italic">Sin notas. Haz click en &quot;Añadir&quot; para comenzar.</p>
-              )}
-            </div>
+            ))}
           </div>
 
           {/* Coins tracker */}
           <div>
-            <SectionHeader icon="ph-coins" label="Monedas" sectionKey="gold" collapsed={collapsed} toggle={toggle} />
+            {!collapsed.gold && <div className="flex items-center gap-1 mb-2">
+              <i className="ph-bold ph-coins text-[#8b6914] text-sm"></i>
+              <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Monedas</span>
+            </div>}
             {!collapsed.gold && (
-              <div className="flex gap-4 items-start">
+              <div className="flex gap-4 items-start flex-wrap">
                 {/* Coin tracker */}
                 <div className="flex flex-col gap-2">
                   {[
@@ -1001,21 +1177,31 @@ export default function ExpandableDetails({
                   ].map(({ key, label, abbr, border, bg, hover, textCls }) => (
                     <div key={key} className="flex items-center gap-2">
                       <span className={`text-[10px] font-bold uppercase w-16 flex-shrink-0 ${textCls}`}>{label}</span>
-                      <button
-                        onClick={() => onUpdate(creature.id, { [key]: Math.max(0, (creature[key] || 0) - 1) })}
-                        className={`w-6 h-6 flex items-center justify-center rounded border ${border} ${bg} ${textCls} font-bold text-sm ${hover} transition-colors`}
-                      >−</button>
-                      <input
-                        type="number"
-                        min="0"
-                        value={creature[key] || 0}
-                        onChange={e => onUpdate(creature.id, { [key]: Math.max(0, parseInt(e.target.value) || 0) })}
-                        className={`w-16 text-center ${bg}/80 border ${border} rounded py-0.5 text-sm font-bold text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors`}
-                      />
-                      <button
-                        onClick={() => onUpdate(creature.id, { [key]: (creature[key] || 0) + 1 })}
-                        className={`w-6 h-6 flex items-center justify-center rounded border ${border} ${bg} ${textCls} font-bold text-sm ${hover} transition-colors`}
-                      >+</button>
+                      {isPlayerView ? (
+                        /* Player: read-only coin amount */
+                        <span className={`w-16 text-center py-0.5 text-sm font-bold text-[#2c1a0e] ${bg}/80 border ${border} rounded`}>
+                          {creature[key] || 0}
+                        </span>
+                      ) : (
+                        /* DM: editable with +/- buttons */
+                        <>
+                          <button
+                            onClick={() => onUpdate(creature.id, { [key]: Math.max(0, (creature[key] || 0) - 1) })}
+                            className={`w-6 h-6 flex items-center justify-center rounded border ${border} ${bg} ${textCls} font-bold text-sm ${hover} transition-colors`}
+                          >−</button>
+                          <input
+                            type="number"
+                            min="0"
+                            value={creature[key] || 0}
+                            onChange={e => onUpdate(creature.id, { [key]: Math.max(0, parseInt(e.target.value) || 0) })}
+                            className={`w-16 text-center ${bg}/80 border ${border} rounded py-0.5 text-sm font-bold text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors`}
+                          />
+                          <button
+                            onClick={() => onUpdate(creature.id, { [key]: (creature[key] || 0) + 1 })}
+                            className={`w-6 h-6 flex items-center justify-center rounded border ${border} ${bg} ${textCls} font-bold text-sm ${hover} transition-colors`}
+                          >+</button>
+                        </>
+                      )}
                       <span className={`text-xs font-bold uppercase tracking-wider ${textCls}`}>{abbr}</span>
                     </div>
                   ))}
@@ -1055,14 +1241,16 @@ export default function ExpandableDetails({
                     >
                       <i className="ph-bold ph-minus-circle text-xs"></i> Gastar
                     </button>
-                    <button
-                      onClick={handleUndo}
-                      disabled={!spendUndo}
-                      title="Deshacer último gasto"
-                      className="px-2 py-1 rounded border border-[#8b6914]/40 bg-[#faf4e8] hover:bg-[#e0ccaa] text-[#6b4c2a] text-xs transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <i className="ph-bold ph-arrow-counter-clockwise"></i>
-                    </button>
+                    {!isPlayerView && (
+                      <button
+                        onClick={handleUndo}
+                        disabled={!spendUndo}
+                        title="Deshacer último gasto"
+                        className="px-2 py-1 rounded border border-[#8b6914]/40 bg-[#faf4e8] hover:bg-[#e0ccaa] text-[#6b4c2a] text-xs transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        <i className="ph-bold ph-arrow-counter-clockwise"></i>
+                      </button>
+                    )}
                   </div>
                   {spendError && (
                     <div className="flex items-center gap-1 text-[#7a1c1c]">
@@ -1077,13 +1265,53 @@ export default function ExpandableDetails({
                     </div>
                   )}
                 </div>
+
+                {/* Add coins box — DM only */}
+                {!isPlayerView && (
+                  <div className="flex flex-col gap-2 bg-[#f0f7ee]/80 border border-[#3d6b2a]/30 rounded-lg p-2.5 min-w-[150px]">
+                    <div className="flex items-center gap-1 mb-0.5">
+                      <i className="ph-bold ph-plus-circle text-[#3d6b2a] text-xs"></i>
+                      <span className="text-[10px] font-bold uppercase text-[#3d6b2a] tracking-wider">Añadir</span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="number"
+                        min="1"
+                        value={addAmount}
+                        onChange={e => setAddAmount(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleAdd()}
+                        placeholder="0"
+                        className="w-16 text-center bg-white border border-[#3d6b2a]/40 rounded py-0.5 text-sm font-bold text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none transition-colors"
+                      />
+                      <select
+                        value={addCoin}
+                        onChange={e => setAddCoin(e.target.value)}
+                        className="flex-1 bg-white border border-[#3d6b2a]/40 rounded py-0.5 text-[10px] font-bold text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none transition-colors cursor-pointer"
+                      >
+                        <option value="gold">Oro</option>
+                        <option value="electrum">Electrum</option>
+                        <option value="silver">Plata</option>
+                        <option value="copper">Cobre</option>
+                      </select>
+                    </div>
+                    <button
+                      onClick={handleAdd}
+                      className="w-full py-1 rounded bg-[#2a5c1a] hover:bg-[#3d7a28] text-white text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-1"
+                    >
+                      <i className="ph-bold ph-plus-circle text-xs"></i> Añadir
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {/* Items */}
           <div>
-            <SectionHeader icon="ph-backpack" label="Objetos" sectionKey="items" collapsed={collapsed} toggle={toggle} />
+            {!collapsed.items && <div className="flex items-center gap-1 mb-2">
+              <i className="ph-bold ph-backpack text-[#8b6914] text-sm"></i>
+              <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Objetos</span>
+            </div>}
             {!collapsed.items && (
               <div className="flex flex-col gap-2">
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5">
@@ -1091,102 +1319,206 @@ export default function ExpandableDetails({
                     <div key={item.id} className="group flex flex-col rounded border border-[#8b6914]/20 overflow-hidden bg-[#faf4e8]/60 hover:bg-[#faf4e8] transition-colors">
                       {/* Name row + delete */}
                       <div className="flex items-center gap-1 px-1.5 pt-1.5 pb-0.5">
-                        <input
-                          value={item.name}
-                          onChange={e => onUpdateItem(creature.id, item.id, 'name', e.target.value)}
-                          placeholder="Nombre..."
-                          className="flex-1 min-w-0 bg-transparent border-b border-transparent hover:border-[#8b6914]/40 focus:border-[#1a3a6b] focus:outline-none text-xs font-semibold text-[#2c1a0e] placeholder-[#a08060] transition-colors truncate"
-                        />
-                        <button
-                          onClick={() => onRemoveItem(creature.id, item.id)}
-                          className="flex-shrink-0 text-[#c0a87a]/60 hover:text-[#7a1c1c] text-[10px] leading-none transition-colors"
-                          title="Eliminar objeto"
-                        >✕</button>
+                        {isPlayerView ? (
+                          <>
+                            <span className="flex-1 min-w-0 text-xs font-semibold text-[#2c1a0e] truncate">{item.name || <span className="text-[#a08060] italic">Sin nombre</span>}</span>
+                            {discardConfirm === item.id ? (
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                <span className="text-[8px] text-[#7a1c1c] font-bold">¿Descartar?</span>
+                                <button
+                                  onClick={() => { onRemoveItem(creature.id, item.id); setDiscardConfirm(null); }}
+                                  className="text-[8px] font-bold px-1 py-0.5 rounded bg-[#7a1c1c] text-white hover:bg-[#5a1010] transition-colors leading-none"
+                                >Sí</button>
+                                <button
+                                  onClick={() => setDiscardConfirm(null)}
+                                  className="text-[8px] font-bold px-1 py-0.5 rounded bg-[#e8d4a8] text-[#6b4c2a] hover:bg-[#d8c498] transition-colors leading-none"
+                                >No</button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setDiscardConfirm(item.id)}
+                                className="flex-shrink-0 text-[#c0a87a]/50 hover:text-[#7a1c1c] text-[10px] leading-none transition-colors ml-0.5"
+                                title="Descartar objeto"
+                              >✕</button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <input
+                              value={item.name}
+                              onChange={e => onUpdateItem(creature.id, item.id, 'name', e.target.value)}
+                              placeholder="Nombre..."
+                              className="flex-1 min-w-0 bg-transparent border-b border-transparent hover:border-[#8b6914]/40 focus:border-[#1a3a6b] focus:outline-none text-xs font-semibold text-[#2c1a0e] placeholder-[#a08060] transition-colors truncate"
+                            />
+                            <button
+                              onClick={() => onRemoveItem(creature.id, item.id)}
+                              className="flex-shrink-0 text-[#c0a87a]/60 hover:text-[#7a1c1c] text-[10px] leading-none transition-colors"
+                              title="Eliminar objeto"
+                            >✕</button>
+                          </>
+                        )}
                       </div>
                       {/* Stats row */}
                       <div className="flex items-center gap-1.5 px-1.5 pb-1.5">
                         <div className="flex items-center gap-0.5">
                           <span className="text-[8px] text-[#a08060] uppercase font-bold">×</span>
-                          <button
-                            onClick={() => onUpdateItem(creature.id, item.id, 'quantity', Math.max(1, item.quantity - 1))}
-                            className="w-4 h-4 flex items-center justify-center rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] font-bold text-[10px] leading-none transition-colors"
-                          >−</button>
-                          <input
-                            type="number"
-                            min="1"
-                            value={item.quantity}
-                            onChange={e => onUpdateItem(creature.id, item.id, 'quantity', Math.max(1, parseInt(e.target.value) || 1))}
-                            className="w-7 text-center bg-[#e8dcc8]/60 rounded text-[10px] text-[#2c1a0e] focus:outline-none focus:bg-white border border-transparent focus:border-[#1a3a6b] transition-colors"
-                          />
-                          <button
-                            onClick={() => onUpdateItem(creature.id, item.id, 'quantity', item.quantity + 1)}
-                            className="w-4 h-4 flex items-center justify-center rounded bg-[#1a5c2a]/10 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] font-bold text-[10px] leading-none transition-colors"
-                          >+</button>
+                          {isPlayerView ? (
+                            <div className="flex items-center gap-0.5">
+                              <span className="min-w-[1.75rem] text-center bg-[#e8dcc8]/60 rounded text-[10px] font-bold text-[#2c1a0e] py-px px-1">{item.quantity}</span>
+                              {isConsumable(item.name) && (
+                                <button
+                                  title="Gastar uno"
+                                  onClick={() => {
+                                    if (item.quantity <= 1) onRemoveItem(creature.id, item.id);
+                                    else onUpdateItem(creature.id, item.id, 'quantity', item.quantity - 1);
+                                  }}
+                                  className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] leading-none transition-colors"
+                                >Usar</button>
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => onUpdateItem(creature.id, item.id, 'quantity', Math.max(1, item.quantity - 1))}
+                                className="w-4 h-4 flex items-center justify-center rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] font-bold text-[10px] leading-none transition-colors"
+                              >−</button>
+                              <input
+                                type="number"
+                                min="1"
+                                value={item.quantity}
+                                onChange={e => onUpdateItem(creature.id, item.id, 'quantity', Math.max(1, parseInt(e.target.value) || 1))}
+                                className="w-7 text-center bg-[#e8dcc8]/60 rounded text-[10px] text-[#2c1a0e] focus:outline-none focus:bg-white border border-transparent focus:border-[#1a3a6b] transition-colors"
+                              />
+                              <button
+                                onClick={() => onUpdateItem(creature.id, item.id, 'quantity', item.quantity + 1)}
+                                className="w-4 h-4 flex items-center justify-center rounded bg-[#1a5c2a]/10 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] font-bold text-[10px] leading-none transition-colors"
+                              >+</button>
+                            </>
+                          )}
                         </div>
                         <div className="flex items-center gap-0.5">
-                          <input
-                            type="number"
-                            min="0"
-                            value={item.value}
-                            onChange={e => onUpdateItem(creature.id, item.id, 'value', Math.max(0, parseInt(e.target.value) || 0))}
-                            className="w-8 text-center bg-[#e8dcc8]/60 rounded text-[10px] text-[#2c1a0e] focus:outline-none focus:bg-white border border-transparent focus:border-[#1a3a6b] transition-colors"
-                          />
+                          {isPlayerView ? (
+                            <span className="w-8 text-center bg-[#e8dcc8]/60 rounded text-[10px] font-bold text-[#2c1a0e] py-px">{item.value}</span>
+                          ) : (
+                            <input
+                              type="number"
+                              min="0"
+                              value={item.value}
+                              onChange={e => onUpdateItem(creature.id, item.id, 'value', Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-8 text-center bg-[#e8dcc8]/60 rounded text-[10px] text-[#2c1a0e] focus:outline-none focus:bg-white border border-transparent focus:border-[#1a3a6b] transition-colors"
+                            />
+                          )}
                           <span className="text-[8px] text-[#8b6914] font-bold">gp</span>
                         </div>
                         <div className="flex items-center gap-0.5">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={item.weight}
-                            onChange={e => onUpdateItem(creature.id, item.id, 'weight', Math.max(0, parseFloat(e.target.value) || 0))}
-                            className="w-8 text-center bg-[#e8dcc8]/60 rounded text-[10px] text-[#2c1a0e] focus:outline-none focus:bg-white border border-transparent focus:border-[#1a3a6b] transition-colors"
-                          />
+                          {isPlayerView ? (
+                            <span className="w-8 text-center bg-[#e8dcc8]/60 rounded text-[10px] font-bold text-[#2c1a0e] py-px">{item.weight}</span>
+                          ) : (
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.1"
+                              value={item.weight}
+                              onChange={e => onUpdateItem(creature.id, item.id, 'weight', Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-8 text-center bg-[#e8dcc8]/60 rounded text-[10px] text-[#2c1a0e] focus:outline-none focus:bg-white border border-transparent focus:border-[#1a3a6b] transition-colors"
+                            />
+                          )}
                           <span className="text-[8px] text-[#8b6914] font-bold">lb</span>
                         </div>
                       </div>
                       {/* Description — reveals on hover */}
                       <div className="max-h-0 overflow-hidden group-hover:max-h-24 transition-all duration-200">
-                        <textarea
-                          value={item.description}
-                          onChange={e => onUpdateItem(creature.id, item.id, 'description', e.target.value)}
-                          placeholder="Descripción..."
-                          className="w-full h-16 bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] focus:outline-none resize-none placeholder-[#a08060] custom-scrollbar"
-                        />
+                        {isPlayerView ? (
+                          <p className="w-full h-16 bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] overflow-y-auto custom-scrollbar">
+                            {item.description || <span className="text-[#a08060] italic">Sin descripción</span>}
+                          </p>
+                        ) : (
+                          <textarea
+                            value={item.description}
+                            onChange={e => onUpdateItem(creature.id, item.id, 'description', e.target.value)}
+                            placeholder="Descripción..."
+                            className="w-full h-16 bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] focus:outline-none resize-none placeholder-[#a08060] custom-scrollbar"
+                          />
+                        )}
                       </div>
                     </div>
                   ))}
                 </div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <button
-                    onClick={() => onAddItem(creature.id)}
-                    className="text-[10px] font-bold text-[#6b4c2a] hover:text-[#1a3a6b] uppercase tracking-wider flex items-center gap-1 transition-colors"
-                  >
-                    <i className="ph-bold ph-plus-circle text-sm"></i> Añadir objeto
-                  </button>
-                  <button
-                    onClick={() => setOpen5ePickerOpen(true)}
-                    className="text-[10px] font-bold text-[#1a3a6b] hover:text-[#4a1c6b] uppercase tracking-wider flex items-center gap-1 transition-colors"
-                  >
-                    <i className="ph-bold ph-download-simple text-sm"></i> Importar objeto
-                  </button>
-                </div>
+                {!isPlayerView && (
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <button
+                      onClick={() => onAddItem(creature.id)}
+                      className="text-[10px] font-bold text-[#6b4c2a] hover:text-[#1a3a6b] uppercase tracking-wider flex items-center gap-1 transition-colors"
+                    >
+                      <i className="ph-bold ph-plus-circle text-sm"></i> Añadir objeto
+                    </button>
+                    <button
+                      onClick={() => setOpen5ePickerOpen(true)}
+                      className="text-[10px] font-bold text-[#1a3a6b] hover:text-[#4a1c6b] uppercase tracking-wider flex items-center gap-1 transition-colors"
+                    >
+                      <i className="ph-bold ph-download-simple text-sm"></i> Importar objeto
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {/* Notes */}
-          <div>
-            <SectionHeader icon="ph-list-dashes" label="Notas y Acciones" sectionKey="notes" collapsed={collapsed} toggle={toggle} />
-            {!collapsed.notes && (
-              <textarea
-                value={creature.actionDescription || ''}
-                onChange={e => onUpdate(creature.id, { actionDescription: e.target.value })}
-                placeholder="Habilidades especiales, conjuros, notas..."
-                className="w-full h-24 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors custom-scrollbar resize-y placeholder-[#a08060]"
-              />
-            )}
-          </div>
+          {!collapsed.notes && (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-1">
+                <i className="ph-bold ph-scroll text-[#8b6914] text-sm"></i>
+                <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Notas</span>
+              </div>
+              {/* Structured notes list */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Lista</span>
+                  <button
+                    onClick={() => onAddNote && onAddNote(creature.id)}
+                    className="text-[9px] font-bold text-[#1a3a6b] hover:text-[#4a1c6b] flex items-center gap-1 transition-colors"
+                  >
+                    <i className="ph-bold ph-plus text-[9px]"></i> Añadir
+                  </button>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {(creature.notes || []).map(note => (
+                    <div key={note.id} className="flex items-center gap-1.5">
+                      <i className="ph-bold ph-dot-outline text-[#8b6914] text-xs flex-shrink-0"></i>
+                      <input
+                        type="text"
+                        value={note.text}
+                        onChange={e => onUpdateNote && onUpdateNote(creature.id, note.id, e.target.value)}
+                        placeholder="Nota..."
+                        className="flex-1 bg-[#faf4e8]/80 border-b border-[#8b6914]/30 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none py-0.5 min-w-0"
+                      />
+                      <button
+                        onClick={() => onRemoveNote && onRemoveNote(creature.id, note.id)}
+                        className="text-[#a08060] hover:text-[#7a1c1c] text-[10px] flex-shrink-0 transition-colors"
+                        title="Eliminar nota"
+                      >
+                        <i className="ph-bold ph-x text-[9px]"></i>
+                      </button>
+                    </div>
+                  ))}
+                  {(creature.notes || []).length === 0 && (
+                    <p className="text-[9px] text-[#a08060] italic">Sin notas. Haz click en &quot;Añadir&quot; para comenzar.</p>
+                  )}
+                </div>
+              </div>
+              {/* Free-form notes / actions */}
+              <div>
+                <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1.5">Acciones y habilidades</span>
+                <textarea
+                  value={creature.actionDescription || ''}
+                  onChange={e => onUpdate(creature.id, { actionDescription: e.target.value })}
+                  placeholder="Habilidades especiales, conjuros, notas..."
+                  className="w-full h-24 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors custom-scrollbar resize-y placeholder-[#a08060]"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

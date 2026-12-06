@@ -675,3 +675,594 @@ body::after {
   justify-content: center;
 }
 .util-btn-import:hover { background: rgba(26,92,42,0.13); border-left-color: #1a5c2a; }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DICE SYSTEM
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* ── Canvas roll HUD ──────────────────────────────────────────────────────── */
+
+.dp-hud {
+  position: fixed;
+  bottom: 8rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9002;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .65rem;
+  pointer-events: none;
+}
+
+.dp-hud-label {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #d4aa70;
+  background: rgba(12, 6, 2, 0.82);
+  border: 1px solid rgba(139,105,20,.45);
+  border-radius: .5rem;
+  padding: .3rem .85rem;
+  text-shadow: 0 1px 4px rgba(0,0,0,.8);
+}
+
+.dp-hud-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .15rem;
+  animation: dp-pop .35s cubic-bezier(.17,.89,.32,1.28);
+}
+@keyframes dp-pop { 0%{transform:scale(.4);opacity:0} 100%{transform:scale(1);opacity:1} }
+
+.dp-hud-total {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 5.5rem;
+  font-weight: 900;
+  line-height: 1;
+  background: linear-gradient(135deg, #f5e09a 0%, #d4a84b 45%, #a0522d 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  filter: drop-shadow(0 2px 10px rgba(212,168,75,.65));
+}
+.dp-hud-breakdown {
+  font-size: .85rem;
+  color: rgba(212,168,75,.7);
+  letter-spacing: .04em;
+}
+
+.dp-rolling {
+  display: flex;
+  gap: .4rem;
+  align-items: center;
+  height: 5rem;
+}
+.dp-rolling-dot {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: #d4aa70;
+  animation: dp-bounce .6s ease-in-out infinite alternate;
+}
+@keyframes dp-bounce { 0%{transform:translateY(0);opacity:.4} 100%{transform:translateY(-14px);opacity:1} }
+
+.dp-hud-controls {
+  display: flex;
+  gap: .5rem;
+  pointer-events: all;
+}
+.dp-ctrl-btn {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .38rem .85rem;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .7rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  border-radius: .4rem;
+  border: 1px solid rgba(139,105,20,.5);
+  background: rgba(20,10,3,.88);
+  color: #d4aa70;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, transform .1s;
+}
+.dp-ctrl-btn:hover:not(:disabled) {
+  background: rgba(139,105,20,.25);
+  border-color: #d4aa70;
+  transform: translateY(-1px);
+}
+.dp-ctrl-btn:disabled { opacity: .4; cursor: not-allowed; }
+.dp-ctrl-close { border-color: rgba(122,28,28,.5); color: #e07070; }
+.dp-ctrl-close:hover { background: rgba(122,28,28,.25) !important; border-color: #e07070 !important; }
+
+/* ── Floating panel ───────────────────────────────────────────────────────── */
+
+.dp-float {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .5rem;
+}
+
+/* Collapsed trigger button */
+.dp-trigger {
+  position: relative;
+  width: 3.2rem;
+  height: 3.2rem;
+  border-radius: 50%;
+  border: 2px solid rgba(139,105,20,.55);
+  background: linear-gradient(145deg, #2c1a0e 0%, #1a0e05 100%);
+  color: #d4aa70;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 18px rgba(0,0,0,.5), 0 0 0 1px rgba(139,105,20,.15);
+  transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.dp-trigger:hover {
+  border-color: #d4aa70;
+  box-shadow: 0 4px 24px rgba(0,0,0,.6), 0 0 12px rgba(212,168,75,.25);
+  transform: translateY(-2px);
+}
+.dp-trigger-badge {
+  position: absolute;
+  top: -.3rem;
+  right: -.3rem;
+  min-width: 1.1rem;
+  height: 1.1rem;
+  padding: 0 .25rem;
+  border-radius: .55rem;
+  background: #8b1a1a;
+  color: #f5e0b0;
+  font-size: .65rem;
+  font-weight: 800;
+  font-family: 'Cinzel', Georgia, serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(245,224,176,.3);
+}
+
+/* Expanded panel */
+.dp-panel {
+  width: 17rem;
+  max-width: calc(100vw - 3rem);
+  background: linear-gradient(160deg, #1e1208 0%, #150d06 100%);
+  border: 1px solid rgba(139,105,20,.4);
+  border-radius: .85rem;
+  box-shadow: 0 8px 40px rgba(0,0,0,.65), 0 0 0 1px rgba(139,105,20,.1);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.dp-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .55rem .75rem .45rem;
+  border-bottom: 1px solid rgba(139,105,20,.2);
+  background: rgba(0,0,0,.2);
+}
+.dp-panel-title {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: #d4aa70;
+}
+.dp-icon-btn {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: .3rem;
+  border: none;
+  background: transparent;
+  color: #8b6914;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, color .12s;
+  font-size: .85rem;
+}
+.dp-icon-btn:hover { background: rgba(139,105,20,.18); color: #d4aa70; }
+
+/* Color swatches */
+.dp-colors {
+  display: flex;
+  gap: .4rem;
+  padding: .55rem .75rem;
+  border-bottom: 1px solid rgba(139,105,20,.15);
+  flex-wrap: wrap;
+}
+.dp-swatch {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: border-color .12s, transform .12s;
+  box-shadow: 0 1px 4px rgba(0,0,0,.4);
+  flex-shrink: 0;
+}
+.dp-swatch:hover   { transform: scale(1.15); }
+.dp-swatch.active  { border-color: #d4aa70; transform: scale(1.1); }
+
+/* Die type grid */
+.dp-dice-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: .3rem;
+  padding: .6rem .65rem .5rem;
+}
+.dp-die-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .18rem;
+  padding: .4rem .2rem .3rem;
+  border-radius: .45rem;
+  border: 1px solid rgba(139,105,20,.22);
+  background: rgba(139,105,20,.06);
+  color: #8b6914;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, transform .1s;
+  user-select: none;
+}
+.dp-die-btn:hover {
+  background: rgba(139,105,20,.14);
+  border-color: rgba(139,105,20,.5);
+  transform: translateY(-1px);
+}
+.dp-die-btn.active {
+  background: rgba(var(--die-r,139), var(--die-g,105), var(--die-b,20), .12);
+  border-color: var(--die-color, #8b6914);
+  color: var(--die-color, #d4aa70);
+}
+.dp-die-label {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  line-height: 1;
+}
+.dp-die-count {
+  position: absolute;
+  top: -.35rem;
+  right: -.35rem;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 .2rem;
+  border-radius: .5rem;
+  background: #8b1a1a;
+  color: #f5e0b0;
+  font-size: .58rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(245,224,176,.25);
+}
+
+/* Pending notation + modifier */
+.dp-pending-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .35rem .75rem;
+  border-top: 1px solid rgba(139,105,20,.15);
+  min-height: 2rem;
+}
+.dp-pending-notation {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .68rem;
+  color: #c8a96e;
+  letter-spacing: .03em;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dp-modifier {
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+  flex-shrink: 0;
+}
+.dp-mod-btn {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: .25rem;
+  border: 1px solid rgba(139,105,20,.35);
+  background: rgba(139,105,20,.08);
+  color: #8b6914;
+  cursor: pointer;
+  font-size: .9rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .1s, color .1s;
+}
+.dp-mod-btn:hover { background: rgba(139,105,20,.22); color: #d4aa70; }
+.dp-mod-val {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .72rem;
+  font-weight: 700;
+  min-width: 1.6rem;
+  text-align: center;
+  color: #8b6914;
+}
+
+/* Roll + clear actions */
+.dp-actions {
+  display: flex;
+  gap: .4rem;
+  padding: .4rem .65rem .55rem;
+}
+.dp-roll-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  padding: .5rem .75rem;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .75rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  border-radius: .5rem;
+  border: 1px solid rgba(139,105,20,.5);
+  background: linear-gradient(135deg, #3d2a08 0%, #2c1a05 100%);
+  color: #d4aa70;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, box-shadow .15s, transform .1s;
+  box-shadow: 0 2px 8px rgba(0,0,0,.35);
+}
+.dp-roll-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #5c3d0a 0%, #3d2508 100%);
+  border-color: #d4aa70;
+  box-shadow: 0 2px 14px rgba(212,168,75,.3);
+  transform: translateY(-1px);
+}
+.dp-roll-btn:disabled { opacity: .35; cursor: not-allowed; transform: none; }
+.dp-clear-btn {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: .45rem;
+  border: 1px solid rgba(122,28,28,.3);
+  background: rgba(122,28,28,.07);
+  color: #7a4040;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: .85rem;
+  transition: background .12s, color .12s;
+}
+.dp-clear-btn:hover:not(:disabled) { background: rgba(122,28,28,.18); color: #e07070; }
+.dp-clear-btn:disabled { opacity: .3; cursor: not-allowed; }
+
+/* ── Bounded dice area ────────────────────────────────────────────────────── */
+
+.dp-dice-area {
+  position: relative;
+  height: 220px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #0e0905 0%, #080503 100%);
+  border-top: 1px solid rgba(139,105,20,.18);
+  border-bottom: 1px solid rgba(139,105,20,.18);
+  cursor: default;
+  flex-shrink: 0;
+}
+
+.dp-dice-area--clickable {
+  cursor: pointer;
+}
+.dp-dice-area--clickable:hover {
+  background: radial-gradient(ellipse at center, #13100a 0%, #0a0704 100%);
+}
+
+.dp-area-idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  color: rgba(139,105,20,.35);
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dp-area-rolling-dots {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  pointer-events: none;
+}
+
+.dp-area-reroll-hint {
+  position: absolute;
+  bottom: .5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .58rem;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: rgba(212,168,75,.4);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  transition: color .15s;
+}
+.dp-dice-area--clickable:hover .dp-area-reroll-hint {
+  color: rgba(212,168,75,.7);
+}
+
+/* Result strip (sits below the dice area) */
+.dp-result-strip {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .4rem .75rem .5rem;
+  border-bottom: 1px solid rgba(139,105,20,.15);
+  animation: dp-pop .3s cubic-bezier(.17,.89,.32,1.28);
+  background: rgba(0,0,0,.15);
+}
+
+/* Last result strip */
+.dp-last-result {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .4rem .75rem .55rem;
+  border-top: 1px solid rgba(139,105,20,.15);
+  animation: dp-pop .3s cubic-bezier(.17,.89,.32,1.28);
+}
+.dp-last-total {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 2rem;
+  font-weight: 900;
+  line-height: 1;
+  background: linear-gradient(135deg, #f5e09a 0%, #d4a84b 50%, #a0522d 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  filter: drop-shadow(0 1px 6px rgba(212,168,75,.45));
+  flex-shrink: 0;
+}
+.dp-last-detail {
+  display: flex;
+  flex-direction: column;
+  gap: .05rem;
+  min-width: 0;
+  overflow: hidden;
+}
+.dp-last-label {
+  display: block;
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: .58rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #8b6914;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dp-last-detail span:last-child {
+  font-size: .68rem;
+  color: rgba(200,169,110,.7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Inline roll buttons (weapon rows) ───────────────────────────────────── */
+
+.dice-roll-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: .18rem .55rem .18rem .4rem;
+  border-radius: 999px;
+  border: 1px solid rgba(139,105,20,.35);
+  background: rgba(139,105,20,.08);
+  color: #8b6914;
+  font-size: .6rem;
+  font-weight: 800;
+  font-family: 'Cinzel', Georgia, serif;
+  letter-spacing: .04em;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .15s, border-color .15s, color .15s, transform .15s, box-shadow .15s, opacity .15s;
+  opacity: .65;
+  pointer-events: all;
+}
+.dice-roll-btn:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0,0,0,.25);
+}
+.dice-roll-btn i { font-size: .75rem; }
+
+.dice-roll-btn-atk {
+  border-color: rgba(26,58,107,.5);
+  background: rgba(26,58,107,.12);
+  color: #3a6abf;
+}
+.dice-roll-btn-atk:hover {
+  background: rgba(26,58,107,.25) !important;
+  border-color: #5a8adf !important;
+  color: #5a8adf !important;
+  box-shadow: 0 2px 10px rgba(26,58,107,.35) !important;
+}
+
+.dice-roll-btn-dmg {
+  border-color: rgba(122,28,28,.5);
+  background: rgba(122,28,28,.12);
+  color: #c0392b;
+}
+.dice-roll-btn-dmg:hover {
+  background: rgba(122,28,28,.25) !important;
+  border-color: #e05a4a !important;
+  color: #e05a4a !important;
+  box-shadow: 0 2px 10px rgba(122,28,28,.35) !important;
+}
+
+/* ── Initiative roll button ───────────────────────────────────────────────── */
+
+.dice-init-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .25rem .6rem;
+  font-size: .7rem;
+  font-family: 'Cinzel', Georgia, serif;
+  font-weight: 700;
+  letter-spacing: .05em;
+  border-radius: .35rem;
+  border: 1px solid rgba(139,105,20,.4);
+  background: rgba(139,105,20,.1);
+  color: #8b6914;
+  cursor: pointer;
+  transition: background .12s, color .12s, transform .1s;
+  white-space: nowrap;
+}
+.dice-init-btn:hover { background: rgba(139,105,20,.22); color: #d4aa70; transform: translateY(-1px); }
+

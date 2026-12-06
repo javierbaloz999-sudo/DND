@@ -1,10 +1,17 @@
 import { useState } from 'react';
 import AddCreatureModal from './AddCreatureModal.jsx';
 import ShopModal from './ShopModal.jsx';
+import SessionSharePanel from './SessionSharePanel.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { TYPE_STYLES } from '../constants/index.js';
+import { rollDice } from '../utils/dice.js';
 
-export default function Sidebar({ isOpen, creatures, onAddCreature, onSort, onSortWithValues, onClear, onExport, onImport, fileInputRef, viewMode, onEnterCombat, onExitCombat }) {
+export default function Sidebar({
+  isOpen, creatures, onAddCreature, onSort, onSortWithValues, onClear, onExport, onImport, fileInputRef, viewMode, onEnterCombat, onExitCombat,
+  // Session props
+  sessionActive, sessionPlayerUrls, sessionPermissions, sessionSyncing, onStartSession, onStopSession, onSetPlayerPermission,
+  onGiveItemToPlayer,
+}) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showShop,          setShowShop]          = useState(false);
   const [utilitiesOpen,     setUtilitiesOpen]     = useState(false);
@@ -51,6 +58,23 @@ export default function Sidebar({ isOpen, creatures, onAddCreature, onSort, onSo
                       {getTypeIcon(c.type, c.characterClass)}
                     </span>
                     <span className="text-[#c8a96e] text-sm flex-1 truncate">{c.name}</span>
+                    <button
+                      type="button"
+                      title="Tirar iniciativa (1d20)"
+                      className="dice-init-btn"
+                      onClick={() => {
+                        const dexMod = c.stats?.dex
+                          ? Math.floor((parseInt(c.stats.dex) - 10) / 2)
+                          : 0;
+                        const notation = dexMod >= 0 ? `1d20+${dexMod}` : `1d20-${Math.abs(dexMod)}`;
+                        rollDice(notation, `Iniciativa — ${c.name}`, (total) => {
+                          setDraftInit(prev => ({ ...prev, [c.id]: String(total) }));
+                        });
+                      }}
+                    >
+                      <i className="ph-bold ph-dice-five text-xs"></i>
+                      1d20
+                    </button>
                     <input
                       type="number"
                       value={draftInit[c.id] ?? ''}
@@ -179,6 +203,18 @@ export default function Sidebar({ isOpen, creatures, onAddCreature, onSort, onSo
               )}
             </div>
 
+            {/* ── Session sharing panel ── */}
+            <SessionSharePanel
+              creatures={creatures}
+              active={sessionActive}
+              playerUrls={sessionPlayerUrls}
+              permissions={sessionPermissions}
+              syncing={sessionSyncing}
+              onStartSession={onStartSession}
+              onStopSession={onStopSession}
+              onSetPermission={onSetPlayerPermission}
+            />
+
             {showAddModal && (
               <AddCreatureModal
                 onAddCreature={onAddCreature}
@@ -186,7 +222,11 @@ export default function Sidebar({ isOpen, creatures, onAddCreature, onSort, onSo
               />
             )}
             {showShop && (
-              <ShopModal onClose={() => setShowShop(false)} />
+              <ShopModal
+                onClose={() => setShowShop(false)}
+                players={(creatures || []).filter(c => c.type === 'player')}
+                onGiveItem={onGiveItemToPlayer}
+              />
             )}
           </>
         )}

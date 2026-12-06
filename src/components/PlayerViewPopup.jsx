@@ -1,0 +1,552 @@
+import { useState, useEffect, useRef } from 'react';
+import { usePlayerSession } from '../hooks/usePlayerSession.js';
+import ExpandableDetails from './ExpandableDetails.jsx';
+import DiceTray from './DiceTray.jsx';
+import { getTypeIcon } from '../utils/index.jsx';
+import { getClassIconUrl } from '../icons/index.js';
+import { CONDITION_ICONS, CONDITIONS } from '../constants/index.js';
+
+const COIN_KEYS   = ['gold', 'electrum', 'silver', 'copper'];
+const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
+
+const POPUP_TABS = [
+  { id: 'combate', label: 'Combate', icon: 'ph-sword'          },
+  { id: 'magia',   label: 'Magia',   icon: 'ph-magic-wand'     },
+  { id: 'clase',   label: 'Clase',   icon: 'ph-graduation-cap' },
+  { id: 'perfil',  label: 'Perfil',  icon: 'ph-user'           },
+];
+
+function HpBar({ currentHp, maxHp }) {
+  const pct = Math.max(0, Math.min(100, ((currentHp || 0) / Math.max(maxHp || 1, 1)) * 100));
+  const barCls = pct > 60 ? 'hp-high' : pct > 30 ? 'hp-mid' : pct > 10 ? 'hp-low' : 'hp-crit';
+  return (
+    <div className="relative h-2 bg-[#3d2a12]/40 rounded-full overflow-hidden w-full">
+      <div className={`hp-bar-fill ${barCls} h-full rounded-full transition-all duration-500`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+export default function PlayerViewPopup({ sessionId, shareToken }) {
+  const {
+    loading, error, ended,
+    myCreature, canEdit,
+    combatInfo,
+    updateMyCreature,
+    appendRoll,
+  } = usePlayerSession(sessionId, shareToken);
+
+  const [activeTab,      setActiveTab]      = useState(null);
+  const [initiativeOpen, setInitiativeOpen] = useState(true);
+  const [hpInput,        setHpInput]        = useState('');
+  const [flashCls,       setFlashCls]       = useState('');
+  const [coinToast,      setCoinToast]      = useState(null);
+  const prevCoinsRef  = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const upd = (fields) => updateMyCreature?.(fields);
+
+  // Forward dice rolls to the DM's roll log via Firebase
+  useEffect(() => {
+    if (!myCreature || !appendRoll) return;
+    const handler = (e) => {
+      const { total, rolls, mod, label, ts } = e.detail || {};
+      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts });
+    };
+    window.addEventListener('dnd-roll-result', handler);
+    return () => window.removeEventListener('dnd-roll-result', handler);
+  }, [myCreature?.name, appendRoll]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!myCreature) return;
+    const prev = prevCoinsRef.current;
+    if (prev) {
+      const received = COIN_KEYS
+        .filter(k => (myCreature[k] || 0) > (prev[k] || 0))
+        .map(k => `${(myCreature[k] || 0) - (prev[k] || 0)} de ${COIN_LABELS[k]}`);
+      if (received.length > 0) {
+        clearTimeout(toastTimerRef.current);
+        setCoinToast(`Recibiste ${received.join(', ')}`);
+        toastTimerRef.current = setTimeout(() => setCoinToast(null), 4000);
+      }
+    }
+    prevCoinsRef.current = Object.fromEntries(COIN_KEYS.map(k => [k, myCreature[k] || 0]));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myCreature?.gold, myCreature?.silver, myCreature?.electrum, myCreature?.copper]);
+
+  const applyHp = (isDamage) => {
+    if (!canEdit) return;
+    const amount = parseInt(hpInput) || 0;
+    if (!amount) return;
+    const newHp = isDamage
+      ? Math.max(0, (myCreature.currentHp || 0) - amount)
+      : Math.min(myCreature.maxHp || 0, (myCreature.currentHp || 0) + amount);
+    setFlashCls(isDamage ? 'flash-damage' : 'flash-heal');
+    setTimeout(() => setFlashCls(''), 700);
+    setHpInput('');
+    upd({ currentHp: newHp, tempHp: myCreature.tempHp || 0 });
+  };
+
+  const toggleCondition = (cond) => {
+    if (!canEdit) return;
+    const current = myCreature.conditions || [];
+    const next = current.includes(cond) ? current.filter(c => c !== cond) : [...current, cond];
+    upd({ conditions: next });
+  };
+
+  if (loading) return (
+    <div className="min-h-screen bg-[#f2e8d5] flex items-center justify-center">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <i className="ph-bold ph-circle-notch text-[#8b6914] text-3xl animate-spin"></i>
+        <p className="font-cinzel text-[#8b6914] text-xs">Conectando…</p>
+      </div>
+    </div>
+  );
+
+  if (error) return (
+    <div className="min-h-screen bg-[#f2e8d5] flex items-center justify-center px-4">
+      <div className="text-center">
+        <i className="ph-bold ph-wifi-slash text-[#7a1c1c] text-3xl mb-3"></i>
+        <p className="text-[#8b6914] text-sm">{error}</p>
+      </div>
+    </div>
+  );
+
+  if (ended) return (
+    <div className="min-h-screen bg-[#f2e8d5] flex items-center justify-center px-4">
+      <div className="text-center">
+        <i className="ph-bold ph-moon text-[#8b6914] text-3xl mb-3"></i>
+        <p className="font-cinzel text-[#d4aa70] text-sm font-bold mb-1">Sesión terminada</p>
+        <p className="text-[#8b6914] text-xs">¡Hasta la próxima aventura!</p>
+      </div>
+    </div>
+  );
+
+  if (!myCreature) return (
+    <div className="min-h-screen bg-[#f2e8d5] flex items-center justify-center px-4">
+      <p className="text-[#8b6914] text-sm">No se encontró tu personaje.</p>
+    </div>
+  );
+
+  const { round, turnIndex, activeCreatureName, sortedCreatures = [] } = combatInfo || {};
+  const hpPct     = ((myCreature.currentHp || 0) / Math.max(myCreature.maxHp || 1, 1)) * 100;
+  const isDead    = (myCreature.currentHp || 0) <= 0;
+  const classIcon = getClassIconUrl(myCreature.characterClass);
+
+  return (
+    <div className="min-h-screen bg-[#1a1008] flex justify-center selection:bg-[#8b6914]/30">
+    <div className="w-full flex flex-col bg-[#f2e8d5]" style={{ maxWidth: '400px' }}>
+
+      {/* ── Compact sticky header ── */}
+      <header className="header-gradient sticky top-0 z-30 px-3 py-2.5 border-b border-[#8b6914]/40"
+        style={{ boxShadow: '0 2px 0 rgba(139,105,20,0.25), 0 4px 20px rgba(0,0,0,0.55)' }}
+      >
+        <div className="flex items-stretch gap-3">
+
+          {/* Left: class icon + text stack */}
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <span
+              className="flex-shrink-0 self-start mt-0.5 flex items-center justify-center w-7 h-7 rounded-full"
+              style={{
+                background: 'radial-gradient(circle, rgba(212,170,112,0.18) 0%, rgba(139,105,20,0.10) 100%)',
+                border: '1px solid rgba(212,170,112,0.35)',
+                boxShadow: '0 0 8px rgba(212,170,112,0.15)',
+              }}
+            >
+              {classIcon ? (
+                <img src={classIcon} alt={myCreature.characterClass} className="w-4 h-4"
+                  style={{ filter: 'brightness(10) sepia(0.3) saturate(0.8) opacity(0.85)' }} />
+              ) : (
+                <i className="ph-bold ph-shield-star text-sm"
+                  style={{ color: '#d4aa70', filter: 'drop-shadow(0 0 3px rgba(212,170,112,0.5))' }} />
+              )}
+            </span>
+
+            <div className="flex flex-col justify-center gap-0.5 flex-1 min-w-0">
+              <h1
+                className="font-cinzel font-bold text-base leading-tight truncate tracking-wide"
+                style={{
+                  color: '#f2e0b6',
+                  textShadow: '0 1px 10px rgba(212,170,112,0.55), 0 0 2px rgba(0,0,0,0.8)',
+                }}
+              >
+                {myCreature.name}
+              </h1>
+
+              {myCreature.characterClass && (
+                <span className="text-[10px] font-medium truncate"
+                  style={{ color: '#a07830', letterSpacing: '0.04em' }}>
+                  {myCreature.characterClass}
+                  {myCreature.characterLevel > 0 && ` · Nv. ${myCreature.characterLevel}`}
+                </span>
+              )}
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {round > 0 && (
+                  <span className="round-counter text-[10px] leading-none">{round}</span>
+                )}
+                {activeCreatureName && (
+                  <span className="flex items-center gap-1"
+                    style={{ color: '#5aaa5a', fontSize: '10px', fontWeight: 500 }}>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#5aaa5a] animate-pulse flex-shrink-0"></span>
+                    <span className="truncate max-w-[110px]">{activeCreatureName}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Back to full player view */}
+          <button
+            onClick={() => {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('mode');
+              window.location.href = url.toString();
+            }}
+            className="flex-shrink-0 self-start mt-0.5 flex items-center justify-center w-7 h-7 rounded transition-colors"
+            style={{
+              background: 'rgba(139,105,20,0.08)',
+              border: '1px solid rgba(139,105,20,0.25)',
+              color: '#a07830',
+            }}
+            title="Vista completa"
+          >
+            <i className="ph-bold ph-arrows-out text-sm" />
+          </button>
+
+          {/* Right: portrait painting */}
+          {myCreature.photoUrl && (
+            <div
+              className="flex-shrink-0 relative"
+              style={{
+                width: '60px',
+                height: '64px',
+                borderRadius: '4px',
+                padding: '2px',
+                background: `linear-gradient(145deg, #c8a040, #6b4010, #c8a040)`,
+                boxShadow: '0 0 0 1px rgba(0,0,0,0.6), 0 4px 14px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,220,120,0.3)',
+              }}
+            >
+              {/* HP-state glow on the frame */}
+              <div className="absolute inset-0 rounded pointer-events-none" style={{
+                boxShadow: isDead
+                  ? 'inset 0 0 8px rgba(122,28,28,0.6)'
+                  : hpPct <= 25
+                  ? 'inset 0 0 8px rgba(180,60,20,0.5)'
+                  : hpPct <= 50
+                  ? 'inset 0 0 6px rgba(160,120,20,0.4)'
+                  : 'inset 0 0 6px rgba(60,120,60,0.3)',
+              }} />
+              <img
+                src={myCreature.photoUrl}
+                alt={myCreature.name}
+                onError={e => { e.currentTarget.parentElement.style.display = 'none'; }}
+                className="w-full h-full object-cover"
+                style={{
+                  borderRadius: '2px',
+                  filter: 'sepia(0.12) contrast(1.06) brightness(0.96)',
+                  boxShadow: 'inset 0 0 12px rgba(0,0,0,0.35)',
+                }}
+              />
+              {/* Varnish sheen overlay */}
+              <div className="absolute inset-0 pointer-events-none" style={{
+                borderRadius: '2px',
+                background: 'linear-gradient(135deg, rgba(255,230,150,0.10) 0%, transparent 50%, rgba(0,0,0,0.08) 100%)',
+              }} />
+            </div>
+          )}
+
+        </div>
+      </header>
+
+      {/* ── Coin toast ── */}
+      {coinToast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-[#2a5c1a] text-white px-4 py-2 rounded-xl shadow-xl text-xs font-bold">
+          <i className="ph-bold ph-coins text-[#a8e090]"></i>
+          <span>{coinToast}</span>
+        </div>
+      )}
+
+      <main className="flex-1 flex flex-col gap-2 p-2">
+
+        {/* ── HP + Conditions card ── */}
+        <div className={`bg-[#faf4e8] rounded-xl border-2 border-[#1a3a6b]/30 p-3 shadow-sm ${flashCls}`}>
+
+          {/* HP row */}
+          <div className="flex items-end gap-2 mb-1.5">
+            <span className={`font-cinzel font-black text-3xl leading-none select-none ${
+              isDead ? 'hp-val-dead' :
+              hpPct <= 25 ? 'hp-val-crit' :
+              hpPct <= 50 ? 'hp-val-bloodied' :
+              'hp-val-healthy'
+            }`}>
+              {myCreature.currentHp}
+            </span>
+            <span className="text-[#a08060] text-xs font-mono font-bold leading-none mb-1">/ {myCreature.maxHp}</span>
+            {isDead && <i className="ph-bold ph-skull text-[#6b1c1c] text-sm opacity-60 mb-0.5"></i>}
+            {(myCreature.tempHp || 0) > 0 && (
+              <span className="ml-auto flex items-center gap-1 font-cinzel text-xs font-bold text-[#1a3a6b]">
+                <i className="ph-bold ph-shield-plus text-xs"></i>
+                {myCreature.tempHp}
+                <span className="text-[8px] font-bold uppercase tracking-wide opacity-70">temp</span>
+              </span>
+            )}
+          </div>
+
+          <HpBar currentHp={myCreature.currentHp} maxHp={myCreature.maxHp} />
+
+          {/* HP input */}
+          {canEdit && (
+            <div className="flex items-stretch gap-1.5 mt-2">
+              <input
+                type="number" placeholder="0" min="0"
+                value={hpInput}
+                onChange={e => setHpInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') applyHp(true); }}
+                className="flex-1 min-w-0 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-sm font-cinzel font-bold focus:border-[#8b6914] focus:outline-none transition-colors text-[#2c1a0e] py-1"
+              />
+              <button onClick={() => applyHp(false)} className="hp-btn-heal w-9 py-1" title="Curar">
+                <i className="ph-bold ph-heart text-sm"></i>
+              </button>
+              <button onClick={() => applyHp(true)} className="hp-btn-dmg w-9 py-1" title="Dañar">
+                <i className="ph-bold ph-sword text-sm"></i>
+              </button>
+            </div>
+          )}
+
+          {/* Death saves — shown when at 0 HP */}
+          {isDead && myCreature.type === 'player' && (
+            <div className="death-saves-panel mt-2">
+              <div className="font-cinzel text-[8px] uppercase tracking-wider font-bold text-[#7a1c1c] mb-2 flex items-center gap-1.5">
+                <i className="ph-bold ph-skull text-xs"></i>
+                Salvaciones contra Muerte
+              </div>
+              <div className="flex justify-between items-center gap-2">
+                {[
+                  { type: 'successes', label: 'Éxitos', cls: 'success-filled', icon: 'ph-check' },
+                  { type: 'failures',  label: 'Fallos',  cls: 'failure-filled', icon: 'ph-x'     },
+                ].map(({ type, label, cls, icon }) => {
+                  const cur = myCreature.deathSaves?.[type] || 0;
+                  return (
+                  <div key={type} className="flex flex-col items-center gap-1">
+                    <span className="font-cinzel text-[7.5px] font-bold uppercase tracking-wider text-[#6b4c2a]">{label}</span>
+                    <div className="flex gap-1">
+                      {[0, 1, 2].map(i => {
+                        const filled = i < cur;
+                        return (
+                          <button
+                            key={i}
+                            onClick={() => {
+                              if (!canEdit) return;
+                              const nv = cur > i ? i : i + 1;
+                              upd({ deathSaves: { ...myCreature.deathSaves, [type]: nv } });
+                            }}
+                            className={`death-save-dot ${filled ? cls : ''} ${!canEdit ? 'cursor-default' : ''}`}
+                            title={canEdit ? `${label} ${i + 1}` : undefined}
+                          >
+                            {filled && <i className={`ph-bold ${icon} text-white`} style={{ fontSize: '8px' }}></i>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Conditions */}
+          {((myCreature.conditions || []).length > 0 || canEdit) && (
+            <div className="flex flex-wrap gap-1 mt-2">
+              {(myCreature.conditions || []).map(cond => (
+                <button
+                  key={cond}
+                  onClick={() => toggleCondition(cond)}
+                  className={`inline-flex items-center gap-1 text-[10px] bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-1.5 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
+                  title={canEdit ? 'Clic para quitar' : undefined}
+                >
+                  <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[10px]`}></i>
+                  {cond}
+                </button>
+              ))}
+              {canEdit && (
+                <select
+                  className="bg-[#faf4e8] text-[#6b4c2a] text-[10px] uppercase font-bold rounded border border-[#8b6914]/30 px-1 py-0.5 appearance-none cursor-pointer hover:bg-[#e0ccaa] focus:outline-none"
+                  onChange={e => { if (e.target.value) toggleCondition(e.target.value); e.target.value = ''; }}
+                  value=""
+                >
+                  <option value="">+ Estado</option>
+                  {CONDITIONS.filter(c => !(myCreature.conditions || []).includes(c)).map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* ── Initiative order (collapsible) ── */}
+        <div className="sidebar-panel rounded-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setInitiativeOpen(o => !o)}
+            className="sidebar-panel-header w-full px-3 py-2 flex items-center gap-2 text-left"
+          >
+            <i className="ph-bold ph-list-numbers text-[#6b4c2a] text-sm flex-shrink-0"></i>
+            <span className="sidebar-chapter-heading text-xs flex-1">Iniciativa</span>
+            {round > 0 && (
+              <span className="font-cinzel text-[#5a3410] text-[10px] font-bold mr-1">Ronda {round}</span>
+            )}
+            <i className={`ph-bold ${initiativeOpen ? 'ph-caret-up' : 'ph-caret-down'} text-[#6b4c2a] text-xs flex-shrink-0`}></i>
+          </button>
+
+          {initiativeOpen && (
+            <div className="p-1.5 flex flex-col gap-0.5 max-h-48 overflow-y-auto custom-scrollbar">
+              {sortedCreatures.length === 0 ? (
+                <p className="text-[#5a3410] text-xs text-center py-3 italic">Combate no iniciado.</p>
+              ) : (
+                sortedCreatures.map((c, idx) => {
+                  const isActive = idx === turnIndex;
+                  const isMe     = c.id === myCreature.id;
+                  const isPlayer = c.type === 'player';
+                  return (
+                    <div
+                      key={c.id}
+                      className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs transition-colors ${
+                        isActive
+                          ? 'bg-[#1a3a1a]/50 border border-[#3d7a3d]/50'
+                          : isMe
+                          ? 'bg-[#1a2c4a]/20 border border-[#3d5a7a]/20'
+                          : 'border border-transparent'
+                      }`}
+                    >
+                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? 'bg-[#5aaa5a] animate-pulse' : 'bg-transparent'}`} />
+                      <span className="text-[#5a3410] font-mono w-4 text-right flex-shrink-0 text-[10px]">{c.initiative}</span>
+                      <span className="flex-shrink-0 text-sm leading-none">{getTypeIcon(c.type, c.characterClass)}</span>
+                      <span className={`flex-1 min-w-0 truncate ${isMe ? 'font-bold text-[#1a2c4a]' : 'text-[#2c1a0e]'}`}>
+                        {c.name}{isMe ? ' (tú)' : ''}
+                      </span>
+                      {isPlayer && (
+                        <span className={`font-mono flex-shrink-0 text-[10px] ${
+                          (c.currentHp / Math.max(c.maxHp, 1)) > 0.5 ? 'text-[#1a5c2a]' :
+                          (c.currentHp / Math.max(c.maxHp, 1)) > 0.25 ? 'text-[#6b4c00]' : 'text-[#8b1c1c]'
+                        }`}>
+                          {c.currentHp}/{c.maxHp}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* ── Detail tabs ── */}
+        <div className="sidebar-panel rounded-xl overflow-hidden">
+          <div className="sidebar-panel-header px-2 py-2 flex items-center gap-1">
+            {POPUP_TABS.map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(prev => prev === tab.id ? null : tab.id)}
+                className={`flex items-center justify-center w-8 h-8 rounded transition-colors flex-shrink-0 ${
+                  activeTab === tab.id
+                    ? 'bg-[#3d2512] text-[#f2e0b6]'
+                    : 'text-[#6b4c2a] hover:bg-[#e0ccaa]/60 hover:text-[#2c1a0e]'
+                }`}
+                title={tab.label}
+              >
+                <i className={`ph-bold ${tab.icon} text-sm`}></i>
+              </button>
+            ))}
+            {!canEdit && (
+              <span className="ml-auto text-[9px] text-[#8b6914] flex items-center gap-0.5 pr-1">
+                <i className="ph-bold ph-eye text-[10px]"></i>
+                Solo lectura
+              </span>
+            )}
+          </div>
+
+          {activeTab && (
+            <div className="px-3 pb-3">
+              <ExpandableDetails
+                creature={myCreature}
+                activeTab={activeTab}
+                readOnly={!canEdit}
+                isPlayerView={true}
+                lockClassProfile={true}
+                onUpdate={(id, fields) => upd(fields)}
+                onUpdateWeapon={(id, idx, field, value) => {
+                  const w = [...(myCreature.weapons || [])];
+                  w[idx] = { ...w[idx], [field]: value };
+                  upd({ weapons: w });
+                }}
+                onAddWeapon={(id, weapon) => upd({ weapons: [...(myCreature.weapons || []), weapon] })}
+                onRemoveWeapon={(id, idx) => upd({ weapons: (myCreature.weapons || []).filter((_, i) => i !== idx) })}
+                onToggleResistance={(id, val) => {
+                  const cur = myCreature.resistances || [];
+                  upd({ resistances: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
+                }}
+                onToggleImmunity={(id, val) => {
+                  const cur = myCreature.immunities || [];
+                  upd({ immunities: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
+                }}
+                onToggleVulnerability={(id, val) => {
+                  const cur = myCreature.vulnerabilities || [];
+                  upd({ vulnerabilities: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
+                }}
+                onToggleArmorProf={(id, val) => {
+                  const cur = myCreature.armorProf || [];
+                  upd({ armorProf: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
+                }}
+                onToggleWeaponProf={(id, val) => {
+                  const cur = myCreature.weaponProf || [];
+                  upd({ weaponProf: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
+                }}
+                onAddSpell={(id, spell) => upd({ spells: [...(myCreature.spells || []), spell] })}
+                onAddSpells={(id, spells) => {
+                  const cur = new Set(myCreature.spells || []);
+                  spells.forEach(s => cur.add(s));
+                  upd({ spells: [...cur] });
+                }}
+                onRemoveSpell={(id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })}
+                onSetCharacterClass={(id, cls) => upd({ characterClass: cls })}
+                onSetCreatureLevel={(id, level) => upd({ characterLevel: level })}
+                onUpdateClassResource={(id, name, current) =>
+                  upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
+                }
+                onUpdateClassResourceMax={(id, name, max) =>
+                  upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], max } } })
+                }
+                onApplyRest={(id, type) => {
+                  if (!myCreature.classResources) return;
+                  const updated = { ...myCreature.classResources };
+                  Object.entries(updated).forEach(([name, res]) => {
+                    if (type === 'long' || res.restType === type) updated[name] = { ...res, current: res.max };
+                  });
+                  upd({ classResources: updated });
+                }}
+                onAddNote={(id) => {
+                  const note = { id: crypto.randomUUID?.() ?? Date.now().toString(36), text: '' };
+                  upd({ notes: [...(myCreature.notes || []), note] });
+                }}
+                onRemoveNote={(id, noteId) => upd({ notes: (myCreature.notes || []).filter(n => n.id !== noteId) })}
+                onUpdateNote={(id, noteId, text) => upd({ notes: (myCreature.notes || []).map(n => n.id === noteId ? { ...n, text } : n) })}
+                onAddItem={(id) => {
+                  const item = { id: crypto.randomUUID?.() ?? Date.now().toString(36), name: '', description: '', quantity: 1, value: 0, weight: 0 };
+                  upd({ items: [...(myCreature.items || []), item] });
+                }}
+                onRemoveItem={(id, itemId) => upd({ items: (myCreature.items || []).filter(i => i.id !== itemId) })}
+                onUpdateItem={(id, itemId, field, value) => upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, [field]: value } : i) })}
+              />
+            </div>
+          )}
+        </div>
+
+      </main>
+
+      <DiceTray />
+    </div>
+    </div>
+  );
+}

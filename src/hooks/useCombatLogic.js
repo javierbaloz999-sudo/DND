@@ -171,8 +171,8 @@ export function useCombatLogic() {
       return { ...c, weapons: w };
     }));
 
-  const addWeapon = (id) =>
-    setCreatures(prev => prev.map(c => c.id === id ? { ...c, weapons: [...(c.weapons || []), { name: '', hit: '', dmg: '', description: '', hitStat: '', hitProficient: false }] } : c));
+  const addWeapon = (id, weapon = null) =>
+    setCreatures(prev => prev.map(c => c.id === id ? { ...c, weapons: [...(c.weapons || []), weapon ?? { name: '', hit: '', dmg: '', description: '', hitStat: '', hitProficient: false }] } : c));
 
   const removeWeapon = (id, index) =>
     setCreatures(prev => prev.map(c => c.id === id ? { ...c, weapons: (c.weapons || []).filter((_, i) => i !== index) } : c));
@@ -206,6 +206,21 @@ export function useCombatLogic() {
         items: [...(c.items || []), { id: generateId(), name: '', description: '', quantity: 1, value: 0, weight: 0 }],
       }
     ));
+
+  const addItemToCreature = (creatureId, itemObj) =>
+    setCreatures(prev => prev.map(c => {
+      if (c.id !== creatureId) return c;
+      const existing = (c.items || []).find(it => it.name === itemObj.name);
+      if (existing) {
+        return {
+          ...c,
+          items: c.items.map(it =>
+            it.id === existing.id ? { ...it, quantity: it.quantity + itemObj.quantity } : it
+          ),
+        };
+      }
+      return { ...c, items: [...(c.items || []), itemObj] };
+    }));
 
   const removeItem = (creatureId, itemId) =>
     setCreatures(prev => prev.map(c =>
@@ -572,7 +587,7 @@ export function useCombatLogic() {
     // Creature handlers
     handleAddCreature, removeCreature, duplicateCreature,
     updateCreature, updateStat, updateWeapon, addWeapon, removeWeapon, addSpell, addSpells, removeSpell,
-    addItem, removeItem, updateItem,
+    addItem, addItemToCreature, removeItem, updateItem,
     addNote, removeNote, updateNote,
     // HP & condition handlers
     applyHpChange,

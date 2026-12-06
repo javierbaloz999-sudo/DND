@@ -75,6 +75,61 @@ export const SHOP_ITEMS = [
   { name: 'Kit de herborista',  category: 'Herramientas',      basePrice: 500,   unit: 'pc', desc: 'Crear pociones con hierbas medicinales.' },
   { name: 'Kit de venenos',     category: 'Herramientas',      basePrice: 5000,  unit: 'pc', desc: 'Recolectar y aplicar venenos.' },
   { name: 'Herramientas de navegante', category: 'Herramientas', basePrice: 2500, unit: 'pc', desc: 'Cartas náuticas y brújula para navegar.' },
+  // ── Munición estándar ──
+  { name: 'Flechas (20)',              category: 'Munición',   basePrice: 100,  unit: 'pc', desc: 'Munición para arco corto y largo. PHB estándar.' },
+  { name: 'Virotes de ballesta (20)',  category: 'Munición',   basePrice: 100,  unit: 'pc', desc: 'Munición para ballesta ligera, pesada o de mano.' },
+  { name: 'Balas de honda (20)',       category: 'Munición',   basePrice: 4,    unit: 'pc', desc: 'Munición para honda. Piedras o balas de plomo.' },
+  // ── Munición plateada ──
+  { name: 'Flechas plateadas (5)',     category: 'Munición',   basePrice: 2500, unit: 'pc', desc: 'Punta recubierta de plata. Supera resistencias de no-muertos y licántropos.' },
+  { name: 'Virotes plateados (5)',     category: 'Munición',   basePrice: 2500, unit: 'pc', desc: 'Punta recubierta de plata. Supera resistencias de no-muertos y licántropos.' },
+  // ── Munición alquímica ──
+  { name: 'Flecha de fuego (1)',       category: 'Munición',   basePrice: 300,  unit: 'pc', desc: 'Vial alquímico atado a la flecha. Al impactar: +1d4 daño de fuego.' },
+  { name: 'Flecha de ácido (1)',       category: 'Munición',   basePrice: 300,  unit: 'pc', desc: 'Vial de ácido atado a la flecha. Al impactar: +1d4 daño de ácido.' },
+  { name: 'Flecha de veneno (1)',      category: 'Munición',   basePrice: 300,  unit: 'pc', desc: 'Punta envenenada. Al impactar: DC 13 CON o el objetivo queda envenenado 1 minuto.' },
+  // ── Munición mágica ──
+  { name: 'Flecha +1 (1)',             category: 'Munición',   basePrice: 2000, unit: 'pc', desc: 'Flecha mágica. +1 a la tirada de ataque y al daño.' },
+  { name: 'Flecha +2 (1)',             category: 'Munición',   basePrice: 5000, unit: 'pc', desc: 'Flecha mágica potente. +2 a la tirada de ataque y al daño.' },
+  { name: 'Virote +1 (1)',             category: 'Munición',   basePrice: 2000, unit: 'pc', desc: 'Virote mágico. +1 a la tirada de ataque y al daño.' },
+  { name: 'Virote +2 (1)',             category: 'Munición',   basePrice: 5000, unit: 'pc', desc: 'Virote mágico potente. +2 a la tirada de ataque y al daño.' },
+  // ── Aceites alquímicos ──
+  { name: 'Aceite de fuego (1 uso)',   category: 'Aceites',    basePrice: 300,  unit: 'pc', desc: 'Acción adicional para aplicar. El arma inflige +1d4 daño de fuego durante 1 minuto.' },
+  { name: 'Aceite de ácido (1 uso)',   category: 'Aceites',    basePrice: 300,  unit: 'pc', desc: 'Acción adicional para aplicar. El arma inflige +1d4 daño de ácido durante 1 minuto.' },
+  { name: 'Aceite de veneno (1 uso)',  category: 'Aceites',    basePrice: 300,  unit: 'pc', desc: 'Acción adicional para aplicar. Al impactar: DC 13 CON o envenenado 1 minuto.' },
+  // ── Aceites mágicos ──
+  { name: 'Aceite de agudeza +1',     category: 'Aceites',    basePrice: 3000, unit: 'pc', desc: 'El arma cuenta como mágica con +1 al ataque y daño durante 1 hora. Infrecuente.' },
+  { name: 'Aceite de agudeza +2',     category: 'Aceites',    basePrice: 5000, unit: 'pc', desc: 'El arma cuenta como mágica con +2 al ataque y daño durante 1 hora. Raro.' },
+  { name: 'Aceite de deslizamiento',  category: 'Aceites',    basePrice: 4000, unit: 'pc', desc: '(DMG) Efecto Freedom of Movement durante 8 horas. Inmune a terreno difícil y parálisis. Raro.' },
+  { name: 'Aceite etéreo',            category: 'Aceites',    basePrice: 5000, unit: 'pc', desc: '(DMG) Efecto Etherealness durante 1 hora. El portador se vuelve etéreo. Muy raro.' },
+  // ── Pociones de curación adicionales ──
+  { name: 'Poción de curación superior', category: 'Pociones', basePrice: 2500, unit: 'pc', desc: 'Recupera 8d4+8 PG. Raro.' },
+  { name: 'Poción de curación suprema',  category: 'Pociones', basePrice: 5000, unit: 'pc', desc: 'Recupera 10d4+20 PG. Muy raro.' },
+  // ── Pociones de efecto especial ──
+  { name: 'Poción de velocidad',      category: 'Pociones',   basePrice: 4000, unit: 'pc', desc: 'Efectos de Haste durante 1 minuto: movimiento doble, +2 CA, acción adicional. Raro.' },
+  { name: 'Poción de invisibilidad',  category: 'Pociones',   basePrice: 3000, unit: 'pc', desc: 'Invisibilidad hasta atacar o lanzar un conjuro, o hasta 1 hora. Infrecuente.' },
+  { name: 'Poción de resistencia',    category: 'Pociones',   basePrice: 2000, unit: 'pc', desc: 'Resistencia a un tipo de daño durante 1 hora (elegir al consumir). Infrecuente.' },
+  // ── Pociones de atributo ──
+  { name: 'Poción de fuerza de gigante menor',         category: 'Pociones', basePrice: 2000, unit: 'pc', desc: 'FUE aumenta a 21 durante 1 hora (sin efecto si ya es mayor). Infrecuente.' },
+  { name: 'Poción de fuerza de gigante de piedra',     category: 'Pociones', basePrice: 3000, unit: 'pc', desc: 'FUE aumenta a 23 durante 1 hora. Raro.' },
+  { name: 'Poción de fuerza de gigante de fuego',      category: 'Pociones', basePrice: 4000, unit: 'pc', desc: 'FUE aumenta a 25 durante 1 hora. Raro.' },
+  { name: 'Poción de fuerza de gigante de nubes',      category: 'Pociones', basePrice: 5000, unit: 'pc', desc: 'FUE aumenta a 27 durante 1 hora. Muy raro.' },
+  { name: 'Poción de fuerza de gigante de tormentas',  category: 'Pociones', basePrice: 5000, unit: 'pc', desc: 'FUE aumenta a 29 durante 1 hora. Legendario.' },
+  { name: 'Poción de destreza',       category: 'Pociones',   basePrice: 2000, unit: 'pc', desc: '(Homebrew) DES aumenta a 21 durante 1 hora.' },
+  { name: 'Poción de constitución',   category: 'Pociones',   basePrice: 2000, unit: 'pc', desc: '(Homebrew) CON aumenta a 21 durante 1 hora.' },
+  { name: 'Poción de sabiduría',      category: 'Pociones',   basePrice: 2000, unit: 'pc', desc: '(Homebrew) SAB aumenta a 21 durante 1 hora.' },
+  { name: 'Poción de inteligencia',   category: 'Pociones',   basePrice: 2000, unit: 'pc', desc: '(Homebrew) INT aumenta a 21 durante 1 hora.' },
+  { name: 'Poción de carisma',        category: 'Pociones',   basePrice: 2000, unit: 'pc', desc: '(Homebrew) CAR aumenta a 21 durante 1 hora.' },
+  // ── Pociones arcanas (homebrew: restauran espacios de conjuro) ──
+  { name: 'Vial arcano de nivel 1',   category: 'Pociones Arcanas', basePrice: 500,  unit: 'pc', desc: '(Homebrew) Restaura 1 espacio de conjuro de nivel 1.' },
+  { name: 'Vial arcano de nivel 2',   category: 'Pociones Arcanas', basePrice: 1000, unit: 'pc', desc: '(Homebrew) Restaura 1 espacio de conjuro de nivel 2.' },
+  { name: 'Vial arcano de nivel 3',   category: 'Pociones Arcanas', basePrice: 2000, unit: 'pc', desc: '(Homebrew) Restaura 1 espacio de conjuro de nivel 3.' },
+  { name: 'Vial arcano de nivel 4',   category: 'Pociones Arcanas', basePrice: 3500, unit: 'pc', desc: '(Homebrew) Restaura 1 espacio de conjuro de nivel 4.' },
+  { name: 'Vial arcano de nivel 5',   category: 'Pociones Arcanas', basePrice: 5000, unit: 'pc', desc: '(Homebrew) Restaura 1 espacio de conjuro de nivel 5.' },
+  // ── Venenos ──
+  { name: 'Veneno básico (1 dosis)',           category: 'Venenos', basePrice: 1000, unit: 'pc', desc: 'Acción adicional para aplicar a un arma. Al impactar: DC 10 CON o 1d4 veneno.' },
+  { name: 'Veneno de araña gigante (1 dosis)', category: 'Venenos', basePrice: 2000, unit: 'pc', desc: 'Al impactar: DC 11 CON o 2d6 veneno y paralizado 1 minuto.' },
+  { name: 'Aceite de Taggit (1 dosis)',        category: 'Venenos', basePrice: 3000, unit: 'pc', desc: 'Veneno de contacto. DC 13 CON o inconsciente 24 horas (daño despierta).' },
+  { name: 'Veneno de serpiente (1 dosis)',      category: 'Venenos', basePrice: 2000, unit: 'pc', desc: 'Al impactar: DC 11 CON o 3d6 veneno.' },
+  { name: 'Veneno de wyverna (1 dosis)',        category: 'Venenos', basePrice: 5000, unit: 'pc', desc: 'Al impactar: DC 15 CON o 7d6 veneno. Muy buscado y difícil de encontrar.' },
 ];
 
 export const SERVICES = [

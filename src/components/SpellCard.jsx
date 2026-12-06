@@ -3,7 +3,7 @@ import { SCHOOL_COLORS } from '../constants/index.js';
 
 const LEVEL_LABELS = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
 
-export default function SpellCard({ spellName, spellData, onRemove, defaultOpen = false }) {
+export default function SpellCard({ spellName, spellData, onRemove, defaultOpen = false, onCast = null, slotsAvailable = null, restType = 'long', onAddAsAttack = null, attackAlreadyAdded = false }) {
   const [open, setOpen] = useState(defaultOpen);
 
   const schoolStyle = SCHOOL_COLORS[spellData?.school] || { color: '#6b4c2a', icon: 'ph-magic-wand' };
@@ -105,6 +105,46 @@ export default function SpellCard({ spellName, spellData, onRemove, defaultOpen 
             <div className="bg-[#e8d4a8]/50 border border-[#8b6914]/25 rounded p-2">
               <span className="text-[9px] uppercase font-bold text-[#8b6914] tracking-wider">En niveles superiores: </span>
               <span className="text-[10px] text-[#2c1a0e]">{spellData.higherLevels}</span>
+            </div>
+          )}
+
+          {/* Action row: cast + add as attack */}
+          {(onCast !== null || onAddAsAttack) && (
+            <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-[#8b6914]/20">
+              {onCast !== null && (
+                slotsAvailable > 0 ? (
+                  <button
+                    onClick={onCast}
+                    className="flex items-center gap-1.5 bg-[#4a1c6b]/15 hover:bg-[#4a1c6b]/30 text-[#4a1c6b] border border-[#4a1c6b]/35 rounded px-3 py-1 text-[10px] font-bold transition-colors"
+                  >
+                    <i className="ph-bold ph-sparkle text-xs"></i>
+                    Conjurar
+                    <span className="opacity-60">({slotsAvailable} restante{slotsAvailable !== 1 ? 's' : ''})</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[10px] text-[#a08060] italic">
+                    <i className="ph-bold ph-moon-stars text-xs"></i>
+                    Sin espacios — necesitas un descanso {restType === 'short' ? 'corto' : 'largo'}
+                  </span>
+                )
+              )}
+              {onAddAsAttack && spellData.attack && (
+                attackAlreadyAdded ? (
+                  <span className="inline-flex items-center gap-1.5 text-[10px] text-[#6b35a8] italic">
+                    <i className="ph-bold ph-check-circle text-xs"></i>
+                    Ya añadido a combate
+                  </span>
+                ) : (
+                  <button
+                    onClick={onAddAsAttack}
+                    className="flex items-center gap-1.5 bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] border border-[#7a1c1c]/35 rounded px-3 py-1 text-[10px] font-bold transition-colors"
+                  >
+                    <i className="ph-bold ph-sword text-xs"></i>
+                    Añadir como ataque
+                    <span className="opacity-60">({spellData.attack})</span>
+                  </button>
+                )
+              )}
             </div>
           )}
         </div>

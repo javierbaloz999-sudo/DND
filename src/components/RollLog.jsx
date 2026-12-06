@@ -1,0 +1,266 @@
+import { useState, useEffect, useRef } from 'react';
+import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { createPortal } from 'react-dom';
+
+const MAX_ENTRIES = 100;
+
+function formatTime(ts) {
+  const d = new Date(ts);
+  return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function isNat20(entry) {
+  return entry.rolls?.length === 1 && entry.rolls[0] === 20 && entry.label?.includes('d20');
+}
+
+function isNat1(entry) {
+  return entry.rolls?.length === 1 && entry.rolls[0] === 1 && entry.label?.includes('d20');
+}
+
+export default function RollLog({ entries = [], onClear }) {
+  const [open, setOpen] = useState(false);
+  const listRef = useRef(null);
+  const prevLenRef = useRef(0);
+
+  // Auto-scroll to bottom when new entries arrive
+  useEffect(() => {
+    if (entries.length !== prevLenRef.current && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+    prevLenRef.current = entries.length;
+  }, [entries.length]);
+
+  const unread = entries.length - prevLenRef.current;
+
+  return createPortal(
+    <div style={{
+      position: 'fixed',
+      bottom: '1.5rem',
+      left: '1.5rem',
+      zIndex: 8999,
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
+      gap: '.5rem',
+    }}>
+      {/* Toggle button */}
+      {!open && (
+        <button
+          onClick={() => setOpen(true)}
+          title="Registro de tiradas"
+          style={{
+            display: 'flex', alignItems: 'center', gap: '.4rem',
+            padding: '.45rem .75rem',
+            background: 'linear-gradient(135deg, #1e1208, #150d06)',
+            border: '1px solid rgba(139,105,20,.4)',
+            borderRadius: '.65rem',
+            color: '#a07830',
+            fontSize: '.72rem',
+            fontWeight: 700,
+            fontFamily: 'Cinzel, serif',
+            cursor: 'pointer',
+            boxShadow: '0 4px 16px rgba(0,0,0,.5)',
+            position: 'relative',
+          }}
+        >
+          <i className="ph-bold ph-dice-five" style={{ fontSize: '1rem' }} />
+          Tiradas
+          {entries.length > 0 && (
+            <span style={{
+              background: '#8b1c1c',
+              color: '#fff',
+              borderRadius: '999px',
+              fontSize: '.6rem',
+              fontWeight: 800,
+              padding: '0 .35rem',
+              minWidth: '1.1rem',
+              textAlign: 'center',
+              lineHeight: '1.4rem',
+              height: '1.1rem',
+              display: 'flex',
+              alignItems: 'center',
+            }}>
+              {entries.length}
+            </span>
+          )}
+        </button>
+      )}
+
+      {/* Panel */}
+      {open && (
+        <div style={{
+          width: '16rem',
+          background: 'linear-gradient(160deg, #1e1208, #150d06)',
+          border: '1px solid rgba(139,105,20,.4)',
+          borderRadius: '.85rem',
+          boxShadow: '0 8px 40px rgba(0,0,0,.65)',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }}>
+          {/* Header */}
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '.5rem .75rem',
+            borderBottom: '1px solid rgba(139,105,20,.2)',
+            background: 'rgba(0,0,0,.2)',
+          }}>
+            <span style={{
+              display: 'flex', alignItems: 'center', gap: '.35rem',
+              fontFamily: 'Cinzel, serif', fontSize: '.72rem', fontWeight: 700,
+              color: '#d4a820',
+            }}>
+              <i className="ph-bold ph-dice-five" />
+              Registro de Tiradas
+            </span>
+            <div style={{ display: 'flex', gap: '.25rem' }}>
+              {onClear && entries.length > 0 && (
+                <button
+                  onClick={onClear}
+                  title="Limpiar registro"
+                  style={{
+                    background: 'none', border: 'none', cursor: 'pointer',
+                    color: '#6b4c2a', fontSize: '.85rem', padding: '.1rem',
+                  }}
+                >
+                  <i className="ph-bold ph-trash" />
+                </button>
+              )}
+              <button
+                onClick={() => setOpen(false)}
+                title="Minimizar"
+                style={{
+                  background: 'none', border: 'none', cursor: 'pointer',
+                  color: '#6b4c2a', fontSize: '.85rem', padding: '.1rem',
+                }}
+              >
+                <i className="ph-bold ph-caret-down" />
+              </button>
+            </div>
+          </div>
+
+          {/* Log list */}
+          <div
+            ref={listRef}
+            style={{
+              maxHeight: '18rem',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1px',
+              padding: '.35rem .4rem',
+            }}
+          >
+            {entries.length === 0 ? (
+              <p style={{
+                color: 'rgba(139,105,20,.4)', fontSize: '.65rem',
+                fontStyle: 'italic', textAlign: 'center', padding: '.75rem',
+              }}>
+                Sin tiradas aún…
+              </p>
+            ) : (
+              [...entries].reverse().map((e, i) => {
+                const nat20 = isNat20(e);
+                const nat1  = isNat1(e);
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '.4rem',
+                      padding: '.28rem .45rem',
+                      borderRadius: '.4rem',
+                      background: nat20
+                        ? 'rgba(60,120,60,.18)'
+                        : nat1
+                        ? 'rgba(120,28,28,.18)'
+                        : 'rgba(255,255,255,.03)',
+                      borderLeft: nat20
+                        ? '2px solid rgba(90,170,90,.6)'
+                        : nat1
+                        ? '2px solid rgba(170,60,60,.6)'
+                        : '2px solid transparent',
+                    }}
+                  >
+                    {/* Total */}
+                    <span style={{
+                      fontFamily: 'Cinzel, serif',
+                      fontWeight: 900,
+                      fontSize: nat20 || nat1 ? '.95rem' : '.8rem',
+                      minWidth: '1.6rem',
+                      textAlign: 'right',
+                      color: nat20 ? '#5aaa5a' : nat1 ? '#c05a5a' : '#d4a820',
+                      flexShrink: 0,
+                    }}>
+                      {e.total}
+                    </span>
+
+                    {/* Name + label */}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{
+                        fontSize: '.65rem', fontWeight: 700,
+                        color: nat20 ? '#5aaa5a' : nat1 ? '#c05a5a' : '#c8a050',
+                        truncate: true, overflow: 'hidden',
+                        whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+                      }}>
+                        {e.name}
+                        {nat20 && ' ✦ ¡20 natural!'}
+                        {nat1  && ' ✦ ¡Pifia!'}
+                      </div>
+                      {e.breakdown ? (
+                        <div>
+                          {e.label && (
+                            <div style={{
+                              fontSize: '.65rem', fontWeight: 700,
+                              color: nat20 ? '#5aaa5a' : nat1 ? '#c05a5a' : '#c8a050',
+                              whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                            }}>
+                              {e.label}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 .35rem', marginTop: '.1rem' }}>
+                          {e.breakdown.map(({ type, total: t }) => {
+                            const s = type ? DAMAGE_TYPE_STYLES[type] : null;
+                            return (
+                              <span key={type || '_none_'} style={{
+                                display: 'inline-flex', alignItems: 'center', gap: '.18rem',
+                                fontSize: '.58rem', fontWeight: 700,
+                                color: s?.color || 'rgba(180,140,60,.7)',
+                              }}>
+                                {s && <i className={`ph-bold ${s.icon}`} style={{ fontSize: '.54rem' }} />}
+                                {type && <span style={{ opacity: .75 }}>{type}</span>}
+                                <span>{t}</span>
+                              </span>
+                            );
+                          })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{
+                          fontSize: '.58rem', color: 'rgba(180,140,60,.55)',
+                          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                        }}>
+                          {e.label}
+                          {e.rolls?.length > 1 && ` [${e.rolls.join('+')}]`}
+                          {e.mod !== 0 && ` ${e.mod > 0 ? '+' : ''}${e.mod}`}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Time */}
+                    <span style={{
+                      fontSize: '.55rem', color: 'rgba(139,105,20,.4)',
+                      flexShrink: 0,
+                    }}>
+                      {formatTime(e.ts)}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>,
+    document.body
+  );
+}

@@ -1,0 +1,320 @@
+import { useState } from 'react';
+import { getTypeIcon } from '../utils/index.jsx';
+import { CONDITION_ICONS, DAMAGE_TYPE_STYLES, CONDITIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+
+const STAT_DEFS = [
+  { key: 'str', label: 'FUE' }, { key: 'dex', label: 'DES' }, { key: 'con', label: 'CON' },
+  { key: 'int', label: 'INT' }, { key: 'wis', label: 'SAB' }, { key: 'cha', label: 'CAR' },
+];
+
+function HpTrack({ currentHp, maxHp }) {
+  const pct = Math.max(0, Math.min(100, ((currentHp || 0) / Math.max(maxHp || 1, 1)) * 100));
+  const barCls = pct > 60 ? 'hp-high' : pct > 30 ? 'hp-mid' : pct > 10 ? 'hp-low' : 'hp-crit';
+  return (
+    <div className="hp-track">
+      <div className={`hp-track-fill ${barCls}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+export default function PlayerCharacterPanel({ creature, canEdit, onUpdate }) {
+  // onUpdate(fields) — writes any creature fields to Firestore
+  const upd = (fields) => onUpdate?.(fields);
+  const [hpInput,       setHpInput]       = useState('');
+  const [flashCls,      setFlashCls]      = useState('');
+  const [statsExpanded, setStatsExpanded] = useState(false);
+
+  if (!creature) return null;
+
+  const pb     = creature.profBonus || 2;
+  const hpPct  = ((creature.currentHp || 0) / Math.max(creature.maxHp || 1, 1)) * 100;
+  const isDead = (creature.currentHp || 0) <= 0;
+  const classPool = CLASS_SKILL_POOL[creature.characterClass] || [];
+
+  const applyHp = (isDamage) => {
+    if (!canEdit) return;
+    const amount = parseInt(hpInput) || 0;
+    if (!amount) return;
+    const newHp = isDamage
+      ? Math.max(0, (creature.currentHp || 0) - amount)
+      : Math.min(creature.maxHp || 0, (creature.currentHp || 0) + amount);
+    setFlashCls(isDamage ? 'flash-damage' : 'flash-heal');
+    setTimeout(() => setFlashCls(''), 700);
+    setHpInput('');
+    upd({ currentHp: newHp, tempHp: creature.tempHp || 0 });
+  };
+
+  const toggleCondition = (cond) => {
+    if (!canEdit) return;
+    const current = creature.conditions || [];
+    const next = current.includes(cond) ? current.filter(c => c !== cond) : [...current, cond];
+    upd({ conditions: next });
+  };
+
+  return (
+    <div className="flex-1 min-w-0 flex flex-col gap-4">
+
+      {/* ── Character card ── */}
+      <div className={`bg-[#faf4e8] rounded-xl border-2 border-[#1a3a6b]/30 p-4 shadow-sm ${flashCls}`}>
+
+        {/* Header */}
+        <div className="flex items-center gap-3 mb-3">
+          <span className="text-2xl leading-none">{getTypeIcon(creature.type, creature.characterClass)}</span>
+          <div className="flex-1 min-w-0">
+            <h2 className="font-cinzel text-[#2c1a0e] font-bold text-lg leading-tight truncate">{creature.name}</h2>
+            <div className="flex items-center gap-2 text-xs text-[#6b4c2a] mt-0.5">
+              {creature.characterClass && <span>{creature.characterClass}</span>}
+              {creature.characterLevel > 0 && <span>Nv. {creature.characterLevel}</span>}
+              {creature.race && <span>• {creature.race}</span>}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-2 pr-2 py-1 rounded-full border border-[#8b6914]/40" title="Clase de Armadura">
+              <i className="ph-bold ph-shield text-sm"></i>
+              <span className="font-cinzel font-black">{creature.ac || '—'}</span>
+            </span>
+            <span className="flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-2 pr-2 py-1 rounded-full border border-[#8b6914]/40" title="Velocidad (pies)">
+              <i className="ph-bold ph-person-simple-run text-sm"></i>
+              <span className="font-cinzel font-black">{creature.speed ?? 30}</span>
+              <span className="text-[9px] opacity-60">ft</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Conditions */}
+        <div className="flex flex-wrap gap-1 mb-3">
+          {(creature.conditions || []).map(cond => (
+            <button
+              key={cond}
+              onClick={() => toggleCondition(cond)}
+              className={`inline-flex items-center gap-1 text-xs bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-2 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
+              title={canEdit ? 'Clic para quitar' : undefined}
+            >
+              <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
+              {cond}
+            </button>
+          ))}
+          {canEdit && (
+            <select
+              className="bg-[#faf4e8] text-[#6b4c2a] text-[10px] uppercase font-bold rounded border border-[#8b6914]/30 px-1 py-0.5 appearance-none cursor-pointer hover:bg-[#e0ccaa] focus:outline-none"
+              onChange={e => { if (e.target.value) toggleCondition(e.target.value); e.target.value = ''; }}
+              value=""
+            >
+              <option value="">+ Estado</option>
+              {CONDITIONS.filter(c => !(creature.conditions || []).includes(c)).map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* ── Full stat block (matching DM view) ── */}
+        <div className="mt-1.5 bg-[#faf4e8]/80 rounded border border-[#8b6914]/30">
+          {/* Compact row: 6 stats + save profs + expand toggle */}
+          <div className="flex items-center px-2 py-1 gap-1">
+            <div className="flex justify-between flex-1 gap-0.5">
+              {STAT_DEFS.map(stat => {
+                const v        = parseInt(creature.stats?.[stat.key]);
+                const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
+                const modStr   = isNaN(v) ? '—' : (mod >= 0 ? `+${mod}` : `${mod}`);
+                const saveProf = creature.savingThrowProfs?.[stat.key] || false;
+                const save     = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod);
+                return (
+                  <div key={stat.key} className="flex flex-col items-center gap-0.5">
+                    <span className="text-[8px] font-bold text-[#6b4c2a] uppercase leading-tight">{stat.label}</span>
+                    <span className="w-6 h-5 flex items-center justify-center font-bold text-[10px] text-[#2c1a0e]">{creature.stats?.[stat.key] || '—'}</span>
+                    <span className="text-[9px] text-[#6b4c2a] font-mono font-bold leading-tight">{modStr}</span>
+                    {/* Save prof indicator (read-only) */}
+                    <div className={`w-3 h-3 rounded-sm border ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50'}`} />
+                    <span className={`text-[9px] font-mono font-bold leading-tight ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`}>{save}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {/* Proficiency bonus + expand toggle */}
+            <div className="flex flex-col items-center gap-1 ml-1 pl-1.5 border-l border-[#8b6914]/30 flex-shrink-0">
+              <span className="text-[7px] font-bold text-[#6b4c2a] uppercase leading-tight text-center">Comp</span>
+              <span className="text-[10px] font-mono font-bold text-[#1a3a6b]">+{pb}</span>
+              <button
+                onClick={() => setStatsExpanded(v => !v)}
+                title={statsExpanded ? 'Ocultar habilidades' : 'Mostrar habilidades'}
+                className={`w-5 h-5 flex items-center justify-center rounded border transition-colors mt-0.5 ${
+                  statsExpanded
+                    ? 'bg-[#1a5c2a]/15 border-[#1a5c2a]/60 text-[#1a5c2a]'
+                    : 'bg-[#e8d4a8] border-[#8b6914]/40 text-[#6b4c2a] hover:border-[#8b6914] hover:bg-[#e0ccaa]'
+                }`}
+              >
+                <i className="ph-bold ph-list-bullets text-[10px]"></i>
+              </button>
+            </div>
+          </div>
+
+          {/* Expanded: skills per ability */}
+          {statsExpanded && (
+            <div className="border-t border-[#8b6914]/20 px-2 py-1.5">
+              {STAT_DEFS.map(stat => {
+                const v        = parseInt(creature.stats?.[stat.key]);
+                const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
+                const saveProf = creature.savingThrowProfs?.[stat.key] || false;
+                const statSkills = SKILLS.filter(s => s.ability === stat.key);
+                return (
+                  <div key={stat.key} className="flex gap-2 py-0.5 border-b last:border-b-0 border-[#8b6914]/12">
+                    <div className="flex items-center gap-1 flex-shrink-0 w-[80px]">
+                      <span className="text-[9px] font-bold text-[#6b4c2a] uppercase w-6 flex-shrink-0">{stat.label}</span>
+                      <div className="flex items-center gap-0.5">
+                        <div className={`w-2.5 h-2.5 rounded-sm border ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50'}`} />
+                        <span className={`text-[9px] font-mono font-bold w-6 ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]/60'}`}>
+                          {isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                      {statSkills.map(skill => {
+                        const skillProf    = creature.skillProfs?.[skill.key] || false;
+                        const isClassSkill = classPool.includes(skill.key);
+                        const skillMod     = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(skillProf ? mod + pb : mod);
+                        return (
+                          <div key={skill.key} className="flex items-center gap-1 min-w-0">
+                            <div className={`flex-shrink-0 w-2.5 h-2.5 rounded-sm border ${
+                              skillProf ? 'bg-[#1a5c2a] border-[#1a5c2a]'
+                              : isClassSkill ? 'bg-[#1a5c2a]/10 border-[#1a5c2a]/50'
+                              : 'bg-[#e8d4a8] border-[#8b6914]/40'
+                            }`} />
+                            <span className={`text-[9px] truncate leading-tight ${skillProf ? 'font-bold text-[#1a5c2a]' : isClassSkill ? 'text-[#2c6b3a]' : 'text-[#6b4c2a]'}`}>
+                              {skill.label}
+                            </span>
+                            <span className={`text-[9px] font-mono font-bold ml-auto flex-shrink-0 ${skillProf ? 'text-[#1a5c2a]' : 'text-[#8b6914]'}`}>{skillMod}</span>
+                          </div>
+                        );
+                      })}
+                      {statSkills.length === 0 && <span className="text-[8px] text-[#a08060] italic leading-tight">—</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Resistances / Immunities / Vulnerabilities */}
+        {['resistances', 'immunities', 'vulnerabilities'].some(k => creature[k]?.length > 0) && (
+          <div className="flex flex-wrap gap-2 mt-3">
+            {[
+              { key: 'resistances',     label: 'RES',  labelCls: 'text-[#1a3a6b]' },
+              { key: 'immunities',      label: 'INM',  labelCls: 'text-[#8b6914]' },
+              { key: 'vulnerabilities', label: 'VULN', labelCls: 'text-[#7a3c10]' },
+            ].map(({ key, label, labelCls }) => {
+              const vals = creature[key] || [];
+              if (!vals.length) return null;
+              return (
+                <div key={key} className="flex items-center gap-1 flex-wrap">
+                  <span className={`font-cinzel text-[8px] font-black uppercase tracking-wide ${labelCls}`}>{label}</span>
+                  {vals.map(val => {
+                    const dmg = DAMAGE_TYPE_STYLES[val] || { color: '#6b4c2a', icon: 'ph-circle' };
+                    return (
+                      <span key={val} style={{ color: dmg.color, borderColor: `${dmg.color}50`, backgroundColor: `${dmg.color}18` }}
+                        className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border">
+                        <i className={`ph-bold ${dmg.icon} text-[9px]`}></i>
+                        {val}
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* HP section */}
+        <div className="flex flex-col gap-1.5 mt-3">
+          <div className="flex justify-between items-end">
+            <span className="font-cinzel text-[8px] font-bold uppercase tracking-widest text-[#6b4c2a]">Puntos de Golpe</span>
+            <span className="text-[9px] text-[#a08060] font-bold">/ {creature.maxHp}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`font-cinzel font-black leading-none select-none ${
+              isDead ? 'text-4xl hp-val-dead' :
+              hpPct <= 25 ? 'text-4xl hp-val-crit' :
+              hpPct <= 50 ? 'text-4xl hp-val-bloodied' :
+              'text-4xl hp-val-healthy'
+            }`}>
+              {creature.currentHp}
+            </span>
+            {isDead && <i className="ph-bold ph-skull text-[#6b1c1c] text-base opacity-60"></i>}
+            {!isDead && hpPct <= 25 && <i className="ph-bold ph-heart-break text-[#9b1c1c] text-xs opacity-70"></i>}
+          </div>
+          <HpTrack currentHp={creature.currentHp} maxHp={creature.maxHp} />
+
+          {canEdit && (
+            <div className="flex items-stretch gap-1.5 mt-0.5">
+              <input
+                type="number" placeholder="0" min="0"
+                value={hpInput}
+                onChange={e => setHpInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') applyHp(true); }}
+                className="flex-1 min-w-0 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-sm font-cinzel font-bold focus:border-[#8b6914] focus:outline-none transition-colors text-[#2c1a0e] py-1"
+              />
+              <button onClick={() => applyHp(false)} className="hp-btn-heal w-10 py-1" title="Curar">
+                <i className="ph-bold ph-heart text-sm"></i>
+              </button>
+              <button onClick={() => applyHp(true)} className="hp-btn-dmg w-10 py-1" title="Dañar">
+                <i className="ph-bold ph-sword text-sm"></i>
+              </button>
+            </div>
+          )}
+
+          {(creature.tempHp || 0) > 0 && (
+            <div className="flex items-center gap-1.5 mt-0.5">
+              <i className="ph-bold ph-shield-plus text-[#1a3a6b] text-xs"></i>
+              <span className="font-cinzel text-sm font-bold text-[#1a3a6b]">{creature.tempHp}</span>
+              <span className="font-cinzel text-[8px] font-bold uppercase tracking-wider text-[#1a3a6b]">PG Temp</span>
+            </div>
+          )}
+
+          {/* Death saves — shown when at 0 HP */}
+          {isDead && creature.type === 'player' && (
+            <div className="death-saves-panel mt-1">
+              <div className="font-cinzel text-[8px] uppercase tracking-wider font-bold text-[#7a1c1c] mb-2 flex items-center gap-1.5">
+                <i className="ph-bold ph-skull text-xs"></i>
+                Salvaciones contra Muerte
+              </div>
+              <div className="flex justify-between items-center gap-2">
+                {[
+                  { type: 'successes', label: 'Éxitos', cls: 'success-filled', icon: 'ph-check' },
+                  { type: 'failures',  label: 'Fallos',  cls: 'failure-filled', icon: 'ph-x'     },
+                ].map(({ type, label, cls, icon }) => {
+                  const cur = creature.deathSaves?.[type] || 0;
+                  return (
+                  <div key={type} className="flex flex-col items-center gap-1">
+                    <span className="font-cinzel text-[7.5px] font-bold uppercase tracking-wider text-[#6b4c2a]">{label}</span>
+                    <div className="flex gap-1">
+                      {[0, 1, 2].map(i => {
+                        const filled = i < cur;
+                        return (
+                          <button
+                            key={i}
+                            onClick={() => {
+                              if (!canEdit) return;
+                              const nv = cur > i ? i : i + 1;
+                              upd({ deathSaves: { ...creature.deathSaves, [type]: nv } });
+                            }}
+                            className={`death-save-dot ${filled ? cls : ''} ${!canEdit ? 'cursor-default' : ''}`}
+                            title={canEdit ? `${label} ${i + 1}` : undefined}
+                          >
+                            {filled && <i className={`ph-bold ${icon} text-white`} style={{ fontSize: '8px' }}></i>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+    </div>
+  );
+}
