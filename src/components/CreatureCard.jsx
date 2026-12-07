@@ -1,43 +1,132 @@
 import { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { TYPE_STYLES, CONDITIONS, CONDITION_ICONS, CONDITION_DESCRIPTIONS, DAMAGE_TYPES, DAMAGE_TYPE_STYLES, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+import {
+  TYPE_STYLES,
+  CONDITIONS,
+  CONDITION_ICONS,
+  CONDITION_DESCRIPTIONS,
+  DAMAGE_TYPE_STYLES,
+} from '../constants/index.js';
 import { getTypeIcon } from '../utils/index.jsx';
-import ExpandableDetails from './ExpandableDetails.jsx';
-import { combatIcons } from '../icons/index.js';
+import HealthOrb from './HealthOrb.jsx';
+import PlayerGoldBadge from './PlayerGoldBadge.jsx';
+import TokenAvatar from './TokenAvatar.jsx';
 
-function ConditionBadge({ cond, onRemove }) {
+export function ConditionIconBadge({ cond, onRemove }) {
   const [tooltipPos, setTooltipPos] = useState(null);
 
   const handleEnter = useCallback((e) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    setTooltipPos({ x: rect.left, y: rect.top });
+    const clampedX = Math.min(Math.max(8, rect.left), window.innerWidth - 296);
+    setTooltipPos({ x: clampedX, y: rect.top });
   }, []);
 
   const handleLeave = useCallback(() => setTooltipPos(null), []);
 
   return (
-    <div onMouseEnter={handleEnter} onMouseLeave={handleLeave}>
+    <div onMouseEnter={handleEnter} onMouseLeave={handleLeave} className="inline-flex">
       <button
-        onClick={onRemove}
-        className="group inline-flex items-center gap-1 text-xs font-semibold bg-[#4a1c6b]/10 hover:bg-[#7a1c1c]/15 text-[#4a1c6b] hover:text-[#7a1c1c] px-2 py-0.5 rounded border border-[#4a1c6b]/30 hover:border-[#7a1c1c]/40 transition-all"
+        type="button"
+        onClick={e => { e.stopPropagation(); onRemove(); }}
+        aria-label={`Quitar condición ${cond}`}
+        className="w-[22px] h-[22px] flex items-center justify-center rounded bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] hover:text-[#7a1c1c] border border-[#4a1c6b]/40 hover:border-[#7a1c1c]/50 transition-colors"
       >
         <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
-        <span className="group-hover:line-through">{cond}</span>
       </button>
-      {tooltipPos && CONDITION_DESCRIPTIONS[cond] && createPortal(
+      {tooltipPos && createPortal(
         <div
-          className="fixed z-[9999] w-72 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl pointer-events-none"
+          className="fixed z-[9999] w-72 bg-[#2c1a0e] text-[#f2e0b6] text-[11px] rounded-lg px-2.5 py-2 shadow-xl pointer-events-none border border-[#8b6914]/50"
           style={{ left: tooltipPos.x, top: tooltipPos.y - 8, transform: 'translateY(-100%)' }}
         >
-          <div className="font-bold mb-0.5 flex items-center gap-1">
+          <div className="font-bold mb-0.5 flex items-center gap-1.5 text-[#f2d08b]">
             <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
             {cond}
           </div>
-          <div className="leading-snug opacity-90">{CONDITION_DESCRIPTIONS[cond]}</div>
-          <div className="absolute top-full left-4 border-4 border-transparent border-t-[#2c1a0e]"></div>
+          {CONDITION_DESCRIPTIONS[cond] && (
+            <div className="leading-snug opacity-90">{CONDITION_DESCRIPTIONS[cond]}</div>
+          )}
+          <div className="text-[9px] text-[#c9a96e] mt-1">Clic en el icono para quitar</div>
         </div>,
         document.body
       )}
+    </div>
+  );
+}
+
+const RIV_META = {
+  res:  { label: 'Resistencia',    short: '½',  badgeBg: '#1a3a6b', borderCls: 'border-[#1a3a6b]/45 bg-[#1a3a6b]/10' },
+  inm:  { label: 'Inmunidad',      short: '∅',  badgeBg: '#8b6914', borderCls: 'border-[#8b6914]/55 bg-[#8b6914]/15' },
+  vuln: { label: 'Vulnerabilidad', short: '×2', badgeBg: '#9a2c12', borderCls: 'border-[#9a2c12]/45 bg-[#9a2c12]/12' },
+};
+
+export function RivIconBadge({ kind, damageType, onRemove }) {
+  const [tooltipPos, setTooltipPos] = useState(null);
+  const meta = RIV_META[kind] || RIV_META.res;
+  const dmg = DAMAGE_TYPE_STYLES[damageType] || { color: '#6b4c2a', icon: 'ph-circle' };
+
+  const handleEnter = useCallback((e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clampedX = Math.min(Math.max(8, rect.left), window.innerWidth - 220);
+    setTooltipPos({ x: clampedX, y: rect.top });
+  }, []);
+
+  const handleLeave = useCallback(() => setTooltipPos(null), []);
+
+  return (
+    <div onMouseEnter={handleEnter} onMouseLeave={handleLeave} className="inline-flex">
+      <button
+        type="button"
+        onClick={e => { e.stopPropagation(); onRemove(); }}
+        aria-label={`${meta.label} a ${damageType}`}
+        className={`relative h-[22px] px-1 inline-flex items-center gap-0.5 rounded border hover:opacity-75 transition-opacity ${meta.borderCls}`}
+      >
+        <i className={`ph-bold ${dmg.icon} text-xs`} style={{ color: dmg.color }}></i>
+        <span
+          className="text-[8px] font-black leading-none"
+          style={{ color: meta.badgeBg }}
+        >
+          {meta.short}
+        </span>
+      </button>
+      {tooltipPos && createPortal(
+        <div
+          className="fixed z-[9999] bg-[#2c1a0e] text-[#f2e0b6] text-[11px] rounded-lg px-2.5 py-1.5 shadow-xl pointer-events-none border border-[#8b6914]/50 whitespace-nowrap"
+          style={{ left: tooltipPos.x, top: tooltipPos.y - 8, transform: 'translateY(-100%)' }}
+        >
+          <div className="font-bold flex items-center gap-1.5">
+            <i className={`ph-bold ${dmg.icon} text-xs`} style={{ color: dmg.color }}></i>
+            <span>{meta.label} a {damageType}</span>
+          </div>
+          <div className="text-[9px] text-[#c9a96e] mt-0.5">Clic para quitar</div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
+export function AddConditionButton({ existingConditions, onAdd, label = 'Añadir condición' }) {
+  const available = CONDITIONS.filter(c => !(existingConditions || []).includes(c));
+  if (available.length === 0) return null;
+
+  return (
+    <div
+      className="relative w-[22px] h-[22px] inline-flex items-center justify-center rounded border border-dashed border-[#8b6914]/45 bg-[#faf4e8]/80 hover:bg-[#e8d4a8] text-[#6b4c2a] hover:text-[#2c1a0e] transition-colors flex-shrink-0"
+      title={label}
+      onClick={e => e.stopPropagation()}
+    >
+      <i className="ph-bold ph-plus text-[10px] pointer-events-none"></i>
+      <select
+        className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+        onChange={e => { if (e.target.value) onAdd(e.target.value); e.target.value = ''; }}
+        value=""
+        aria-label={label}
+      >
+        <option value="">+ Estado</option>
+        {available.map(c => (
+          <option key={c} value={c}>{c}</option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -56,456 +145,543 @@ const TYPE_ACTIVE_CLS = {
 };
 
 export default function CreatureCard({
-  creature, isTurn, isNext, flashCls, cardRef,
-  onUpdate, onRemove, onDuplicate,
-  onApplyHpChange, onToggleCondition,
-  onToggleResistance, onToggleImmunity, onToggleVulnerability,
-  onToggleArmorProf, onToggleWeaponProf,
-  onToggleDeathSave, onToggleBossStat,
-  onUpdateStat, onUpdateWeapon, onAddWeapon, onRemoveWeapon,
-  onAddSpell, onAddSpells, onRemoveSpell,
-  onSetCharacterClass, onSetCreatureLevel, onUpdateClassResource, onUpdateClassResourceMax, onApplyRest,
-  onToggleSavingThrowProf, onToggleSkillProf,
-  onAddItem, onRemoveItem, onUpdateItem,
-  onAddNote, onRemoveNote, onUpdateNote,
-  viewMode, onToggleInCombat,
+  creature,
+  isTurn,
+  isNext,
+  isSelected,
+  flashCls,
+  cardRef,
+  viewMode,
+  onSelect,
+  onToggleInCombat,
+  onUpdate,
+  onRemove,
+  onDuplicate,
+  onApplyHpChange,
+  onToggleCondition,
+  onToggleResistance,
+  onToggleImmunity,
+  onToggleVulnerability,
+  onToggleDeathSave,
+  onToggleBossStat,
+  partyTreasury,
+  onTransferPartyToPlayer,
+  onTransferPlayerToParty,
 }) {
-  const [hpInput,          setHpInput]          = useState('');
-  const [pendingDelete,    setPendingDelete]    = useState(false);
-  const [statsExpanded,    setStatsExpanded]    = useState(false);
-  const [activeDetailTab,  setActiveDetailTab]  = useState(null);
+  const [hpInput,       setHpInput]       = useState('');
+  const [pendingDelete, setPendingDelete] = useState(false);
+  const [editingName,   setEditingName]   = useState(false);
+  const [nameDraft,     setNameDraft]     = useState(creature.name);
 
-  const DETAIL_TABS = [
-    { id: 'combate', label: 'Combate', icon: 'ph-sword'       },
-    { id: 'magia',   label: 'Magia',   icon: 'ph-magic-wand'  },
-    { id: 'clase',   label: 'Clase',   icon: 'ph-shield-star' },
-    { id: 'perfil',  label: 'Perfil',  icon: 'ph-user'        },
-  ];
-
-  const handleTabClick = (tabId) => {
-    setStatsExpanded(false);
-    setActiveDetailTab(prev => prev === tabId ? null : tabId);
+  const startEditName = (e) => {
+    e.stopPropagation();
+    setNameDraft(creature.name);
+    setEditingName(true);
   };
 
-  const ts        = TYPE_STYLES[creature.type] || TYPE_STYLES.enemy;
-  const hpPct     = creature.maxHp > 0 ? (creature.currentHp / creature.maxHp) * 100 : 0;
-  const isDead    = creature.currentHp <= 0;
+  const commitEditName = () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed && trimmed !== creature.name) {
+      onUpdate(creature.id, { name: trimmed });
+    }
+    setEditingName(false);
+  };
+
+  const ts         = TYPE_STYLES[creature.type] || TYPE_STYLES.enemy;
+  const isPrepMode = viewMode === 'module';
+  const hpPct      = creature.maxHp > 0 ? (creature.currentHp / creature.maxHp) * 100 : 0;
+  const isDead     = creature.currentHp <= 0;
+  const isHurt     = creature.maxHp > 0 && creature.currentHp < creature.maxHp;
   const isBloodied = !isDead && hpPct <= 50;
-  const hpGradCls = hpPct > 75 ? 'hp-high' : hpPct > 50 ? 'hp-mid' : hpPct > 25 ? 'hp-low' : 'hp-crit';
 
   const baseCard  = TYPE_CARD_CLS[creature.type]  || 'card-enemy';
   const activeCls = TYPE_ACTIVE_CLS[creature.type] || 'card-active-enemy';
 
-  let cardCls = `relative rounded p-2 md:p-3 grid grid-cols-[4rem_1fr_13rem_3.5rem] md:grid-cols-[5rem_1fr_17rem_4rem] items-start gap-1.5 md:gap-2 transition-all duration-300 ${flashCls} `;
-  if (isTurn)       cardCls += `${activeCls} border-2 ${ts.border} scale-[1.01] z-10 turn-glow`;
-  else if (isNext)  cardCls += `${baseCard} border border-dashed border-[#8b6914]/50 border-l-4 ${ts.borderL}`;
-  else              cardCls += `${baseCard} border-l-4 border-y border-r border-[#8b6914]/30 ${ts.borderL} hover:brightness-105`;
-  if (isDead && creature.type !== 'player') cardCls += ' opacity-50 grayscale';
+  let cardCls = `relative rounded-lg overflow-hidden cursor-pointer transition-all duration-150 ${flashCls} `;
+  if (!isPrepMode && isTurn)      cardCls += `${activeCls} border-2 ${ts.border} z-10 turn-glow`;
+  else if (!isPrepMode && isNext) cardCls += `${baseCard} border border-dashed border-[#8b6914]/55 border-l-4 ${ts.borderL}`;
+  else                            cardCls += `${baseCard} border-l-4 border-y border-r border-[#8b6914]/30 ${ts.borderL} hover:brightness-[1.03]`;
+  if (isSelected)                 cardCls += ' ring-2 ring-[#8b6914] shadow-md';
+  if (!isPrepMode && isDead && creature.type !== 'player') cardCls += ' opacity-55 grayscale';
 
   const handleApply = (isDamage) => {
-    onApplyHpChange(creature.id, isDamage, hpInput || '1');
+    const val = hpInput || '1';
+    const parsed = parseInt(val, 10);
+    if (Number.isNaN(parsed) || parsed <= 0) { setHpInput(''); return; }
+    onApplyHpChange(creature.id, isDamage, parsed);
     setHpInput('');
   };
+
+  const rivItems = [
+    ...(creature.resistances     || []).map(v => ({ key: `r-${v}`, kind: 'res',  val: v, toggle: onToggleResistance })),
+    ...(creature.immunities      || []).map(v => ({ key: `i-${v}`, kind: 'inm',  val: v, toggle: onToggleImmunity })),
+    ...(creature.vulnerabilities || []).map(v => ({ key: `v-${v}`, kind: 'vuln', val: v, toggle: onToggleVulnerability })),
+  ];
 
   return (
     <div
       className={cardCls}
       style={isTurn ? { '--glow-color': ts.glow } : {}}
       ref={cardRef}
+      onClick={() => onSelect(creature.id)}
     >
-      {/* Initiative */}
-      <div className="flex flex-col items-center justify-center">
-        {combatIcons['initiative'] ? (
-          <img src={combatIcons['initiative']} alt="Ini" className="w-4 h-4 mb-0.5 opacity-60" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
-        ) : (
-          <span className="text-[9px] font-bold text-[#6b4c2a] uppercase tracking-widest mb-0.5">Ini</span>
-        )}
-        <input
-          type="number"
-          value={creature.initiative === '' ? '' : creature.initiative}
-          onChange={e => { const v = e.target.value; onUpdate(creature.id, { initiative: v === '' ? '' : parseInt(v, 10) }); }}
-          className={`w-14 md:w-16 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-xl md:text-2xl font-black font-mono focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
-          title="Editar Iniciativa"
-        />
-        {isTurn  && <div className={`text-[9px] font-bold ${ts.text} uppercase tracking-widest mt-0.5`}>Turno</div>}
-        {isNext  && <div className="text-[9px] font-bold text-[#6b4c2a] uppercase tracking-widest mt-0.5">Siguiente</div>}
-        {viewMode === 'module' && (
-          <button
-            onClick={() => onToggleInCombat && onToggleInCombat(creature.id)}
-            title={creature.inCombat ? 'Excluir del combate' : 'Incluir en el combate'}
-            className={`mt-1 text-[8px] font-bold px-1.5 py-0.5 rounded-full border transition-colors ${creature.inCombat ? 'bg-[#1a5c2a]/20 text-[#1a5c2a] border-[#1a5c2a]/40' : 'bg-[#e8d4a8]/60 text-[#8b6914]/60 border-[#8b6914]/20 hover:border-[#8b6914]/40'}`}
-          >
-            {creature.inCombat ? '✓ CaC' : '+ CaC'}
-          </button>
-        )}
-      </div>
-
-      {/* Name & conditions */}
-      <div className="min-w-0">
-        <div className="flex items-center gap-2 flex-wrap mb-1">
-          {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
-          <h3 className={`font-cinzel font-bold text-sm md:text-base truncate ${isDead ? 'line-through text-[#a08060]' : 'text-[#2c1a0e]'}`}>
-            {creature.name}
-          </h3>
-          <span className="flex items-center gap-1 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-2 pr-1 py-0.5 rounded-full border border-[#8b6914]/40" title="Clase de Armadura">
-            <i className="ph-bold ph-shield text-sm"></i>
-            <input
-              type="number"
-              value={creature.ac === '' ? '' : creature.ac}
-              onChange={e => { const v = e.target.value; onUpdate(creature.id, { ac: v === '' ? '' : parseInt(v, 10) }); }}
-              className="w-8 text-center bg-transparent hover:bg-[#e0ccaa] focus:bg-[#faf4e8] rounded text-[#2c1a0e] text-xs focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
-            />
-          </span>
-          <span className="flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-2 pr-1 py-0.5 rounded-full border border-[#8b6914]/40" title="Velocidad (pies)">
-            <i className="ph-bold ph-person-simple-run text-sm"></i>
-            <input
-              type="number"
-              value={creature.speed === undefined ? 30 : creature.speed}
-              onChange={e => { const v = e.target.value; onUpdate(creature.id, { speed: v === '' ? 30 : parseInt(v, 10) }); }}
-              className="w-8 text-center bg-transparent hover:bg-[#e0ccaa] focus:bg-[#faf4e8] rounded text-[#2c1a0e] text-xs focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
-            />
-            <span className="text-[9px] opacity-60">ft</span>
-          </span>
-          {/* Detail tabs */}
-          <div className="flex items-center gap-0.5 ml-1">
-            {DETAIL_TABS.map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => handleTabClick(tab.id)}
-                title={tab.label}
-                className={`flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-full border transition-colors ${
-                  activeDetailTab === tab.id
-                    ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
-                    : 'bg-[#e8d4a8] text-[#6b4c2a] border-[#8b6914]/40 hover:bg-[#d4c090] hover:text-[#2c1a0e]'
-                }`}
-              >
-                <i className={`ph-bold ${tab.icon} text-[9px]`}></i>
-                <span className="hidden sm:inline">{tab.label}</span>
-              </button>
-            ))}
-          </div>
-          {isBloodied && (
-            <span className="flex items-center gap-1 text-[10px] font-bold bg-[#7a1c1c]/10 text-[#7a1c1c] px-2 py-0.5 rounded-full border border-[#7a1c1c]/30">
-              <i className="ph-bold ph-drop text-xs"></i> Malherido
-            </span>
+      {/* ── Main single-row content ── */}
+      <div className="px-2 pt-1.5 pb-1.5 flex items-center gap-2 group/card">
+        {/* Col 1: Initiative (combat) OR Include-in-combat toggle (prep) */}
+        <div
+          className={`${isPrepMode ? 'w-7' : 'w-10'} flex flex-col items-center justify-center flex-shrink-0 leading-none`}
+          onClick={e => e.stopPropagation()}
+        >
+          {isPrepMode ? (
+            <button
+              type="button"
+              onClick={() => onToggleInCombat && onToggleInCombat(creature.id)}
+              title={creature.inCombat ? 'Marcada para entrar en combate (clic para desmarcar)' : 'Marcar para el próximo combate'}
+              className={`w-6 h-6 flex items-center justify-center rounded-md border transition-colors ${
+                creature.inCombat
+                  ? 'bg-[#1a5c2a] text-[#f2e0b6] border-[#1a5c2a] shadow-sm'
+                  : 'bg-[#faf4e8]/80 text-[#8a6d50] border-[#8b6914]/35 hover:border-[#8b6914]'
+              }`}
+            >
+              <i className={`ph-bold ${creature.inCombat ? 'ph-check' : 'ph-plus'} text-xs`}></i>
+            </button>
+          ) : (
+            <>
+              <input
+                type="number"
+                value={creature.initiative === '' ? '' : creature.initiative}
+                onChange={e => {
+                  const v = e.target.value;
+                  if (v === '') { onUpdate(creature.id, { initiative: '' }); return; }
+                  const parsed = parseInt(v, 10);
+                  if (!Number.isNaN(parsed)) onUpdate(creature.id, { initiative: parsed });
+                }}
+                className={`w-10 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-lg font-black font-mono leading-none py-0.5 focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
+                title="Editar Iniciativa"
+              />
+              {isTurn && <span className={`text-[8px] font-black ${ts.text} uppercase tracking-wider mt-0.5`}>Turno</span>}
+              {isNext && <span className="text-[8px] font-bold text-[#6b4c2a] uppercase tracking-wider mt-0.5">Sig.</span>}
+            </>
           )}
         </div>
 
-        {/* Conditions */}
-        <div className="flex flex-wrap gap-1">
-          {creature.conditions.map(cond => (
-            <ConditionBadge
-              key={cond}
-              cond={cond}
-              onRemove={() => onToggleCondition(creature.id, cond)}
-            />
-          ))}
-          <select
-            className="bg-[#faf4e8] text-[#6b4c2a] text-[10px] uppercase font-bold rounded border border-[#8b6914]/30 px-1 py-0.5 appearance-none cursor-pointer hover:bg-[#e0ccaa] focus:outline-none"
-            onChange={e => { if (e.target.value) onToggleCondition(creature.id, e.target.value); e.target.value = ''; }}
-            value=""
-          >
-            <option value="">+ Estado</option>
-            {CONDITIONS.filter(c => !creature.conditions.includes(c)).map(c => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-        </div>
+        {/* Col 2: Single-row Identity + AC + Gold + CR + Condition/RIV icon badges */}
+        {isPrepMode ? (
+          <div className="flex-1 min-w-0 flex items-center gap-1.5">
+            {creature.token ? (
+              <TokenAvatar
+                token={creature.token}
+                tokenFrame={creature.tokenFrame || 'auto'}
+                tokenMode={creature.tokenMode || 'circle'}
+                creatureType={creature.type}
+                name={creature.name}
+                size="sm"
+              />
+            ) : (
+              <span className="flex-shrink-0 scale-90">
+                {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
+              </span>
+            )}
 
-        {/* Stats block */}
-        {(() => {
-          const pb = creature.profBonus || 2;
-          const classPool = CLASS_SKILL_POOL[creature.characterClass] || [];
-          const STAT_DEFS = [
-            { key: 'str', label: 'FUE' }, { key: 'dex', label: 'DES' }, { key: 'con', label: 'CON' },
-            { key: 'int', label: 'INT' }, { key: 'wis', label: 'SAB' }, { key: 'cha', label: 'CAR' },
-          ];
-          const ProfBonusWidget = () => creature.type === 'player' ? (
-            <span className="text-[10px] font-mono font-bold text-[#1a3a6b]">+{pb}</span>
-          ) : (
-            <input
-              type="number" min="0" max="9"
-              value={pb}
-              onChange={e => onUpdate(creature.id, { profBonus: Math.max(0, parseInt(e.target.value) || 0) })}
-              className="w-7 h-4 text-center font-bold bg-[#faf4e8]/70 border border-[#8b6914]/30 rounded text-[10px] focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors text-[#1a3a6b] font-mono"
-            />
-          );
-          return (
-            <div className="mt-1.5 bg-[#faf4e8]/80 rounded border border-[#8b6914]/30">
-              {/* Header row: compact stats + toggle button */}
-              <div className="flex items-center px-2 py-1 gap-1">
-                <div className="flex justify-between flex-1 gap-0.5">
-                  {STAT_DEFS.map(stat => {
-                    const v      = parseInt(creature.stats?.[stat.key]);
-                    const mod    = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
-                    const modStr = isNaN(v) ? '—' : (mod >= 0 ? `+${mod}` : `${mod}`);
-                    const saveProf = creature.savingThrowProfs?.[stat.key] || false;
-                    const save   = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod);
-                    return (
-                      <div key={stat.key} className="flex flex-col items-center gap-0.5">
-                        <span className="text-[8px] font-bold text-[#6b4c2a] uppercase leading-tight">{stat.label}</span>
-                        <input
-                          type="text" maxLength="2"
-                          value={creature.stats?.[stat.key] || ''}
-                          onChange={e => onUpdateStat(creature.id, stat.key, e.target.value)}
-                          className="w-6 h-5 text-center font-bold bg-[#faf4e8]/70 border border-[#8b6914]/30 rounded text-[10px] focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors text-[#2c1a0e]"
-                        />
-                        <span className="text-[9px] text-[#6b4c2a] font-mono font-bold leading-tight">{modStr}</span>
-                        <button
-                          onClick={() => onToggleSavingThrowProf(creature.id, stat.key)}
-                          title={saveProf ? 'Sal. competente' : 'Sin comp. salvación'}
-                          className={`w-3 h-3 rounded-sm border transition-colors ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50 hover:border-[#1a3a6b]'}`}
-                        />
-                        <span className={`text-[9px] font-mono font-bold leading-tight ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`}>{save}</span>
+            {editingName ? (
+              <input
+                type="text"
+                autoFocus
+                value={nameDraft}
+                onClick={e => e.stopPropagation()}
+                onChange={e => setNameDraft(e.target.value)}
+                onBlur={commitEditName}
+                onKeyDown={e => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') commitEditName();
+                  if (e.key === 'Escape') setEditingName(false);
+                }}
+                aria-label="Renombrar criatura"
+                className="font-cinzel font-bold text-sm leading-snug text-[#2c1a0e] bg-white border border-[#8b6914] rounded px-1.5 py-0.5 min-w-[3.5rem] flex-1 focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
+              />
+            ) : (
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                <h3 className="font-cinzel font-bold text-sm leading-snug text-[#2c1a0e] truncate">
+                  {creature.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={startEditName}
+                  title="Renombrar"
+                  aria-label={`Renombrar a ${creature.name}`}
+                  className="p-0.5 rounded text-[#8a6d50] hover:text-[#2c1a0e] hover:bg-[#e8d4a8] opacity-35 group-hover/card:opacity-100 focus:opacity-100 transition-opacity flex-shrink-0"
+                >
+                  <i className="ph-bold ph-pencil-simple text-xs"></i>
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              {(creature.conditions || []).map(cond => (
+                <ConditionIconBadge
+                  key={cond}
+                  cond={cond}
+                  onRemove={() => onToggleCondition(creature.id, cond)}
+                />
+              ))}
+
+              {rivItems.map(({ key, kind, val, toggle }) => (
+                <RivIconBadge
+                  key={key}
+                  kind={kind}
+                  damageType={val}
+                  onRemove={() => toggle(creature.id, val)}
+                />
+              ))}
+
+              {creature.cr && creature.type !== 'player' && (
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0 rounded bg-[#faf4e8]/85 text-[#8b6914] border border-[#8b6914]/30 leading-5">
+                  CR {creature.cr}
+                </span>
+              )}
+
+              <span
+                className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-1.5 pr-1 py-0 rounded-full border border-[#8b6914]/40 flex-shrink-0 leading-5"
+                title="Clase de Armadura"
+                onClick={e => e.stopPropagation()}
+              >
+                <i className="ph-bold ph-shield text-[11px] text-[#5c3317]"></i>
+                <input
+                  type="number"
+                  value={creature.ac === '' ? '' : creature.ac}
+                  onChange={e => {
+                    const v = e.target.value;
+                    if (v === '') { onUpdate(creature.id, { ac: '' }); return; }
+                    const parsed = parseInt(v, 10);
+                    if (!Number.isNaN(parsed)) onUpdate(creature.id, { ac: Math.max(0, parsed) });
+                  }}
+                  className="w-6 text-center bg-transparent hover:bg-[#e0ccaa] focus:bg-[#faf4e8] rounded text-[#2c1a0e] text-[11px] font-bold focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
+                />
+              </span>
+
+              {creature.type === 'player' ? (
+                <PlayerGoldBadge
+                  creature={creature}
+                  partyTreasury={partyTreasury}
+                  onUpdate={onUpdate}
+                  onTransferPartyToPlayer={onTransferPartyToPlayer}
+                  onTransferPlayerToParty={onTransferPlayerToParty}
+                />
+              ) : (
+                <span className="w-[24px] flex-shrink-0" aria-hidden="true" />
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
+            {creature.token ? (
+              <TokenAvatar
+                token={creature.token}
+                tokenFrame={creature.tokenFrame || 'auto'}
+                tokenMode={creature.tokenMode || 'circle'}
+                creatureType={creature.type}
+                name={creature.name}
+                size="sm"
+                isTurn={isTurn}
+                isDead={isDead}
+              />
+            ) : (
+              <span className="flex-shrink-0 scale-90">
+                {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
+              </span>
+            )}
+
+            <h3 className={`font-cinzel font-bold text-sm leading-snug break-words ${isDead ? 'line-through text-[#8a6d50]' : 'text-[#2c1a0e]'}`}>
+              {creature.name}
+            </h3>
+
+            {/* Compact AC pill */}
+            <span
+              className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-1.5 pr-1 py-0 rounded-full border border-[#8b6914]/40 flex-shrink-0 leading-5"
+              title="Clase de Armadura"
+              onClick={e => e.stopPropagation()}
+            >
+              <i className="ph-bold ph-shield text-[11px] text-[#5c3317]"></i>
+              <input
+                type="number"
+                value={creature.ac === '' ? '' : creature.ac}
+                onChange={e => {
+                  const v = e.target.value;
+                  if (v === '') { onUpdate(creature.id, { ac: '' }); return; }
+                  const parsed = parseInt(v, 10);
+                  if (!Number.isNaN(parsed)) onUpdate(creature.id, { ac: Math.max(0, parsed) });
+                }}
+                className="w-6 text-center bg-transparent hover:bg-[#e0ccaa] focus:bg-[#faf4e8] rounded text-[#2c1a0e] text-[11px] font-bold focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
+              />
+            </span>
+
+            {/* Player Gold Purse badge (hover = balance, click = quick add/remove/transfer) */}
+            {creature.type === 'player' && (
+              <PlayerGoldBadge
+                creature={creature}
+                partyTreasury={partyTreasury}
+                onUpdate={onUpdate}
+                onTransferPartyToPlayer={onTransferPartyToPlayer}
+                onTransferPlayerToParty={onTransferPlayerToParty}
+              />
+            )}
+
+            {isBloodied && (
+              <span className="inline-flex items-center text-[#7a1c1c] flex-shrink-0" title="Malherido (≤50% PG)">
+                <i className="ph-fill ph-drop text-xs"></i>
+              </span>
+            )}
+
+            {/* Condition & Defense micro-icons */}
+            <div className="flex items-center gap-1 flex-wrap">
+              {(creature.conditions || []).map(cond => (
+                <ConditionIconBadge
+                  key={cond}
+                  cond={cond}
+                  onRemove={() => onToggleCondition(creature.id, cond)}
+                />
+              ))}
+
+              {rivItems.map(({ key, kind, val, toggle }) => (
+                <RivIconBadge
+                  key={key}
+                  kind={kind}
+                  damageType={val}
+                  onRemove={() => toggle(creature.id, val)}
+                />
+              ))}
+
+              <AddConditionButton
+                existingConditions={creature.conditions}
+                onAdd={cond => onToggleCondition(creature.id, cond)}
+              />
+            </div>
+
+            {/* Boss legendary dots (combat mode) */}
+            {creature.type === 'boss' && (
+              <div
+                className="inline-flex items-center gap-2 bg-[#e8d4a8]/60 px-1.5 py-0.5 rounded border border-[#4a1c6b]/25"
+                onClick={e => e.stopPropagation()}
+              >
+                {[
+                  { statType: 'legRes', label: 'RL', title: 'Resistencia Legendaria', onCls: 'bg-[#7a1c1c] border-[#7a1c1c]' },
+                  { statType: 'legAct', label: 'AL', title: 'Acción Legendaria',      onCls: 'bg-[#4a1c6b] border-[#4a1c6b]' },
+                ].map(({ statType, label, title, onCls }) => {
+                  const arr = Array.isArray(creature[statType])
+                    ? creature[statType]
+                    : Array.from({ length: creature[statType]?.total || 3 }, (_, i) => i >= (creature[statType]?.used || 0));
+                  return (
+                    <div key={statType} className="flex items-center gap-1" title={title}>
+                      <span className="text-[8px] uppercase text-[#5c3317] font-black">{label}</span>
+                      <div className="flex gap-0.5">
+                        {arr.map((on, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => onToggleBossStat(creature.id, statType, i)}
+                            title={`${title} ${i + 1}`}
+                            aria-label={`${title} ${i + 1}`}
+                            className={`w-3 h-3 rounded-full border transition-colors ${on ? onCls : 'bg-[#e8d4a8] border-[#8b6914]/40'}`}
+                          />
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
-                {/* Proficiency bonus + expand toggle */}
-                <div className="flex flex-col items-center gap-1 ml-1 pl-1.5 border-l border-[#8b6914]/30 flex-shrink-0">
-                  <span className="text-[7px] font-bold text-[#6b4c2a] uppercase leading-tight text-center">Comp</span>
-                  <ProfBonusWidget />
-                  <button
-                    onClick={() => setStatsExpanded(v => !v)}
-                    title={statsExpanded ? 'Ocultar habilidades' : 'Mostrar habilidades'}
-                    className={`w-5 h-5 flex items-center justify-center rounded border transition-colors mt-0.5 ${
-                      statsExpanded
-                        ? 'bg-[#1a5c2a]/15 border-[#1a5c2a]/60 text-[#1a5c2a]'
-                        : 'bg-[#e8d4a8] border-[#8b6914]/40 text-[#6b4c2a] hover:border-[#8b6914] hover:bg-[#e0ccaa]'
-                    }`}
-                  >
-                    <i className={`ph-bold ph-list-bullets text-[10px]`}></i>
-                  </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Col 3: Prep summary (Max HP + Heal Full) OR Combat HP + Damage/Heal */}
+        <div
+          className="flex items-center gap-1.5 flex-shrink-0"
+          onClick={e => e.stopPropagation()}
+        >
+          {isPrepMode ? (
+            <div className="flex items-center justify-end gap-1.5 w-[150px] flex-shrink-0">
+              <div className="flex items-center gap-1 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded-full px-2 py-0.5" title="Puntos de Golpe Máximos">
+                <i className="ph-bold ph-heart text-xs text-[#1a5c2a]"></i>
+                {isHurt && (
+                  <span className="font-cinzel font-black text-xs text-[#c2410c]">{creature.currentHp} /</span>
+                )}
+                <input
+                  type="number"
+                  min="0"
+                  value={creature.maxHp === '' ? '' : creature.maxHp}
+                  onChange={e => {
+                    const v = e.target.value;
+                    if (v === '') { onUpdate(creature.id, { maxHp: '' }); return; }
+                    const parsed = parseInt(v, 10);
+                    if (!Number.isNaN(parsed)) {
+                      const nextMax = Math.max(0, parsed);
+                      const wasFull = creature.currentHp === creature.maxHp;
+                      onUpdate(creature.id, wasFull ? { maxHp: nextMax, currentHp: nextMax } : { maxHp: nextMax });
+                    }
+                  }}
+                  className="w-8 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-white rounded text-[#2c1a0e] text-xs font-cinzel font-black focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
+                  title="Editar PV Máximos"
+                />
+                <span className="text-[9px] font-bold text-[#6b4c2a]">PV</span>
+              </div>
+
+              <button
+                type="button"
+                disabled={!isHurt}
+                onClick={() => isHurt && onUpdate(creature.id, {
+                  currentHp: creature.maxHp,
+                  tempHp: 0,
+                  deathSaves: { successes: 0, failures: 0 },
+                  conditions: (creature.conditions || []).filter(c => c !== 'Inconsciente'),
+                })}
+                title={isHurt ? 'Curar al máximo' : undefined}
+                aria-hidden={!isHurt}
+                tabIndex={isHurt ? 0 : -1}
+                className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35 transition-colors flex-shrink-0 ${
+                  isHurt ? '' : 'invisible pointer-events-none'
+                }`}
+              >
+                <i className="ph-bold ph-heart text-[10px]"></i>
+                Máx
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Diablo-style Health Orb + Max HP */}
+              <div className="flex items-center gap-1 flex-shrink-0">
+                <HealthOrb
+                  currentHp={creature.currentHp}
+                  maxHp={creature.maxHp}
+                  tempHp={creature.tempHp}
+                  size="md"
+                  isTurn={isTurn}
+                />
+                <div className="flex flex-col items-start leading-none">
+                  <div className="flex items-baseline gap-0.5">
+                    <span className="text-[9px] text-[#8a6d50] font-bold">/</span>
+                    <input
+                      type="number"
+                      value={creature.maxHp === '' ? '' : creature.maxHp}
+                      onChange={e => {
+                        const v = e.target.value;
+                        if (v === '') { onUpdate(creature.id, { maxHp: '' }); return; }
+                        const parsed = parseInt(v, 10);
+                        if (!Number.isNaN(parsed)) onUpdate(creature.id, { maxHp: Math.max(0, parsed) });
+                      }}
+                      className="w-8 text-left bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] rounded text-[#5c3317] text-[11px] font-bold focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
+                      title="Editar Vida Máxima"
+                    />
+                  </div>
+                  {(creature.tempHp || 0) > 0 && (
+                    <span className="text-[9px] font-bold text-[#1a3a6b] leading-tight" title="PG Temporales">
+                      +{creature.tempHp} tmp
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* Expanded: vertical stat rows with skills */}
-              {statsExpanded && (
-                <div className="border-t border-[#8b6914]/20 px-2 py-1.5">
-                  {STAT_DEFS.map(stat => {
-                    const v        = parseInt(creature.stats?.[stat.key]);
-                    const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
-                    const saveProf = creature.savingThrowProfs?.[stat.key] || false;
-                    const statSkills = SKILLS.filter(s => s.ability === stat.key);
-                    return (
-                      <div key={stat.key} className="flex gap-2 py-0.5 border-b last:border-b-0 border-[#8b6914]/12">
-                        {/* Stat label + save info */}
-                        <div className="flex items-center gap-1 flex-shrink-0 w-[80px]">
-                          <span className="text-[9px] font-bold text-[#6b4c2a] uppercase w-6 flex-shrink-0">{stat.label}</span>
-                          <div className="flex items-center gap-0.5">
-                            <button
-                              onClick={() => onToggleSavingThrowProf(creature.id, stat.key)}
-                              title={saveProf ? 'Sal. competente' : 'Sin comp. salvación'}
-                              className={`w-2.5 h-2.5 rounded-sm border transition-colors ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50 hover:border-[#1a3a6b]'}`}
-                            />
-                            <span className={`text-[9px] font-mono font-bold w-6 ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]/60'}`}>
-                              {isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod)}
-                            </span>
-                          </div>
-                        </div>
-                        {/* Skills for this stat */}
-                        <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                          {statSkills.map(skill => {
-                            const skillProf    = creature.skillProfs?.[skill.key] || false;
-                            const isClassSkill = classPool.includes(skill.key);
-                            const skillMod     = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(skillProf ? mod + pb : mod);
-                            return (
-                              <div key={skill.key} className="flex items-center gap-1 min-w-0">
-                                <button
-                                  onClick={() => onToggleSkillProf(creature.id, skill.key)}
-                                  title={skillProf ? 'Competente' : isClassSkill ? 'Disponible para clase' : 'Sin competencia'}
-                                  className={`flex-shrink-0 w-2.5 h-2.5 rounded-sm border transition-colors ${
-                                    skillProf
-                                      ? 'bg-[#1a5c2a] border-[#1a5c2a]'
-                                      : isClassSkill
-                                        ? 'bg-[#1a5c2a]/10 border-[#1a5c2a]/50 hover:border-[#1a5c2a]'
-                                        : 'bg-[#e8d4a8] border-[#8b6914]/40 hover:border-[#8b6914]'
-                                  }`}
-                                />
-                                <span className={`text-[9px] truncate leading-tight ${skillProf ? 'font-bold text-[#1a5c2a]' : isClassSkill ? 'text-[#2c6b3a]' : 'text-[#6b4c2a]'}`}>
-                                  {skill.label}
-                                </span>
-                                <span className={`text-[9px] font-mono font-bold ml-auto flex-shrink-0 ${skillProf ? 'text-[#1a5c2a]' : 'text-[#8b6914]'}`}>{skillMod}</span>
-                              </div>
-                            );
-                          })}
-                          {statSkills.length === 0 && (
-                            <span className="text-[8px] text-[#a08060] italic leading-tight">—</span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })()}
+              {/* Damage / Heal controls */}
+              <div className="flex items-center gap-0.5">
+                <input
+                  type="number"
+                  placeholder="0"
+                  min="0"
+                  value={hpInput}
+                  onChange={e => setHpInput(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') handleApply(true); }}
+                  title="Cantidad (Enter aplica daño)"
+                  className="w-10 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-xs font-cinzel font-bold focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] py-0.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleApply(false)}
+                  className="hp-btn-heal w-6 h-6"
+                  title="Curar"
+                  aria-label={`Curar a ${creature.name}`}
+                >
+                  <i className="ph-bold ph-heart text-xs"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApply(true)}
+                  className="hp-btn-dmg w-6 h-6"
+                  title="Dañar (Enter)"
+                  aria-label={`Dañar a ${creature.name}`}
+                >
+                  <i className="ph-bold ph-sword text-xs"></i>
+                </button>
+              </div>
+            </>
+          )}
 
-        {/* Boss legendary resources */}
-        {creature.type === 'boss' && (
-          <div className="flex flex-wrap gap-4 mt-2 bg-[#e8d4a8]/40 px-3 py-2 rounded border border-[#4a1c6b]/25">
-            {[
-              { statType: 'legRes', label: 'Res. Leg.', onCls: 'bg-[#7a1c1c] border-[#7a1c1c] shadow-[0_0_6px_rgba(122,28,28,0.4)]'     },
-              { statType: 'legAct', label: 'Acc. Leg.', onCls: 'bg-[#4a1c6b] border-[#4a1c6b] shadow-[0_0_6px_rgba(74,28,107,0.4)]' },
-            ].map(({ statType, label, onCls }) => {
-              const arr = Array.isArray(creature[statType])
-                ? creature[statType]
-                : Array.from({ length: creature[statType]?.total || 3 }, (_, i) => i >= (creature[statType]?.used || 0));
-              return (
-                <div key={statType} className="flex items-center gap-2">
-                  <span className="text-[10px] uppercase text-[#6b4c2a] font-bold tracking-wider">{label}</span>
-                  <div className="flex gap-1.5">
-                    {arr.map((on, i) => (
-                      <button
-                        key={i}
-                        onClick={() => onToggleBossStat(creature.id, statType, i)}
-                        className={`w-4 h-4 rounded-full border transition-colors ${on ? onCls : 'bg-[#e8d4a8] border-[#8b6914]/40'}`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+          {/* Duplicate & Delete */}
+          {pendingDelete ? (
+            <div className="flex items-center gap-0.5 pl-0.5">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(false)}
+                className="text-[9px] font-bold text-[#6b4c2a] hover:text-[#2c1a0e] px-1"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => { onRemove(creature.id); setPendingDelete(false); }}
+                className="text-[9px] font-bold bg-[#7a1c1c] text-[#f2e0b6] px-1.5 py-0.5 rounded"
+              >
+                Borrar
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-0.5 pl-0.5">
+              <button
+                type="button"
+                onClick={() => onDuplicate(creature.id)}
+                className="text-[#6b4c2a]/60 hover:text-[#1a5c2a] p-0.5 rounded transition-colors"
+                title="Duplicar criatura"
+                aria-label={`Duplicar a ${creature.name}`}
+              >
+                <i className="ph-bold ph-copy text-xs"></i>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingDelete(true)}
+                className="text-[#7a1c1c]/55 hover:text-[#7a1c1c] p-0.5 rounded transition-colors"
+                title="Eliminar"
+                aria-label={`Eliminar a ${creature.name}`}
+              >
+                <i className="ph-bold ph-x text-xs"></i>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* HP section */}
-      <div className="flex flex-col gap-1.5">
-
-        {/* ── HP counter row ── */}
-        <div className="flex justify-between items-end">
-          <span className="font-cinzel text-[8px] font-bold uppercase tracking-widest text-[#6b4c2a] leading-none mb-0.5">Puntos de Golpe</span>
-          {/* Max HP editable */}
-          <div className="flex items-baseline gap-0.5">
-            <span className="text-[9px] text-[#a08060] font-bold">/ </span>
-            <input
-              type="number"
-              value={creature.maxHp === '' ? '' : creature.maxHp}
-              onChange={e => { const v = e.target.value; onUpdate(creature.id, { maxHp: v === '' ? '' : parseInt(v, 10) }); }}
-              className="w-10 text-left bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] rounded text-[#6b4c2a] text-[11px] font-bold focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
-              title="Editar Vida Máxima"
-            />
-          </div>
-        </div>
-
-        {/* Big HP number */}
-        <div className="flex items-center gap-2">
-          <span className={`font-cinzel font-black leading-none select-none
-            ${isDead ? 'text-4xl hp-val-dead' : hpPct <= 25 ? 'text-4xl hp-val-crit' : hpPct <= 50 ? 'text-4xl hp-val-bloodied' : 'text-4xl hp-val-healthy'}
-            ${hpPct <= 25 && !isDead ? 'hp-heartbeat' : ''}`}
-          >
-            {creature.currentHp}
-          </span>
-          {isDead && <i className="ph-bold ph-skull text-[#6b1c1c] text-base opacity-60"></i>}
-          {!isDead && hpPct <= 25 && <i className="ph-bold ph-heart-break text-[#9b1c1c] text-xs opacity-70"></i>}
-        </div>
-
-        {/* HP bar */}
-        <div className="hp-track">
-          <div
-            className={`hp-track-fill ${hpGradCls} ${isTurn ? 'hp-bar-active' : ''}`}
-            style={{ width: `${Math.max(0, Math.min(100, hpPct))}%` }}
-          />
-        </div>
-
-        {/* Damage / Heal controls */}
-        <div className="flex items-stretch gap-1.5 mt-0.5">
-          <input
-            type="number" placeholder="0" min="0"
-            value={hpInput}
-            onChange={e => setHpInput(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') handleApply(true); }}
-            className="flex-1 min-w-0 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-sm font-cinzel font-bold focus:border-[#8b6914] focus:outline-none transition-colors text-[#2c1a0e] py-1"
-          />
-          <button onClick={() => handleApply(false)} className="hp-btn-heal w-8 py-1" title="Curar">
-            <i className="ph-bold ph-heart text-sm"></i>
-          </button>
-          <button onClick={() => handleApply(true)} className="hp-btn-dmg w-8 py-1" title="Dañar">
-            <i className="ph-bold ph-sword text-sm"></i>
-          </button>
-        </div>
-
-        {/* Temp HP badge */}
-        <div className={`temp-hp-badge mt-0.5 ${(creature.tempHp || 0) > 0 ? 'has-temp' : ''}`}>
-          <i className="ph-bold ph-shield-plus text-xs flex-shrink-0" style={{ color: (creature.tempHp || 0) > 0 ? '#1a3a6b' : '#8b6914' }}></i>
-          <input
-            type="number"
-            value={creature.tempHp || 0}
-            onChange={e => onUpdate(creature.id, { tempHp: Math.max(0, parseInt(e.target.value) || 0) })}
-            className={`w-10 text-center text-xs font-cinzel font-bold bg-transparent focus:outline-none transition-all
-              ${(creature.tempHp || 0) > 0 ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`}
-            title="Puntos de Golpe Temporales"
-          />
-          <span className={`font-cinzel text-[8px] font-bold uppercase tracking-wider whitespace-nowrap
-            ${(creature.tempHp || 0) > 0 ? 'text-[#1a3a6b]' : 'text-[#a08060]'}`}>
-            PG Temp
-          </span>
-        </div>
-
-        {/* Resistances / Immunities / Vulnerabilities */}
-        {[
-          { key: 'resistances',     label: 'RES',  toggle: onToggleResistance,    labelCls: 'text-[#1a3a6b]' },
-          { key: 'immunities',      label: 'INM',  toggle: onToggleImmunity,      labelCls: 'text-[#8b6914]' },
-          { key: 'vulnerabilities', label: 'VULN', toggle: onToggleVulnerability, labelCls: 'text-[#7a3c10]' },
-        ].map(({ key, label, toggle, labelCls }) => {
-          const vals = creature[key] || [];
-          return (
-            <div key={key} className="flex flex-wrap items-center gap-1">
-              <span className={`font-cinzel text-[8px] font-black uppercase tracking-wide ${labelCls} w-8 flex-shrink-0`}>{label}</span>
-              <select
-                className="bg-[#faf4e8] text-[#6b4c2a] text-[9px] font-bold rounded border border-[#8b6914]/30 px-1 py-0.5 appearance-none cursor-pointer hover:bg-[#e0ccaa] focus:outline-none max-w-[3rem]"
-                onChange={e => { if (e.target.value) toggle(creature.id, e.target.value); e.target.value = ''; }}
-                value=""
-              >
-                <option value="">+</option>
-                {DAMAGE_TYPES.filter(d => !vals.includes(d)).map(d => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-              {vals.map(val => {
-                const dmg = DAMAGE_TYPE_STYLES[val] || { color: '#6b4c2a', icon: 'ph-circle' };
-                return (
-                  <button
-                    key={val}
-                    onClick={() => toggle(creature.id, val)}
-                    style={{ color: dmg.color, borderColor: `${dmg.color}50`, backgroundColor: `${dmg.color}18` }}
-                    className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border hover:opacity-70 transition-opacity"
-                    title="Clic para quitar"
-                  >
-                    <i className={`ph-bold ${dmg.icon} text-[9px]`}></i>
-                    {val}
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })}
-
-        {/* Death saves */}
-        {isDead && creature.type === 'player' && (
-          <div className="death-saves-panel">
-            <div className="font-cinzel text-[8px] uppercase tracking-wider font-bold text-[#7a1c1c] mb-2 flex items-center gap-1.5">
+      {/* ── Death saves bar (players at 0 HP in combat) ── */}
+      {!isPrepMode && isDead && creature.type === 'player' && (
+        <div className="px-2 pb-1.5" onClick={e => e.stopPropagation()}>
+          <div className="death-saves-panel flex items-center justify-between gap-3 py-1 px-2">
+            <span className="font-cinzel text-[9px] uppercase tracking-wider font-bold text-[#7a1c1c] flex items-center gap-1">
               <i className="ph-bold ph-skull text-xs"></i>
               Salvaciones contra Muerte
-            </div>
-            <div className="flex justify-between items-center gap-2">
+            </span>
+            <div className="flex items-center gap-3">
               {[
-                { type: 'successes', label: 'Éxitos',  cls: 'success-filled', icon: 'ph-check' },
-                { type: 'failures',  label: 'Fallos',  cls: 'failure-filled', icon: 'ph-x'     },
+                { type: 'successes', label: 'Éxitos', cls: 'success-filled', icon: 'ph-check' },
+                { type: 'failures',  label: 'Fallos', cls: 'failure-filled', icon: 'ph-x'     },
               ].map(({ type, label, cls, icon }) => (
-                <div key={type} className="flex flex-col items-center gap-1">
-                  <span className="font-cinzel text-[7.5px] font-bold uppercase tracking-wider text-[#6b4c2a]">{label}</span>
+                <div key={type} className="flex items-center gap-1">
+                  <span className="font-cinzel text-[8px] font-bold uppercase text-[#5c3317]">{label}</span>
                   <div className="flex gap-1">
                     {[0, 1, 2].map(i => (
                       <button
                         key={i}
+                        type="button"
                         onClick={() => onToggleDeathSave(creature.id, type, i)}
-                        className={`death-save-dot ${i < creature.deathSaves[type] ? cls : ''}`}
+                        className={`death-save-dot ${i < (creature.deathSaves?.[type] || 0) ? cls : ''}`}
                         title={`${label} ${i + 1}`}
                       >
-                        {i < creature.deathSaves[type] && (
+                        {i < (creature.deathSaves?.[type] || 0) && (
                           <i className={`ph-bold ${icon} text-white`} style={{ fontSize: '8px' }}></i>
                         )}
                       </button>
@@ -515,77 +691,7 @@ export default function CreatureCard({
               ))}
             </div>
           </div>
-        )}
-      </div>
-
-      {/* Card actions */}
-      <div className="group flex flex-col items-end justify-start gap-0.5">
-        <button
-          onClick={() => onDuplicate(creature.id)}
-          className="text-[#6b4c2a] hover:text-[#1a5c2a] hover:bg-[#1a5c2a]/10 p-1 rounded transition-colors opacity-0 group-hover:opacity-100 transition-opacity duration-150"
-          title="Duplicar criatura"
-        >
-          <i className="ph-bold ph-copy text-sm"></i>
-        </button>
-      </div>
-
-      {/* Delete — top-right X */}
-      {pendingDelete ? (
-        <div className="absolute top-1 right-1 flex gap-1 items-center z-20">
-          <button
-            onClick={() => setPendingDelete(false)}
-            className="text-[9px] font-bold text-[#6b4c2a] hover:text-[#2c1a0e] px-1.5 py-0.5 rounded transition-colors"
-          >
-            Cancelar
-          </button>
-          <button
-            onClick={() => { onRemove(creature.id); setPendingDelete(false); }}
-            className="text-[9px] font-bold bg-[#7a1c1c]/20 hover:bg-[#7a1c1c]/40 text-[#7a1c1c] px-1.5 py-0.5 rounded transition-colors"
-          >
-            ¿Eliminar?
-          </button>
         </div>
-      ) : (
-        <button
-          onClick={() => setPendingDelete(true)}
-          className="absolute top-1 right-1 text-[#7a1c1c]/60 hover:text-[#7a1c1c] bg-[#7a1c1c]/0 hover:bg-[#7a1c1c]/15 p-0.5 rounded transition-colors z-20 opacity-40 hover:opacity-100"
-          title="Eliminar del combate"
-        >
-          <i className="ph-bold ph-x text-xs"></i>
-        </button>
-      )}
-
-
-      {/* Expandable details */}
-      {activeDetailTab !== null && (
-        <ExpandableDetails
-          creature={creature}
-          activeTab={activeDetailTab}
-          onUpdate={onUpdate}
-
-          onUpdateWeapon={onUpdateWeapon}
-          onAddWeapon={onAddWeapon}
-          onRemoveWeapon={onRemoveWeapon}
-          onToggleResistance={onToggleResistance}
-          onToggleImmunity={onToggleImmunity}
-          onToggleVulnerability={onToggleVulnerability}
-          onToggleArmorProf={onToggleArmorProf}
-          onToggleWeaponProf={onToggleWeaponProf}
-          onAddSpell={onAddSpell}
-          onAddSpells={onAddSpells}
-          onRemoveSpell={onRemoveSpell}
-          onSetCharacterClass={onSetCharacterClass}
-          onSetCreatureLevel={onSetCreatureLevel}
-          onUpdateClassResource={onUpdateClassResource}
-          onUpdateClassResourceMax={onUpdateClassResourceMax}
-          onApplyRest={onApplyRest}
-          onAddItem={onAddItem}
-          onRemoveItem={onRemoveItem}
-          onUpdateItem={onUpdateItem}
-          onAddNote={onAddNote}
-          onRemoveNote={onRemoveNote}
-          onUpdateNote={onUpdateNote}
-        />
       )}
     </div>
   );

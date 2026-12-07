@@ -8,9 +8,10 @@ import SpellPanelInline from './SpellPanelInline.jsx';
 import WeaponPickerModal from './WeaponPickerModal.jsx';
 import Open5eItemPickerModal from './Open5eItemPickerModal.jsx';
 import weaponsData from '../data/weapons.json';
-import { getClassIconUrl, getDiceIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
+import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
 import { rollDice, parseDamageFormula } from '../utils/dice.js';
+import { getEntryKind } from '../utils/combatActions.js';
 
 const WEAPON_MASTERY_MAP   = Object.fromEntries(weaponsData.map(w => [w.name, w.mastery]));
 const WEAPON_CATEGORY_MAP  = Object.fromEntries(weaponsData.map(w => [w.name, w.category]));
@@ -233,12 +234,31 @@ function DamageFormulaIcons({ dmgString, large = false }) {
   );
 }
 
+function ResourceCounter({ k, res, creatureId, onUpdateClassResource, onUpdateClassResourceMax }) {
+  return (
+    <div className="inline-flex flex-col gap-1 bg-[#faf4e8]/60 rounded px-2 py-1.5 border border-[#8b6914]/20 w-fit">
+      <span className="text-[10px] font-bold text-[#3d2512] whitespace-nowrap leading-tight">{res.label}</span>
+      <div className="flex items-center gap-0.5">
+        <button onClick={() => onUpdateClassResource(creatureId, k, res.current - 1)} disabled={res.current === 0}
+          className="w-5 h-5 flex items-center justify-center rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/20 text-[#7a1c1c] font-bold text-xs disabled:opacity-30 transition-colors">−</button>
+        <span className="font-mono font-bold text-sm text-[#2c1a0e] w-6 text-center">{res.current}</span>
+        <span className="text-[9px] text-[#a08060]">/</span>
+        <input type="number" value={res.max} onChange={e => onUpdateClassResourceMax(creatureId, k, e.target.value)}
+          className="w-7 text-center bg-transparent border-b border-[#8b6914]/30 text-[10px] font-mono text-[#6b4c2a] focus:outline-none" title="Máximo (editable)" />
+        <button onClick={() => onUpdateClassResource(creatureId, k, res.current + 1)} disabled={res.current >= res.max}
+          className="w-5 h-5 flex items-center justify-center rounded bg-[#1a5c2a]/10 hover:bg-[#1a5c2a]/20 text-[#1a5c2a] font-bold text-xs disabled:opacity-30 transition-colors">+</button>
+      </div>
+    </div>
+  );
+}
+
 export default function ExpandableDetails({
   creature,
   activeTab,
   readOnly = false,
   isPlayerView = false,
   lockClassProfile = false,
+  inInspector = false,
   onUpdateWeapon, onAddWeapon, onRemoveWeapon,
   onToggleResistance, onToggleImmunity, onToggleVulnerability,
   onToggleArmorProf, onToggleWeaponProf,
@@ -249,6 +269,9 @@ export default function ExpandableDetails({
 }) {
   const [collapsed, setCollapsed] = useState({
     weapons: false,
+    attacks: false,
+    actionDesc: false,
+    combatSpells: false,
     spells: false, resources: false,
     profs: true, notes: true,
     gold: true, items: true,
@@ -256,6 +279,7 @@ export default function ExpandableDetails({
   });
   const [weaponPickerIdx, setWeaponPickerIdx] = useState(null);
   const [dmgPopup, setDmgPopup] = useState(null); // { idx, suggestions }
+  const [showActionDescEditor, setShowActionDescEditor] = useState(false);
 
   function getDmgToken(value) {
     const parts = value.split(/[\s+]+/);
@@ -349,285 +373,545 @@ export default function ExpandableDetails({
 
 
   return (
-    <div className={`col-span-4 mt-2 pt-3 border-t border-[#8b6914]/30 animate-in fade-in duration-200${readOnly ? ' pointer-events-none select-none opacity-90' : ''}`}>
+    <div className={`${inInspector ? '' : 'col-span-4 mt-2 pt-3 border-t border-[#8b6914]/30 '}animate-in fade-in duration-200${readOnly ? ' pointer-events-none select-none opacity-90' : ''}`}>
 
       {/* ── COMBATE TAB ── */}
-      {activeTab === 'combate' && (
-        <div>
+      {activeTab === 'combate' && (() => {
+        const indexedEntries = (creature.weapons || []).map((w, idx) => ({
+          weapon: w,
+          idx,
+          kind: getEntryKind(w, creature.type),
+        }));
+        const weaponEntries = indexedEntries.filter(e => e.kind === 'weapon');
+        const attackEntries = indexedEntries.filter(e => e.kind === 'attack');
 
-          {/* Weapons */}
-          <SectionHeader icon="ph-crosshair" imgUrl={combatIcons['target']} label="Ataques y Armas" sectionKey="weapons" collapsed={collapsed} toggle={toggle} />
-          {!collapsed.weapons && (
-            <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {(creature.weapons || []).map((weapon, idx) => {
-                  const isSpell = weapon.isSpell === true;
-                  const spellLevelLabel = isSpell ? (weapon.spellLevel === 0 ? 'Truco' : `Nv.${weapon.spellLevel}`) : null;
-                  const rangeLabel = isSpell
-                    ? (weapon.spellRange || null)
-                    : (WEAPON_RANGE_MAP[weapon.name] || null);
-                  const wCat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
-                  const borderAccent = isSpell ? 'border-l-[#6b35a8]' : (wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]');
-                  const cardBg = isSpell ? 'bg-[#2a1045]/8' : 'bg-[#faf4e8]/80';
-                  return (
-                  <div key={idx} className={`group/weapon flex flex-row gap-2 ${cardBg} rounded p-1.5 border border-[#8b6914]/30 border-l-2 ${borderAccent}`} style={isSpell ? { background: 'color-mix(in srgb, #7a35c0 8%, #faf4e8 92%)' } : {}}>
-                    {/* Left: rows */}
-                    <div className="flex flex-col gap-1 flex-1 min-w-0">
-                    {/* Row 1: icon | name (with tooltip) | +atq | delete */}
-                    <div className="flex items-center gap-1.5">
-                      {isSpell ? (
-                        <span className="flex-shrink-0 w-4 h-4 flex items-center justify-center" title="Ataque de hechizo">
-                          <i className="ph-bold ph-sparkle text-sm" style={{ color: '#7a35c0' }}></i>
-                        </span>
-                      ) : (
-                      <button
-                        onClick={() => setWeaponPickerIdx(idx)}
-                        className="text-[#7a3c10] hover:text-[#a04010] transition-colors flex-shrink-0"
-                        title="Elegir arma de la lista"
-                      >
-                        {(() => {
-                          const cat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
-                          const iconUrl = combatIcons[cat] || combatIcons['melee'];
-                          return iconUrl ? (
-                            <img src={iconUrl} alt={cat} className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
-                          ) : (
-                            <i className="ph-bold ph-sword text-base"></i>
-                          );
-                        })()}
-                      </button>
-                      )}
-                      <div className="relative group/wdesc flex-1 min-w-0">
-                        <input
-                          type="text" placeholder="Arma / Ataque"
-                          value={weapon.name}
-                          onChange={e => onUpdateWeapon(creature.id, idx, 'name', e.target.value)}
-                          className="w-full bg-transparent text-xs px-1 border-b border-transparent focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] font-medium"
-                        />
-                        {weapon.description && (
-                          <div className="absolute bottom-full left-0 mb-2 w-56 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/wdesc:visible opacity-0 group-hover/wdesc:opacity-100 transition-opacity duration-150">
-                            <div className="leading-snug">{weapon.description}</div>
-                            <div className="absolute top-full left-4 border-4 border-transparent border-t-[#2c1a0e]"></div>
-                          </div>
-                        )}
-                      </div>
-                      {weapon.description && (
-                        <i className={`ph-bold ph-note-pencil text-[10px] flex-shrink-0 ${isSpell ? 'text-[#7a35c0]/60' : 'text-[#8b6914]/60'}`} title={weapon.description}></i>
-                      )}
-                      {spellLevelLabel && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0" style={{ color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }}>
-                          {spellLevelLabel}
-                        </span>
-                      )}
-                      {rangeLabel && (
-                        <span
-                          className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0"
-                          style={isSpell
-                            ? { color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }
-                            : { color: '#1a5c8b', backgroundColor: '#1a5c8b18', border: '1px solid #1a5c8b40' }
-                          }
+        const renderRollButtons = (weapon) => {
+          const pb = creature.profBonus ?? 2;
+          const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
+          const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
+          const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
+          const hitVal = weapon.hit !== '' && weapon.hit != null
+            ? String(weapon.hit)
+            : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : null);
+
+          const comps = parseDamageFormula(weapon.dmg);
+          const dmgParts = comps.map(c => {
+            if (c.dice) return c.dice + (c.mod || '');
+            if (c.flat) { const n = parseInt(c.flat); return isNaN(n) || n === 0 ? '' : n > 0 ? `+${n}` : `${n}`; }
+            return '';
+          }).filter(Boolean);
+          const dmgNotation = dmgParts.join('+').replace(/\+\+/g, '+').replace(/\+-/g, '-');
+          const hasDmgRoll = /\d*d\d+/i.test(dmgNotation);
+
+          let atkBtn = null;
+          if (hitVal && hitVal.trim()) {
+            const numericHit = parseInt(hitVal.replace('+', ''), 10) || 0;
+            const notation = numericHit >= 0 ? `1d20+${numericHit}` : `1d20${numericHit}`;
+            atkBtn = (
+              <button
+                type="button"
+                className="dice-roll-btn dice-roll-btn-atk"
+                title={`Tirar ataque: ${notation}`}
+                onClick={e => { e.stopPropagation(); rollDice(notation, `Ataque — ${weapon.name || 'Ataque'}`); }}
+              >
+                <i className="ph-bold ph-crosshair"></i>
+                <span>ATQ</span>
+              </button>
+            );
+          }
+
+          const dmgBtn = hasDmgRoll ? (
+            <button
+              type="button"
+              className="dice-roll-btn dice-roll-btn-dmg"
+              title={`Tirar daño: ${dmgNotation}`}
+              onClick={e => { e.stopPropagation(); rollDice(dmgNotation, `Daño — ${weapon.name || 'Ataque'}`, null, comps); }}
+            >
+              <i className="ph-bold ph-sword"></i>
+              <span>DMG</span>
+            </button>
+          ) : null;
+
+          if (!atkBtn && !dmgBtn) return null;
+          return (
+            <div className="flex flex-col gap-1 justify-center items-end flex-shrink-0">
+              {atkBtn}
+              {dmgBtn}
+            </div>
+          );
+        };
+
+        const renderDmgInput = (weapon, idx, placeholder = 'Daño y tipo') => (
+          <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+            {!isPlayerView && (
+              <div className="flex items-center gap-1 relative">
+                <input
+                  type="text"
+                  placeholder={placeholder}
+                  value={weapon.dmg || ''}
+                  onChange={e => {
+                    const val = e.target.value;
+                    onUpdateWeapon(creature.id, idx, 'dmg', val);
+                    const token = getDmgToken(val);
+                    const allTypes = Object.keys(DAMAGE_TYPE_STYLES);
+                    const suggestions = token === null ? [] :
+                      token ? allTypes.filter(t => t.toLowerCase().startsWith(token.toLowerCase()))
+                            : allTypes;
+                    setDmgPopup(suggestions.length ? { idx, suggestions } : null);
+                  }}
+                  onBlur={() => setTimeout(() => setDmgPopup(null), 120)}
+                  onKeyDown={e => { if (e.key === 'Escape') setDmgPopup(null); }}
+                  className="flex-1 min-w-0 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#7a1c1c] focus:outline-none focus:bg-white py-1 text-[#7a1c1c] font-mono"
+                />
+                {dmgPopup?.idx === idx && dmgPopup.suggestions.length > 0 && (
+                  <div className="absolute top-full left-0 right-0 mt-0.5 bg-[#2c1a0e] rounded shadow-xl z-50 overflow-hidden border border-[#8b6914]/40 max-h-48 overflow-y-auto">
+                    {dmgPopup.suggestions.map(type => {
+                      const s = DAMAGE_TYPE_STYLES[type];
+                      return (
+                        <button
+                          key={type}
+                          type="button"
+                          className="w-full flex items-center gap-1.5 px-2 py-1 text-left hover:bg-[#8b6914]/30 transition-colors"
+                          onMouseDown={e => {
+                            e.preventDefault();
+                            const token = getDmgToken(weapon.dmg || '');
+                            const next = applyDmgSuggestion(weapon.dmg || '', token, type);
+                            onUpdateWeapon(creature.id, idx, 'dmg', next);
+                            setDmgPopup(null);
+                          }}
                         >
-                          <i className="ph-bold ph-arrows-out-simple text-[8px]"></i>
-                          {rangeLabel}
-                        </span>
-                      )}
-                      {creature.type === 'player' ? (() => {
-                        const pb = creature.profBonus ?? 2;
-                        const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
-                        const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
-                        const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
-                        const isAuto = weapon.hit === '' && calcHit !== null;
-                        const displayVal = weapon.hit !== '' ? weapon.hit : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : '');
-                        return (
-                          <div className="flex flex-col items-center gap-0.5">
-                            <div className="flex items-center gap-0.5">
-                              <select
-                                value={weapon.hitStat || ''}
-                                onChange={e => onUpdateWeapon(creature.id, idx, 'hitStat', e.target.value)}
-                                title="Característica para el ataque"
-                                className="w-9 text-[9px] bg-[#faf4e8] border border-[#8b6914]/30 rounded py-0.5 text-[#2c1a0e] focus:outline-none"
-                              >
-                                <option value="">—</option>
-                                {[['str','FUE'],['dex','DES'],['int','INT'],['wis','SAB'],['cha','CAR']].map(([k,l]) => (
-                                  <option key={k} value={k}>{l}</option>
-                                ))}
-                              </select>
-                              <button
-                                onClick={() => onUpdateWeapon(creature.id, idx, 'hitProficient', !weapon.hitProficient)}
-                                title={weapon.hitProficient ? 'Con competencia' : 'Sin competencia'}
-                                className={`w-4 h-4 rounded-sm border flex-shrink-0 transition-colors ${weapon.hitProficient ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/40'}`}
-                              />
-                            </div>
-                            <input
-                              type="text" placeholder="+Atq"
-                              value={displayVal}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
-                              title={isAuto ? `Auto: ${displayVal} (borrar para recalcular)` : 'Bono manual (borrar para usar cálculo automático)'}
-                              className={`w-10 text-center border rounded text-xs focus:outline-none py-0.5 font-mono ${isAuto ? 'bg-[#e8d4a8]/60 border-[#8b6914]/20 text-[#8b6914] focus:bg-[#faf4e8] focus:border-[#1a3a6b]' : 'bg-[#faf4e8] border-[#8b6914]/40 text-[#1a3a6b] focus:border-[#1a3a6b] focus:bg-white'}`}
-                            />
-                          </div>
-                        );
-                      })() : (
-                        <input
-                          type="text" placeholder="+Atq"
-                          value={weapon.hit}
-                          onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
-                          className="w-10 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-1 text-[#1a3a6b] font-mono"
-                        />
-                      )}
-                      <button onClick={() => onRemoveWeapon(creature.id, idx)} className="text-[#6b4c2a] hover:text-[#7a1c1c] p-1 transition-colors flex-shrink-0" title="Eliminar Ataque">
-                        <i className="ph-bold ph-x text-xs"></i>
-                      </button>
-                    </div>
-                    {/* Row 2: mastery | damage */}
-                    <div className="flex items-center justify-between gap-1.5 pl-6">
-                      {(() => {
-                        const mastery = WEAPON_MASTERY_MAP[weapon.name];
-                        if (!mastery) return <span />;
-                        return (
-                          <div className="relative group/mastery flex-shrink-0">
-                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border cursor-default select-none ${MASTERY_COLORS[mastery]}`}>
-                              {mastery}
-                            </span>
-                            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-52 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/mastery:visible opacity-0 group-hover/mastery:opacity-100 transition-opacity duration-150">
-                              <div className="font-bold mb-0.5">{mastery}</div>
-                              <div className="leading-snug opacity-90">{MASTERY_DESCRIPTIONS[mastery]}</div>
-                              <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#2c1a0e]"></div>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                      <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                        {!isPlayerView && (
-                          <div className="flex items-center gap-1 relative">
-                            <input
-                              type="text" placeholder="Daño y tipo"
-                              value={weapon.dmg}
-                              onChange={e => {
-                                const val = e.target.value;
-                                onUpdateWeapon(creature.id, idx, 'dmg', val);
-                                const token = getDmgToken(val);
-                                const allTypes = Object.keys(DAMAGE_TYPE_STYLES);
-                                const suggestions = token === null ? [] :
-                                  token ? allTypes.filter(t => t.toLowerCase().startsWith(token.toLowerCase()))
-                                        : allTypes;
-                                setDmgPopup(suggestions.length ? { idx, suggestions } : null);
-                              }}
-                              onBlur={() => setTimeout(() => setDmgPopup(null), 120)}
-                              onKeyDown={e => { if (e.key === 'Escape') setDmgPopup(null); }}
-                              className="flex-1 min-w-0 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#7a1c1c] focus:outline-none focus:bg-white py-1 text-[#7a1c1c] font-mono"
-                            />
-                            {dmgPopup?.idx === idx && dmgPopup.suggestions.length > 0 && (
-                              <div className="absolute top-full left-0 right-8 mt-0.5 bg-[#2c1a0e] rounded shadow-xl z-50 overflow-hidden border border-[#8b6914]/40">
-                                {dmgPopup.suggestions.map(type => {
-                                  const s = DAMAGE_TYPE_STYLES[type];
-                                  return (
-                                    <button key={type}
-                                      className="w-full flex items-center gap-1.5 px-2 py-1 text-left hover:bg-[#8b6914]/30 transition-colors"
-                                      onMouseDown={e => {
-                                        e.preventDefault();
-                                        const token = getDmgToken(weapon.dmg);
-                                        const next = applyDmgSuggestion(weapon.dmg, token, type);
-                                        onUpdateWeapon(creature.id, idx, 'dmg', next);
-                                        setDmgPopup(null);
-                                      }}
-                                    >
-                                      <i className={`ph-bold ${s.icon} text-[10px] flex-shrink-0`} style={{ color: s.color }} />
-                                      <span className="text-[11px] font-bold" style={{ color: s.color }}>{type}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        <DamageFormulaIcons dmgString={weapon.dmg} large={isPlayerView} />
-                      </div>
-                    </div>
-                    {/* Description — slides in on card hover */}
-                    <div className="max-h-0 overflow-hidden group-hover/weapon:max-h-16 transition-all duration-200">
-                      <input
-                        type="text"
-                        value={weapon.description || ''}
-                        onChange={e => onUpdateWeapon(creature.id, idx, 'description', e.target.value)}
-                        placeholder="Nota especial (aparece al pasar el ratón)..."
-                        className="w-full bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] focus:outline-none placeholder-[#a08060] italic"
-                      />
-                    </div>
-                    </div>{/* end left column */}
-                    {/* Right column: ATQ + DMG stacked */}
-                    <div className="flex flex-col gap-1 justify-center items-end flex-shrink-0">
-                      {(() => {
-                        const pb = creature.profBonus ?? 2;
-                        const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
-                        const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
-                        const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
-                        const hitVal = weapon.hit !== '' ? weapon.hit : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : null);
-                        if (!hitVal) return null;
-                        const numericHit = parseInt(hitVal.replace('+', '')) || 0;
-                        const notation = numericHit >= 0 ? `1d20+${numericHit}` : `1d20${numericHit}`;
-                        return (
-                          <button
-                            className="dice-roll-btn dice-roll-btn-atk"
-                            title={`Tirar ataque: ${notation}`}
-                            onClick={e => { e.stopPropagation(); rollDice(notation, `Ataque — ${weapon.name || 'Arma'}`); }}
-                          >
-                            <i className="ph-bold ph-crosshair"></i>
-                            <span>ATQ</span>
-                          </button>
-                        );
-                      })()}
-                      {(() => {
-                        const comps = parseDamageFormula(weapon.dmg);
-                        if (!comps.length) return null;
-                        const parts = comps.map(c => {
-                          if (c.dice) return c.dice + (c.mod || '');
-                          if (c.flat) { const n = parseInt(c.flat); return isNaN(n) || n === 0 ? '' : n > 0 ? `+${n}` : `${n}`; }
-                          return '';
-                        }).filter(Boolean);
-                        const notation = parts.join('+').replace(/\+\+/g, '+').replace(/\+-/g, '-');
-                        if (!/\d*d\d+/i.test(notation)) return null;
-                        return (
-                          <button
-                            className="dice-roll-btn dice-roll-btn-dmg"
-                            title={`Tirar daño: ${notation}`}
-                            onClick={e => { e.stopPropagation(); rollDice(notation, `Daño — ${weapon.name || 'Arma'}`, null, comps); }}
-                          >
-                            <i className="ph-bold ph-sword"></i>
-                            <span>DMG</span>
-                          </button>
-                        );
-                      })()}
-                    </div>
+                          <i className={`ph-bold ${s.icon} text-[10px] flex-shrink-0`} style={{ color: s.color }} />
+                          <span className="text-[11px] font-bold" style={{ color: s.color }}>{type}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  );
-                })}
-            </div>
-            <div className="flex gap-3 ml-1 mt-2">
+                )}
+              </div>
+            )}
+            <DamageFormulaIcons dmgString={weapon.dmg} large={isPlayerView} />
+          </div>
+        );
+
+        const weaponsSection = (
+          <div key="weapons-section">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <button
-                onClick={() => onAddWeapon(creature.id)}
-                className="text-[10px] uppercase font-bold text-[#6b4c2a] hover:text-[#1a3a6b] flex items-center gap-1 transition-colors"
+                type="button"
+                onClick={() => toggle('weapons')}
+                className="flex items-center gap-1.5 group"
               >
-                <i className="ph-bold ph-plus"></i> Añadir Ataque
+                {combatIcons['melee'] ? (
+                  <img src={combatIcons['melee']} alt="" className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                ) : (
+                  <i className="ph-bold ph-sword text-[#7a3c10] text-sm"></i>
+                )}
+                <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                  Armas {weaponEntries.length > 0 ? `(${weaponEntries.length})` : ''}
+                </span>
+                <i className={`ph-bold ph-caret-down text-[#6b4c2a] text-xs transition-transform duration-150 ${collapsed.weapons ? '' : 'rotate-180'}`}></i>
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCollapsed(p => ({ ...p, weapons: false }));
+                    setWeaponPickerIdx(-1);
+                  }}
+                  className="text-[10px] uppercase font-bold text-[#7a3c10] hover:text-[#a04010] inline-flex items-center gap-0.5 transition-colors"
+                >
+                  <i className="ph-bold ph-sword text-[10px]"></i> Del catálogo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCollapsed(p => ({ ...p, weapons: false }));
+                    onAddWeapon(creature.id, { kind: 'weapon', name: '', hit: '', dmg: '', description: '', hitStat: '', hitProficient: false });
+                  }}
+                  className="text-[10px] uppercase font-bold text-[#6b4c2a] hover:text-[#1a3a6b] inline-flex items-center gap-0.5 transition-colors"
+                >
+                  <i className="ph-bold ph-plus text-[10px]"></i> Arma manual
+                </button>
+              </div>
+            </div>
+
+            {!collapsed.weapons && (
+              weaponEntries.length === 0 ? (
+                <p className="text-[11px] text-[#8a6d50] italic ml-1 mb-1">
+                  Sin armas equipadas.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {weaponEntries.map(({ weapon, idx }) => {
+                    const rangeLabel = weapon.range || WEAPON_RANGE_MAP[weapon.name] || null;
+                    const wCat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
+                    const borderAccent = wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]';
+                    return (
+                      <div key={idx} className={`group/weapon flex flex-row gap-2 bg-[#faf4e8]/85 rounded p-1.5 border border-[#8b6914]/30 border-l-2 ${borderAccent}`}>
+                        <div className="flex flex-col gap-1 flex-1 min-w-0">
+                          {/* Row 1: icon | name | range | +atq | swap | delete */}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setWeaponPickerIdx(idx)}
+                              className="text-[#7a3c10] hover:text-[#a04010] transition-colors flex-shrink-0"
+                              title="Elegir arma del catálogo"
+                            >
+                              {combatIcons[wCat] || combatIcons['melee'] ? (
+                                <img src={combatIcons[wCat] || combatIcons['melee']} alt={wCat} className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                              ) : (
+                                <i className="ph-bold ph-sword text-base"></i>
+                              )}
+                            </button>
+                            <div className="relative group/wdesc flex-1 min-w-0">
+                              <input
+                                type="text"
+                                placeholder="Nombre del arma"
+                                value={weapon.name || ''}
+                                onChange={e => onUpdateWeapon(creature.id, idx, 'name', e.target.value)}
+                                className="w-full bg-transparent text-xs px-1 border-b border-transparent focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] font-semibold"
+                              />
+                              {weapon.description && (
+                                <div className="absolute bottom-full left-0 mb-2 w-56 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/wdesc:visible opacity-0 group-hover/wdesc:opacity-100 transition-opacity duration-150">
+                                  <div className="leading-snug">{weapon.description}</div>
+                                  <div className="absolute top-full left-4 border-4 border-transparent border-t-[#2c1a0e]"></div>
+                                </div>
+                              )}
+                            </div>
+                            {weapon.description && (
+                              <i className="ph-bold ph-note-pencil text-[10px] flex-shrink-0 text-[#8b6914]/60" title={weapon.description}></i>
+                            )}
+                            {rangeLabel && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0"
+                                style={{ color: '#1a5c8b', backgroundColor: '#1a5c8b18', border: '1px solid #1a5c8b40' }}
+                              >
+                                <i className="ph-bold ph-arrows-out-simple text-[8px]"></i>
+                                {rangeLabel}
+                              </span>
+                            )}
+                            {creature.type === 'player' ? (() => {
+                              const pb = creature.profBonus ?? 2;
+                              const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
+                              const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
+                              const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
+                              const isAuto = (weapon.hit === '' || weapon.hit == null) && calcHit !== null;
+                              const displayVal = weapon.hit !== '' && weapon.hit != null ? weapon.hit : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : '');
+                              return (
+                                <div className="flex flex-col items-center gap-0.5">
+                                  <div className="flex items-center gap-0.5">
+                                    <select
+                                      value={weapon.hitStat || ''}
+                                      onChange={e => onUpdateWeapon(creature.id, idx, 'hitStat', e.target.value)}
+                                      title="Característica para el ataque"
+                                      className="w-9 text-[9px] bg-[#faf4e8] border border-[#8b6914]/30 rounded py-0.5 text-[#2c1a0e] focus:outline-none"
+                                    >
+                                      <option value="">—</option>
+                                      {[['str','FUE'],['dex','DES'],['int','INT'],['wis','SAB'],['cha','CAR']].map(([k,l]) => (
+                                        <option key={k} value={k}>{l}</option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => onUpdateWeapon(creature.id, idx, 'hitProficient', !weapon.hitProficient)}
+                                      title={weapon.hitProficient ? 'Con competencia' : 'Sin competencia'}
+                                      className={`w-4 h-4 rounded-sm border flex-shrink-0 transition-colors ${weapon.hitProficient ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/40'}`}
+                                    />
+                                  </div>
+                                  <input
+                                    type="text"
+                                    placeholder="+Atq"
+                                    value={displayVal}
+                                    onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
+                                    title={isAuto ? `Auto: ${displayVal} (borrar para recalcular)` : 'Bono manual (borrar para usar cálculo automático)'}
+                                    className={`w-10 text-center border rounded text-xs focus:outline-none py-0.5 font-mono ${isAuto ? 'bg-[#e8d4a8]/60 border-[#8b6914]/20 text-[#8b6914] focus:bg-[#faf4e8] focus:border-[#1a3a6b]' : 'bg-[#faf4e8] border-[#8b6914]/40 text-[#1a3a6b] focus:border-[#1a3a6b] focus:bg-white'}`}
+                                  />
+                                </div>
+                              );
+                            })() : (
+                              <input
+                                type="text"
+                                placeholder="+Atq"
+                                value={weapon.hit || ''}
+                                onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
+                                className="w-10 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-1 text-[#1a3a6b] font-mono"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onUpdateWeapon(creature.id, idx, 'kind', 'attack')}
+                              className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/20 text-[#7a1c1c] border border-[#7a1c1c]/30 transition-colors flex-shrink-0"
+                              title="Mover a la sección Ataques y Acciones"
+                            >
+                              <i className="ph-bold ph-arrows-left-right text-[9px]"></i>
+                              <span>Ataque</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveWeapon(creature.id, idx)}
+                              className="text-[#6b4c2a] hover:text-[#7a1c1c] p-0.5 transition-colors flex-shrink-0"
+                              title="Eliminar Arma"
+                            >
+                              <i className="ph-bold ph-x text-xs"></i>
+                            </button>
+                          </div>
+
+                          {/* Row 2: mastery | damage */}
+                          <div className="flex items-center justify-between gap-1.5 pl-6">
+                            {(() => {
+                              const mastery = WEAPON_MASTERY_MAP[weapon.name];
+                              if (!mastery) return <span />;
+                              return (
+                                <div className="relative group/mastery flex-shrink-0">
+                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border cursor-default select-none ${MASTERY_COLORS[mastery]}`}>
+                                    {mastery}
+                                  </span>
+                                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-52 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/mastery:visible opacity-0 group-hover/mastery:opacity-100 transition-opacity duration-150">
+                                    <div className="font-bold mb-0.5">{mastery}</div>
+                                    <div className="leading-snug opacity-90">{MASTERY_DESCRIPTIONS[mastery]}</div>
+                                    <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#2c1a0e]"></div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                            {renderDmgInput(weapon, idx, 'Daño y tipo')}
+                          </div>
+
+                          {/* Weapon note — slides in on hover */}
+                          <div className="max-h-0 overflow-hidden group-hover/weapon:max-h-16 transition-all duration-200">
+                            <input
+                              type="text"
+                              value={weapon.description || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'description', e.target.value)}
+                              placeholder="Nota especial del arma (ej. +1 mágico, versátil 1d10)..."
+                              className="w-full bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] focus:outline-none placeholder-[#a08060] italic"
+                            />
+                          </div>
+                        </div>
+                        {renderRollButtons(weapon)}
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </div>
+        );
+
+        const attacksSection = (
+          <div key="attacks-section">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <button
+                type="button"
+                onClick={() => toggle('attacks')}
+                className="flex items-center gap-1.5 group"
+              >
+                {combatIcons['target'] ? (
+                  <img src={combatIcons['target']} alt="" className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                ) : (
+                  <i className="ph-bold ph-crosshair text-[#7a1c1c] text-sm"></i>
+                )}
+                <span className="text-[10px] uppercase font-bold text-[#7a1c1c] tracking-wider">
+                  Ataques y Acciones {attackEntries.length > 0 ? `(${attackEntries.length})` : ''}
+                </span>
+                <i className={`ph-bold ph-caret-down text-[#7a1c1c] text-xs transition-transform duration-150 ${collapsed.attacks ? '' : 'rotate-180'}`}></i>
               </button>
               <button
-                onClick={() => setWeaponPickerIdx(-1)}
-                className="text-[10px] uppercase font-bold text-[#7a3c10] hover:text-[#a04010] flex items-center gap-1 transition-colors"
+                type="button"
+                onClick={() => {
+                  setCollapsed(p => ({ ...p, attacks: false }));
+                  onAddWeapon(creature.id, { kind: 'attack', name: '', hit: '', saveDc: '', recharge: '', range: '', dmg: '', description: '' });
+                }}
+                className="text-[10px] uppercase font-bold text-[#7a1c1c] hover:text-[#5c1010] inline-flex items-center gap-0.5 transition-colors"
               >
-                <i className="ph-bold ph-sword"></i> Añadir Arma
+                <i className="ph-bold ph-plus text-[10px]"></i> Añadir Ataque / Acción
               </button>
             </div>
+
+            {!collapsed.attacks && (
+              attackEntries.length === 0 ? (
+                <p className="text-[11px] text-[#8a6d50] italic ml-1 mb-1">
+                  Sin ataques naturales ni acciones especiales.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {attackEntries.map(({ weapon, idx }) => {
+                    const isSpell = weapon.isSpell === true;
+                    const spellLevelLabel = isSpell ? (weapon.spellLevel === 0 ? 'Truco' : `Nv.${weapon.spellLevel}`) : null;
+                    const borderAccent = isSpell ? 'border-l-[#6b35a8]' : 'border-l-[#7a1c1c]';
+                    const cardStyle = isSpell ? { background: 'color-mix(in srgb, #7a35c0 8%, #faf4e8 92%)' } : {};
+                    return (
+                      <div
+                        key={idx}
+                        className={`group/attack flex flex-row gap-2 bg-[#faf4e8]/90 rounded-lg p-2 border border-[#8b6914]/30 border-l-2 ${borderAccent}`}
+                        style={cardStyle}
+                      >
+                        <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+                          {/* Row 1: Icon + Name + Badges/Quick metadata + +Atq + Swap + Delete */}
+                          <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+                            <span className="flex-shrink-0 w-4 h-4 flex items-center justify-center" title={isSpell ? 'Ataque de conjuro' : 'Ataque / Acción'}>
+                              <i className={`ph-bold ${isSpell ? 'ph-sparkle text-[#7a35c0]' : 'ph-flame text-[#7a1c1c]'} text-sm`}></i>
+                            </span>
+                            <input
+                              type="text"
+                              placeholder="Ataque o acción (ej. Mordisco, Aliento de Fuego, Multiataque)"
+                              value={weapon.name || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'name', e.target.value)}
+                              className="flex-1 min-w-[7rem] bg-transparent text-xs px-1 border-b border-transparent focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] font-bold"
+                            />
+                            {spellLevelLabel && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0" style={{ color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }}>
+                                {spellLevelLabel}
+                              </span>
+                            )}
+                            <input
+                              type="text"
+                              placeholder="+Atq"
+                              title="Bono de ataque (ej. +6)"
+                              value={weapon.hit || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
+                              className="w-11 text-center bg-[#faf4e8] border border-[#8b6914]/35 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-0.5 text-[#1a3a6b] font-mono flex-shrink-0"
+                            />
+                            <input
+                              type="text"
+                              placeholder="CD"
+                              title="Tirada de salvación (ej. CD 14 DES)"
+                              value={weapon.saveDc || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'saveDc', e.target.value)}
+                              className="w-20 text-center bg-[#4a1c6b]/8 border border-[#4a1c6b]/30 rounded text-[11px] focus:border-[#4a1c6b] focus:outline-none focus:bg-white py-0.5 text-[#4a1c6b] font-bold flex-shrink-0 placeholder-[#4a1c6b]/45"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Recarga"
+                              title="Recarga o usos (ej. 5-6, 1/día)"
+                              value={weapon.recharge || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'recharge', e.target.value)}
+                              className="w-16 text-center bg-[#8b6914]/10 border border-[#8b6914]/30 rounded text-[10px] focus:border-[#8b6914] focus:outline-none focus:bg-white py-0.5 text-[#5c3317] font-semibold flex-shrink-0 placeholder-[#8a6d50]/60"
+                            />
+                            {!isSpell && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateWeapon(creature.id, idx, 'kind', 'weapon')}
+                                className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#7a3c10]/10 hover:bg-[#7a3c10]/20 text-[#7a3c10] border border-[#7a3c10]/30 transition-colors flex-shrink-0"
+                                title="Mover a la sección Armas"
+                              >
+                                <i className="ph-bold ph-arrows-left-right text-[9px]"></i>
+                                <span>Arma</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onRemoveWeapon(creature.id, idx)}
+                              className="text-[#6b4c2a] hover:text-[#7a1c1c] p-0.5 transition-colors flex-shrink-0"
+                              title="Eliminar Ataque / Acción"
+                            >
+                              <i className="ph-bold ph-x text-xs"></i>
+                            </button>
+                          </div>
+
+                          {/* Row 2: Range/Area + Damage formula */}
+                          <div className="flex items-start gap-1.5 pl-5">
+                            <input
+                              type="text"
+                              placeholder="Alcance / Área"
+                              title="Alcance o área (ej. 5 pies, Cono 15 pies)"
+                              value={weapon.range || weapon.spellRange || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'range', e.target.value)}
+                              className="w-28 bg-[#faf4e8] border border-[#8b6914]/30 rounded px-1.5 py-1 text-[11px] text-[#1a5c8b] font-semibold focus:border-[#1a5c8b] focus:outline-none focus:bg-white flex-shrink-0 placeholder-[#8a6d50]/60"
+                            />
+                            {renderDmgInput(weapon, idx, 'Daño y tipo (ej. 3d6 Fuego)')}
+                          </div>
+
+                          {/* Row 3: Always-visible Description / Effect */}
+                          <div className="pl-5">
+                            <textarea
+                              rows={weapon.description && weapon.description.length > 90 ? 2 : 1}
+                              value={weapon.description || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'description', e.target.value)}
+                              placeholder="Descripción / efecto (ej. Hace dos ataques, derriba si falla FUE, mitad daño con éxito...)"
+                              className="w-full bg-[#f0e6cc]/45 hover:bg-[#faf4e8] focus:bg-white border border-[#8b6914]/20 focus:border-[#8b6914]/60 rounded px-2 py-1 text-[11px] text-[#3d2512] leading-snug focus:outline-none resize-y placeholder-[#a08060]"
+                            />
+                          </div>
+                        </div>
+
+                        {renderRollButtons(weapon)}
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </div>
+        );
+
+        const isPlayer = creature.type === 'player';
+
+        return (
+        <div className="flex flex-col gap-4">
+          {isPlayer ? (
+            <>
+              {weaponsSection}
+              <div className="pt-3 border-t border-[#8b6914]/25">{attacksSection}</div>
             </>
+          ) : (
+            <>
+              {attacksSection}
+              <div className="pt-3 border-t border-[#8b6914]/25">{weaponsSection}</div>
+            </>
+          )}
+
+          {/* General Traits / Action Notes (`actionDescription`) */}
+          {(creature.actionDescription?.trim() || showActionDescEditor) ? (
+            <div className="pt-3 border-t border-[#8b6914]/25">
+              <button
+                type="button"
+                onClick={() => toggle('actionDesc')}
+                className="flex items-center justify-between w-full mb-1.5"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                  <i className="ph-bold ph-scroll text-xs"></i>
+                  Rasgos y Notas de Acción
+                </span>
+                <i className={`ph-bold ph-caret-down text-[#6b4c2a] text-xs transition-transform duration-150 ${collapsed.actionDesc ? '' : 'rotate-180'}`}></i>
+              </button>
+              {!collapsed.actionDesc && (
+                <textarea
+                  value={creature.actionDescription || ''}
+                  onChange={e => onUpdate(creature.id, { actionDescription: e.target.value })}
+                  placeholder="Rasgos pasivos, tácticas de manada, aura, notas de combate..."
+                  className="w-full min-h-[58px] bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:border-[#8b6914] focus:outline-none resize-y custom-scrollbar"
+                />
+              )}
+            </div>
+          ) : (
+            <div className="flex justify-end -mt-2">
+              <button
+                type="button"
+                onClick={() => setShowActionDescEditor(true)}
+                className="text-[10px] font-bold text-[#8a6d50] hover:text-[#5c3317] inline-flex items-center gap-1 transition-colors"
+              >
+                <i className="ph-bold ph-scroll text-[11px]"></i>
+                + Añadir rasgos / notas de acción
+              </button>
+            </div>
           )}
 
           {weaponPickerIdx !== null && (
             <WeaponPickerModal
               onSelect={w => {
                 if (weaponPickerIdx === -1) {
-                  const newIdx = (creature.weapons || []).length;
-                  onAddWeapon(creature.id);
-                  onUpdateWeapon(creature.id, newIdx, 'name', w.name);
-                  onUpdateWeapon(creature.id, newIdx, 'dmg', w.dmg);
+                  onAddWeapon(creature.id, {
+                    kind: 'weapon',
+                    name: w.name,
+                    hit: '',
+                    dmg: w.dmg,
+                    range: w.range || '',
+                    description: '',
+                    hitStat: '',
+                    hitProficient: creature.type === 'player',
+                  });
                 } else {
+                  onUpdateWeapon(creature.id, weaponPickerIdx, 'kind', 'weapon');
                   onUpdateWeapon(creature.id, weaponPickerIdx, 'name', w.name);
                   onUpdateWeapon(creature.id, weaponPickerIdx, 'dmg', w.dmg);
                 }
@@ -636,6 +920,72 @@ export default function ExpandableDetails({
               onClose={() => setWeaponPickerIdx(null)}
             />
           )}
+          {/* ── ANY CASTER (PC, Enemy, NPC, Boss): Inline Magic section right inside Combate tab ── */}
+          {(() => {
+            const cls = creature.characterClass;
+            const sub = creature.characterSubclass;
+            const lv  = creature.characterLevel || 1;
+            const subSpellsByLevel = (cls && sub) ? (SUBCLASS_SPELLS[cls]?.[sub] || {}) : {};
+            const activeSubclassSpells = Object.entries(subSpellsByLevel)
+              .filter(([charLv]) => parseInt(charLv, 10) <= lv)
+              .flatMap(([, names]) => names);
+
+            const totalSpells = new Set([...(creature.spells || []), ...activeSubclassSpells]).size;
+            if (totalSpells === 0 && !creature.spellcastingAbility) return null;
+
+            const ABILITY_LABELS = { str: 'FUE', dex: 'DES', con: 'CON', int: 'INT', wis: 'SAB', cha: 'CAR' };
+            const ability = creature.spellcastingAbility || '';
+            const pb = creature.profBonus ?? (PROF_BONUS[(creature.characterLevel || 1) - 1] ?? 2);
+            const score = ability ? (parseInt(creature.stats?.[ability], 10) || 10) : null;
+            const mod = score !== null ? Math.floor((score - 10) / 2) : null;
+            const spellDC = mod !== null ? 8 + pb + mod : null;
+            const spellAtk = mod !== null ? pb + mod : null;
+
+            return (
+              <div className="mt-4 pt-3 border-t border-[#4a1c6b]/25">
+                <div className="flex items-center justify-between w-full mb-2 gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <i className="ph-bold ph-magic-wand text-[#4a1c6b] text-sm"></i>
+                    <span className="text-[10px] uppercase font-bold text-[#4a1c6b] tracking-wider">
+                      Magia ({totalSpells})
+                    </span>
+                    {mod !== null && (
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/25">
+                        <span>{ABILITY_LABELS[ability]}</span>
+                        <span>CD {spellDC}</span>
+                        <span>Atq {spellAtk >= 0 ? `+${spellAtk}` : spellAtk}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSpellPickerOpen(true)}
+                      title="Añadir hechizo"
+                      className="w-4 h-4 flex items-center justify-center rounded-full bg-[#4a1c6b]/12 hover:bg-[#4a1c6b]/25 text-[#4a1c6b] border border-[#4a1c6b]/30 transition-colors"
+                    >
+                      <i className="ph-bold ph-plus text-[9px]"></i>
+                    </button>
+                  </div>
+                  <button type="button" onClick={() => toggle('combatSpells')}>
+                    <i className={`ph-bold ph-caret-down text-[#4a1c6b] text-xs transition-transform duration-150 ${collapsed.combatSpells ? '' : 'rotate-180'}`}></i>
+                  </button>
+                </div>
+
+                {!collapsed.combatSpells && (
+                  <SpellPanelInline
+                    creature={creature}
+                    subclassSpells={activeSubclassSpells}
+                    onAddSpells={onAddSpells}
+                    onRemoveSpell={onRemoveSpell}
+                    onUpdateClassResource={onUpdateClassResource}
+                    onAddWeapon={onAddWeapon}
+                    pickerOpen={spellPickerOpen}
+                    onPickerClose={() => setSpellPickerOpen(false)}
+                  />
+                )}
+              </div>
+            );
+          })()}
+
           {/* ── BOSS: Legendary + Lair actions ── */}
           {creature.type === 'boss' && (
             <div className="flex flex-col gap-3 mt-2">
@@ -680,7 +1030,8 @@ export default function ExpandableDetails({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* ── MAGIA TAB ── */}
       {activeTab === 'magia' && (
@@ -943,22 +1294,6 @@ export default function ExpandableDetails({
                 const cantripsEntry = allRes.find(([k]) => k === 'cantrips');
                 const otherRes = allRes.filter(([k]) => !/^slot\d+$/.test(k) && k !== 'cantrips');
 
-                const ResourceCounter = ({ k, res }) => (
-                  <div className="inline-flex flex-col gap-1 bg-[#faf4e8]/60 rounded px-2 py-1.5 border border-[#8b6914]/20 w-fit">
-                    <span className="text-[10px] font-bold text-[#3d2512] whitespace-nowrap leading-tight">{res.label}</span>
-                    <div className="flex items-center gap-0.5">
-                      <button onClick={() => onUpdateClassResource(creature.id, k, res.current - 1)} disabled={res.current === 0}
-                        className="w-5 h-5 flex items-center justify-center rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/20 text-[#7a1c1c] font-bold text-xs disabled:opacity-30 transition-colors">−</button>
-                      <span className="font-mono font-bold text-sm text-[#2c1a0e] w-6 text-center">{res.current}</span>
-                      <span className="text-[9px] text-[#a08060]">/</span>
-                      <input type="number" value={res.max} onChange={e => onUpdateClassResourceMax(creature.id, k, e.target.value)}
-                        className="w-7 text-center bg-transparent border-b border-[#8b6914]/30 text-[10px] font-mono text-[#6b4c2a] focus:outline-none" title="Máximo (editable)" />
-                      <button onClick={() => onUpdateClassResource(creature.id, k, res.current + 1)} disabled={res.current >= res.max}
-                        className="w-5 h-5 flex items-center justify-center rounded bg-[#1a5c2a]/10 hover:bg-[#1a5c2a]/20 text-[#1a5c2a] font-bold text-xs disabled:opacity-30 transition-colors">+</button>
-                    </div>
-                  </div>
-                );
-
                 const longRes  = otherRes.filter(([, r]) => r.restType === 'long');
                 const shortRes = otherRes.filter(([, r]) => r.restType === 'short');
                 const turnRes  = otherRes.filter(([, r]) => r.restType === 'turn');
@@ -1023,7 +1358,16 @@ export default function ExpandableDetails({
                               <span className="text-[9px] font-bold uppercase tracking-wider" style={{ color: '#1a3a6b' }}>D. Corto</span>
                             </div>
                             <div className="flex flex-wrap gap-1">
-                              {shortRes.map(([k, res]) => <ResourceCounter key={k} k={k} res={res} />)}
+                              {shortRes.map(([k, res]) => (
+                                <ResourceCounter
+                                  key={k}
+                                  k={k}
+                                  res={res}
+                                  creatureId={creature.id}
+                                  onUpdateClassResource={onUpdateClassResource}
+                                  onUpdateClassResourceMax={onUpdateClassResourceMax}
+                                />
+                              ))}
                             </div>
                           </div>
                         )}
@@ -1072,7 +1416,16 @@ export default function ExpandableDetails({
                           <span className="text-[9px] font-bold uppercase tracking-wider" style={{ color: '#4a1c6b' }}>D. Largo</span>
                         </div>
                         <div className="flex flex-wrap gap-1">
-                          {longRes.map(([k, res]) => <ResourceCounter key={k} k={k} res={res} />)}
+                          {longRes.map(([k, res]) => (
+                            <ResourceCounter
+                              key={k}
+                              k={k}
+                              res={res}
+                              creatureId={creature.id}
+                              onUpdateClassResource={onUpdateClassResource}
+                              onUpdateClassResourceMax={onUpdateClassResourceMax}
+                            />
+                          ))}
                         </div>
                       </div>
                     )}
@@ -1083,7 +1436,16 @@ export default function ExpandableDetails({
                           <span className="text-[9px] font-bold uppercase tracking-wider" style={{ color: '#8b6914' }}>Por Turno</span>
                         </div>
                         <div className="flex flex-wrap gap-1">
-                          {turnRes.map(([k, res]) => <ResourceCounter key={k} k={k} res={res} />)}
+                          {turnRes.map(([k, res]) => (
+                            <ResourceCounter
+                              key={k}
+                              k={k}
+                              res={res}
+                              creatureId={creature.id}
+                              onUpdateClassResource={onUpdateClassResource}
+                              onUpdateClassResourceMax={onUpdateClassResourceMax}
+                            />
+                          ))}
                         </div>
                       </div>
                     )}

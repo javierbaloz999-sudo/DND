@@ -1,5 +1,6 @@
 import { useRef, useEffect } from 'react';
 import CreatureCard from './CreatureCard.jsx';
+import CreatureGroupCard from './CreatureGroupCard.jsx';
 
 function EmptyState() {
   return (
@@ -8,9 +9,9 @@ function EmptyState() {
       <p className="font-cinzel font-bold text-base tracking-wide text-[#8b6914]">La arena está vacía</p>
       <div className="flex flex-col gap-3 w-full max-w-xs">
         {[
-          { n: '1', icon: 'ph-user-plus',   text: 'Elige tipo y nombre en el panel lateral' },
-          { n: '2', icon: 'ph-lightning',   text: 'Añade iniciativa, PV máximos y CA'        },
-          { n: '3', icon: 'ph-caret-right', text: 'Pulsa "Siguiente" o → para empezar'       },
+          { n: '1', icon: 'ph-user-plus',   text: 'Pulsa "Nueva Entidad" en el panel lateral' },
+          { n: '2', icon: 'ph-users-three', text: 'Puedes añadir grupos (ej. 4 Goblins) con iniciativa compartida' },
+          { n: '3', icon: 'ph-sword',       text: 'Haz clic en cualquier ficha para ver sus detalles a la derecha' },
         ].map(s => (
           <div key={s.n} className="flex items-center gap-3 text-sm">
             <span className="w-6 h-6 rounded-full empty-step-number text-xs font-bold flex items-center justify-center flex-shrink-0">{s.n}</span>
@@ -24,19 +25,35 @@ function EmptyState() {
 }
 
 export default function CombatList({
-  creatures, turnIndex, nextCreatureIndex, hpFlash, viewMode,
+  creatures,
+  turnIndex,
+  nextCreatureIndex,
+  hpFlash,
+  viewMode,
+  selectedCreatureId,
+  selectedTab,
+  onSelectCreature,
+  onExitCombat,
   onToggleInCombat,
-  onUpdate, onRemove, onDuplicate,
-  onApplyHpChange, onToggleCondition,
-  onToggleResistance, onToggleImmunity, onToggleVulnerability,
-  onToggleArmorProf, onToggleWeaponProf,
-  onToggleDeathSave, onToggleBossStat,
-  onUpdateStat, onUpdateWeapon, onAddWeapon, onRemoveWeapon,
-  onAddSpell, onAddSpells, onRemoveSpell,
-  onSetCharacterClass, onSetCreatureLevel, onUpdateClassResource, onUpdateClassResourceMax, onApplyRest,
-  onToggleSavingThrowProf, onToggleSkillProf,
-  onAddItem, onRemoveItem, onUpdateItem,
-  onAddNote, onRemoveNote, onUpdateNote,
+  onUpdate,
+  onRemove,
+  onDuplicate,
+  onAddMemberToGroup,
+  onRemoveGroup,
+  onUpdateGroupInitiative,
+  onUpdateGroupName,
+  onToggleGroupInCombat,
+  onRestoreAllHp,
+  onApplyHpChange,
+  onToggleCondition,
+  onToggleResistance,
+  onToggleImmunity,
+  onToggleVulnerability,
+  onToggleDeathSave,
+  onToggleBossStat,
+  partyTreasury,
+  onTransferPartyToPlayer,
+  onTransferPlayerToParty,
 }) {
   const activeCreatureRef = useRef(null);
 
@@ -44,19 +61,146 @@ export default function CombatList({
     activeCreatureRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [turnIndex]);
 
+  const visibleEntries = creatures
+    .map((creature, index) => ({ creature, index }))
+    .filter(({ creature }) => viewMode !== 'combat' || creature.inCombat);
+
+  // Build renderable items: single creatures and grouped clusters
+  const renderItems = [];
+  const groupBuckets = new Map();
+  for (const entry of visibleEntries) {
+    const { creature, index } = entry;
+    if (creature.groupId) {
+      if (!groupBuckets.has(creature.groupId)) {
+        const bucket = {
+          kind: 'group',
+          groupId: creature.groupId,
+          groupName: creature.groupName || creature.name.replace(/\s+\d+$/, ''),
+          entries: [entry],
+        };
+        groupBuckets.set(creature.groupId, bucket);
+        renderItems.push(bucket);
+      } else {
+        groupBuckets.get(creature.groupId).entries.push(entry);
+      }
+    } else {
+      renderItems.push({ kind: 'single', creature, index });
+    }
+  }
+
+  const inCombatCount = creatures.filter(c => c.inCombat).length;
+  const anyHurt = creatures.some(c => c.maxHp > 0 && c.currentHp < c.maxHp);
+  const isPrepMode = viewMode === 'module';
+
   return (
-    <section className="flex-grow flex flex-col overflow-hidden combat-list-section rounded-xl shadow-2xl relative">
+    <section className="flex-1 min-w-0 flex flex-col overflow-hidden combat-list-section rounded-xl shadow-2xl relative">
+      {/* Mode-aware Combat / Preparation List Header */}
+      <div
+        className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 flex-shrink-0 ${
+          isPrepMode
+            ? 'bg-[#e8d4a8]/65 border-[#8b6914]/35'
+            : 'bg-[#7a1c1c]/12 border-[#7a1c1c]/30'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`inline-flex items-center gap-1 text-[10px] font-cinzel font-black uppercase tracking-wider px-2 py-0.5 rounded-full border flex-shrink-0 ${
+              isPrepMode
+                ? 'bg-[#faf4e8] text-[#8b6914] border-[#8b6914]/45'
+                : 'bg-[#7a1c1c] text-[#f2e0b6] border-[#7a1c1c]'
+            }`}
+          >
+            <i className={`ph-bold ${isPrepMode ? 'ph-pencil-simple' : 'ph-swords'} text-[10px]`}></i>
+            {isPrepMode ? 'Preparación' : 'Combate Activo'}
+          </span>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faf4e8] border border-[#8b6914]/30 text-[#5c3317] truncate">
+            {isPrepMode
+              ? `${creatures.length} entidades${inCombatCount > 0 ? ` · ${inCombatCount} marcadas` : ''}`
+              : `${visibleEntries.length} en combate`}
+          </span>
+        </div>
 
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {isPrepMode && anyHurt && onRestoreAllHp && (
+            <button
+              type="button"
+              onClick={onRestoreAllHp}
+              title="Restaurar PV al máximo a todas las criaturas"
+              className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35 transition-colors"
+            >
+              <i className="ph-bold ph-heart text-[10px]"></i>
+              Curar todos
+            </button>
+          )}
+          <span className="hidden md:inline text-[10px] text-[#6b4c2a]">
+            {isPrepMode
+              ? 'Edita nombres, ataques o guarda enemigos en tu compendio'
+              : 'Clic en cualquier fila para inspeccionar'}
+          </span>
+        </div>
+      </div>
 
-      <div className="flex-grow overflow-y-auto p-2 md:p-4 space-y-3 pb-32 custom-scrollbar">
+      {/* Scrollable Compact Rows */}
+      <div className="flex-1 overflow-y-auto p-2 space-y-1.5 pb-20 custom-scrollbar">
         {creatures.length === 0 ? (
           <EmptyState />
+        ) : visibleEntries.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-16 px-6 text-center gap-3 text-[#6b4c2a]">
+            <i className="ph-bold ph-users-three text-4xl opacity-50"></i>
+            <p className="font-cinzel font-bold text-sm text-[#5c3317]">
+              No hay criaturas marcadas en combate
+            </p>
+            <p className="text-xs max-w-xs">
+              Añade refuerzos con &quot;Nueva Entidad&quot; o vuelve al modo módulo para elegir quién participa.
+            </p>
+            {onExitCombat && (
+              <button
+                type="button"
+                onClick={onExitCombat}
+                className="mt-1 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#8b6914] hover:bg-[#a07820] text-[#f2e0b6] transition-colors"
+              >
+                Volver al Módulo
+              </button>
+            )}
+          </div>
         ) : (
-          creatures.map((creature, index) => {
-            // In combat mode, hide creatures not in combat
-            if (viewMode === 'combat' && !creature.inCombat) return null;
-            const isTurn  = index === turnIndex;
-            const isNext  = index === nextCreatureIndex && !isTurn;
+          renderItems.map(item => {
+            if (item.kind === 'group') {
+              const members = item.entries.map(e => e.creature);
+              const isTurn = item.entries.some(e => e.index === turnIndex);
+              const isNext = !isTurn && item.entries.some(e => e.index === nextCreatureIndex);
+              return (
+                <CreatureGroupCard
+                  key={`group-${item.groupId}`}
+                  groupId={item.groupId}
+                  groupName={item.groupName}
+                  members={members}
+                  isTurn={isTurn}
+                  isNext={isNext}
+                  selectedCreatureId={selectedCreatureId}
+                  hpFlash={hpFlash}
+                  cardRef={isTurn ? activeCreatureRef : null}
+                  viewMode={viewMode}
+                  onSelect={onSelectCreature}
+                  onUpdate={onUpdate}
+                  onUpdateGroupInitiative={onUpdateGroupInitiative}
+                  onUpdateGroupName={onUpdateGroupName}
+                  onToggleGroupInCombat={onToggleGroupInCombat}
+                  onAddMemberToGroup={onAddMemberToGroup}
+                  onRemoveGroup={onRemoveGroup}
+                  onApplyHpChange={onApplyHpChange}
+                  onToggleCondition={onToggleCondition}
+                  onToggleResistance={onToggleResistance}
+                  onToggleImmunity={onToggleImmunity}
+                  onToggleVulnerability={onToggleVulnerability}
+                  onRemove={onRemove}
+                />
+              );
+            }
+
+            const { creature, index } = item;
+            const isTurn = index === turnIndex;
+            const isNext = index === nextCreatureIndex && !isTurn;
             const flashCls = hpFlash[creature.id] === 'damage' ? 'flash-damage'
                            : hpFlash[creature.id] === 'heal'   ? 'flash-heal'
                            : '';
@@ -66,8 +210,12 @@ export default function CombatList({
                 creature={creature}
                 isTurn={isTurn}
                 isNext={isNext}
+                isSelected={selectedCreatureId === creature.id}
                 flashCls={flashCls}
                 cardRef={isTurn ? activeCreatureRef : null}
+                viewMode={viewMode}
+                onSelect={onSelectCreature}
+                onToggleInCombat={onToggleInCombat}
                 onUpdate={onUpdate}
                 onRemove={onRemove}
                 onDuplicate={onDuplicate}
@@ -76,32 +224,11 @@ export default function CombatList({
                 onToggleResistance={onToggleResistance}
                 onToggleImmunity={onToggleImmunity}
                 onToggleVulnerability={onToggleVulnerability}
-                onToggleArmorProf={onToggleArmorProf}
-                onToggleWeaponProf={onToggleWeaponProf}
                 onToggleDeathSave={onToggleDeathSave}
                 onToggleBossStat={onToggleBossStat}
-                onUpdateStat={onUpdateStat}
-                onUpdateWeapon={onUpdateWeapon}
-                onAddWeapon={onAddWeapon}
-                onRemoveWeapon={onRemoveWeapon}
-                onAddSpell={onAddSpell}
-                onAddSpells={onAddSpells}
-                onRemoveSpell={onRemoveSpell}
-                onSetCharacterClass={onSetCharacterClass}
-                onSetCreatureLevel={onSetCreatureLevel}
-                onUpdateClassResource={onUpdateClassResource}
-                onUpdateClassResourceMax={onUpdateClassResourceMax}
-                onApplyRest={onApplyRest}
-                onToggleSavingThrowProf={onToggleSavingThrowProf}
-                onToggleSkillProf={onToggleSkillProf}
-                onAddItem={onAddItem}
-                onRemoveItem={onRemoveItem}
-                onUpdateItem={onUpdateItem}
-                onAddNote={onAddNote}
-                onRemoveNote={onRemoveNote}
-                onUpdateNote={onUpdateNote}
-                viewMode={viewMode}
-                onToggleInCombat={onToggleInCombat}
+                partyTreasury={partyTreasury}
+                onTransferPartyToPlayer={onTransferPartyToPlayer}
+                onTransferPlayerToParty={onTransferPlayerToParty}
               />
             );
           })

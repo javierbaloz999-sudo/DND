@@ -1,0 +1,474 @@
+import { useState } from 'react';
+import { TYPE_STYLES } from '../constants/index.js';
+import { getTypeIcon } from '../utils/index.jsx';
+import { ConditionIconBadge, RivIconBadge, AddConditionButton } from './CreatureCard.jsx';
+import HealthOrb from './HealthOrb.jsx';
+import TokenAvatar from './TokenAvatar.jsx';
+
+const TYPE_CARD_CLS = {
+  player:  'card-player',
+  enemy:   'card-enemy',
+  neutral: 'card-neutral',
+  boss:    'card-boss',
+};
+const TYPE_ACTIVE_CLS = {
+  player:  'card-active-player',
+  enemy:   'card-active-enemy',
+  neutral: 'card-active-neutral',
+  boss:    'card-active-boss',
+};
+
+function GroupMemberRow({
+  creature,
+  isSelected,
+  isPrepMode,
+  flashCls,
+  onSelect,
+  onUpdate,
+  onApplyHpChange,
+  onToggleCondition,
+  onToggleResistance,
+  onToggleImmunity,
+  onToggleVulnerability,
+  onRemove,
+}) {
+  const [hpInput, setHpInput] = useState('');
+  const [editingMemberName, setEditingMemberName] = useState(false);
+  const [memberNameDraft, setMemberNameDraft] = useState(creature.name);
+  const isDead = creature.currentHp <= 0;
+  const isHurt = creature.maxHp > 0 && creature.currentHp < creature.maxHp;
+
+  const commitMemberName = () => {
+    const trimmed = memberNameDraft.trim();
+    if (trimmed && trimmed !== creature.name) onUpdate(creature.id, { name: trimmed });
+    setEditingMemberName(false);
+  };
+
+  const handleApply = (isDamage) => {
+    const val = hpInput || '1';
+    const parsed = parseInt(val, 10);
+    if (Number.isNaN(parsed) || parsed <= 0) { setHpInput(''); return; }
+    onApplyHpChange(creature.id, isDamage, parsed);
+    setHpInput('');
+  };
+
+  const rivItems = [
+    ...(creature.resistances     || []).map(v => ({ key: `r-${v}`, kind: 'res',  val: v, toggle: onToggleResistance })),
+    ...(creature.immunities      || []).map(v => ({ key: `i-${v}`, kind: 'inm',  val: v, toggle: onToggleImmunity })),
+    ...(creature.vulnerabilities || []).map(v => ({ key: `v-${v}`, kind: 'vuln', val: v, toggle: onToggleVulnerability })),
+  ];
+
+  return (
+    <div
+      onClick={() => onSelect(creature.id)}
+      className={`px-2 pt-1 pb-1 border-t border-[#8b6914]/20 cursor-pointer transition-colors ${flashCls} ${
+        isSelected ? 'bg-[#8b6914]/15' : 'hover:bg-[#faf4e8]/65'
+      } ${isDead ? 'opacity-50' : ''}`}
+    >
+      {/* Single compact member line */}
+      <div className="flex items-center gap-2 group/member">
+        {isPrepMode && editingMemberName ? (
+          <input
+            type="text"
+            autoFocus
+            value={memberNameDraft}
+            onClick={e => e.stopPropagation()}
+            onChange={e => setMemberNameDraft(e.target.value)}
+            onBlur={commitMemberName}
+            onKeyDown={e => {
+              e.stopPropagation();
+              if (e.key === 'Enter') commitMemberName();
+              if (e.key === 'Escape') setEditingMemberName(false);
+            }}
+            aria-label="Renombrar miembro"
+            className="text-xs font-bold leading-snug text-[#2c1a0e] bg-white border border-[#8b6914] rounded px-1 py-0.5 min-w-[6rem] max-w-[14rem] focus:outline-none"
+          />
+        ) : (
+          <div className="flex items-center gap-1 min-w-0">
+            <span
+              className={`text-xs font-bold leading-snug break-words ${
+                isDead ? 'line-through text-[#8a6d50]' : 'text-[#2c1a0e]'
+              }`}
+            >
+              {creature.name}
+            </span>
+            {isPrepMode && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  setMemberNameDraft(creature.name);
+                  setEditingMemberName(true);
+                }}
+                title="Renombrar"
+                aria-label={`Renombrar a ${creature.name}`}
+                className="p-0.5 rounded text-[#8a6d50] hover:text-[#2c1a0e] hover:bg-[#e8d4a8] opacity-0 group-hover/member:opacity-100 focus:opacity-100 transition-opacity flex-shrink-0"
+              >
+                <i className="ph-bold ph-pencil-simple text-[10px]"></i>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Condition & RIV micro-icons */}
+        <div className="flex items-center gap-1 flex-wrap flex-1 min-w-0">
+          {(creature.conditions || []).map(cond => (
+            <ConditionIconBadge
+              key={cond}
+              cond={cond}
+              onRemove={() => onToggleCondition(creature.id, cond)}
+            />
+          ))}
+          {rivItems.map(({ key, kind, val, toggle }) => (
+            <RivIconBadge
+              key={key}
+              kind={kind}
+              damageType={val}
+              onRemove={() => toggle(creature.id, val)}
+            />
+          ))}
+          {!isPrepMode && (
+            <AddConditionButton
+              existingConditions={creature.conditions}
+              onAdd={cond => onToggleCondition(creature.id, cond)}
+              label={`Añadir condición a ${creature.name}`}
+            />
+          )}
+        </div>
+
+        {/* Member Health Orb + Damage/Heal (combat) or Max HP (prep) + Remove */}
+        <div className="flex items-center gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+          {isPrepMode ? (
+            <>
+              <span className="text-[11px] font-cinzel font-black text-[#5c3317]">
+                {isHurt ? `${creature.currentHp} / ` : ''}{creature.maxHp} PV
+              </span>
+              {isHurt && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate(creature.id, { currentHp: creature.maxHp, tempHp: 0 })}
+                  title="Curar al máximo"
+                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35"
+                >
+                  Máx
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-1">
+                <HealthOrb
+                  currentHp={creature.currentHp}
+                  maxHp={creature.maxHp}
+                  tempHp={creature.tempHp}
+                  size="sm"
+                />
+                <span className="text-[10px] text-[#8a6d50] font-bold font-cinzel">/{creature.maxHp}</span>
+              </div>
+
+              <div className="flex items-center gap-0.5">
+                <input
+                  type="number"
+                  placeholder="0"
+                  min="0"
+                  value={hpInput}
+                  onChange={e => setHpInput(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') handleApply(true); }}
+                  title="Cantidad (Enter aplica daño)"
+                  className="w-9 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-[11px] font-cinzel font-bold focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] py-0.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleApply(false)}
+                  className="hp-btn-heal w-5 h-5"
+                  title={`Curar a ${creature.name}`}
+                >
+                  <i className="ph-bold ph-heart text-[10px]"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApply(true)}
+                  className="hp-btn-dmg w-5 h-5"
+                  title={`Dañar a ${creature.name} (Enter)`}
+                >
+                  <i className="ph-bold ph-sword text-[10px]"></i>
+                </button>
+              </div>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onRemove(creature.id)}
+            className="text-[#7a1c1c]/55 hover:text-[#7a1c1c] p-0.5 rounded transition-colors"
+            title={`Quitar a ${creature.name}`}
+            aria-label={`Quitar a ${creature.name}`}
+          >
+            <i className="ph-bold ph-x text-[10px]"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function CreatureGroupCard({
+  groupId,
+  groupName,
+  members,
+  isTurn,
+  isNext,
+  selectedCreatureId,
+  hpFlash,
+  cardRef,
+  viewMode,
+  onSelect,
+  onUpdate,
+  onUpdateGroupInitiative,
+  onUpdateGroupName,
+  onToggleGroupInCombat,
+  onAddMemberToGroup,
+  onRemoveGroup,
+  onApplyHpChange,
+  onToggleCondition,
+  onToggleResistance,
+  onToggleImmunity,
+  onToggleVulnerability,
+  onRemove,
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(false);
+  const [editingGroupName, setEditingGroupName] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState(groupName);
+
+  const commitGroupName = () => {
+    const trimmed = groupNameDraft.trim();
+    if (trimmed && trimmed !== groupName && onUpdateGroupName) {
+      onUpdateGroupName(groupId, trimmed);
+    }
+    setEditingGroupName(false);
+  };
+
+  const lead = members[0];
+  if (!lead) return null;
+
+  const isPrepMode = viewMode === 'module';
+  const ts = TYPE_STYLES[lead.type] || TYPE_STYLES.enemy;
+  const baseCard = TYPE_CARD_CLS[lead.type] || 'card-enemy';
+  const activeCls = TYPE_ACTIVE_CLS[lead.type] || 'card-active-enemy';
+
+  const aliveCount = members.filter(m => m.currentHp > 0).length;
+  const allDead = aliveCount === 0;
+  const anyInCombat = members.some(m => m.inCombat);
+  const groupSelected = members.some(m => m.id === selectedCreatureId);
+
+  let cardCls = `relative rounded-lg overflow-hidden transition-all duration-150 `;
+  if (!isPrepMode && isTurn)      cardCls += `${activeCls} border-2 ${ts.border} z-10 turn-glow`;
+  else if (!isPrepMode && isNext) cardCls += `${baseCard} border border-dashed border-[#8b6914]/55 border-l-4 ${ts.borderL}`;
+  else                            cardCls += `${baseCard} border-l-4 border-y border-r border-[#8b6914]/30 ${ts.borderL}`;
+  if (groupSelected) cardCls += ' ring-2 ring-[#8b6914] shadow-md';
+  if (!isPrepMode && allDead) cardCls += ' opacity-55 grayscale';
+
+  const inspectTarget = members.find(m => m.currentHp > 0) || lead;
+
+  return (
+    <div
+      className={cardCls}
+      style={isTurn ? { '--glow-color': ts.glow } : {}}
+      ref={cardRef}
+    >
+      {/* ── Shared Group Header ── */}
+      <div
+        className="px-2 py-1.5 flex items-center gap-2 bg-[#e8d4a8]/40 cursor-pointer group/ghead"
+        onClick={() => onSelect(inspectTarget.id)}
+      >
+        {/* Shared Initiative (combat) OR Include toggle (prep) */}
+        <div
+          className={`${isPrepMode ? 'w-7' : 'w-10'} flex flex-col items-center justify-center flex-shrink-0 leading-none`}
+          onClick={e => e.stopPropagation()}
+        >
+          {isPrepMode ? (
+            <button
+              type="button"
+              onClick={() => onToggleGroupInCombat(groupId)}
+              title={anyInCombat ? 'Grupo marcado para combate' : 'Marcar grupo para el próximo combate'}
+              className={`w-6 h-6 flex items-center justify-center rounded-md border transition-colors ${
+                anyInCombat
+                  ? 'bg-[#1a5c2a] text-[#f2e0b6] border-[#1a5c2a] shadow-sm'
+                  : 'bg-[#faf4e8]/80 text-[#8a6d50] border-[#8b6914]/35 hover:border-[#8b6914]'
+              }`}
+            >
+              <i className={`ph-bold ${anyInCombat ? 'ph-check' : 'ph-plus'} text-xs`}></i>
+            </button>
+          ) : (
+            <>
+              <input
+                type="number"
+                value={lead.initiative === '' ? '' : lead.initiative}
+                onChange={e => {
+                  const v = e.target.value;
+                  if (v === '') { onUpdateGroupInitiative(groupId, ''); return; }
+                  const parsed = parseInt(v, 10);
+                  if (!Number.isNaN(parsed)) onUpdateGroupInitiative(groupId, parsed);
+                }}
+                className={`w-10 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-lg font-black font-mono leading-none py-0.5 focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
+                title="Iniciativa compartida del grupo"
+              />
+              {isTurn && <span className={`text-[8px] font-black ${ts.text} uppercase tracking-wider mt-0.5`}>Turno</span>}
+              {isNext && <span className="text-[8px] font-bold text-[#6b4c2a] uppercase tracking-wider mt-0.5">Sig.</span>}
+            </>
+          )}
+        </div>
+
+        {/* Collapse toggle */}
+        <button
+          type="button"
+          onClick={e => { e.stopPropagation(); setCollapsed(c => !c); }}
+          className="text-[#5c3317] hover:text-[#2c1a0e] p-0.5 flex-shrink-0"
+          title={collapsed ? 'Expandir miembros' : 'Plegar miembros'}
+        >
+          <i className={`ph-bold ${collapsed ? 'ph-caret-right' : 'ph-caret-down'} text-xs`}></i>
+        </button>
+
+        {(() => {
+          const tokenHolder = members.find(m => m.token) || lead;
+          return tokenHolder.token ? (
+            <TokenAvatar
+              token={tokenHolder.token}
+              tokenFrame={tokenHolder.tokenFrame || 'auto'}
+              tokenMode={tokenHolder.tokenMode || 'circle'}
+              creatureType={lead.type}
+              name={groupName}
+              size="sm"
+              isTurn={!isPrepMode && isTurn}
+              isDead={!isPrepMode && allDead}
+            />
+          ) : (
+            <span className="flex-shrink-0 scale-90">
+              {getTypeIcon(lead.type, lead.characterClass, lead.monsterType)}
+            </span>
+          );
+        })()}
+
+        {isPrepMode && editingGroupName ? (
+          <input
+            type="text"
+            autoFocus
+            value={groupNameDraft}
+            onClick={e => e.stopPropagation()}
+            onChange={e => setGroupNameDraft(e.target.value)}
+            onBlur={commitGroupName}
+            onKeyDown={e => {
+              e.stopPropagation();
+              if (e.key === 'Enter') commitGroupName();
+              if (e.key === 'Escape') setEditingGroupName(false);
+            }}
+            aria-label="Renombrar grupo"
+            className="font-cinzel font-bold text-sm text-[#2c1a0e] bg-white border border-[#8b6914] rounded px-1.5 py-0.5 min-w-[6rem] max-w-[14rem] focus:outline-none"
+          />
+        ) : (
+          <div className="flex items-center gap-1 min-w-0">
+            <span className="font-cinzel font-bold text-sm text-[#2c1a0e] leading-snug break-words min-w-0">
+              {groupName}
+            </span>
+            {isPrepMode && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  setGroupNameDraft(groupName);
+                  setEditingGroupName(true);
+                }}
+                title="Renombrar grupo"
+                aria-label={`Renombrar grupo ${groupName}`}
+                className="p-0.5 rounded text-[#8a6d50] hover:text-[#2c1a0e] hover:bg-[#e8d4a8] opacity-0 group-hover/ghead:opacity-100 focus:opacity-100 transition-opacity flex-shrink-0"
+              >
+                <i className="ph-bold ph-pencil-simple text-xs"></i>
+              </button>
+            )}
+          </div>
+        )}
+
+        <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#faf4e8] border border-[#8b6914]/35 text-[#5c3317] flex-shrink-0 leading-5">
+          {aliveCount}/{members.length} vivos
+        </span>
+
+        <span
+          className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-[#e8d4a8] text-[#2c1a0e] px-1.5 py-0 rounded-full border border-[#8b6914]/40 flex-shrink-0 leading-5"
+          title="Clase de Armadura"
+        >
+          <i className="ph-bold ph-shield text-[11px] text-[#5c3317]"></i>
+          {lead.ac}
+        </span>
+
+        {/* Group actions */}
+        <div className="flex items-center gap-1 ml-auto flex-shrink-0" onClick={e => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => onAddMemberToGroup(groupId)}
+            title={`Añadir otro miembro a ${groupName}`}
+            className="w-6 h-6 flex items-center justify-center rounded border bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border-[#1a5c2a]/35 transition-colors"
+          >
+            <i className="ph-bold ph-plus text-xs"></i>
+          </button>
+
+          {pendingDelete ? (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(false)}
+                className="text-[9px] font-bold text-[#6b4c2a] px-1"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => { onRemoveGroup(groupId); setPendingDelete(false); }}
+                className="text-[9px] font-bold bg-[#7a1c1c] text-[#f2e0b6] px-1.5 py-0.5 rounded"
+              >
+                Borrar grupo
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPendingDelete(true)}
+              className="text-[#7a1c1c]/60 hover:text-[#7a1c1c] p-1 rounded transition-colors"
+              title="Eliminar todo el grupo"
+            >
+              <i className="ph-bold ph-trash text-xs"></i>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ── Group Members Sub-rows ── */}
+      {!collapsed && (
+        <div className="bg-[#faf4e8]/35">
+          {members.map(member => {
+            const flashCls = hpFlash[member.id] === 'damage' ? 'flash-damage'
+                           : hpFlash[member.id] === 'heal'   ? 'flash-heal'
+                           : '';
+            return (
+              <GroupMemberRow
+                key={member.id}
+                creature={member}
+                isSelected={selectedCreatureId === member.id}
+                isPrepMode={isPrepMode}
+                flashCls={flashCls}
+                onSelect={onSelect}
+                onUpdate={onUpdate}
+                onApplyHpChange={onApplyHpChange}
+                onToggleCondition={onToggleCondition}
+                onToggleResistance={onToggleResistance}
+                onToggleImmunity={onToggleImmunity}
+                onToggleVulnerability={onToggleVulnerability}
+                onRemove={onRemove}
+              />
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

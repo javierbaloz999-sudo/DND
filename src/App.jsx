@@ -1,11 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useCombatLogic } from './hooks/useCombatLogic.js';
 import { useSyncSession } from './hooks/useSyncSession.js';
+import { usePartyTreasury } from './hooks/usePartyTreasury.js';
 import ConcentrationModal from './components/ConcentrationModal.jsx';
+import PartyTreasuryModal from './components/PartyTreasuryModal.jsx';
 import DiceTray from './components/DiceTray.jsx';
 import Header from './components/Header.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import CombatList from './components/CombatList.jsx';
+import CreatureInspector from './components/CreatureInspector.jsx';
 import NPCTracker from './components/NPCTracker.jsx';
 import SessionTracker from './components/SessionTracker.jsx';
 import PlayerView from './components/PlayerView.jsx';
@@ -33,8 +36,31 @@ function DMApp() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeView, setActiveView] = useState('combat');
   const [localRollLog, setLocalRollLog] = useState([]);
+  const [selectedCreatureId, setSelectedCreatureId] = useState(null);
+  const [inspectorTab, setInspectorTab] = useState('combate');
+  const [treasuryOpen, setTreasuryOpen] = useState(false);
 
-  const combat = useCombatLogic();
+  const combat = useCombatLogic({
+    shortcutsEnabled: activeView === 'combat',
+  });
+  const party = usePartyTreasury();
+
+  // Clear selection if the inspected creature was removed
+  const selectedCreature = combat.creatures.find(c => c.id === selectedCreatureId) || null;
+  useEffect(() => {
+    if (selectedCreatureId && !selectedCreature) {
+      setSelectedCreatureId(null);
+    }
+  }, [selectedCreatureId, selectedCreature]);
+
+  const handleSelectCreature = (creatureId, tab = null) => {
+    if (tab) {
+      setSelectedCreatureId(creatureId);
+      setInspectorTab(tab);
+      return;
+    }
+    setSelectedCreatureId(creatureId);
+  };
 
   const sync = useSyncSession(
     combat.creatures,
@@ -115,39 +141,45 @@ function DMApp() {
   // For editable player creatures, DM HP/damage changes must bypass the bulk sync
   // (currentHp, tempHp, deathSaves, conditions are all in PLAYER_EDITABLE_FIELDS).
   const handleApplyHpChange = (id, isDamage, amount) => {
+    const parsed = parseInt(amount, 10);
+    if (isNaN(parsed) || parsed <= 0) return;
+
     if (sync.active && sync.permissions[id]) {
       const c = combat.creatures.find(x => x.id === id);
       if (c) {
-        const parsed = parseInt(amount);
-        if (!isNaN(parsed) && parsed !== 0) {
-          let hp = c.currentHp, tmp = c.tempHp || 0;
-          if (isDamage) {
-            const abs = Math.min(tmp, parsed);
-            tmp = tmp - abs;
-            hp  = Math.max(0, hp - (parsed - abs));
-          } else {
-            hp = Math.min(c.maxHp, hp + parsed);
-          }
-          const ds = (hp > 0 && c.type === 'player') ? { successes: 0, failures: 0 } : c.deathSaves;
-          let newConditions = [...(c.conditions || [])];
-          if (c.type === 'player') {
-            if (c.currentHp > 0 && hp === 0 && !newConditions.includes('Inconsciente')) {
-              newConditions = [...newConditions, 'Inconsciente'];
-            } else if (c.currentHp === 0 && hp > 0) {
-              newConditions = newConditions.filter(cond => cond !== 'Inconsciente');
-            }
-          }
-          sync.immediateHpSync(id, { currentHp: hp, tempHp: tmp, deathSaves: ds, conditions: newConditions });
+        let hp = c.currentHp, tmp = c.tempHp || 0;
+        if (isDamage) {
+          const abs = Math.min(tmp, parsed);
+          tmp = tmp - abs;
+          hp  = Math.max(0, hp - (parsed - abs));
+        } else {
+          hp = Math.min(c.maxHp, hp + parsed);
         }
+        const ds = (hp > 0 && c.type === 'player') ? { successes: 0, failures: 0 } : c.deathSaves;
+        let newConditions = [...(c.conditions || [])];
+        if (isDamage && hp === 0 && newConditions.includes('Concentración')) {
+          newConditions = newConditions.filter(cond => cond !== 'Concentración');
+        }
+        if (c.type === 'player') {
+          if (c.currentHp > 0 && hp === 0 && !newConditions.includes('Inconsciente')) {
+            newConditions = [...newConditions, 'Inconsciente'];
+          } else if (c.currentHp === 0 && hp > 0) {
+            newConditions = newConditions.filter(cond => cond !== 'Inconsciente');
+          }
+        }
+        sync.immediateHpSync(id, { currentHp: hp, tempHp: tmp, deathSaves: ds, conditions: newConditions });
       }
     }
-    combat.applyHpChange(id, isDamage, amount);
+    combat.applyHpChange(id, isDamage, parsed);
   };
 
-  // Scroll active creature into view when turn changes
-  useEffect(() => {
-    // scrollIntoView is handled inside CombatList via the cardRef passed to the active card
-  }, [combat.turnIndex]);
+  const activeTurnCreature = combat.creatures[combat.turnIndex] || null;
+  const selectedIsTurn = Boolean(
+    selectedCreature && activeTurnCreature && (
+      activeTurnCreature.id === selectedCreature.id ||
+      (selectedCreature.groupId && activeTurnCreature.groupId === selectedCreature.groupId)
+    )
+  );
 
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
@@ -160,6 +192,26 @@ function DMApp() {
         onClose={() => combat.setConcCheck(null)}
       />
 
+      <PartyTreasuryModal
+        isOpen={treasuryOpen}
+        onClose={() => setTreasuryOpen(false)}
+        treasury={party.treasury}
+        players={combat.creatures.filter(c => c.type === 'player')}
+        onAddPartyCoins={party.addPartyCoins}
+        onSpendPartyCoins={party.spendPartyCoins}
+        onSetPartyCoinDirect={party.setPartyCoinDirect}
+        onTransferPartyToPlayer={party.transferPartyToPlayer}
+        onTransferPlayerToParty={party.transferPlayerToParty}
+        onAddPartyItem={party.addPartyItem}
+        onUpdatePartyItemQty={party.updatePartyItemQty}
+        onRemovePartyItem={party.removePartyItem}
+        onMovePartyItemToPlayer={party.movePartyItemToPlayer}
+        onLogExternalGift={party.logExternalGift}
+        onClearLog={party.clearLog}
+        onUpdateCreature={handleCreatureUpdate}
+        onGiveItemToPlayer={handleGiveItemToPlayer}
+      />
+
       <Header
         round={combat.round}
         viewMode={combat.viewMode}
@@ -170,23 +222,32 @@ function DMApp() {
         onPrevTurn={combat.prevTurn}
         onReset={combat.resetCombat}
         onViewChange={setActiveView}
+        partyTreasury={party.treasury}
+        onOpenTreasury={() => setTreasuryOpen(true)}
       />
 
-      <main className="flex-grow flex flex-col lg:flex-row max-w-7xl mx-auto w-full p-4 gap-6 relative overflow-hidden">
+      <main
+        className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 ${
+          activeView === 'combat'
+            ? 'max-w-[1760px] lg:h-[calc(100vh-4.75rem)] lg:overflow-hidden'
+            : 'max-w-7xl overflow-hidden'
+        }`}
+      >
         {activeView === 'combat' && (
           <>
             <Sidebar
               isOpen={sidebarOpen}
               creatures={combat.creatures}
+              round={combat.round}
+              turnIndex={combat.turnIndex}
               onAddCreature={combat.handleAddCreature}
-              onSort={combat.sortInitiative}
-              onSortWithValues={combat.sortInitiativeWithValues}
+              onImportCreatures={combat.importEncounterCreatures}
+              onConfigureCombat={combat.startOrReorderCombat}
               onClear={combat.clearNPCs}
               onExport={combat.exportCombat}
               onImport={combat.handleFileUpload}
               fileInputRef={combat.fileInputRef}
               viewMode={combat.viewMode}
-              onEnterCombat={combat.enterCombat}
               onExitCombat={combat.exitCombat}
               // Session sync props
               sessionActive={sync.active}
@@ -205,40 +266,68 @@ function DMApp() {
               nextCreatureIndex={combat.nextCreatureIndex}
               hpFlash={combat.hpFlash}
               viewMode={combat.viewMode}
+              selectedCreatureId={selectedCreature?.id || null}
+              selectedTab={inspectorTab}
+              onSelectCreature={handleSelectCreature}
+              onExitCombat={combat.exitCombat}
               onToggleInCombat={combat.toggleInCombat}
               onUpdate={handleCreatureUpdate}
               onRemove={combat.removeCreature}
               onDuplicate={combat.duplicateCreature}
+              onAddMemberToGroup={combat.addMemberToGroup}
+              onRemoveGroup={combat.removeGroup}
+              onUpdateGroupInitiative={combat.updateGroupInitiative}
+              onUpdateGroupName={combat.updateGroupName}
+              onToggleGroupInCombat={combat.toggleGroupInCombat}
+              onRestoreAllHp={combat.restoreAllHp}
               onApplyHpChange={handleApplyHpChange}
               onToggleCondition={handleToggleCondition}
               onToggleResistance={combat.toggleResistance}
               onToggleImmunity={combat.toggleImmunity}
               onToggleVulnerability={combat.toggleVulnerability}
-              onToggleArmorProf={combat.toggleArmorProf}
-              onToggleWeaponProf={combat.toggleWeaponProf}
               onToggleDeathSave={combat.toggleDeathSave}
               onToggleBossStat={combat.toggleBossStat}
-              onUpdateStat={combat.updateStat}
-              onUpdateWeapon={combat.updateWeapon}
-              onAddWeapon={combat.addWeapon}
-              onRemoveWeapon={combat.removeWeapon}
-              onAddSpell={combat.addSpell}
-              onAddSpells={combat.addSpells}
-              onRemoveSpell={combat.removeSpell}
-              onSetCharacterClass={combat.setCharacterClass}
-              onSetCreatureLevel={combat.setCreatureLevel}
-              onUpdateClassResource={combat.updateClassResource}
-              onUpdateClassResourceMax={combat.updateClassResourceMax}
-              onApplyRest={combat.applyRest}
-              onToggleSavingThrowProf={combat.toggleSavingThrowProf}
-              onToggleSkillProf={combat.toggleSkillProf}
-              onAddItem={combat.addItem}
-              onRemoveItem={combat.removeItem}
-              onUpdateItem={combat.updateItem}
-              onAddNote={combat.addNote}
-              onRemoveNote={combat.removeNote}
-              onUpdateNote={combat.updateNote}
+              partyTreasury={party.treasury}
+              onTransferPartyToPlayer={party.transferPartyToPlayer}
+              onTransferPlayerToParty={party.transferPlayerToParty}
             />
+
+            {selectedCreature && (
+              <CreatureInspector
+                creature={selectedCreature}
+                activeTab={inspectorTab}
+                onTabChange={setInspectorTab}
+                onClose={() => setSelectedCreatureId(null)}
+                isTurn={selectedIsTurn}
+                viewMode={combat.viewMode}
+                onUpdate={handleCreatureUpdate}
+                onToggleResistance={combat.toggleResistance}
+                onToggleImmunity={combat.toggleImmunity}
+                onToggleVulnerability={combat.toggleVulnerability}
+                onToggleArmorProf={combat.toggleArmorProf}
+                onToggleWeaponProf={combat.toggleWeaponProf}
+                onUpdateStat={combat.updateStat}
+                onUpdateWeapon={combat.updateWeapon}
+                onAddWeapon={combat.addWeapon}
+                onRemoveWeapon={combat.removeWeapon}
+                onAddSpell={combat.addSpell}
+                onAddSpells={combat.addSpells}
+                onRemoveSpell={combat.removeSpell}
+                onSetCharacterClass={combat.setCharacterClass}
+                onSetCreatureLevel={combat.setCreatureLevel}
+                onUpdateClassResource={combat.updateClassResource}
+                onUpdateClassResourceMax={combat.updateClassResourceMax}
+                onApplyRest={combat.applyRest}
+                onToggleSavingThrowProf={combat.toggleSavingThrowProf}
+                onToggleSkillProf={combat.toggleSkillProf}
+                onAddItem={combat.addItem}
+                onRemoveItem={combat.removeItem}
+                onUpdateItem={combat.updateItem}
+                onAddNote={combat.addNote}
+                onRemoveNote={combat.removeNote}
+                onUpdateNote={combat.updateNote}
+              />
+            )}
           </>
         )}
         {activeView === 'npcs' && <NPCTracker />}

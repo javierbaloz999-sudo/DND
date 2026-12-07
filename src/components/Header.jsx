@@ -1,11 +1,24 @@
 import { diceIcons, combatIcons } from '../icons/index.js';
+import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
 
-export default function Header({ round, viewMode, activeView, sidebarOpen, onToggleSidebar, onNextTurn, onPrevTurn, onReset, onViewChange }) {
+export default function Header({
+  round,
+  viewMode,
+  activeView,
+  sidebarOpen,
+  onToggleSidebar,
+  onNextTurn,
+  onPrevTurn,
+  onReset,
+  onViewChange,
+  partyTreasury,
+  onOpenTreasury,
+}) {
   return (
     <header className="header-gradient p-3 md:p-4 z-20 sticky top-0">
       <div className="header-heraldic-pattern" aria-hidden="true" />
 
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-3 md:gap-4 relative">
+      <div className="max-w-[1760px] mx-auto flex flex-col md:flex-row justify-between items-center gap-3 md:gap-4 relative">
 
         {/* Left: toggle + title */}
         <div className="flex items-center gap-3">
@@ -61,6 +74,27 @@ export default function Header({ round, viewMode, activeView, sidebarOpen, onTog
                 </button>
               ))}
             </div>
+          )}
+
+          {/* Party Treasury quick button (always visible across tabs) */}
+          {partyTreasury && onOpenTreasury && (
+            <button
+              type="button"
+              onClick={onOpenTreasury}
+              title="Bolsa de la Party (oro compartido, transferencias y mochila del grupo)"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/60 hover:bg-[#5c3317] border border-[#d4a84b]/50 text-[#f2e0b6] transition-colors shadow-sm"
+            >
+              <i className="ph-bold ph-coins text-[#d4a84b] text-sm"></i>
+              <span className="font-mono font-bold text-xs text-[#f2d08b] whitespace-nowrap">
+                {formatCoinsSummary(partyTreasury)}
+              </span>
+              {(partyTreasury.items?.length || 0) > 0 && (
+                <span className="hidden sm:inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#d4a84b]/20 text-[#f2e0b6]">
+                  <i className="ph-bold ph-backpack text-[10px]"></i>
+                  {partyTreasury.items.length}
+                </span>
+              )}
+            </button>
           )}
 
           {/* Combat-only controls */}

@@ -33,7 +33,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .turn-glow { animation: glow-pulse 2.2s ease-in-out infinite; }
 
 /* ── Sidebar transition ── */
-.sidebar-open   { width: 20rem; }
+.sidebar-open   { width: 17.5rem; }
 .sidebar-closed { width: 3rem; }
 @media (max-width: 1023px) {
   .sidebar-open, .sidebar-closed { width: 100%; }
@@ -132,6 +132,107 @@ body::after {
 }
 .hp-heartbeat { animation: heartbeat 1.4s ease-in-out infinite; display: inline-block; }
 
+/* ── HP track & Diablo-style Animated Liquid Health Orb ── */
+.hp-orb {
+  position: relative;
+  border-radius: 9999px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #3a241b 0%, #1c100b 70%, #0d0705 100%);
+  border: 2px solid #8b6914;
+  box-shadow:
+    inset 0 2px 6px rgba(0,0,0,0.82),
+    inset 0 -2px 4px rgba(0,0,0,0.65),
+    0 1px 3px rgba(44,26,14,0.45);
+}
+.hp-orb-temp {
+  box-shadow:
+    0 0 0 1.5px rgba(59,130,246,0.5),
+    0 0 8px rgba(59,130,246,0.55),
+    inset 0 2px 6px rgba(0,0,0,0.82);
+}
+.hp-orb-turn {
+  box-shadow:
+    0 0 7px 1px var(--glow-color, rgba(212,168,75,0.6)),
+    inset 0 2px 6px rgba(0,0,0,0.82);
+}
+.hp-orb-wave-stage {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  transition: height 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.hp-orb-wave {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 200%;
+  height: 100%;
+  will-change: transform;
+}
+.hp-orb-wave-back {
+  opacity: 0.72;
+  animation: orb-wave-drift 5.5s linear infinite;
+}
+.hp-orb-wave-front {
+  opacity: 0.92;
+  animation: orb-wave-drift-rev 3.8s linear infinite;
+}
+@keyframes orb-wave-drift {
+  0%   { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+@keyframes orb-wave-drift-rev {
+  0%   { transform: translateX(-50%); }
+  100% { transform: translateX(0); }
+}
+.hp-orb-inner-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 50% 65%, var(--orb-glow, rgba(239,68,68,0.4)) 0%, transparent 72%);
+  pointer-events: none;
+  z-index: 1;
+}
+@keyframes orb-crit-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55), inset 0 2px 6px rgba(0,0,0,0.82); }
+  50%      { box-shadow: 0 0 9px 2px rgba(239, 68, 68, 0.8), inset 0 2px 6px rgba(0,0,0,0.82); }
+}
+.hp-orb-crit-pulse {
+  animation: orb-crit-pulse 1.35s ease-in-out infinite;
+}
+.hp-orb-gloss {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  width: 48%;
+  height: 28%;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.04) 100%);
+  transform: rotate(-18deg);
+  pointer-events: none;
+  z-index: 2;
+}
+.hp-orb-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 6px rgba(0,0,0,0.72);
+  pointer-events: none;
+  z-index: 2;
+}
+.hp-orb-value {
+  position: relative;
+  z-index: 3;
+  color: #fffaf0;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.98), 0 0 5px rgba(0,0,0,0.9);
+}
+
 /* ── HP bar track (engraved wood look) ── */
 .hp-track {
   height: 10px;
@@ -224,6 +325,9 @@ body::after {
 
 /* ── Combat list section ── */
 .combat-list-section { background: linear-gradient(180deg, rgba(242,232,213,0.7) 0%, rgba(232,220,195,0.8) 100%); border: 1px solid rgba(139,105,20,0.4); }
+
+/* ── Inspector panel — warm parchment detail pane ── */
+.inspector-panel { background: linear-gradient(180deg, rgba(250,244,232,0.96) 0%, rgba(242,232,213,0.95) 100%); border-top: 1px solid rgba(139,105,20,0.45); border-right: 1px solid rgba(139,105,20,0.45); border-bottom: 1px solid rgba(139,105,20,0.45); }
 
 /* ── Empty state ── */
 .empty-sword-icon  { filter: sepia(0.6) drop-shadow(0 0 12px rgba(139,105,20,0.3)); opacity: 0.45; }

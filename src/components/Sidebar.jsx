@@ -1,121 +1,442 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import AddCreatureModal from './AddCreatureModal.jsx';
 import ShopModal from './ShopModal.jsx';
 import SessionSharePanel from './SessionSharePanel.jsx';
+import EncounterIOModal from './EncounterIOModal.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { TYPE_STYLES } from '../constants/index.js';
-import { rollDice } from '../utils/dice.js';
+import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
+
+function buildCombatEntries(list) {
+  const entries = [];
+  const seenGroups = new Map();
+  for (const c of list || []) {
+    if (c.groupId) {
+      if (!seenGroups.has(c.groupId)) {
+        const entry = {
+          key: `group:${c.groupId}`,
+          name: c.groupName || c.name.replace(/\s+\d+$/, ''),
+          count: 1,
+          type: c.type,
+          characterClass: c.characterClass,
+          monsterType: c.monsterType,
+          stats: c.stats,
+          initiative: c.initiative ?? 0,
+          inCombat: Boolean(c.inCombat),
+        };
+        seenGroups.set(c.groupId, entry);
+        entries.push(entry);
+      } else {
+        const g = seenGroups.get(c.groupId);
+        g.count += 1;
+        g.inCombat = g.inCombat || Boolean(c.inCombat);
+      }
+    } else {
+      entries.push({
+        key: c.id,
+        name: c.name,
+        count: 1,
+        type: c.type,
+        characterClass: c.characterClass,
+        monsterType: c.monsterType,
+        stats: c.stats,
+        initiative: c.initiative ?? 0,
+        inCombat: Boolean(c.inCombat),
+      });
+    }
+  }
+  return entries;
+}
 
 export default function Sidebar({
-  isOpen, creatures, onAddCreature, onSort, onSortWithValues, onClear, onExport, onImport, fileInputRef, viewMode, onEnterCombat, onExitCombat,
+  isOpen,
+  creatures,
+  round,
+  turnIndex,
+  onAddCreature,
+  onImportCreatures,
+  onConfigureCombat,
+  onClear,
+  onExport,
+  onImport,
+  fileInputRef,
+  viewMode,
+  onExitCombat,
   // Session props
-  sessionActive, sessionPlayerUrls, sessionPermissions, sessionSyncing, onStartSession, onStopSession, onSetPlayerPermission,
+  sessionActive,
+  sessionPlayerUrls,
+  sessionPermissions,
+  sessionSyncing,
+  onStartSession,
+  onStopSession,
+  onSetPlayerPermission,
   onGiveItemToPlayer,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showShop,          setShowShop]          = useState(false);
+  const [showEncounterIO,   setShowEncounterIO]   = useState(false);
   const [utilitiesOpen,     setUtilitiesOpen]     = useState(false);
   const [showReorderDialog, setShowReorderDialog] = useState(false);
-  const [draftInit,         setDraftInit]         = useState({});
+  const [draftConfig,       setDraftConfig]       = useState({});
+
+  const combatEntries = buildCombatEntries(creatures);
 
   const openReorderDialog = () => {
-    setDraftInit(Object.fromEntries((creatures || []).map(c => [c.id, String(c.initiative ?? 0)])));
+    const entries = buildCombatEntries(creatures);
+    const nextDraft = {};
+    for (const entry of entries) {
+      const hasInit = Number(entry.initiative) !== 0 && entry.initiative !== '';
+      const defaultIncluded = viewMode === 'combat'
+        ? entry.inCombat
+        : (entry.type === 'player' || entry.inCombat || hasInit);
+
+      let initStr = hasInit ? String(entry.initiative) : '';
+      // Auto-roll silently for included non-players without an initiative yet
+      if (defaultIncluded && entry.type !== 'player' && !hasInit) {
+        initStr = String(rollQuickInitiative(entry.stats));
+      }
+
+      nextDraft[entry.key] = {
+        included: defaultIncluded,
+        initiative: initStr,
+        quantity: String(entry.count),
+      };
+    }
+    setDraftConfig(nextDraft);
     setShowReorderDialog(true);
   };
 
-  const handleConfirmReorder = () => {
-    onSortWithValues(Object.fromEntries(Object.entries(draftInit).map(([id, v]) => [id, Number(v) || 0])));
-    setShowReorderDialog(false);
-    if (viewMode === 'module' && onEnterCombat) onEnterCombat();
+  const toggleEntryIncluded = (entry) => {
+    setDraftConfig(prev => {
+      const cur = prev[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
+      const nextIncluded = !cur.included;
+      let nextInit = cur.initiative;
+      const numInit = parseInt(nextInit, 10);
+      // When checking a non-player with no initiative, silently auto-roll 1d20 + DEX
+      if (nextIncluded && entry.type !== 'player' && (nextInit === '' || Number.isNaN(numInit) || numInit === 0)) {
+        nextInit = String(rollQuickInitiative(entry.stats));
+      }
+      return {
+        ...prev,
+        [entry.key]: { ...cur, included: nextIncluded, initiative: nextInit },
+      };
+    });
   };
+
+  const updateEntryInit = (entry, value) => {
+    setDraftConfig(prev => {
+      const cur = prev[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
+      return {
+        ...prev,
+        [entry.key]: {
+          ...cur,
+          initiative: value,
+          included: value !== '' ? true : cur.included,
+        },
+      };
+    });
+  };
+
+  const updateEntryQty = (entry, value) => {
+    setDraftConfig(prev => {
+      const cur = prev[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
+      const parsedQty = parseInt(value, 10);
+      const shouldInclude = cur.included || (!Number.isNaN(parsedQty) && parsedQty > 1);
+      let nextInit = cur.initiative;
+      const numInit = parseInt(nextInit, 10);
+      if (shouldInclude && entry.type !== 'player' && (nextInit === '' || Number.isNaN(numInit) || numInit === 0)) {
+        nextInit = String(rollQuickInitiative(entry.stats));
+      }
+      return {
+        ...prev,
+        [entry.key]: {
+          ...cur,
+          quantity: value,
+          included: shouldInclude,
+          initiative: nextInit,
+        },
+      };
+    });
+  };
+
+  const rollSingleEntry = (entry) => {
+    const rolled = rollQuickInitiative(entry.stats);
+    setDraftConfig(prev => {
+      const cur = prev[entry.key] || { included: true, initiative: '', quantity: String(entry.count) };
+      return {
+        ...prev,
+        [entry.key]: { ...cur, included: true, initiative: String(rolled) },
+      };
+    });
+  };
+
+  const rerollAllNonPlayers = () => {
+    setDraftConfig(prev => {
+      const next = { ...prev };
+      for (const entry of combatEntries) {
+        if (entry.type === 'player') continue;
+        const cur = next[entry.key];
+        if (!cur?.included) continue;
+        next[entry.key] = { ...cur, initiative: String(rollQuickInitiative(entry.stats)) };
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmReorder = () => {
+    onConfigureCombat(draftConfig, true);
+    setShowReorderDialog(false);
+  };
+
+  useEffect(() => {
+    if (!showReorderDialog) return;
+    const onKey = (e) => { if (e.key === 'Escape') setShowReorderDialog(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showReorderDialog]);
+
+  const includedCount = combatEntries.reduce((acc, entry) => {
+    const cfg = draftConfig[entry.key];
+    if (!cfg?.included) return acc;
+    const qty = entry.type === 'player' ? 1 : Math.max(1, parseInt(cfg.quantity, 10) || 1);
+    return acc + qty;
+  }, 0);
 
   return (
     <>
-      {/* ── Re-order initiative dialog ── */}
+      {/* Hidden file input always mounted so Import works even when Sidebar is collapsed */}
+      <input type="file" accept=".json" style={{ display: 'none' }} ref={fileInputRef} onChange={onImport} />
+
+      {/* ── Start Combat / Configure Initiatives & Groups Dialog ── */}
       {showReorderDialog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2c1a0e]/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preparar Combate e Iniciativas"
           onClick={() => setShowReorderDialog(false)}
         >
           <div
-            className="bg-[#1e1208] border border-[#8b6914]/50 rounded-xl p-6 w-full max-w-xs mx-4 shadow-2xl"
+            className="bg-[#f0e6cc] border border-[#8b6914] rounded-xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col"
+            style={{ maxHeight: '88vh' }}
             onClick={e => e.stopPropagation()}
           >
-            <h3 className="font-cinzel text-[#d4aa70] text-sm font-bold tracking-wide mb-4 flex items-center gap-2">
-              <i className="ph-bold ph-sort-ascending text-base"></i>
-              Re-ordenar Iniciativas
-            </h3>
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-2 px-4 py-3 bg-[#e8d4a8]/75 border-b border-[#8b6914]/40">
+              <div className="flex items-center gap-2 min-w-0">
+                <i className="ph-bold ph-swords text-[#7a1c1c] text-base flex-shrink-0"></i>
+                <h3 className="font-cinzel text-[#2c1a0e] text-sm font-black tracking-wide truncate">
+                  {viewMode === 'module' ? 'Preparar e Iniciar Combate' : 'Iniciativas y Grupos'}
+                </h3>
+              </div>
 
-            {(creatures || []).length === 0 ? (
-              <p className="text-[#8b6914] text-sm text-center py-4">No hay entidades en combate.</p>
-            ) : (
-              <div className="flex flex-col gap-2 max-h-72 overflow-y-auto custom-scrollbar pr-1">
-                {(creatures || []).map(c => {
-                  const ts = TYPE_STYLES[c.type] || TYPE_STYLES.enemy;
-                  return (
-                  <div key={c.id} className={`flex items-center gap-2 pl-2 border-l-2 ${ts.borderL}`}>
-                    <span className="flex-shrink-0 text-base leading-none">
-                      {getTypeIcon(c.type, c.characterClass)}
-                    </span>
-                    <span className="text-[#c8a96e] text-sm flex-1 truncate">{c.name}</span>
-                    <button
-                      type="button"
-                      title="Tirar iniciativa (1d20)"
-                      className="dice-init-btn"
-                      onClick={() => {
-                        const dexMod = c.stats?.dex
-                          ? Math.floor((parseInt(c.stats.dex) - 10) / 2)
-                          : 0;
-                        const notation = dexMod >= 0 ? `1d20+${dexMod}` : `1d20-${Math.abs(dexMod)}`;
-                        rollDice(notation, `Iniciativa — ${c.name}`, (total) => {
-                          setDraftInit(prev => ({ ...prev, [c.id]: String(total) }));
-                        });
-                      }}
-                    >
-                      <i className="ph-bold ph-dice-five text-xs"></i>
-                      1d20
-                    </button>
-                    <input
-                      type="number"
-                      value={draftInit[c.id] ?? ''}
-                      onChange={e => setDraftInit(prev => ({ ...prev, [c.id]: e.target.value }))}
-                      onKeyDown={e => { if (e.key === 'Enter') handleConfirmReorder(); if (e.key === 'Escape') setShowReorderDialog(false); }}
-                      className="w-16 text-center bg-[#0f0802] border border-[#8b6914]/40 text-[#e8d5b0] rounded px-2 py-1 text-sm focus:outline-none focus:border-[#8b6914] focus:ring-1 focus:ring-[#8b6914]/30"
-                    />
-                  </div>
-                  );
-                })}
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {combatEntries.some(e => e.type !== 'player') && (
+                  <button
+                    type="button"
+                    onClick={rerollAllNonPlayers}
+                    title="Lanzar 1d20 + DES instantáneo a todos los enemigos marcados"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#faf4e8] hover:bg-[#e0ccaa] text-[#5c3317] border border-[#8b6914]/40 transition-colors"
+                  >
+                    <i className="ph-bold ph-dice-five text-xs text-[#8b6914]"></i>
+                    Re-tirar enemigos
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowReorderDialog(false)}
+                  className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded transition-colors"
+                  aria-label="Cerrar"
+                >
+                  <i className="ph-bold ph-x text-base"></i>
+                </button>
+              </div>
+            </div>
+
+            {/* Column labels */}
+            {combatEntries.length > 0 && (
+              <div className="px-4 py-1.5 bg-[#e8d4a8]/35 border-b border-[#8b6914]/20 flex items-center gap-2 text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a]">
+                <span className="w-5 text-center" title="Participa en el combate">✓</span>
+                <span className="flex-1">Criatura</span>
+                <span className="w-24 text-center" title="Cantidad en grupo con iniciativa compartida">Cant.</span>
+                <span className="w-24 text-center">Iniciativa</span>
               </div>
             )}
 
-            <div className="flex gap-2 mt-5 justify-end">
-              <button
-                onClick={() => setShowReorderDialog(false)}
-                className="px-3 py-1.5 text-sm text-[#8b6914] hover:text-[#d4aa70] rounded transition-colors"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleConfirmReorder}
-                disabled={(creatures || []).length === 0}
-                className="px-4 py-1.5 text-sm bg-[#8b6914] hover:bg-[#a07820] disabled:opacity-40 text-[#1a0e05] font-bold rounded transition-colors"
-              >
-                Confirmar
-              </button>
+            {/* Entries list */}
+            <div className="p-3 overflow-y-auto custom-scrollbar flex-1">
+              {combatEntries.length === 0 ? (
+                <p className="text-[#6b4c2a] text-sm text-center py-8">
+                  No hay entidades creadas todavía. Añade personajes o enemigos primero.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {combatEntries.map(entry => {
+                    const ts = TYPE_STYLES[entry.type] || TYPE_STYLES.enemy;
+                    const cfg = draftConfig[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
+                    const isPlayer = entry.type === 'player';
+                    const qtyNum = parseInt(cfg.quantity, 10) || 1;
+                    const dexMod = entry.stats?.dex
+                      ? Math.floor((parseInt(entry.stats.dex, 10) - 10) / 2)
+                      : 0;
+                    const dexStr = dexMod >= 0 ? `+${dexMod}` : `${dexMod}`;
+
+                    return (
+                      <div
+                        key={entry.key}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border-l-4 border border-[#8b6914]/30 ${ts.borderL} transition-all ${
+                          cfg.included
+                            ? 'bg-[#faf4e8]'
+                            : 'bg-[#e8d4a8]/35 opacity-60'
+                        }`}
+                      >
+                        {/* Include checkbox */}
+                        <input
+                          type="checkbox"
+                          checked={Boolean(cfg.included)}
+                          onChange={() => toggleEntryIncluded(entry)}
+                          title={
+                            isPlayer
+                              ? 'Incluir en combate (si no pones número entra con iniciativa 1)'
+                              : 'Incluir en combate (autolanza 1d20 + DES si no tiene iniciativa)'
+                          }
+                          className="w-4 h-4 accent-[#7a1c1c] rounded cursor-pointer flex-shrink-0"
+                        />
+
+                        {/* Icon + Name */}
+                        <span className="flex-shrink-0 scale-90">
+                          {getTypeIcon(entry.type, entry.characterClass, entry.monsterType)}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-bold text-[#2c1a0e] truncate leading-tight">
+                            {entry.name}
+                          </div>
+                          {!isPlayer && qtyNum > 1 && (
+                            <div className="text-[10px] text-[#6b4c2a] leading-tight">
+                              Grupo ×{qtyNum} · iniciativa compartida
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Quantity stepper (enemies / NPCs / bosses) */}
+                        <div className="w-24 flex items-center justify-center flex-shrink-0">
+                          {isPlayer ? (
+                            <span className="text-[10px] font-bold text-[#8a6d50]">PJ</span>
+                          ) : (
+                            <div
+                              className="inline-flex items-center bg-[#f0e6cc] border border-[#8b6914]/40 rounded overflow-hidden"
+                              title="Cantidad (si es mayor a 1 se agrupan con iniciativa compartida)"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => updateEntryQty(entry, String(Math.max(1, qtyNum - 1)))}
+                                disabled={qtyNum <= 1}
+                                aria-label={`Reducir cantidad de ${entry.name}`}
+                                className="w-6 h-7 flex items-center justify-center bg-[#e8d4a8]/70 hover:bg-[#d8c290] disabled:opacity-35 text-[#5c3317] font-bold text-xs transition-colors"
+                              >
+                                −
+                              </button>
+                              <div className="flex items-center px-0.5">
+                                <span className="text-[10px] font-bold text-[#6b4c2a] select-none">×</span>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="20"
+                                  value={cfg.quantity}
+                                  onChange={e => updateEntryQty(entry, e.target.value)}
+                                  className="w-7 text-center bg-transparent text-xs font-bold text-[#2c1a0e] py-1 focus:outline-none"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => updateEntryQty(entry, String(Math.min(20, qtyNum + 1)))}
+                                disabled={qtyNum >= 20}
+                                aria-label={`Aumentar cantidad de ${entry.name}`}
+                                className="w-6 h-7 flex items-center justify-center bg-[#e8d4a8]/70 hover:bg-[#d8c290] disabled:opacity-35 text-[#1a5c2a] font-bold text-xs transition-colors"
+                              >
+                                +
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Instant roll + Initiative input */}
+                        <div className="w-24 flex items-center justify-end gap-1 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => rollSingleEntry(entry)}
+                            title={`Tirar 1d20${dexStr} al instante`}
+                            className="w-7 h-7 flex items-center justify-center rounded border border-[#8b6914]/40 bg-[#e8d4a8]/70 hover:bg-[#d8c290] text-[#5c3317] transition-colors flex-shrink-0"
+                          >
+                            <i className="ph-bold ph-dice-five text-sm"></i>
+                          </button>
+                          <input
+                            type="number"
+                            placeholder={cfg.included ? '1' : '—'}
+                            value={cfg.initiative}
+                            onChange={e => updateEntryInit(entry, e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') handleConfirmReorder();
+                              if (e.key === 'Escape') setShowReorderDialog(false);
+                            }}
+                            title={cfg.included ? 'Iniciativa (vacío = 1 al confirmar)' : 'Escribe iniciativa para incluir'}
+                            className="w-14 text-center bg-[#f0e6cc] border border-[#8b6914]/45 text-[#2c1a0e] font-mono font-bold rounded px-1.5 py-1 text-sm focus:outline-none focus:bg-white focus:border-[#8b6914] focus:ring-1 focus:ring-[#8b6914]/30"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-3 bg-[#e8d4a8]/65 border-t border-[#8b6914]/35 flex items-center justify-between gap-3">
+              <div className="text-[11px] text-[#5c3317] leading-tight">
+                <span className="font-bold">{includedCount}</span> {includedCount === 1 ? 'participante' : 'participantes'}
+                <span className="block text-[10px] text-[#6b4c2a]">
+                  Marcados sin número entran con iniciativa 1 · enemigos autolanzan 1d20
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowReorderDialog(false)}
+                  className="px-3 py-1.5 text-xs font-bold text-[#6b4c2a] hover:text-[#2c1a0e] rounded-lg transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmReorder}
+                  disabled={combatEntries.length === 0}
+                  className="px-4 py-1.5 text-xs bg-[#7a1c1c] hover:bg-[#5c1010] disabled:opacity-40 text-[#f2e0b6] font-bold rounded-lg shadow transition-colors flex items-center gap-1.5"
+                >
+                  <i className="ph-bold ph-sword text-sm"></i>
+                  {viewMode === 'module' ? 'Iniciar Combate' : 'Aplicar'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      <aside className={`flex-shrink-0 flex flex-col gap-4 transition-all duration-300 overflow-hidden ${isOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+      <aside className={`flex-shrink-0 flex flex-col gap-3 transition-all duration-300 lg:overflow-y-auto custom-scrollbar lg:pr-0.5 ${isOpen ? 'sidebar-open' : 'sidebar-closed overflow-hidden'}`}>
 
         {/* Collapsed — icon buttons only */}
         {!isOpen && (
-          <div className="hidden lg:flex flex-col items-center gap-3 pt-2">
-            <button onClick={openReorderDialog} title="Re-ordenar Iniciativas" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sort-ascending text-lg"></i></button>
+          <div className="hidden lg:flex flex-col items-center gap-2 pt-2">
+            <button onClick={() => setShowAddModal(true)} title="Nueva Entidad" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-plus-circle text-lg"></i></button>
+            {viewMode === 'module' ? (
+              <button onClick={openReorderDialog} title="Iniciar Combate" className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sword text-lg"></i></button>
+            ) : (
+              <button onClick={onExitCombat} title="Volver al Módulo" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-arrow-u-up-left text-lg"></i></button>
+            )}
+            <button onClick={openReorderDialog} title="Iniciativas y Grupos" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sort-ascending text-lg"></i></button>
+            <button onClick={() => setShowShop(true)} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
+            <button onClick={() => setShowEncounterIO(true)} title="Importar / Exportar (Excel / IA)" className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-file-xls text-lg"></i></button>
             <button onClick={onClear}           title="Limpiar Enemigos/PNJs"  className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-broom text-lg"></i></button>
-            <button onClick={onExport}          title="Exportar Combate"        className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-download text-lg"></i></button>
-            <button onClick={() => fileInputRef.current.click()} title="Importar Combate" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-upload text-lg"></i></button>
           </div>
         )}
 
@@ -130,7 +451,7 @@ export default function Sidebar({
                   Añadir Entidad
                 </div>
               </div>
-              <div className="p-4">
+              <div className="p-3 flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(true)}
@@ -139,6 +460,33 @@ export default function Sidebar({
                   <span className="btn-cta-add-shimmer" aria-hidden="true" />
                   <i className="ph-bold ph-plus-circle text-sm"></i>
                   Nueva Entidad
+                </button>
+                {viewMode === 'module' ? (
+                  <button
+                    type="button"
+                    onClick={openReorderDialog}
+                    className="util-btn util-btn-sort w-full"
+                  >
+                    <i className="ph-bold ph-sword text-base"></i>
+                    Iniciar Combate
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onExitCombat}
+                    className="util-btn util-btn-sort w-full"
+                  >
+                    <i className="ph-bold ph-arrow-u-up-left text-base"></i>
+                    Volver al Módulo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowEncounterIO(true)}
+                  className="util-btn util-btn-export w-full"
+                >
+                  <i className="ph-bold ph-file-xls text-base"></i>
+                  Importar / Exportar
                 </button>
               </div>
             </div>
@@ -162,23 +510,9 @@ export default function Sidebar({
 
               {utilitiesOpen && (
                 <div className="p-3 flex flex-col gap-2">
-                  {viewMode === 'module' ? (
-                    <button
-                      onClick={() => { openReorderDialog(); }}
-                      className="util-btn util-btn-sort"
-                    >
-                      <i className="ph-bold ph-sword text-base"></i>
-                      Iniciar Combate
-                    </button>
-                  ) : (
-                    <button onClick={onExitCombat} className="util-btn util-btn-sort">
-                      <i className="ph-bold ph-arrow-u-up-left text-base"></i>
-                      Volver al Módulo
-                    </button>
-                  )}
                   <button onClick={openReorderDialog} className="util-btn util-btn-sort">
                     <i className="ph-bold ph-sort-ascending text-base"></i>
-                    Re-ordenar Iniciativas
+                    Iniciativas y Grupos
                   </button>
                   <button onClick={onClear} className="util-btn util-btn-clear">
                     <i className="ph-bold ph-broom text-base"></i>
@@ -188,17 +522,10 @@ export default function Sidebar({
                     <i className="ph-bold ph-storefront text-base"></i>
                     Tienda
                   </button>
-                  <div className="flex gap-2 mt-1">
-                    <button onClick={onExport} className="util-btn util-btn-export">
-                      <i className="ph-bold ph-download text-sm"></i>
-                      Exportar
-                    </button>
-                    <input type="file" accept=".json" style={{ display: 'none' }} ref={fileInputRef} onChange={onImport} />
-                    <button onClick={() => fileInputRef.current.click()} className="util-btn util-btn-import">
-                      <i className="ph-bold ph-upload text-sm"></i>
-                      Importar
-                    </button>
-                  </div>
+                  <button onClick={() => setShowEncounterIO(true)} className="util-btn util-btn-import">
+                    <i className="ph-bold ph-file-arrow-up text-base"></i>
+                    Excel / IA / JSON
+                  </button>
                 </div>
               )}
             </div>
@@ -214,23 +541,32 @@ export default function Sidebar({
               onStopSession={onStopSession}
               onSetPermission={onSetPlayerPermission}
             />
-
-            {showAddModal && (
-              <AddCreatureModal
-                onAddCreature={onAddCreature}
-                onClose={() => setShowAddModal(false)}
-              />
-            )}
-            {showShop && (
-              <ShopModal
-                onClose={() => setShowShop(false)}
-                players={(creatures || []).filter(c => c.type === 'player')}
-                onGiveItem={onGiveItemToPlayer}
-              />
-            )}
           </>
         )}
       </aside>
+
+      {showAddModal && (
+        <AddCreatureModal
+          onAddCreature={onAddCreature}
+          onClose={() => setShowAddModal(false)}
+        />
+      )}
+      {showShop && (
+        <ShopModal
+          onClose={() => setShowShop(false)}
+          players={(creatures || []).filter(c => c.type === 'player')}
+          onGiveItem={onGiveItemToPlayer}
+        />
+      )}
+      {showEncounterIO && (
+        <EncounterIOModal
+          creatures={creatures}
+          round={round}
+          turnIndex={turnIndex}
+          onImportCreatures={onImportCreatures}
+          onClose={() => setShowEncounterIO(false)}
+        />
+      )}
     </>
   );
 }

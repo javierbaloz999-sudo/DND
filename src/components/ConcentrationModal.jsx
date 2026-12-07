@@ -1,7 +1,22 @@
+import { useEffect } from 'react';
+
 export default function ConcentrationModal({ concCheck, onClose }) {
+  useEffect(() => {
+    if (!concCheck) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [concCheck, onClose]);
+
   if (!concCheck) return null;
   return (
-    <div className="fixed inset-0 bg-[#2c1a0e]/60 flex items-center justify-center z-50" onClick={onClose}>
+    <div
+      className="fixed inset-0 bg-[#2c1a0e]/60 flex items-center justify-center z-50"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Concentración en peligro"
+      onClick={onClose}
+    >
       <div className="conc-modal rounded p-6 max-w-sm w-full mx-4" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-3 mb-3">
           <i className="ph-bold ph-brain text-[#8b6914] text-2xl"></i>
