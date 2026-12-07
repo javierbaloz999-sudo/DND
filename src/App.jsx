@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useCombatLogic } from './hooks/useCombatLogic.js';
 import { useSyncSession } from './hooks/useSyncSession.js';
 import { usePartyTreasury } from './hooks/usePartyTreasury.js';
+import { PLAYER_EDITABLE_FIELDS } from './firebase/sessionService.js';
 import ConcentrationModal from './components/ConcentrationModal.jsx';
 import PartyTreasuryModal from './components/PartyTreasuryModal.jsx';
+import ShopModal from './components/ShopModal.jsx';
 import DiceTray from './components/DiceTray.jsx';
 import Header from './components/Header.jsx';
 import Sidebar from './components/Sidebar.jsx';
@@ -38,7 +40,15 @@ function DMApp() {
   const [localRollLog, setLocalRollLog] = useState([]);
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
   const [inspectorTab, setInspectorTab] = useState('combate');
+  const [followTurn, setFollowTurn] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('dndTracker_FollowTurn') || 'true'); } catch { return true; }
+  });
   const [treasuryOpen, setTreasuryOpen] = useState(false);
+  const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
+
+  const openShop = (attitude = 2, merchantName = '') => {
+    setShopState({ open: true, attitude, merchantName: merchantName || '' });
+  };
 
   const combat = useCombatLogic({
     shortcutsEnabled: activeView === 'combat',
@@ -71,20 +81,35 @@ function DMApp() {
     }
   );
 
-  // Listen for DM dice rolls — add to local log and Firebase (when session active)
+  useEffect(() => {
+    try { localStorage.setItem('dndTracker_FollowTurn', JSON.stringify(followTurn)); } catch {}
+  }, [followTurn]);
+
+  // Auto-follow active turn creature in Inspector when enabled
+  useEffect(() => {
+    if (!followTurn || combat.viewMode !== 'combat' || combat.turnIndex < 0) return;
+    const active = combat.creatures[combat.turnIndex];
+    if (active && selectedCreatureId) {
+      setSelectedCreatureId(active.id);
+    }
+  }, [followTurn, combat.viewMode, combat.turnIndex]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Listen for DM dice rolls — add to local log and Firebase (when session active & not secret)
   useEffect(() => {
     const handler = (e) => {
-      const { total, rolls, mod, label, ts, breakdown } = e.detail || {};
-      const entry = { name: 'DM', total, rolls, mod, label, ts, breakdown };
+      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
+      const entry = { name: 'DM', total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret: Boolean(secret) };
       setLocalRollLog(prev => [...prev, entry].slice(-100));
-      if (sync.active) sync.appendRoll(entry);
+      if (sync.active && !secret) sync.appendRoll(entry);
     };
     window.addEventListener('dnd-roll-result', handler);
     return () => window.removeEventListener('dnd-roll-result', handler);
   }, [sync.active, sync.appendRoll]);
 
-  // Merge: when session active use Firebase log (has player rolls too), else local
-  const rollLog = sync.active ? sync.rollLog : localRollLog;
+  // Merge: when session active include DM secret rolls locally alongside Firebase rolls
+  const rollLog = sync.active
+    ? [...sync.rollLog, ...localRollLog.filter(r => r.secret)].sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    : localRollLog;
   const handleClearRolls = () => {
     setLocalRollLog([]);
     if (sync.active) sync.clearRolls();
@@ -108,17 +133,50 @@ function DMApp() {
     combat.addItemToCreature(creatureId, itemObj);
   };
 
-  // For editable player creatures, coin field changes must bypass the bulk sync
-  // (gold/silver/etc. are in PLAYER_EDITABLE_FIELDS so bulk sync skips them).
-  const COIN_FIELDS = ['gold', 'silver', 'electrum', 'copper'];
+  // Queue DM edits on PLAYER_EDITABLE_FIELDS so they flush to Firestore right after
+  // combat.creatures commits (bypasses debounced bulk sync which skips editable fields).
+  const pendingDmSyncRef = useRef(new Map());
+  const queuePlayerSync = (id, fields) => {
+    if (!sync.active || !sync.permissions[id]) return;
+    const set = pendingDmSyncRef.current.get(id) || new Set();
+    fields.forEach(f => set.add(f));
+    pendingDmSyncRef.current.set(id, set);
+  };
+  const queueAllEditablePlayersSync = (fields) => {
+    if (!sync.active) return;
+    Object.entries(sync.permissions).forEach(([id, canEd]) => {
+      if (canEd) queuePlayerSync(id, fields);
+    });
+  };
+
+  useEffect(() => {
+    if (!sync.active || pendingDmSyncRef.current.size === 0) return;
+    const entries = [...pendingDmSyncRef.current.entries()];
+    pendingDmSyncRef.current.clear();
+    entries.forEach(([id, fieldSet]) => {
+      if (!sync.permissions[id]) return;
+      const creature = combat.creatures.find(c => c.id === id);
+      if (!creature) return;
+      const payload = {};
+      fieldSet.forEach(f => {
+        if (creature[f] !== undefined) payload[f] = creature[f];
+      });
+      if (Object.keys(payload).length > 0) {
+        sync.immediateHpSync(id, payload);
+      }
+    });
+  }, [combat.creatures, sync.active, sync.permissions, sync.immediateHpSync]);
+
+  // For editable player creatures, ANY change to PLAYER_EDITABLE_FIELDS must bypass
+  // the bulk sync and push immediately to Firestore.
   const handleCreatureUpdate = (id, fields) => {
     combat.updateCreature(id, fields);
     if (sync.active && sync.permissions[id]) {
-      const coinUpdate = Object.fromEntries(
-        Object.entries(fields).filter(([k]) => COIN_FIELDS.includes(k))
+      const editableUpdate = Object.fromEntries(
+        Object.entries(fields).filter(([k]) => PLAYER_EDITABLE_FIELDS.includes(k))
       );
-      if (Object.keys(coinUpdate).length > 0) {
-        sync.immediateHpSync(id, coinUpdate);
+      if (Object.keys(editableUpdate).length > 0) {
+        sync.immediateHpSync(id, editableUpdate);
       }
     }
   };
@@ -181,6 +239,25 @@ function DMApp() {
     )
   );
 
+  const handleSendNpcToCombat = (npc) => {
+    const descParts = [];
+    if (npc.tags) descParts.push(`Rol / Raza: ${npc.tags}`);
+    if (npc.voiceRef) descParts.push(`Voz: ${npc.voiceRef}`);
+    if (npc.notes) descParts.push(npc.notes);
+    combat.handleAddCreature({
+      name: npc.name,
+      type: npc.attitude === 0 ? 'enemy' : 'neutral',
+      hp: 10,
+      ac: 10,
+      actionDescription: descParts.join('\n'),
+      token: npc.token || '',
+      tokenFrame: npc.tokenFrame || 'auto',
+      tokenMode: npc.tokenMode || 'circle',
+    });
+  };
+
+  const players = combat.creatures.filter(c => c.type === 'player');
+
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
 
@@ -189,6 +266,7 @@ function DMApp() {
 
       <ConcentrationModal
         concCheck={combat.concCheck}
+        onBreakConcentration={(creatureId) => handleToggleCondition(creatureId, 'Concentración')}
         onClose={() => combat.setConcCheck(null)}
       />
 
@@ -196,12 +274,13 @@ function DMApp() {
         isOpen={treasuryOpen}
         onClose={() => setTreasuryOpen(false)}
         treasury={party.treasury}
-        players={combat.creatures.filter(c => c.type === 'player')}
+        players={players}
         onAddPartyCoins={party.addPartyCoins}
         onSpendPartyCoins={party.spendPartyCoins}
         onSetPartyCoinDirect={party.setPartyCoinDirect}
         onTransferPartyToPlayer={party.transferPartyToPlayer}
         onTransferPlayerToParty={party.transferPlayerToParty}
+        onSplitCoinsAmongPlayers={party.splitCoinsAmongPlayers}
         onAddPartyItem={party.addPartyItem}
         onUpdatePartyItemQty={party.updatePartyItemQty}
         onRemovePartyItem={party.removePartyItem}
@@ -211,6 +290,21 @@ function DMApp() {
         onUpdateCreature={handleCreatureUpdate}
         onGiveItemToPlayer={handleGiveItemToPlayer}
       />
+
+      {shopState.open && (
+        <ShopModal
+          onClose={() => setShopState(s => ({ ...s, open: false }))}
+          players={players}
+          initialAttitude={shopState.attitude}
+          merchantName={shopState.merchantName}
+          partyTreasury={party.treasury}
+          onSpendPartyCoins={party.spendPartyCoins}
+          onAddPartyItem={party.addPartyItem}
+          onUpdateCreature={handleCreatureUpdate}
+          onLogExternalGift={party.logExternalGift}
+          onGiveItem={handleGiveItemToPlayer}
+        />
+      )}
 
       <Header
         round={combat.round}
@@ -224,13 +318,15 @@ function DMApp() {
         onViewChange={setActiveView}
         partyTreasury={party.treasury}
         onOpenTreasury={() => setTreasuryOpen(true)}
+        onOpenShop={() => openShop(2, '')}
+        sessionActive={sync.active}
+        sessionSyncing={sync.syncing}
+        onStopSession={sync.stopSession}
       />
 
       <main
-        className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 ${
-          activeView === 'combat'
-            ? 'max-w-[1760px] lg:h-[calc(100vh-4.75rem)] lg:overflow-hidden'
-            : 'max-w-7xl overflow-hidden'
+        className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 lg:h-[calc(100vh-4.75rem)] lg:overflow-hidden ${
+          activeView === 'combat' ? 'max-w-[1760px]' : 'max-w-7xl'
         }`}
       >
         {activeView === 'combat' && (
@@ -257,7 +353,7 @@ function DMApp() {
               onStartSession={sync.startSession}
               onStopSession={sync.stopSession}
               onSetPlayerPermission={sync.setPermission}
-              onGiveItemToPlayer={handleGiveItemToPlayer}
+              onOpenShop={() => openShop(2, '')}
             />
 
             <CombatList
@@ -279,13 +375,27 @@ function DMApp() {
               onUpdateGroupInitiative={combat.updateGroupInitiative}
               onUpdateGroupName={combat.updateGroupName}
               onToggleGroupInCombat={combat.toggleGroupInCombat}
-              onRestoreAllHp={combat.restoreAllHp}
+              onRestoreAllHp={() => {
+                queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions']);
+                combat.restoreAllHp();
+              }}
+              onPartyRest={(restType) => {
+                queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
+                combat.applyPartyRest(restType);
+              }}
+              skipDefeated={combat.skipDefeated}
+              onToggleSkipDefeated={() => combat.setSkipDefeated(v => !v)}
+              followTurn={followTurn}
+              onToggleFollowTurn={() => setFollowTurn(v => !v)}
               onApplyHpChange={handleApplyHpChange}
               onToggleCondition={handleToggleCondition}
               onToggleResistance={combat.toggleResistance}
               onToggleImmunity={combat.toggleImmunity}
               onToggleVulnerability={combat.toggleVulnerability}
-              onToggleDeathSave={combat.toggleDeathSave}
+              onToggleDeathSave={(id, kind) => {
+                queuePlayerSync(id, ['deathSaves', 'currentHp', 'conditions']);
+                combat.toggleDeathSave(id, kind);
+              }}
               onToggleBossStat={combat.toggleBossStat}
               partyTreasury={party.treasury}
               onTransferPartyToPlayer={party.transferPartyToPlayer}
@@ -304,33 +414,38 @@ function DMApp() {
                 onToggleResistance={combat.toggleResistance}
                 onToggleImmunity={combat.toggleImmunity}
                 onToggleVulnerability={combat.toggleVulnerability}
-                onToggleArmorProf={combat.toggleArmorProf}
-                onToggleWeaponProf={combat.toggleWeaponProf}
-                onUpdateStat={combat.updateStat}
-                onUpdateWeapon={combat.updateWeapon}
-                onAddWeapon={combat.addWeapon}
-                onRemoveWeapon={combat.removeWeapon}
-                onAddSpell={combat.addSpell}
-                onAddSpells={combat.addSpells}
-                onRemoveSpell={combat.removeSpell}
-                onSetCharacterClass={combat.setCharacterClass}
-                onSetCreatureLevel={combat.setCreatureLevel}
-                onUpdateClassResource={combat.updateClassResource}
-                onUpdateClassResourceMax={combat.updateClassResourceMax}
-                onApplyRest={combat.applyRest}
-                onToggleSavingThrowProf={combat.toggleSavingThrowProf}
-                onToggleSkillProf={combat.toggleSkillProf}
-                onAddItem={combat.addItem}
-                onRemoveItem={combat.removeItem}
-                onUpdateItem={combat.updateItem}
-                onAddNote={combat.addNote}
-                onRemoveNote={combat.removeNote}
-                onUpdateNote={combat.updateNote}
+                onToggleArmorProf={(id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); }}
+                onToggleWeaponProf={(id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); }}
+                onUpdateStat={(id, stat, val) => { queuePlayerSync(id, ['stats']); combat.updateStat(id, stat, val); }}
+                onUpdateWeapon={(id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); }}
+                onAddWeapon={(id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); }}
+                onRemoveWeapon={(id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); }}
+                onAddSpell={(id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); }}
+                onAddSpells={(id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); }}
+                onRemoveSpell={(id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); }}
+                onSetCharacterClass={(id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); }}
+                onSetCreatureLevel={(id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); }}
+                onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
+                onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
+                onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
+                onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
+                onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
+                onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
+                onRemoveItem={(id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); }}
+                onUpdateItem={(id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); }}
+                onAddNote={(id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); }}
+                onRemoveNote={(id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); }}
+                onUpdateNote={(id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); }}
               />
             )}
           </>
         )}
-        {activeView === 'npcs' && <NPCTracker />}
+        {activeView === 'npcs' && (
+          <NPCTracker
+            onSendToCombat={handleSendNpcToCombat}
+            onOpenShop={(attitude, merchantName) => openShop(attitude, merchantName)}
+          />
+        )}
         {activeView === 'session' && <SessionTracker />}
       </main>
     </div>

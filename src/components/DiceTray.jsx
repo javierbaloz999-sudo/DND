@@ -48,6 +48,8 @@ export default function DiceTray() {
   const [modifier,      setModifier]      = useState(0);
   const [selectedColor, setSelectedColor] = useState(COLORS[0].hex);
   const [showColors,    setShowColors]    = useState(false);
+  const [advMode,       setAdvMode]       = useState('normal'); // 'normal' | 'adv' | 'dis'
+  const [secretRoll,    setSecretRoll]    = useState(false);
 
   // Roll state
   const [rolling,   setRolling]   = useState(false);
@@ -67,9 +69,14 @@ export default function DiceTray() {
   const lastRollConfigRef = useRef(null);  // serialized dice config of last roll
   const lastDiceRef       = useRef(null);  // raw die objects from last roll, for reroll()
   const breakdownRef      = useRef(null);  // per-type component info for damage breakdowns
+  const lastBreakdownRef  = useRef(null);  // preserved across reroll clicks
+  const dieSidesRef       = useRef(null);  // sides of die when rolling a single die type (e.g. 20)
+  const activeAdvRef      = useRef('normal'); // adv/dis applied to current roll
+  const secretRef         = useRef(false);
   const [initFailed, setInitFailed] = useState(false);
 
   useEffect(() => { modRef.current = modifier; }, [modifier]);
+  useEffect(() => { secretRef.current = secretRoll; }, [secretRoll]);
 
   // ── Lazy init: runs once the first time the panel opens ─────────────────────
   useEffect(() => {
@@ -120,7 +127,8 @@ export default function DiceTray() {
   // ── Roll-complete handler ─────────────────────────────────────────────────
   function onRollComplete(results) {
     const bd = breakdownRef.current;
-    let total, rolls, mod, breakdown;
+    const rollAdv = activeAdvRef.current;
+    let total, rolls, mod, breakdown, keptRoll = null;
 
     if (bd) {
       // Assign each result group (in order) back to its source component
@@ -143,25 +151,41 @@ export default function DiceTray() {
       total     = breakdown.reduce((s, e) => s + e.total, 0);
       rolls     = results.flatMap(r => r.rolls?.map(x => x.value) ?? []);
       mod       = 0;
+      lastBreakdownRef.current = bd;
       breakdownRef.current = null;
     } else {
-      const diceTotal = results.reduce((sum, r) =>
-        sum + (r.rolls ? r.rolls.reduce((s, x) => s + x.value, 0) : (r.value || 0)), 0
-      );
       rolls     = results.flatMap(r => r.rolls ? r.rolls.map(x => x.value) : [r.value]);
       mod       = modRef.current;
-      total     = diceTotal + mod;
+      if ((rollAdv === 'adv' || rollAdv === 'dis') && rolls.length === 2) {
+        keptRoll = rollAdv === 'adv' ? Math.max(rolls[0], rolls[1]) : Math.min(rolls[0], rolls[1]);
+        total    = keptRoll + mod;
+      } else {
+        const diceTotal = rolls.reduce((sum, v) => sum + (v || 0), 0);
+        total = diceTotal + mod;
+      }
       breakdown = null;
+      lastBreakdownRef.current = null;
     }
 
     // Store individual die objects so reroll() can pick them up by position
     lastDiceRef.current = results.flatMap(r => r.rolls || []);
-    setResult({ total, rolls, mod, breakdown });
+    setResult({ total, rolls, mod, breakdown, advMode: rollAdv, keptRoll });
     setRolling(false);
     setHasRolled(true);
     hasRolledRef.current = true;
     window.dispatchEvent(new CustomEvent('dnd-roll-result', {
-      detail: { total, rolls, mod, breakdown, label: labelRef.current, ts: Date.now() },
+      detail: {
+        total,
+        rolls,
+        mod,
+        breakdown,
+        dieSides: dieSidesRef.current,
+        advMode: rollAdv !== 'normal' ? rollAdv : null,
+        keptRoll,
+        secret: secretRef.current,
+        label: labelRef.current,
+        ts: Date.now(),
+      },
     }));
     if (onResultRef.current) {
       onResultRef.current(total, rolls);
@@ -170,10 +194,22 @@ export default function DiceTray() {
   }
 
   // ── Core roll dispatcher ──────────────────────────────────────────────────
-  const doRoll = useCallback((rollArray, label, mod, onResult) => {
+  const doRoll = useCallback((rawRollArray, rawLabel, mod, onResult) => {
+    // Auto-upgrade single 1d20 to 2d20 when Advantage / Disadvantage is active
+    const isSingleD20 = !breakdownRef.current && rawRollArray.length === 1 && rawRollArray[0].qty === 1 && rawRollArray[0].sides === 20;
+    const rollAdv = isSingleD20 ? advMode : 'normal';
+    const rollArray = rollAdv !== 'normal'
+      ? [{ ...rawRollArray[0], qty: 2 }]
+      : rawRollArray;
+    const advTag = rollAdv === 'adv' ? ' (Ventaja)' : rollAdv === 'dis' ? ' (Desventaja)' : '';
+    const label = rawLabel ? `${rawLabel}${advTag}` : (advTag ? `d20${advTag}` : '');
+
     modRef.current      = mod;
     labelRef.current    = label;
+    activeAdvRef.current = rollAdv;
     onResultRef.current = onResult || null;
+    const uniqueSides   = [...new Set(rollArray.map(d => d.sides))];
+    dieSidesRef.current = uniqueSides.length === 1 ? uniqueSides[0] : null;
     setRollLabel(label);
     setResult(null);
     setRolling(true);
@@ -183,7 +219,8 @@ export default function DiceTray() {
 
     if (initFailed) {
       const bd = breakdownRef.current;
-      let total, breakdown;
+      let total, breakdown, keptRoll = null;
+      const rolls = [];
       if (bd) {
         const typeMap = {};
         let raIdx = 0;
@@ -193,7 +230,11 @@ export default function DiceTray() {
           if (comp.dice) {
             const d = rollArray[raIdx++];
             let t = 0;
-            for (let i = 0; i < d.qty; i++) t += Math.floor(Math.random() * d.sides) + 1;
+            for (let i = 0; i < d.qty; i++) {
+              const v = Math.floor(Math.random() * d.sides) + 1;
+              rolls.push(v);
+              t += v;
+            }
             typeMap[key].total += t + (parseInt(comp.mod) || 0);
           } else if (comp.flat) {
             typeMap[key].total += parseInt(comp.flat) || 0;
@@ -201,43 +242,63 @@ export default function DiceTray() {
         }
         breakdown = Object.values(typeMap);
         total = breakdown.reduce((s, e) => s + e.total, 0);
+        lastBreakdownRef.current = bd;
         breakdownRef.current = null;
       } else {
-        const diceTotal = rollArray.reduce((sum, d) => {
-          let t = 0;
-          for (let i = 0; i < d.qty; i++) t += Math.floor(Math.random() * d.sides) + 1;
-          return sum + t;
-        }, 0);
-        total = diceTotal + mod;
+        for (const d of rollArray) {
+          for (let i = 0; i < d.qty; i++) {
+            rolls.push(Math.floor(Math.random() * d.sides) + 1);
+          }
+        }
+        if ((rollAdv === 'adv' || rollAdv === 'dis') && rolls.length === 2) {
+          keptRoll = rollAdv === 'adv' ? Math.max(rolls[0], rolls[1]) : Math.min(rolls[0], rolls[1]);
+          total = keptRoll + mod;
+        } else {
+          total = rolls.reduce((s, v) => s + v, 0) + mod;
+        }
         breakdown = null;
+        lastBreakdownRef.current = null;
       }
-      setResult({ total, rolls: [total], mod: breakdown ? 0 : mod, breakdown });
+      const effectiveMod = breakdown ? 0 : mod;
+      setResult({ total, rolls, mod: effectiveMod, breakdown, advMode: rollAdv, keptRoll });
       setRolling(false);
       setHasRolled(true);
-      if (onResult) onResult(total, [total]);
+      hasRolledRef.current = true;
+      window.dispatchEvent(new CustomEvent('dnd-roll-result', {
+        detail: {
+          total,
+          rolls,
+          mod: effectiveMod,
+          breakdown,
+          dieSides: dieSidesRef.current,
+          advMode: rollAdv !== 'normal' ? rollAdv : null,
+          keptRoll,
+          secret: secretRef.current,
+          label,
+          ts: Date.now(),
+        },
+      }));
+      if (onResult) onResult(total, rolls);
       return;
     }
 
     if (initDoneRef.current && boxRef.current) {
       boxRef.current.onRollComplete = onRollComplete; // re-attach in case it was lost
 
-      // If dice are already settled with the same configuration, pick them up
-      // from where they are (reroll) instead of dropping new ones from the top.
-      const configKey = rollArray.map(d => `${d.qty}d${d.sides}`).sort().join(',');
+      // Include themeColor so changing dice color triggers a fresh colored roll
+      const configKey = rollArray.map(d => `${d.qty}d${d.sides}:${d.themeColor || ''}`).sort().join(',');
       const sameConfig = hasRolledRef.current && lastRollConfigRef.current === configKey;
       lastRollConfigRef.current = configKey;
 
       if (sameConfig && lastDiceRef.current?.length > 0) {
-        // Pass the die objects from the last roll so dice jump from where they settled
         boxRef.current.reroll(lastDiceRef.current, { remove: true });
       } else {
         boxRef.current.roll(rollArray);
       }
     } else {
-      // Either not inited yet (panel just opened) or still init-ing — queue it
       pendingRef.current = rollArray;
     }
-  }, [initFailed]);
+  }, [initFailed, advMode]);
 
   // ── External rollDice() event listener ───────────────────────────────────
   useEffect(() => {
@@ -271,6 +332,7 @@ export default function DiceTray() {
       .filter(s => diceCounts[s] > 0)
       .map(s => ({ qty: diceCounts[s], sides: s, themeColor: selectedColor }));
     if (rollArray.length === 0) return;
+    breakdownRef.current = null;
     doRoll(rollArray, buildLabel(diceCounts, modifier), modifier, null);
   }, [diceCounts, modifier, selectedColor, doRoll]);
 
@@ -279,6 +341,7 @@ export default function DiceTray() {
     if (rolling || !hasRolled) return;
     if (!initDoneRef.current || !boxRef.current) return;
     if (!lastDiceRef.current?.length) return;
+    breakdownRef.current = lastBreakdownRef.current;
     setResult(null);
     setRolling(true);
     setHasRolled(false);
@@ -342,7 +405,26 @@ export default function DiceTray() {
               <DieIcon sides={20} size={14} />
               Dados
             </span>
-            <div style={{ display: 'flex', gap: '.25rem' }}>
+            <div style={{ display: 'flex', gap: '.25rem', alignItems: 'center' }}>
+              <button
+                className="dp-icon-btn"
+                onClick={() => setSecretRoll(s => !s)}
+                title={secretRoll ? 'Tirada secreta activa (no se comparte con los jugadores)' : 'Tirada pública (clic para cambiar a Solo DM)'}
+                style={{
+                  color: secretRoll ? '#e0b8ff' : undefined,
+                  background: secretRoll ? 'rgba(117,51,168,0.35)' : undefined,
+                  borderRadius: '.35rem',
+                  padding: secretRoll ? '.15rem .35rem' : undefined,
+                  fontSize: secretRoll ? '.62rem' : undefined,
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '.2rem',
+                }}
+              >
+                <i className={`ph-bold ${secretRoll ? 'ph-eye-slash' : 'ph-eye'}`} />
+                {secretRoll && <span>Solo DM</span>}
+              </button>
               <button
                 className="dp-icon-btn"
                 onClick={() => setShowColors(s => !s)}
@@ -427,6 +509,27 @@ export default function DiceTray() {
                       );
                     })}
                   </span>
+                ) : result.advMode && result.advMode !== 'normal' && result.rolls.length === 2 ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}>
+                    {(() => {
+                      const keptIdx = result.advMode === 'adv'
+                        ? (result.rolls[0] >= result.rolls[1] ? 0 : 1)
+                        : (result.rolls[0] <= result.rolls[1] ? 0 : 1);
+                      return result.rolls.map((v, idx) => (
+                        <span
+                          key={idx}
+                          style={{
+                            fontWeight: idx === keptIdx ? 800 : 400,
+                            color: idx === keptIdx ? (result.advMode === 'adv' ? '#6be07b' : '#f28b82') : 'rgba(200,169,110,.45)',
+                            textDecoration: idx === keptIdx ? 'none' : 'line-through',
+                          }}
+                        >
+                          {v}
+                        </span>
+                      ));
+                    })()}
+                    {result.mod !== 0 && <span>{result.mod > 0 ? `+${result.mod}` : result.mod}</span>}
+                  </span>
                 ) : (
                   <span>
                     {result.rolls.join(' + ')}
@@ -468,6 +571,38 @@ export default function DiceTray() {
               </span>
               <button className="dp-mod-btn" onClick={() => setModifier(m => m + 1)}>+</button>
             </div>
+          </div>
+
+          {/* Advantage / Disadvantage selector for d20 rolls */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '.25rem', padding: '0 .6rem .35rem' }}>
+            {[
+              { id: 'dis',    label: 'Desventaja', color: '#c95c5c' },
+              { id: 'normal', label: 'Normal',     color: '#c49a3a' },
+              { id: 'adv',    label: 'Ventaja',    color: '#4ea85c' },
+            ].map(opt => {
+              const active = advMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAdvMode(opt.id)}
+                  title="Aplica a cualquier tirada 1d20 (ataques, salvaciones, habilidades y bandeja)"
+                  style={{
+                    fontSize: '.62rem',
+                    fontWeight: 800,
+                    padding: '.22rem .3rem',
+                    borderRadius: '.4rem',
+                    border: `1px solid ${active ? opt.color : 'rgba(139,105,20,.28)'}`,
+                    background: active ? `${opt.color}30` : 'rgba(255,245,220,.04)',
+                    color: active ? '#f5e8c8' : 'rgba(200,169,110,.65)',
+                    cursor: 'pointer',
+                    transition: 'all .15s',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Roll + Clear */}

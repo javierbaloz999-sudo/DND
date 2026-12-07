@@ -44,6 +44,11 @@ export default function CombatList({
   onUpdateGroupName,
   onToggleGroupInCombat,
   onRestoreAllHp,
+  onPartyRest,
+  skipDefeated,
+  onToggleSkipDefeated,
+  followTurn,
+  onToggleFollowTurn,
   onApplyHpChange,
   onToggleCondition,
   onToggleResistance,
@@ -120,23 +125,77 @@ export default function CombatList({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {isPrepMode && anyHurt && onRestoreAllHp && (
-            <button
-              type="button"
-              onClick={onRestoreAllHp}
-              title="Restaurar PV al máximo a todas las criaturas"
-              className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35 transition-colors"
-            >
-              <i className="ph-bold ph-heart text-[10px]"></i>
-              Curar todos
-            </button>
+        <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap justify-end">
+          {isPrepMode ? (
+            <>
+              {onPartyRest && creatures.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onPartyRest('short')}
+                    title="Aplicar Descanso Corto a toda la party (recarga recursos y mecánicas de descanso corto)"
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 text-[#1a3a6b] border border-[#1a3a6b]/30 transition-colors"
+                  >
+                    <i className="ph-bold ph-moon text-[10px]"></i>
+                    D. Corto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPartyRest('long')}
+                    title="Aplicar Descanso Largo a toda la party (cura PV, restaura espacios, recursos y mecánicas)"
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#4a1c6b]/12 hover:bg-[#4a1c6b]/22 text-[#4a1c6b] border border-[#4a1c6b]/30 transition-colors"
+                  >
+                    <i className="ph-bold ph-moon-stars text-[10px]"></i>
+                    D. Largo
+                  </button>
+                </>
+              )}
+              {anyHurt && onRestoreAllHp && (
+                <button
+                  type="button"
+                  onClick={onRestoreAllHp}
+                  title="Restaurar PV al máximo a todas las criaturas"
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35 transition-colors"
+                >
+                  <i className="ph-bold ph-heart text-[10px]"></i>
+                  Curar todos
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {onToggleSkipDefeated && (
+                <button
+                  type="button"
+                  onClick={onToggleSkipDefeated}
+                  title="Saltar automáticamente enemigos/PNJs en 0 PV al avanzar turno (los PJ nunca se saltan)"
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${
+                    skipDefeated
+                      ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                      : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/35 hover:border-[#8b6914]'
+                  }`}
+                >
+                  <i className="ph-bold ph-skip-forward text-[10px]"></i>
+                  Saltar caídos
+                </button>
+              )}
+              {onToggleFollowTurn && (
+                <button
+                  type="button"
+                  onClick={onToggleFollowTurn}
+                  title="Cambiar automáticamente el Inspector a la criatura cuyo turno comienza"
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${
+                    followTurn
+                      ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                      : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/35 hover:border-[#8b6914]'
+                  }`}
+                >
+                  <i className="ph-bold ph-crosshair text-[10px]"></i>
+                  Seguir turno
+                </button>
+              )}
+            </>
           )}
-          <span className="hidden md:inline text-[10px] text-[#6b4c2a]">
-            {isPrepMode
-              ? 'Edita nombres, ataques o guarda enemigos en tu compendio'
-              : 'Clic en cualquier fila para inspeccionar'}
-          </span>
         </div>
       </div>
 

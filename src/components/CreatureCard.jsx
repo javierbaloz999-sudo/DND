@@ -204,11 +204,12 @@ export default function CreatureCard({
   if (isSelected)                 cardCls += ' ring-2 ring-[#8b6914] shadow-md';
   if (!isPrepMode && isDead && creature.type !== 'player') cardCls += ' opacity-55 grayscale';
 
-  const handleApply = (isDamage) => {
+  const handleApply = (isDamage, half = false) => {
     const val = hpInput || '1';
     const parsed = parseInt(val, 10);
     if (Number.isNaN(parsed) || parsed <= 0) { setHpInput(''); return; }
-    onApplyHpChange(creature.id, isDamage, parsed);
+    const finalAmt = half ? Math.floor(parsed / 2) : parsed;
+    if (finalAmt > 0) onApplyHpChange(creature.id, isDamage, finalAmt);
     setHpInput('');
   };
 
@@ -516,7 +517,8 @@ export default function CreatureCard({
                     if (!Number.isNaN(parsed)) {
                       const nextMax = Math.max(0, parsed);
                       const wasFull = creature.currentHp === creature.maxHp;
-                      onUpdate(creature.id, wasFull ? { maxHp: nextMax, currentHp: nextMax } : { maxHp: nextMax });
+                      const nextCur = wasFull ? nextMax : Math.min(creature.currentHp, nextMax);
+                      onUpdate(creature.id, { maxHp: nextMax, currentHp: nextCur });
                     }
                   }}
                   className="w-8 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-white rounded text-[#2c1a0e] text-xs font-cinzel font-black focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
@@ -566,7 +568,10 @@ export default function CreatureCard({
                         const v = e.target.value;
                         if (v === '') { onUpdate(creature.id, { maxHp: '' }); return; }
                         const parsed = parseInt(v, 10);
-                        if (!Number.isNaN(parsed)) onUpdate(creature.id, { maxHp: Math.max(0, parsed) });
+                        if (!Number.isNaN(parsed)) {
+                          const nextMax = Math.max(0, parsed);
+                          onUpdate(creature.id, { maxHp: nextMax, currentHp: Math.min(creature.currentHp, nextMax) });
+                        }
                       }}
                       className="w-8 text-left bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] rounded text-[#5c3317] text-[11px] font-bold focus:outline-none focus:ring-1 focus:ring-[#8b6914]"
                       title="Editar Vida Máxima"
@@ -580,7 +585,7 @@ export default function CreatureCard({
                 </div>
               </div>
 
-              {/* Damage / Heal controls */}
+              {/* Damage / Half-Damage / Heal controls */}
               <div className="flex items-center gap-0.5">
                 <input
                   type="number"
@@ -588,8 +593,10 @@ export default function CreatureCard({
                   min="0"
                   value={hpInput}
                   onChange={e => setHpInput(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleApply(true); }}
-                  title="Cantidad (Enter aplica daño)"
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handleApply(true, e.shiftKey);
+                  }}
+                  title="Cantidad (Enter = daño, Shift+Enter = ½ daño)"
                   className="w-10 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-xs font-cinzel font-bold focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] py-0.5"
                 />
                 <button
@@ -609,6 +616,15 @@ export default function CreatureCard({
                   aria-label={`Dañar a ${creature.name}`}
                 >
                   <i className="ph-bold ph-sword text-xs"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApply(true, true)}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-[#9a2c12]/12 hover:bg-[#9a2c12]/25 text-[#9a2c12] border border-[#9a2c12]/35 text-[10px] font-black transition-colors"
+                  title="Mitad de daño — resistencia o salvación superada (Shift+Enter)"
+                  aria-label={`Aplicar mitad de daño a ${creature.name}`}
+                >
+                  ½
                 </button>
               </div>
             </>

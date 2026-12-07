@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   TOKEN_FRAMES,
   resolveTokenFrame,
@@ -33,10 +34,12 @@ export default function TokenEditorModal({
   const [previewUrl, setPreviewUrl] = useState(initialToken || '');
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [panning, setPanning] = useState(false);
+  const [imageDirty, setImageDirty] = useState(false);
   const [error, setError] = useState('');
 
   const fileInputRef = useRef(null);
   const previewCanvasRef = useRef(null);
+  const previewBoxRef = useRef(null);
   const panStartRef = useRef(null);
 
   // Load existing token so user can still change ring color without re-uploading
@@ -79,6 +82,7 @@ export default function TokenEditorModal({
     try {
       const { img } = await loadImageFromFile(file);
       setImgEl(img);
+      setImageDirty(true);
       // Default zoom slightly >1 in circle mode to crop parchment corners cleanly
       setZoom(mode === 'circle' ? 1.12 : 1.0);
       setOffsetX(0);
@@ -137,6 +141,7 @@ export default function TokenEditorModal({
     if (!panning || !panStartRef.current) return;
     const dx = (e.clientX - panStartRef.current.x) / 112;
     const dy = (e.clientY - panStartRef.current.y) / 112;
+    setImageDirty(true);
     setOffsetX(Math.max(-1.2, Math.min(1.2, panStartRef.current.ox + dx)));
     setOffsetY(Math.max(-1.2, Math.min(1.2, panStartRef.current.oy + dy)));
   };
@@ -146,16 +151,22 @@ export default function TokenEditorModal({
     panStartRef.current = null;
   };
 
-  const handleWheel = (e) => {
-    if (!imgEl) return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.06 : -0.06;
-    setZoom(z => Math.max(0.8, Math.min(2.6, Number((z + delta).toFixed(2)))));
-  };
+  useEffect(() => {
+    const el = previewBoxRef.current;
+    if (!el || !imgEl) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.06 : -0.06;
+      setImageDirty(true);
+      setZoom(z => Math.max(0.8, Math.min(2.6, Number((z + delta).toFixed(2)))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [imgEl]);
 
   const handleModeSwitch = (nextMode) => {
     setMode(nextMode);
-    // Reset default zoom gently if user just uploaded a square token with corners
+    setImageDirty(true);
     if (nextMode === 'cutout' && zoom > 1.05 && zoom < 1.18) {
       setZoom(1.0);
     } else if (nextMode === 'circle' && zoom === 1.0 && !initialToken) {
@@ -168,21 +179,23 @@ export default function TokenEditorModal({
       setError('Sube o pega una imagen primero.');
       return;
     }
-    const dataUrl = exportTokenDataUrl(imgEl, {
-      mode,
-      zoom,
-      offsetX,
-      offsetY,
-      tolerance,
-      size: 256,
-    });
+    const dataUrl = (!imageDirty && initialToken)
+      ? initialToken
+      : exportTokenDataUrl(imgEl, {
+          mode,
+          zoom,
+          offsetX,
+          offsetY,
+          tolerance,
+          size: 256,
+        });
     onSave({ token: dataUrl, tokenFrame: frame, tokenMode: mode });
     onClose();
   };
 
   const resolvedFrame = resolveTokenFrame(frame, creatureType);
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2c1a0e]/70 backdrop-blur-sm"
       role="dialog"
@@ -232,6 +245,7 @@ export default function TokenEditorModal({
           {/* Left column: Interactive Preview */}
           <div className="flex flex-col items-center gap-3">
             <div
+              ref={previewBoxRef}
               onDragOver={e => { e.preventDefault(); setIsDraggingFile(true); }}
               onDragLeave={() => setIsDraggingFile(false)}
               onDrop={e => {
@@ -244,7 +258,6 @@ export default function TokenEditorModal({
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              onWheel={handleWheel}
               className={`relative w-[224px] h-[224px] rounded-xl border-2 border-dashed flex items-center justify-center select-none overflow-hidden transition-colors ${
                 isDraggingFile
                   ? 'border-[#1a5c2a] bg-[#1a5c2a]/10'
@@ -393,7 +406,7 @@ export default function TokenEditorModal({
                 step="0.02"
                 value={zoom}
                 disabled={!imgEl}
-                onChange={e => setZoom(parseFloat(e.target.value))}
+                onChange={e => { setImageDirty(true); setZoom(parseFloat(e.target.value)); }}
                 className="w-full accent-[#8b6914] cursor-pointer disabled:opacity-40"
               />
             </div>
@@ -412,7 +425,7 @@ export default function TokenEditorModal({
                   step="1"
                   value={tolerance}
                   disabled={!imgEl}
-                  onChange={e => setTolerance(parseInt(e.target.value, 10))}
+                  onChange={e => { setImageDirty(true); setTolerance(parseInt(e.target.value, 10)); }}
                   className="w-full accent-[#4a1c6b] cursor-pointer disabled:opacity-40"
                 />
               </div>
@@ -496,6 +509,7 @@ export default function TokenEditorModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

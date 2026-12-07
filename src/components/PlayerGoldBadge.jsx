@@ -39,7 +39,7 @@ export default function PlayerGoldBadge({
     }
     const rect = btnRef.current.getBoundingClientRect();
     const popWidth = 264;
-    const popHeight = 205;
+    const popHeight = 278;
     const x = Math.min(Math.max(8, rect.left - 40), window.innerWidth - popWidth - 8);
     const fitsBelow = rect.bottom + popHeight + 12 < window.innerHeight;
     const y = fitsBelow ? rect.bottom + 6 : Math.max(8, rect.top - popHeight - 6);
@@ -59,11 +59,17 @@ export default function PlayerGoldBadge({
     const onKey = (e) => {
       if (e.key === 'Escape') setPopoverPos(null);
     };
+    const onScroll = (e) => {
+      if (popRef.current && popRef.current.contains(e.target)) return;
+      setPopoverPos(null);
+    };
     document.addEventListener('mousedown', onDocClick);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDocClick);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [open]);
 
@@ -172,18 +178,26 @@ export default function PlayerGoldBadge({
           </div>
 
           {/* Current Purse */}
-          <div className="grid grid-cols-3 gap-1 text-center">
-            {[
-              { k: 'gold',   label: 'po', cls: 'text-[#8b6914] bg-[#d4a84b]/15 border-[#8b6914]/35' },
-              { k: 'silver', label: 'pp', cls: 'text-[#52525b] bg-[#a1a1aa]/15 border-[#71717a]/30' },
-              { k: 'copper', label: 'pc', cls: 'text-[#9a3412] bg-[#c2410c]/12 border-[#9a3412]/30' },
-            ].map(({ k, label, cls }) => (
-              <div key={k} className={`rounded border py-1 px-1 ${cls}`}>
-                <div className="font-mono font-black text-xs leading-none">{creature[k] || 0}</div>
-                <div className="text-[9px] font-bold uppercase opacity-75">{label}</div>
+          {(() => {
+            const coins = [
+              { k: 'gold',     label: 'po', cls: 'text-[#8b6914] bg-[#d4a84b]/15 border-[#8b6914]/35' },
+              { k: 'silver',   label: 'pp', cls: 'text-[#52525b] bg-[#a1a1aa]/15 border-[#71717a]/30' },
+              ...((creature.electrum || 0) > 0
+                ? [{ k: 'electrum', label: 'pe', cls: 'text-[#1a5c6b] bg-[#1a5c6b]/12 border-[#1a5c6b]/30' }]
+                : []),
+              { k: 'copper',   label: 'pc', cls: 'text-[#9a3412] bg-[#c2410c]/12 border-[#9a3412]/30' },
+            ];
+            return (
+              <div className={`grid gap-1 text-center ${coins.length === 4 ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                {coins.map(({ k, label, cls }) => (
+                  <div key={k} className={`rounded border py-1 px-1 ${cls}`}>
+                    <div className="font-mono font-black text-xs leading-none">{creature[k] || 0}</div>
+                    <div className="text-[9px] font-bold uppercase opacity-75">{label}</div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            );
+          })()}
 
           {/* Amount + Coin */}
           <div className="flex items-center gap-1">

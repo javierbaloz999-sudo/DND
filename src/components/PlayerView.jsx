@@ -81,8 +81,9 @@ export default function PlayerView({ sessionId, shareToken }) {
   useEffect(() => {
     if (!myCreature || !appendRoll) return;
     const handler = (e) => {
-      const { total, rolls, mod, label, ts } = e.detail || {};
-      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts });
+      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
+      if (secret) return;
+      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll });
     };
     window.addEventListener('dnd-roll-result', handler);
     return () => window.removeEventListener('dnd-roll-result', handler);

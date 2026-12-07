@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import {
   createSession,
+  resumeSession,
   updateSessionCombatState,
   updateSessionCreatures,
   updateSingleCreature,
@@ -12,10 +13,10 @@ import {
   PLAYER_EDITABLE_FIELDS,
 } from '../firebase/sessionService.js';
 
-const DM_ID_KEY       = 'dndTracker_DmId';
-const SESSION_KEY     = 'dndTracker_ActiveSession';
-const COMBAT_DEBOUNCE = 300;    // ms
-const CREATURES_DEBOUNCE = 1500; // ms
+const DM_ID_KEY          = 'dndTracker_DmId';
+const SESSION_KEY        = 'dndTracker_ActiveSession';
+const COMBAT_DEBOUNCE    = 300;  // ms
+const CREATURES_DEBOUNCE = 1200; // ms
 
 function getDmId() {
   let id = localStorage.getItem(DM_ID_KEY);
@@ -31,31 +32,26 @@ function getDmId() {
 //
 // DM-side hook. Syncs local combat state to Firebase and listens for
 // player-originated edits, pushing them back via onRemoteCreatureUpdate.
-//
-// Usage in App.jsx:
-//   const sync = useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUpdate })
+// Automatically resumes an active session after a page reload (F5).
 // ─────────────────────────────────────────────────────────────────────────────
 export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUpdate } = {}) {
   const dmId = useRef(getDmId());
 
   const [sessionId,   setSessionId]   = useState(() => localStorage.getItem(SESSION_KEY));
   const [active,      setActive]      = useState(false);
+  const [resuming,    setResuming]    = useState(false);
   const [playerLinks, setPlayerLinks] = useState({});   // { creatureId: shareToken }
   const [permissions, setPermissions] = useState({});   // { creatureId: canEdit bool }
   const [syncing,     setSyncing]     = useState(false);
   const [rollLog,     setRollLog]     = useState([]);   // sorted roll entries
 
-  // lastFirestoreValues tracks the last Firestore value seen for each
-  // PLAYER_EDITABLE_FIELD of each editable creature. Any divergence from
-  // this means the player (or DM via immediateHpSync) changed that field.
+  // Tracks the last Firestore value seen for each PLAYER_EDITABLE_FIELD of each editable creature.
   const lastFirestoreValues = useRef({});  // { [creatureId]: { [field]: value } }
-
-  // permissionsRef mirrors `permissions` state so the Firestore listener
-  // callback (which closes over a stale render) can always see current values.
+  // Tracks which creature IDs currently exist in Firestore so deleted ones are cleaned up via deleteField().
+  const syncedCreatureIdsRef = useRef(new Set());
+  // Mirrors `permissions` state so the Firestore listener callback never reads a stale render.
   const permissionsRef = useRef({});
 
-  // Always keep the latest callback in a ref so the Firestore listener
-  // (attached once at session start) never calls a stale closure.
   const onRemoteCreatureUpdateRef = useRef(onRemoteCreatureUpdate);
   onRemoteCreatureUpdateRef.current = onRemoteCreatureUpdate;
 
@@ -63,27 +59,42 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const creaturesDebounce = useRef(null);
   const unsubscribeRef    = useRef(null);
 
-  // ── Helper: set of creature ids where canEdit === true ──────────────────
   const editableIds = Object.entries(permissions)
     .filter(([, v]) => v)
     .map(([k]) => k);
 
+  // Exact active creature / group metadata so PlayerView matches DM turn order even with groups/ties
+  const activeCreature = turnIndex >= 0 ? (creatures[turnIndex] || null) : null;
+  const activeCreatureId = activeCreature?.id ?? null;
+  const activeGroupId = activeCreature?.groupId ?? null;
+
   // ── Debounced combat state push ─────────────────────────────────────────
-  const scheduleCombatSync = useCallback((sid, r, ti) => {
+  const scheduleCombatSync = useCallback((sid, r, ti, actId, actGrpId) => {
     clearTimeout(combatDebounce.current);
     combatDebounce.current = setTimeout(async () => {
-      try { await updateSessionCombatState(sid, { round: r, turnIndex: ti }); }
-      catch (e) { console.error('[sync] combat state error', e); }
+      try {
+        await updateSessionCombatState(sid, {
+          round: r,
+          turnIndex: ti,
+          activeCreatureId: actId,
+          activeGroupId: actGrpId,
+        });
+      } catch (e) {
+        console.error('[sync] combat state error', e);
+      }
     }, COMBAT_DEBOUNCE);
   }, []);
 
-  // ── Debounced creatures push ────────────────────────────────────────────
+  // ── Debounced creatures push (with deleteField for removed creatures) ───
   const scheduleCreaturesSync = useCallback((sid, cs, eIds) => {
     clearTimeout(creaturesDebounce.current);
     creaturesDebounce.current = setTimeout(async () => {
       try {
         setSyncing(true);
-        await updateSessionCreatures(sid, cs, eIds);
+        const currentIds = new Set(cs.map(c => c.id));
+        const removedIds = [...syncedCreatureIdsRef.current].filter(id => !currentIds.has(id));
+        await updateSessionCreatures(sid, cs, eIds, removedIds);
+        syncedCreatureIdsRef.current = currentIds;
       } catch (e) {
         console.error('[sync] creatures error', e);
       } finally {
@@ -96,49 +107,38 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const attachListener = useCallback((sid) => {
     if (unsubscribeRef.current) unsubscribeRef.current();
     unsubscribeRef.current = subscribeToSession(sid, (data) => {
-      // Update permissions — also update the ref so the listener can read
-      // current permissions without a stale closure.
       if (data.players) {
         const perms = {};
+        const links = {};
         Object.entries(data.players).forEach(([id, p]) => {
-          perms[id] = p.canEdit;
+          perms[id] = Boolean(p?.canEdit);
+          if (p?.shareToken) links[id] = p.shareToken;
         });
         permissionsRef.current = perms;
         setPermissions(perms);
+        if (Object.keys(links).length > 0) setPlayerLinks(links);
       }
 
-      // Detect player-originated creature edits.
-      //
-      // We compare each PLAYER_EDITABLE_FIELD in Firestore against the last
-      // value we saw in Firestore (lastFirestoreValues). Any difference means
-      // the player (or DM via immediateHpSync) changed that field.
-      //
-      // On the first snapshot for a creature, we seed lastFirestoreValues and
-      // skip detection — the session was just created from DM's local state,
-      // so there are no player changes yet.
+      // Detect player-originated creature edits
       if (data.creatures && onRemoteCreatureUpdateRef.current) {
         Object.entries(data.creatures).forEach(([id, remoteCreature]) => {
-          // Only track player-editable creatures
           if (!permissionsRef.current[id]) return;
 
           const lastKnown = lastFirestoreValues.current[id];
           if (!lastKnown) {
-            // First snapshot: seed values and skip detection
             const seed = {};
             PLAYER_EDITABLE_FIELDS.forEach(f => { seed[f] = remoteCreature[f]; });
             lastFirestoreValues.current[id] = seed;
             return;
           }
 
-          // Collect all changed fields in one pass, then call onRemoteCreatureUpdate
-          // once per creature (avoids multiple batched state updates).
           const updates = {};
           PLAYER_EDITABLE_FIELDS.forEach(field => {
-            const remoteVal   = JSON.stringify(remoteCreature[field]);
+            const remoteVal    = JSON.stringify(remoteCreature[field]);
             const lastKnownVal = JSON.stringify(lastKnown[field]);
             if (remoteVal !== lastKnownVal) {
-              updates[field]    = remoteCreature[field];
-              lastKnown[field]  = remoteCreature[field]; // update in-place
+              updates[field]   = remoteCreature[field];
+              lastKnown[field] = remoteCreature[field];
             }
           });
 
@@ -150,22 +150,67 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
 
       // Roll log
       if (data.rollLog) {
-        const entries = Object.values(data.rollLog).sort((a, b) => a.ts - b.ts);
+        const entries = Object.values(data.rollLog).sort((a, b) => (a.ts || 0) - (b.ts || 0));
         setRollLog(entries);
+      } else {
+        setRollLog([]);
       }
 
-      // Handle session ended by another DM session
+      // Handle session ended remotely
       if (!data.active) {
         setActive(false);
+        setSessionId(null);
+        setPlayerLinks({});
+        setPermissions({});
+        permissionsRef.current = {};
+        lastFirestoreValues.current = {};
+        syncedCreatureIdsRef.current = new Set();
+        localStorage.removeItem(SESSION_KEY);
+        if (unsubscribeRef.current) {
+          unsubscribeRef.current();
+          unsubscribeRef.current = null;
+        }
       }
     });
   }, []);
 
+  // ── Auto-resume active session after page refresh (F5) ──────────────────
+  useEffect(() => {
+    const storedSid = localStorage.getItem(SESSION_KEY);
+    if (!storedSid) return;
+    let cancelled = false;
+    setResuming(true);
+
+    resumeSession(storedSid, dmId.current).then(res => {
+      if (cancelled) return;
+      if (!res) {
+        localStorage.removeItem(SESSION_KEY);
+        setSessionId(null);
+        return;
+      }
+      permissionsRef.current = res.permissions;
+      syncedCreatureIdsRef.current = new Set(res.remoteCreatureIds || []);
+      lastFirestoreValues.current = {};
+      setSessionId(res.sessionId);
+      setPlayerLinks(res.playerLinks);
+      setPermissions(res.permissions);
+      setRollLog(res.rollLog || []);
+      setActive(true);
+      attachListener(res.sessionId);
+    }).catch(e => {
+      console.error('[sync] resumeSession error', e);
+    }).finally(() => {
+      if (!cancelled) setResuming(false);
+    });
+
+    return () => { cancelled = true; };
+  }, [attachListener]);
+
   // ── React to state changes while session is active ──────────────────────
   useEffect(() => {
     if (!active || !sessionId) return;
-    scheduleCombatSync(sessionId, round, turnIndex);
-  }, [round, turnIndex, active, sessionId, scheduleCombatSync]);
+    scheduleCombatSync(sessionId, round, turnIndex, activeCreatureId, activeGroupId);
+  }, [round, turnIndex, activeCreatureId, activeGroupId, active, sessionId, scheduleCombatSync]);
 
   useEffect(() => {
     if (!active || !sessionId) return;
@@ -194,13 +239,11 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
         playerCreatureIds,
       );
 
-      // Initial permissions: editable (matches canEdit:true written to Firestore)
       const perms = {};
       playerCreatureIds.forEach(id => { perms[id] = true; });
       permissionsRef.current = perms;
-
-      // Clear any stale Firestore tracking from a previous session
       lastFirestoreValues.current = {};
+      syncedCreatureIdsRef.current = new Set(creatures.map(c => c.id));
 
       setSessionId(sid);
       setActive(true);
@@ -220,6 +263,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   // ── stopSession ──────────────────────────────────────────────────────────
   const stopSession = useCallback(async () => {
     if (!sessionId) return;
+    clearTimeout(combatDebounce.current);
+    clearTimeout(creaturesDebounce.current);
     try {
       await stopSessionService(sessionId, dmId.current);
     } catch (e) {
@@ -229,8 +274,10 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     setSessionId(null);
     setPlayerLinks({});
     setPermissions({});
+    setRollLog([]);
     permissionsRef.current = {};
     lastFirestoreValues.current = {};
+    syncedCreatureIdsRef.current = new Set();
     localStorage.removeItem(SESSION_KEY);
     if (unsubscribeRef.current) { unsubscribeRef.current(); unsubscribeRef.current = null; }
   }, [sessionId]);
@@ -263,14 +310,10 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   }, [active, sessionId]);
 
   // ── immediateHpSync ──────────────────────────────────────────────────────
-  // Use when the DM writes player-editable fields directly (HP damage, conditions).
-  // Bypasses the debounced bulk sync and updates lastFirestoreValues so the
-  // listener doesn't echo the DM's own write back as a "player change".
+  // Pushes DM edits on PLAYER_EDITABLE_FIELDS directly to Firestore without waiting
+  // for debounce, updating lastFirestoreValues so the listener doesn't echo back.
   const immediateHpSync = useCallback(async (creatureId, fields) => {
     if (!active || !sessionId) return;
-    // Update tracking BEFORE the write so that if a Firestore snapshot
-    // arrives before the await resolves, the listener sees no diff and
-    // does not echo our own write back as a "player change".
     if (lastFirestoreValues.current[creatureId]) {
       Object.entries(fields).forEach(([k, v]) => {
         lastFirestoreValues.current[creatureId][k] = v;
@@ -292,6 +335,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   return {
     sessionId,
     active,
+    resuming,
     playerUrls,      // { creatureId: full URL }
     permissions,     // { creatureId: canEdit bool }
     syncing,
@@ -299,8 +343,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     startSession,
     stopSession,
     setPermission,
-    immediateHpSync,
     appendRoll,
     clearRolls,
+    immediateHpSync,
   };
 }

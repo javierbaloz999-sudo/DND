@@ -7,11 +7,13 @@ import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
 import SpellPanelInline from './SpellPanelInline.jsx';
 import WeaponPickerModal from './WeaponPickerModal.jsx';
 import Open5eItemPickerModal from './Open5eItemPickerModal.jsx';
+import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
 import { rollDice, parseDamageFormula } from '../utils/dice.js';
 import { getEntryKind } from '../utils/combatActions.js';
+import { isPreparedCasterClass, getMaxCastableSpellLevel } from '../utils/customSpells.js';
 
 const WEAPON_MASTERY_MAP   = Object.fromEntries(weaponsData.map(w => [w.name, w.mastery]));
 const WEAPON_CATEGORY_MAP  = Object.fromEntries(weaponsData.map(w => [w.name, w.category]));
@@ -404,8 +406,8 @@ export default function ExpandableDetails({
           const hasDmgRoll = /\d*d\d+/i.test(dmgNotation);
 
           let atkBtn = null;
-          if (hitVal && hitVal.trim()) {
-            const numericHit = parseInt(hitVal.replace('+', ''), 10) || 0;
+          if (hitVal && /^[+-]?\d+$/.test(hitVal.trim())) {
+            const numericHit = parseInt(hitVal.trim().replace('+', ''), 10);
             const notation = numericHit >= 0 ? `1d20+${numericHit}` : `1d20${numericHit}`;
             atkBtn = (
               <button
@@ -677,8 +679,8 @@ export default function ExpandableDetails({
                             {renderDmgInput(weapon, idx, 'Daño y tipo')}
                           </div>
 
-                          {/* Weapon note — slides in on hover */}
-                          <div className="max-h-0 overflow-hidden group-hover/weapon:max-h-16 transition-all duration-200">
+                          {/* Weapon note — slides in on hover or focus */}
+                          <div className="max-h-0 overflow-hidden group-hover/weapon:max-h-16 focus-within:max-h-16 transition-all duration-200">
                             <input
                               type="text"
                               value={weapon.description || ''}
@@ -764,14 +766,30 @@ export default function ExpandableDetails({
                                 {spellLevelLabel}
                               </span>
                             )}
-                            <input
-                              type="text"
-                              placeholder="+Atq"
-                              title="Bono de ataque (ej. +6)"
-                              value={weapon.hit || ''}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
-                              className="w-11 text-center bg-[#faf4e8] border border-[#8b6914]/35 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-0.5 text-[#1a3a6b] font-mono flex-shrink-0"
-                            />
+                            {(() => {
+                              const pb = creature.profBonus ?? 2;
+                              const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat], 10) : NaN;
+                              const statMod = Number.isNaN(statScore) ? null : Math.floor((statScore - 10) / 2);
+                              const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
+                              const isAuto = (weapon.hit === '' || weapon.hit == null) && calcHit !== null;
+                              const displayHit = weapon.hit !== '' && weapon.hit != null
+                                ? weapon.hit
+                                : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : '');
+                              return (
+                                <input
+                                  type="text"
+                                  placeholder="+Atq"
+                                  title={isAuto ? `Bono automático (${displayHit}) — escribe para sobrescribir` : 'Bono de ataque (ej. +6)'}
+                                  value={displayHit}
+                                  onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
+                                  className={`w-11 text-center border rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-0.5 font-mono flex-shrink-0 ${
+                                    isAuto
+                                      ? 'bg-[#e8d4a8]/65 border-[#8b6914]/25 text-[#8b6914]'
+                                      : 'bg-[#faf4e8] border-[#8b6914]/35 text-[#1a3a6b]'
+                                  }`}
+                                />
+                              );
+                            })()}
                             <input
                               type="text"
                               placeholder="CD"
@@ -914,6 +932,7 @@ export default function ExpandableDetails({
                   onUpdateWeapon(creature.id, weaponPickerIdx, 'kind', 'weapon');
                   onUpdateWeapon(creature.id, weaponPickerIdx, 'name', w.name);
                   onUpdateWeapon(creature.id, weaponPickerIdx, 'dmg', w.dmg);
+                  onUpdateWeapon(creature.id, weaponPickerIdx, 'range', w.range || '');
                 }
                 setWeaponPickerIdx(null);
               }}
@@ -931,7 +950,10 @@ export default function ExpandableDetails({
               .flatMap(([, names]) => names);
 
             const totalSpells = new Set([...(creature.spells || []), ...activeSubclassSpells]).size;
-            if (totalSpells === 0 && !creature.spellcastingAbility) return null;
+            const hasPreparedBook = creature.type === 'player'
+              && isPreparedCasterClass(cls)
+              && getMaxCastableSpellLevel(cls, lv) > 0;
+            if (totalSpells === 0 && !creature.spellcastingAbility && !hasPreparedBook) return null;
 
             const ABILITY_LABELS = { str: 'FUE', dex: 'DES', con: 'CON', int: 'INT', wis: 'SAB', cha: 'CAR' };
             const ability = creature.spellcastingAbility || '';
@@ -974,6 +996,7 @@ export default function ExpandableDetails({
                   <SpellPanelInline
                     creature={creature}
                     subclassSpells={activeSubclassSpells}
+                    onUpdate={onUpdate}
                     onAddSpells={onAddSpells}
                     onRemoveSpell={onRemoveSpell}
                     onUpdateClassResource={onUpdateClassResource}
@@ -1152,6 +1175,7 @@ export default function ExpandableDetails({
                 <SpellPanelInline
                   creature={creature}
                   subclassSpells={activeSubclassSpells}
+                  onUpdate={onUpdate}
                   onAddSpells={onAddSpells}
                   onRemoveSpell={onRemoveSpell}
                   onUpdateClassResource={onUpdateClassResource}
@@ -1882,6 +1906,11 @@ export default function ExpandableDetails({
             </div>
           )}
         </div>
+      )}
+
+      {/* ── ESPECIAL TAB (Mecánicas de campaña y lore a medida) ── */}
+      {activeTab === 'especial' && (
+        <CustomMechanicsPanel creature={creature} onUpdate={onUpdate} onApplyRest={onApplyRest} />
       )}
 
       {open5ePickerOpen && (

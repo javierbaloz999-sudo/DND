@@ -27,7 +27,9 @@ export function loadCustomMonsters() {
 }
 
 export function creatureToMonsterEntry(creature) {
-  const cleanName = (creature.groupName || creature.name || 'Monstruo sin nombre')
+  const rawName = String(creature.name || 'Monstruo sin nombre').trim();
+  const useGroupBase = Boolean(creature.groupName && /\s+\d+$/.test(rawName));
+  const cleanName = (useGroupBase ? creature.groupName : rawName)
     .replace(/\s+\(copia\)$/i, '')
     .trim();
 
@@ -35,12 +37,16 @@ export function creatureToMonsterEntry(creature) {
     .filter(w => (w.name && w.name.trim()) || (w.dmg && w.dmg.trim()))
     .map(w => ({ ...w }));
 
+  const crStr = creature.cr !== undefined && creature.cr !== null && String(creature.cr).trim() !== ''
+    ? String(creature.cr).trim()
+    : '';
+
   return {
     id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     isCustom: true,
     name: cleanName,
     type: creature.type === 'player' ? 'neutral' : (creature.type || 'enemy'),
-    cr: creature.cr ? String(creature.cr) : '1',
+    cr: crStr,
     hp: Math.max(1, parseInt(creature.maxHp, 10) || 10),
     ac: Math.max(0, parseInt(creature.ac, 10) || 10),
     speed: creature.speed ?? 30,
@@ -63,6 +69,9 @@ export function creatureToMonsterEntry(creature) {
     token: creature.token || '',
     tokenFrame: creature.tokenFrame || 'auto',
     tokenMode: creature.tokenMode || 'circle',
+    customMechanics: Array.isArray(creature.customMechanics)
+      ? JSON.parse(JSON.stringify(creature.customMechanics))
+      : [],
   };
 }
 

@@ -195,11 +195,11 @@ export function usePartyTreasury() {
   const spendPartyCoins = useCallback((coin, amount, note = '') => {
     const qty = Math.max(0, parseInt(amount, 10) || 0);
     if (qty <= 0) return { ok: false, error: 'Ingresa una cantidad mayor a 0' };
-    let succeeded = false;
+    const preview = deductFromPurse(treasury, coin, qty);
+    if (!preview) return { ok: false, error: 'Fondos insuficientes en la Bolsa de la Party' };
     setTreasury(prev => {
       const nextPurse = deductFromPurse(prev, coin, qty);
       if (!nextPurse) return prev;
-      succeeded = true;
       return {
         ...prev,
         ...nextPurse,
@@ -210,8 +210,8 @@ export function usePartyTreasury() {
         }),
       };
     });
-    return succeeded ? { ok: true } : { ok: false, error: 'Fondos insuficientes en la Bolsa de la Party' };
-  }, []);
+    return { ok: true };
+  }, [treasury]);
 
   const setPartyCoinDirect = useCallback((coin, value) => {
     const parsed = Math.max(0, parseInt(value, 10) || 0);
@@ -298,25 +298,79 @@ export function usePartyTreasury() {
     }));
   }, []);
 
-  const movePartyItemToPlayer = useCallback((itemId, player, onGiveItemToPlayer) => {
+  const splitCoinsAmongPlayers = useCallback((playersList, coin, amount, source, onUpdateCreature, note = '') => {
+    const validPlayers = Array.isArray(playersList) ? playersList : [];
+    if (validPlayers.length === 0) return { ok: false, error: 'No hay PJs en el encuentro para repartir' };
+    const qty = Math.max(0, parseInt(amount, 10) || 0);
+    if (qty <= 0) return { ok: false, error: 'Ingresa una cantidad mayor a 0' };
+
+    const perPlayer = Math.floor(qty / validPlayers.length);
+    const remainder = qty % validPlayers.length;
+    const distributedTotal = perPlayer * validPlayers.length;
+    const lbl = COIN_LABELS[coin] || 'po';
+    const noteSuffix = note.trim() ? ` · ${note.trim()}` : '';
+
+    if (source === 'party') {
+      if (perPlayer <= 0) {
+        return { ok: false, error: `Se necesitan al menos ${validPlayers.length} ${lbl} para repartir desde la Party` };
+      }
+      const preview = deductFromPurse(treasury, coin, distributedTotal);
+      if (!preview) return { ok: false, error: 'Fondos insuficientes en la Bolsa de la Party' };
+
+      setTreasury(prev => {
+        const updated = deductFromPurse(prev, coin, distributedTotal);
+        if (!updated) return prev;
+        return {
+          ...prev,
+          ...updated,
+          log: appendLogEntry(prev.log, {
+            kind: 'transfer',
+            amountStr: `${distributedTotal} ${lbl}`,
+            text: `Reparto desde Party (${validPlayers.length} PJs): ${perPlayer} ${lbl} c/u${noteSuffix}`,
+          }),
+        };
+      });
+    } else {
+      setTreasury(prev => ({
+        ...prev,
+        ...(remainder > 0 ? { [coin]: (prev[coin] || 0) + remainder } : {}),
+        log: appendLogEntry(prev.log, {
+          kind: 'in',
+          amountStr: `+${qty} ${lbl}`,
+          text: `Botín repartido (${validPlayers.length} PJs): ${perPlayer} ${lbl} c/u${remainder > 0 ? ` (+${remainder} ${lbl} a Party)` : ''}${noteSuffix}`,
+        }),
+      }));
+    }
+
+    if (perPlayer > 0 && onUpdateCreature) {
+      validPlayers.forEach(p => {
+        onUpdateCreature(p.id, { [coin]: (p[coin] || 0) + perPlayer });
+      });
+    }
+
+    return { ok: true, perPlayer, remainder };
+  }, [treasury]);
+
+  const movePartyItemToPlayer = useCallback((itemId, player, onGiveItemToPlayer, qtyToMove = 1) => {
     const item = treasury.items.find(it => it.id === itemId);
     if (!item || !player) return;
+    const qty = Math.max(1, Math.min(item.quantity, parseInt(qtyToMove, 10) || 1));
     onGiveItemToPlayer(player.id, {
       id: generateId(),
       name: item.name,
       description: item.description || '',
-      quantity: 1,
+      quantity: qty,
       value: 0,
       weight: 0,
     });
     setTreasury(prev => ({
       ...prev,
       items: prev.items
-        .map(it => it.id === itemId ? { ...it, quantity: it.quantity - 1 } : it)
+        .map(it => it.id === itemId ? { ...it, quantity: it.quantity - qty } : it)
         .filter(it => it.quantity > 0),
       log: appendLogEntry(prev.log, {
         kind: 'item',
-        amountStr: '×1',
+        amountStr: `×${qty}`,
         text: `${item.name} → ${player.name}`,
       }),
     }));
@@ -340,6 +394,7 @@ export function usePartyTreasury() {
     setPartyCoinDirect,
     transferPartyToPlayer,
     transferPlayerToParty,
+    splitCoinsAmongPlayers,
     addPartyItem,
     updatePartyItemQty,
     removePartyItem,

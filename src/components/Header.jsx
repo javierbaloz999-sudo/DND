@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { diceIcons, combatIcons } from '../icons/index.js';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
 
@@ -13,7 +14,16 @@ export default function Header({
   onViewChange,
   partyTreasury,
   onOpenTreasury,
+  onOpenShop,
+  sessionActive = false,
+  sessionSyncing = false,
+  onStopSession = null,
 }) {
+  const [confirmEndSession, setConfirmEndSession] = useState(false);
+
+  useEffect(() => {
+    if (!sessionActive) setConfirmEndSession(false);
+  }, [sessionActive]);
   return (
     <header className="header-gradient p-3 md:p-4 z-20 sticky top-0">
       <div className="header-heraldic-pattern" aria-hidden="true" />
@@ -22,13 +32,15 @@ export default function Header({
 
         {/* Left: toggle + title */}
         <div className="flex items-center gap-3">
-          <button
-            onClick={onToggleSidebar}
-            className="hidden lg:flex p-2 text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#5c3317]/60 rounded-lg transition-colors"
-            title={sidebarOpen ? 'Ocultar panel' : 'Mostrar panel'}
-          >
-            <i className={`ph-bold ${sidebarOpen ? 'ph-sidebar-simple' : 'ph-sidebar-simple-fill'} text-xl`}></i>
-          </button>
+          {activeView === 'combat' && (
+            <button
+              onClick={onToggleSidebar}
+              className="hidden lg:flex p-2 text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#5c3317]/60 rounded-lg transition-colors"
+              title={sidebarOpen ? 'Ocultar panel' : 'Mostrar panel'}
+            >
+              <i className={`ph-bold ${sidebarOpen ? 'ph-sidebar-simple' : 'ph-sidebar-simple-fill'} text-xl`}></i>
+            </button>
+          )}
 
           <div className="header-crest">
             {diceIcons['d20'] ? (
@@ -40,12 +52,14 @@ export default function Header({
 
           <div>
             <h1 className="title-cinzel text-xl md:text-2xl leading-none">Tablero de DM</h1>
-            <div className="header-subtitle hidden md:flex">
-              <span className="header-subtitle-key">← →</span>
-              <span className="header-subtitle-text">cambiar turno</span>
-              <span className="header-subtitle-key ml-1">Espacio</span>
-              <span className="header-subtitle-text">siguiente</span>
-            </div>
+            {activeView === 'combat' && viewMode === 'combat' && (
+              <div className="header-subtitle hidden md:flex">
+                <span className="header-subtitle-key">← →</span>
+                <span className="header-subtitle-text">cambiar turno</span>
+                <span className="header-subtitle-key ml-1">Espacio</span>
+                <span className="header-subtitle-text">siguiente</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -76,7 +90,7 @@ export default function Header({
             </div>
           )}
 
-          {/* Party Treasury quick button (always visible across tabs) */}
+          {/* Party Treasury + Shop quick buttons (always visible across tabs) */}
           {partyTreasury && onOpenTreasury && (
             <button
               type="button"
@@ -95,6 +109,54 @@ export default function Header({
                 </span>
               )}
             </button>
+          )}
+          {onOpenShop && (
+            <button
+              type="button"
+              onClick={() => onOpenShop()}
+              title="Abrir Tienda (precios ajustables por actitud, cobro a PJ o Party)"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2e0b6] transition-colors shadow-sm text-xs font-bold"
+            >
+              <i className="ph-bold ph-storefront text-[#d4a84b] text-sm"></i>
+              <span className="hidden xl:inline">Tienda</span>
+            </button>
+          )}
+
+          {/* Active Firebase session pill + Terminar sesión button (always visible) */}
+          {sessionActive && onStopSession && (
+            confirmEndSession ? (
+              <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#3a1212] border border-[#a83232]/70 text-[#f2e0b6] text-[11px] font-bold shadow-sm">
+                <span className="hidden sm:inline">¿Terminar?</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmEndSession(false)}
+                  className="px-1.5 py-0.5 rounded bg-[#5c3317] hover:bg-[#6e3e1c] text-[#f2e0b6] text-[10px]"
+                >
+                  No
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setConfirmEndSession(false); onStopSession(); }}
+                  className="px-2 py-0.5 rounded bg-[#a82424] hover:bg-[#8a1a1a] text-white text-[10px]"
+                >
+                  Sí
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmEndSession(true)}
+                title="Sesión online activa — clic para terminar la sesión de los jugadores"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5c1616]/85 hover:bg-[#7a1c1c] border border-[#d46b6b]/45 text-[#f7d8d8] transition-colors shadow-sm text-xs font-bold"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#5aaa5a] animate-pulse flex-shrink-0" />
+                {sessionSyncing && (
+                  <i className="ph-bold ph-circle-notch text-[11px] animate-spin text-[#f2d08b]" />
+                )}
+                <i className="ph-bold ph-wifi-slash text-sm"></i>
+                <span className="whitespace-nowrap">Terminar sesión</span>
+              </button>
+            )
           )}
 
           {/* Combat-only controls */}

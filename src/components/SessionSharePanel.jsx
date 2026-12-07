@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { getTypeIcon } from '../utils/index.jsx';
 import StartSessionModal from './StartSessionModal.jsx';
 
@@ -12,9 +12,16 @@ export default function SessionSharePanel({
   onStopSession,
   onSetPermission,
 }) {
-  const [open,        setOpen]        = useState(false);
+  const [open,        setOpen]        = useState(Boolean(active));
   const [showModal,   setShowModal]   = useState(false);
   const [copiedId,    setCopiedId]    = useState(null);
+  const [confirmStop, setConfirmStop] = useState(false);
+
+  // Auto-open panel when a session starts or resumes so links & "Terminar Sesión" are visible
+  useEffect(() => {
+    if (active) setOpen(true);
+    else setConfirmStop(false);
+  }, [active]);
 
   const playerCreatures = (creatures || []).filter(c => c.type === 'player' && playerUrls?.[c.id]);
 
@@ -26,7 +33,6 @@ export default function SessionSharePanel({
       setCopiedId(creatureId);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      // Fallback: create a temp input
       const el = document.createElement('input');
       el.value = url;
       document.body.appendChild(el);
@@ -36,11 +42,6 @@ export default function SessionSharePanel({
       setCopiedId(creatureId);
       setTimeout(() => setCopiedId(null), 2000);
     }
-  };
-
-  const handleStop = () => {
-    if (!window.confirm('¿Detener la sesión? Los jugadores verán un mensaje de sesión terminada.')) return;
-    onStopSession();
   };
 
   return (
@@ -87,6 +88,7 @@ export default function SessionSharePanel({
                   Comparte tu sesión con los jugadores. Cada uno recibirá un enlace único a su hoja de personaje.
                 </p>
                 <button
+                  type="button"
                   onClick={() => setShowModal(true)}
                   className="util-btn"
                   style={{ background: 'linear-gradient(135deg, #1a3a1a, #0f2410)', borderColor: '#3d7a3d55', color: '#7acc7a' }}
@@ -98,28 +100,42 @@ export default function SessionSharePanel({
             ) : (
               /* ── Active ── */
               <div className="flex flex-col gap-3">
-                {/* Per-player rows */}
                 {playerCreatures.length === 0 ? (
                   <p className="text-[#8b6914] text-xs italic">No hay jugadores compartidos.</p>
                 ) : (
                   <div className="flex flex-col gap-2">
                     {playerCreatures.map(c => {
-                      const canEdit = permissions[c.id] ?? false;
+                      const canEdit = Boolean(permissions[c.id]);
                       const copied  = copiedId === c.id;
                       return (
                         <div key={c.id} className="flex flex-col gap-1.5 bg-[#0f0802] border border-[#3d3010]/50 rounded-lg p-2">
-                          {/* Name row */}
+                          {/* Name + edit permission toggle */}
                           <div className="flex items-center gap-2">
                             <span className="flex-shrink-0 text-base leading-none">
                               {getTypeIcon(c.type, c.characterClass)}
                             </span>
                             <span className="text-[#c8a96e] text-sm font-medium flex-1 truncate">{c.name}</span>
+                            {onSetPermission && (
+                              <button
+                                type="button"
+                                onClick={() => onSetPermission(c.id, !canEdit)}
+                                title={canEdit ? 'El jugador puede editar su hoja (clic para cambiar a solo lectura)' : 'Solo lectura (clic para permitir editar su hoja)'}
+                                className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-colors flex-shrink-0 ${
+                                  canEdit
+                                    ? 'bg-[#1a3a1a] text-[#7acc7a] border-[#3d7a3d]/60 hover:bg-[#244e24]'
+                                    : 'bg-[#2a1d10] text-[#a08060] border-[#6b4c2a]/40 hover:text-[#c8a96e]'
+                                }`}
+                              >
+                                <i className={`ph-bold ${canEdit ? 'ph-pencil-simple' : 'ph-eye'} text-[10px]`}></i>
+                                {canEdit ? 'Edita' : 'Lectura'}
+                              </button>
+                            )}
                           </div>
 
                           {/* Controls row */}
                           <div className="flex items-center gap-2">
-                            {/* Copy link button */}
                             <button
+                              type="button"
                               onClick={() => copyLink(c.id)}
                               className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded text-[10px] font-bold transition-colors ${
                                 copied
@@ -130,8 +146,8 @@ export default function SessionSharePanel({
                               <i className={`ph-bold ${copied ? 'ph-check' : 'ph-copy'} text-xs`}></i>
                               {copied ? 'Copiado' : 'Copiar enlace'}
                             </button>
-                            {/* Pop-out button */}
                             <button
+                              type="button"
                               onClick={() => window.open(
                                 playerUrls[c.id],
                                 `popup-${c.id}`,
@@ -149,14 +165,39 @@ export default function SessionSharePanel({
                   </div>
                 )}
 
-                {/* Stop session */}
-                <button
-                  onClick={handleStop}
-                  className="util-btn util-btn-clear"
-                >
-                  <i className="ph-bold ph-wifi-slash text-base"></i>
-                  Detener Sesión
-                </button>
+                {/* Terminar Sesión with inline confirmation */}
+                {confirmStop ? (
+                  <div className="rounded-lg bg-[#7a1c1c]/15 border border-[#7a1c1c]/45 p-2 flex flex-col gap-2">
+                    <p className="text-[11px] font-bold text-[#7a1c1c] leading-snug">
+                      ¿Terminar la sesión? Los jugadores verán el aviso de sesión cerrada.
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmStop(false)}
+                        className="flex-1 py-1 text-[11px] font-bold rounded bg-[#e8d4a8] hover:bg-[#d8c290] text-[#3d2512]"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setConfirmStop(false); onStopSession(); }}
+                        className="flex-1 py-1 text-[11px] font-bold rounded bg-[#7a1c1c] hover:bg-[#5c1010] text-[#f2e0b6]"
+                      >
+                        Sí, terminar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmStop(true)}
+                    className="util-btn util-btn-clear"
+                  >
+                    <i className="ph-bold ph-wifi-slash text-base"></i>
+                    Terminar Sesión
+                  </button>
+                )}
               </div>
             )}
           </div>

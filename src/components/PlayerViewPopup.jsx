@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
+import TokenAvatar from './TokenAvatar.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
 import { CONDITION_ICONS, CONDITIONS } from '../constants/index.js';
@@ -49,8 +50,9 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
   useEffect(() => {
     if (!myCreature || !appendRoll) return;
     const handler = (e) => {
-      const { total, rolls, mod, label, ts } = e.detail || {};
-      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts });
+      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
+      if (secret) return;
+      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll });
     };
     window.addEventListener('dnd-roll-result', handler);
     return () => window.removeEventListener('dnd-roll-result', handler);
@@ -127,7 +129,7 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
     </div>
   );
 
-  const { round, turnIndex, activeCreatureName, sortedCreatures = [] } = combatInfo || {};
+  const { round, turnIndex, activeCreatureId, activeGroupId, activeCreatureName, sortedCreatures = [] } = combatInfo || {};
   const hpPct     = ((myCreature.currentHp || 0) / Math.max(myCreature.maxHp || 1, 1)) * 100;
   const isDead    = (myCreature.currentHp || 0) <= 0;
   const classIcon = getClassIconUrl(myCreature.characterClass);
@@ -213,8 +215,20 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
             <i className="ph-bold ph-arrows-out text-sm" />
           </button>
 
-          {/* Right: portrait painting */}
-          {myCreature.photoUrl && (
+          {/* Right: token avatar or legacy portrait painting */}
+          {myCreature.token ? (
+            <div className="flex-shrink-0 flex items-center">
+              <TokenAvatar
+                token={myCreature.token}
+                tokenFrame={myCreature.tokenFrame || 'auto'}
+                tokenMode={myCreature.tokenMode || 'circle'}
+                creatureType={myCreature.type}
+                name={myCreature.name}
+                size="md"
+                isDead={isDead}
+              />
+            </div>
+          ) : myCreature.photoUrl && (
             <div
               className="flex-shrink-0 relative"
               style={{
@@ -406,9 +420,12 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
                 <p className="text-[#5a3410] text-xs text-center py-3 italic">Combate no iniciado.</p>
               ) : (
                 sortedCreatures.map((c, idx) => {
-                  const isActive = idx === turnIndex;
+                  const isActive = activeCreatureId
+                    ? (c.id === activeCreatureId || Boolean(activeGroupId && c.groupId === activeGroupId))
+                    : idx === turnIndex;
                   const isMe     = c.id === myCreature.id;
                   const isPlayer = c.type === 'player';
+                  const isDefeated = isPlayer ? (c.currentHp ?? 1) <= 0 : Boolean(c.isDefeated);
                   return (
                     <div
                       key={c.id}
@@ -418,12 +435,25 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
                           : isMe
                           ? 'bg-[#1a2c4a]/20 border border-[#3d5a7a]/20'
                           : 'border border-transparent'
-                      }`}
+                      } ${isDefeated ? 'opacity-60' : ''}`}
                     >
                       <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActive ? 'bg-[#5aaa5a] animate-pulse' : 'bg-transparent'}`} />
                       <span className="text-[#5a3410] font-mono w-4 text-right flex-shrink-0 text-[10px]">{c.initiative}</span>
-                      <span className="flex-shrink-0 text-sm leading-none">{getTypeIcon(c.type, c.characterClass)}</span>
-                      <span className={`flex-1 min-w-0 truncate ${isMe ? 'font-bold text-[#1a2c4a]' : 'text-[#2c1a0e]'}`}>
+                      {c.token ? (
+                        <TokenAvatar
+                          token={c.token}
+                          tokenFrame={c.tokenFrame || 'auto'}
+                          tokenMode={c.tokenMode || 'circle'}
+                          creatureType={c.type}
+                          name={c.name}
+                          size="xs"
+                          isTurn={isActive}
+                          isDead={isDefeated}
+                        />
+                      ) : (
+                        <span className="flex-shrink-0 text-sm leading-none">{getTypeIcon(c.type, c.characterClass)}</span>
+                      )}
+                      <span className={`flex-1 min-w-0 truncate ${isMe ? 'font-bold text-[#1a2c4a]' : 'text-[#2c1a0e]'} ${isDefeated ? 'line-through' : ''}`}>
                         {c.name}{isMe ? ' (tú)' : ''}
                       </span>
                       {isPlayer && (

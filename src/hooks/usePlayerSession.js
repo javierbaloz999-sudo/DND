@@ -4,20 +4,19 @@ import {
   subscribeToSession,
   updateSingleCreature,
   appendRollEntry,
-  PLAYER_EDITABLE_FIELDS,
 } from '../firebase/sessionService.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // usePlayerSession
 //
 // Player-side hook. Subscribes to the Firestore session and exposes:
-//   myCreature     – full creature object for this player
-//   canEdit        – bool controlled by the DM
-//   combatInfo     – { round, turnIndex, activeCreatureName }
-//   partyInfo      – [{ id, name, currentHp, maxHp, conditions, type }] (players only)
-//   enemies        – [{ id, name, conditions }] (name only)
+//   myCreature     – creature object for this player (without dmOnly mechanics)
+//   canEdit        – live bool controlled by the DM
+//   combatInfo     – { round, turnIndex, activeCreatureId, activeGroupId, activeCreatureName, sortedCreatures }
+//   partyInfo      – [{ id, name, currentHp, maxHp, conditions, type, isSelf }]
+//   enemies        – [{ id, name, type, conditions, isDefeated }]
 //   loading / error / ended
-//   updateMy*      – write-back functions (only fire when canEdit)
+//   updateMyCreature / appendRoll
 // ─────────────────────────────────────────────────────────────────────────────
 export function usePlayerSession(sessionId, shareToken) {
   const [loading,    setLoading]    = useState(true);
@@ -25,11 +24,19 @@ export function usePlayerSession(sessionId, shareToken) {
   const [ended,      setEnded]      = useState(false);
   const [myCreature, setMyCreature] = useState(null);
   const [canEdit,    setCanEdit]    = useState(false);
-  const [combatInfo, setCombatInfo] = useState({ round: 1, turnIndex: -1, activeCreatureName: null });
+  const [combatInfo, setCombatInfo] = useState({
+    round: 1,
+    turnIndex: -1,
+    activeCreatureId: null,
+    activeGroupId: null,
+    activeCreatureName: null,
+    sortedCreatures: [],
+  });
   const [partyInfo,  setPartyInfo]  = useState([]);
   const [enemies,    setEnemies]    = useState([]);
 
-  const creatureIdRef = useRef(null);
+  const creatureIdRef  = useRef(null);
+  const canEditRef     = useRef(false);
   const unsubscribeRef = useRef(null);
 
   // ── Resolve shareToken → creatureId on mount ────────────────────────────
@@ -51,9 +58,10 @@ export function usePlayerSession(sessionId, shareToken) {
       }
 
       creatureIdRef.current = result.creatureId;
-      setCanEdit(true);
+      canEditRef.current = Boolean(result.canEdit);
+      setCanEdit(Boolean(result.canEdit));
 
-      // Now subscribe to the live session
+      // Subscribe to the live session
       unsubscribeRef.current = subscribeToSession(sessionId, data => {
         if (!data) return;
 
@@ -63,28 +71,67 @@ export function usePlayerSession(sessionId, shareToken) {
           return;
         }
 
-        setCanEdit(true);
+        const liveCanEdit = Boolean(data.players?.[result.creatureId]?.canEdit);
+        canEditRef.current = liveCanEdit;
+        setCanEdit(liveCanEdit);
 
         const creatures = data.creatures || {};
-        const mine = creatures[result.creatureId];
-        if (!mine) return;
+        const rawMine = creatures[result.creatureId];
+        if (!rawMine) {
+          setError('Tu personaje fue retirado de esta sesión.');
+          setLoading(false);
+          return;
+        }
 
+        // Defense-in-depth: never expose DM-only secret mechanics on the player side
+        const mine = Array.isArray(rawMine.customMechanics)
+          ? { ...rawMine, customMechanics: rawMine.customMechanics.filter(m => !m?.dmOnly) }
+          : rawMine;
         setMyCreature(mine);
 
-        // Combat info
-        const allCreatures = Object.values(creatures);
-        const sorted = [...allCreatures]
-          .filter(c => c.inCombat !== false)
-          .sort((a, b) => b.initiative - a.initiative);
-        const activeName = sorted[data.turnIndex]?.name ?? null;
+        // Combat order: preserve exact DM creatureOrder when present, fallback to initiative desc
+        const allCreatures = Object.values(creatures).filter(Boolean);
+        const inCombat = allCreatures.filter(c => c.inCombat !== false);
+        let sorted;
+        if (Array.isArray(data.creatureOrder) && data.creatureOrder.length > 0) {
+          const orderIdx = new Map(data.creatureOrder.map((id, i) => [id, i]));
+          sorted = [...inCombat].sort((a, b) => {
+            const ia = orderIdx.has(a.id) ? orderIdx.get(a.id) : Number.MAX_SAFE_INTEGER;
+            const ib = orderIdx.has(b.id) ? orderIdx.get(b.id) : Number.MAX_SAFE_INTEGER;
+            if (ia !== ib) return ia - ib;
+            return (b.initiative ?? 0) - (a.initiative ?? 0);
+          });
+        } else {
+          sorted = [...inCombat].sort((a, b) => (b.initiative ?? 0) - (a.initiative ?? 0));
+        }
+
+        // Resolve exact active creature / group
+        const activeCreatureId = data.activeCreatureId ?? null;
+        const activeGroupId = data.activeGroupId ?? null;
+        let resolvedTurnIndex = -1;
+        let activeCreature = null;
+        if (activeCreatureId) {
+          resolvedTurnIndex = sorted.findIndex(c => c.id === activeCreatureId);
+          activeCreature = resolvedTurnIndex >= 0 ? sorted[resolvedTurnIndex] : creatures[activeCreatureId] || null;
+        } else if (typeof data.turnIndex === 'number' && data.turnIndex >= 0) {
+          resolvedTurnIndex = data.turnIndex;
+          activeCreature = sorted[data.turnIndex] || null;
+        }
+
+        const activeName = activeCreature
+          ? (activeCreature.groupName || activeCreature.name || null)
+          : null;
+
         setCombatInfo({
           round: data.round,
-          turnIndex: data.turnIndex,
+          turnIndex: resolvedTurnIndex,
+          activeCreatureId: activeCreature?.id ?? activeCreatureId,
+          activeGroupId: activeCreature?.groupId ?? activeGroupId,
           activeCreatureName: activeName,
           sortedCreatures: sorted,
         });
 
-        // Party info (player type only, excluding self for separate display)
+        // Party info (player type only)
         const party = allCreatures
           .filter(c => c.type === 'player')
           .map(c => ({
@@ -95,11 +142,14 @@ export function usePlayerSession(sessionId, shareToken) {
             tempHp:     c.tempHp,
             conditions: c.conditions || [],
             type:       c.type,
+            token:      c.token || '',
+            tokenFrame: c.tokenFrame || 'auto',
+            tokenMode:  c.tokenMode || 'circle',
             isSelf:     c.id === result.creatureId,
           }));
         setPartyInfo(party);
 
-        // Enemies: name + conditions only
+        // Enemies: public Fog-of-War fields only
         const enemyList = allCreatures
           .filter(c => c.type === 'enemy' || c.type === 'boss' || c.type === 'neutral')
           .map(c => ({
@@ -107,6 +157,7 @@ export function usePlayerSession(sessionId, shareToken) {
             name:       c.name,
             type:       c.type,
             conditions: c.conditions || [],
+            isDefeated: Boolean(c.isDefeated),
           }));
         setEnemies(enemyList);
 
@@ -126,9 +177,10 @@ export function usePlayerSession(sessionId, shareToken) {
     };
   }, [sessionId, shareToken]);
 
-  // ── Write-back helpers (only when canEdit) ───────────────────────────────
+  // ── Write-back helpers (enforces live canEdit permission) ────────────────
   const writeBack = useCallback(async (fields) => {
     if (!creatureIdRef.current) { console.warn('[player] writeBack: no creatureId'); return; }
+    if (!canEditRef.current) return;
     try {
       await updateSingleCreature(sessionId, creatureIdRef.current, fields);
     } catch (e) {
@@ -136,7 +188,6 @@ export function usePlayerSession(sessionId, shareToken) {
     }
   }, [sessionId]);
 
-  // Generic update — writes any fields back to Firestore
   const updateMyCreature = useCallback((fields) => writeBack(fields), [writeBack]);
 
   const appendRoll = useCallback(async (entry) => {

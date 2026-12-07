@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AI_ENCOUNTER_PROMPT,
   parseEncounterFile,
@@ -15,6 +16,7 @@ import {
   getLastCompendiumDest,
 } from '../utils/customMonsters.js';
 import { getEntryKind } from '../utils/combatActions.js';
+import TokenAvatar from './TokenAvatar.jsx';
 
 const TYPE_BADGE = {
   player:  { label: 'PJ',   cls: 'bg-[#1a3a6b]/12 text-[#1a3a6b] border-[#1a3a6b]/35' },
@@ -246,7 +248,7 @@ export default function EncounterIOModal({
   const nonPlayerCount = creatures.filter(c => c.type !== 'player').length;
   const playerCount = creatures.filter(c => c.type === 'player').length;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2c1a0e]/65 backdrop-blur-sm"
       role="dialog"
@@ -493,6 +495,16 @@ export default function EncounterIOModal({
                           onChange={() => toggleSelectCreature(idx)}
                           className="accent-[#1a5c2a] cursor-pointer"
                         />
+                        {c.token && (
+                          <TokenAvatar
+                            token={c.token}
+                            tokenFrame={c.tokenFrame || 'auto'}
+                            tokenMode={c.tokenMode || 'circle'}
+                            creatureType={c.type}
+                            name={c.name}
+                            size="xs"
+                          />
+                        )}
                         <span className={`text-[9px] font-black px-1.5 py-0.5 rounded border ${badge.cls}`}>
                           {badge.label}
                         </span>
@@ -766,14 +778,18 @@ export default function EncounterIOModal({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1a3a6b] hover:bg-[#122a4f] disabled:opacity-45 text-[#f2e0b6] text-xs font-bold transition-colors"
                   >
                     <i className="ph-bold ph-brackets-curly text-sm"></i>
-                    Exportar JSON (.json)
+                    Exportar JSON (.json · incluye peanas)
                   </button>
                 </div>
+                <p className="text-[10px] text-[#6b4c2a]">
+                  <strong>JSON</strong> conserva todo completo (incluidas las peanas, colores de contorno y recursos). <strong>Excel (.xlsx)</strong> exporta solo los datos editables en tabla.
+                </p>
               </div>
             </div>
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { getTypeIcon } from '../utils/index.jsx';
 import { CONDITION_ICONS, DAMAGE_TYPE_STYLES, CONDITIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+import TokenAvatar from './TokenAvatar.jsx';
 
 const STAT_DEFS = [
   { key: 'str', label: 'FUE' }, { key: 'dex', label: 'DES' }, { key: 'con', label: 'CON' },
@@ -59,7 +60,19 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate }) {
 
         {/* Header */}
         <div className="flex items-center gap-3 mb-3">
-          <span className="text-2xl leading-none">{getTypeIcon(creature.type, creature.characterClass)}</span>
+          {creature.token ? (
+            <TokenAvatar
+              token={creature.token}
+              tokenFrame={creature.tokenFrame || 'auto'}
+              tokenMode={creature.tokenMode || 'circle'}
+              creatureType={creature.type}
+              name={creature.name}
+              size="md"
+              isDead={isDead}
+            />
+          ) : (
+            <span className="text-2xl leading-none">{getTypeIcon(creature.type, creature.characterClass)}</span>
+          )}
           <div className="flex-1 min-w-0">
             <h2 className="font-cinzel text-[#2c1a0e] font-bold text-lg leading-tight truncate">{creature.name}</h2>
             <div className="flex items-center gap-2 text-xs text-[#6b4c2a] mt-0.5">

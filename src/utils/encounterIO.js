@@ -127,13 +127,13 @@ export function parseActionCell(cellValue, defaultKind = 'attack') {
       if (!entry.hit && /^[+-]?\d{1,2}$/.test(tok)) {
         entry.hit = tok.startsWith('+') || tok.startsWith('-') ? tok : `+${tok}`;
       } else if (!entry.hit && /^atq\s*[+-]?\d{1,2}$/i.test(tNorm)) {
-        const num = tok.replace(/[^+-0-9]/g, '');
+        const num = tok.replace(/[^+\-0-9]/g, '');
         entry.hit = num.startsWith('+') || num.startsWith('-') ? num : `+${num}`;
       } else if (!entry.saveDc && /^(cd|dc)\s*\d+/i.test(tNorm)) {
         entry.saveDc = tok.replace(/^dc/i, 'CD');
       } else if (!entry.recharge && (/^recarga\b/i.test(tNorm) || /^recharge\b/i.test(tNorm) || /^\d+\s*\/\s*(dia|día|descanso|combate)/i.test(tNorm))) {
         entry.recharge = tok.replace(/^recharge/i, 'Recarga');
-      } else if (!entry.dmg && /\d*d\d+/i.test(tok)) {
+      } else if (!entry.dmg && /^\d*d\d+/i.test(tok)) {
         entry.dmg = tok;
       } else if (!entry.range && (/\b(pies|ft|metros|m)\b/i.test(tNorm) || /^(cono|linea|línea|radio|esfera|cubo|alcance|toque)\b/i.test(tNorm))) {
         entry.range = tok;
@@ -198,14 +198,20 @@ function normalizeImportedCreature(raw) {
     ? Boolean(raw.grouped)
     : (raw.agrupado !== undefined ? Boolean(raw.agrupado) : quantity > 1 && type !== 'player');
 
-  const maxHp = Math.max(1, parseInt(raw.maxHp ?? raw.hp ?? raw.pv ?? raw.PV ?? 10, 10) || 10);
+  const parsedMaxHp = parseInt(raw.maxHp ?? raw.hp ?? raw.pv ?? raw.PV, 10);
+  const maxHp = Number.isNaN(parsedMaxHp) ? 10 : Math.max(1, parsedMaxHp);
   const currentHpRaw = raw.currentHp ?? raw.pvActuales;
-  const currentHp = currentHpRaw !== undefined && currentHpRaw !== ''
-    ? Math.max(0, Math.min(maxHp, parseInt(currentHpRaw, 10) || maxHp))
-    : maxHp;
+  const parsedCurrentHp = currentHpRaw !== undefined && currentHpRaw !== ''
+    ? parseInt(currentHpRaw, 10)
+    : NaN;
+  const currentHp = Number.isNaN(parsedCurrentHp)
+    ? maxHp
+    : Math.max(0, Math.min(maxHp, parsedCurrentHp));
 
-  const ac = Math.max(0, parseInt(raw.ac ?? raw.ca ?? raw.CA ?? 10, 10) || 10);
-  const speed = parseInt(raw.speed ?? raw.velocidad ?? raw.Velocidad ?? 30, 10) || 30;
+  const parsedAc = parseInt(raw.ac ?? raw.ca ?? raw.CA, 10);
+  const ac = Number.isNaN(parsedAc) ? 10 : Math.max(0, parsedAc);
+  const parsedSpeed = parseInt(raw.speed ?? raw.velocidad ?? raw.Velocidad, 10);
+  const speed = Number.isNaN(parsedSpeed) ? 30 : Math.max(0, parsedSpeed);
   const cr = String(raw.cr ?? raw.vd ?? raw.CR ?? '').trim();
   const monsterType = normalizeMonsterType(raw.monsterType ?? raw.tipoCriatura ?? raw.TipoCriatura ?? '');
 
@@ -313,12 +319,23 @@ function normalizeImportedCreature(raw) {
     profBonus: raw.profBonus,
     savingThrowProfs: raw.savingThrowProfs,
     skillProfs: raw.skillProfs,
+    armorProf: Array.isArray(raw.armorProf) ? raw.armorProf : undefined,
+    weaponProf: Array.isArray(raw.weaponProf) ? raw.weaponProf : undefined,
     gold: raw.gold ?? 0,
     silver: raw.silver ?? 0,
     electrum: raw.electrum ?? 0,
     copper: raw.copper ?? 0,
     legRes: raw.legRes,
     legAct: raw.legAct,
+    token: typeof raw.token === 'string' ? raw.token : '',
+    tokenFrame: raw.tokenFrame || 'auto',
+    tokenMode: raw.tokenMode || 'circle',
+    backgroundLore: raw.backgroundLore || '',
+    photoUrl: raw.photoUrl || '',
+    customMechanics: Array.isArray(raw.customMechanics) ? raw.customMechanics : [],
+    ...(raw.groupId ? { groupId: raw.groupId, groupName: raw.groupName || '' } : {}),
+    ...(typeof raw.inCombat === 'boolean' ? { inCombat: raw.inCombat } : {}),
+    ...(raw.deathSaves && typeof raw.deathSaves === 'object' ? { deathSaves: raw.deathSaves } : {}),
   };
 
   return base;
@@ -599,6 +616,7 @@ function creaturesToSpreadsheetRows(creatures) {
       Nombre: displayName,
       Tipo: TYPE_LABEL_ES[c.type] || 'Enemigo',
       Cantidad: qty,
+      Iniciativa: c.initiative ?? 0,
       PV: c.maxHp ?? 10,
       CA: c.ac ?? 10,
       Velocidad: c.speed ?? 30,
@@ -619,6 +637,7 @@ function creaturesToSpreadsheetRows(creatures) {
       Vulnerabilidades: (c.vulnerabilities || []).join(', '),
       Rasgos: c.actionDescription || '',
       AccionesLegendarias: c.legendaryActionsText || '',
+      AccionesGuarida: c.lairActionsText || '',
     });
   }
   return rows;

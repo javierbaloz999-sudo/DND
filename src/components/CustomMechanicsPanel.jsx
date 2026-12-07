@@ -1,0 +1,623 @@
+import { useState } from 'react';
+import { generateId } from '../utils/index.jsx';
+import { rollDice, parseDamageFormula } from '../utils/dice.js';
+
+export const MECHANIC_CATEGORIES = {
+  mecanica:  { id: 'mecanica',  label: 'Mecánica',    icon: 'ph-gear-six',     color: '#5c3317', bg: 'rgba(92,51,23,0.10)',   border: 'rgba(92,51,23,0.35)'   },
+  bendicion: { id: 'bendicion', label: 'Bendición',   icon: 'ph-sun',          color: '#8b6914', bg: 'rgba(139,105,20,0.12)', border: 'rgba(139,105,20,0.40)' },
+  maldicion: { id: 'maldicion', label: 'Maldición',   icon: 'ph-skull',        color: '#7a1c1c', bg: 'rgba(122,28,28,0.10)',  border: 'rgba(122,28,28,0.38)'  },
+  pacto:     { id: 'pacto',     label: 'Pacto',       icon: 'ph-flame',        color: '#4a1c6b', bg: 'rgba(74,28,107,0.10)',  border: 'rgba(74,28,107,0.38)'  },
+  reliquia:  { id: 'reliquia',  label: 'Reliquia',    icon: 'ph-diamond',      color: '#1a5c6b', bg: 'rgba(26,92,107,0.10)',  border: 'rgba(26,92,107,0.38)'  },
+  lore:      { id: 'lore',      label: 'Lore',        icon: 'ph-book-open',    color: '#1a3a6b', bg: 'rgba(26,58,107,0.10)',  border: 'rgba(26,58,107,0.35)'  },
+  secreto:   { id: 'secreto',   label: 'Secreto DM',  icon: 'ph-eye-slash',    color: '#2c1a0e', bg: 'rgba(44,26,14,0.10)',   border: 'rgba(44,26,14,0.40)'   },
+};
+
+const RECHARGE_LABELS = {
+  none:  'Manual',
+  short: 'Descanso Corto',
+  long:  'Descanso Largo',
+  dawn:  'Al amanecer',
+};
+
+const QUICK_STARTERS = [
+  { category: 'bendicion', title: 'Don / Bendición',         hasCharges: true,  chargesMax: 1, recharge: 'long',  placeholder: 'Efecto especial otorgado por una deidad, patrón o evento de campaña...' },
+  { category: 'maldicion', title: 'Maldición / Corrupción',  hasCharges: true,  chargesMax: 3, recharge: 'none',  placeholder: 'Condición, detonante y efecto progresivo...' },
+  { category: 'pacto',     title: 'Pacto / Juramento',       hasCharges: false, chargesMax: 0, recharge: 'none',  placeholder: 'Términos del pacto, beneficios y consecuencias si se rompe...' },
+  { category: 'lore',      title: 'Historia / Secreto DM',   hasCharges: false, chargesMax: 0, recharge: 'none',  placeholder: 'Vínculos, pistas personales o secretos que el jugador aún no descubre...' },
+];
+
+const EMPTY_DRAFT = {
+  title: '',
+  category: 'mecanica',
+  description: '',
+  hasCharges: false,
+  chargesCurrent: 1,
+  chargesMax: 1,
+  recharge: 'long',
+  rollFormula: '',
+  active: true,
+};
+
+function rollMechanicFormula(formula, title) {
+  const clean = String(formula || '').trim();
+  if (!clean) return;
+  const comps = parseDamageFormula(clean);
+  if (comps.length > 0) {
+    const parts = comps.map(c => {
+      if (c.dice) return c.dice + (c.mod || '');
+      if (c.flat) {
+        const n = parseInt(c.flat, 10);
+        return Number.isNaN(n) || n === 0 ? '' : n > 0 ? `+${n}` : `${n}`;
+      }
+      return '';
+    }).filter(Boolean);
+    const notation = parts.join('+').replace(/\+\+/g, '+').replace(/\+-/g, '-');
+    if (/\d*d\d+/i.test(notation)) {
+      rollDice(notation, title || 'Mecánica especial', null, comps);
+      return;
+    }
+  }
+  const direct = clean.match(/\d*d\d+(?:\s*[+-]\s*\d+)?/i)?.[0]?.replace(/\s+/g, '');
+  if (direct) {
+    rollDice(direct, title || 'Mecánica especial');
+  }
+}
+
+export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest = null }) {
+  const mechanics = Array.isArray(creature.customMechanics) ? creature.customMechanics : [];
+  const [filterCat, setFilterCat] = useState('all');
+  const [editingId, setEditingId] = useState(null); // null | 'new' | mechanic.id
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [confirmDelId, setConfirmDelId] = useState(null);
+
+  const commitMechanics = (nextList) => {
+    onUpdate(creature.id, { customMechanics: nextList });
+  };
+
+  const openNew = (preset = null) => {
+    setDraft({
+      ...EMPTY_DRAFT,
+      ...(preset ? {
+        category: preset.category,
+        title: '',
+        hasCharges: preset.hasCharges,
+        chargesMax: preset.chargesMax || 1,
+        chargesCurrent: preset.chargesMax || 1,
+        recharge: preset.recharge || 'long',
+      } : {}),
+    });
+    setEditingId('new');
+  };
+
+  const openEdit = (m) => {
+    setDraft({
+      title: m.title || '',
+      category: m.category || 'mecanica',
+      description: m.description || '',
+      hasCharges: Boolean(m.hasCharges),
+      chargesCurrent: m.chargesCurrent ?? 0,
+      chargesMax: Math.max(1, parseInt(m.chargesMax, 10) || 1),
+      recharge: m.recharge || 'none',
+      rollFormula: m.rollFormula || '',
+      active: m.active !== false,
+    });
+    setEditingId(m.id);
+  };
+
+  const handleSaveDraft = (e) => {
+    e.preventDefault();
+    const title = draft.title.trim();
+    if (!title) return;
+    const maxC = Math.max(1, parseInt(draft.chargesMax, 10) || 1);
+    const curC = Math.max(0, Math.min(maxC, parseInt(draft.chargesCurrent, 10) || 0));
+
+    const payload = {
+      id: editingId === 'new' ? `mech_${generateId()}` : editingId,
+      title,
+      category: draft.category || 'mecanica',
+      description: draft.description.trim(),
+      hasCharges: Boolean(draft.hasCharges),
+      chargesCurrent: draft.hasCharges ? curC : 0,
+      chargesMax: draft.hasCharges ? maxC : 0,
+      recharge: draft.hasCharges ? (draft.recharge || 'none') : 'none',
+      rollFormula: draft.rollFormula.trim(),
+      active: draft.active !== false,
+    };
+
+    if (editingId === 'new') {
+      commitMechanics([...mechanics, payload]);
+    } else {
+      commitMechanics(mechanics.map(m => (m.id === editingId ? payload : m)));
+    }
+    setEditingId(null);
+  };
+
+  const updateCharges = (id, delta) => {
+    commitMechanics(mechanics.map(m => {
+      if (m.id !== id) return m;
+      const maxC = Math.max(1, parseInt(m.chargesMax, 10) || 1);
+      const next = Math.max(0, Math.min(maxC, (m.chargesCurrent ?? 0) + delta));
+      return { ...m, chargesCurrent: next };
+    }));
+  };
+
+  const setChargesExact = (id, val) => {
+    commitMechanics(mechanics.map(m => {
+      if (m.id !== id) return m;
+      const maxC = Math.max(1, parseInt(m.chargesMax, 10) || 1);
+      return { ...m, chargesCurrent: Math.max(0, Math.min(maxC, val)) };
+    }));
+  };
+
+  const toggleActive = (id) => {
+    commitMechanics(mechanics.map(m => (m.id === id ? { ...m, active: m.active === false } : m)));
+  };
+
+  const moveMechanic = (id, dir) => {
+    const idx = mechanics.findIndex(m => m.id === id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= mechanics.length) return;
+    const copy = [...mechanics];
+    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+    commitMechanics(copy);
+  };
+
+  const deleteMechanic = (id) => {
+    commitMechanics(mechanics.filter(m => m.id !== id));
+    setConfirmDelId(null);
+    if (editingId === id) setEditingId(null);
+  };
+
+  const presentCategories = [...new Set(mechanics.map(m => m.category || 'mecanica'))];
+  const filtered = filterCat === 'all'
+    ? mechanics
+    : mechanics.filter(m => (m.category || 'mecanica') === filterCat);
+
+  const hasRechargeable = mechanics.some(m => m.hasCharges && m.recharge && m.recharge !== 'none');
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Header + Rest recharge + Add button */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5">
+          <i className="ph-bold ph-sparkle text-[#8b6914] text-sm"></i>
+          <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+            Mecánicas de Campaña y Lore ({mechanics.length})
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {hasRechargeable && onApplyRest && (
+            <>
+              <button
+                type="button"
+                onClick={() => onApplyRest(creature.id, 'short')}
+                title="Aplicar Descanso Corto (recarga cargas de descanso corto)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 text-[#1a3a6b] border border-[#1a3a6b]/30 text-[10px] font-bold transition-colors"
+              >
+                <i className="ph-bold ph-moon text-[10px]"></i>
+                D. Corto
+              </button>
+              <button
+                type="button"
+                onClick={() => onApplyRest(creature.id, 'long')}
+                title="Aplicar Descanso Largo (recarga todas las cargas de descanso/amanecer y PV)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#4a1c6b]/12 hover:bg-[#4a1c6b]/22 text-[#4a1c6b] border border-[#4a1c6b]/30 text-[10px] font-bold transition-colors"
+              >
+                <i className="ph-bold ph-moon-stars text-[10px]"></i>
+                D. Largo
+              </button>
+            </>
+          )}
+          {editingId !== 'new' && (
+            <button
+              type="button"
+              onClick={() => openNew()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#3d2512] hover:bg-[#2c1a0e] text-[#f2e0b6] text-[11px] font-bold transition-colors"
+            >
+              <i className="ph-bold ph-plus text-[10px]"></i>
+              Nueva mecánica / lore
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Category filter strip (only when multiple categories exist) */}
+      {presentCategories.length > 1 && (
+        <div className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            onClick={() => setFilterCat('all')}
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors ${
+              filterCat === 'all'
+                ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                : 'bg-[#e8d4a8]/70 text-[#6b4c2a] border-[#8b6914]/30 hover:text-[#2c1a0e]'
+            }`}
+          >
+            Todas ({mechanics.length})
+          </button>
+          {presentCategories.map(catId => {
+            const cat = MECHANIC_CATEGORIES[catId] || MECHANIC_CATEGORIES.mecanica;
+            const active = filterCat === catId;
+            return (
+              <button
+                key={catId}
+                type="button"
+                onClick={() => setFilterCat(catId)}
+                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors"
+                style={active
+                  ? { backgroundColor: cat.color, color: '#f2e0b6', borderColor: cat.color }
+                  : { backgroundColor: cat.bg, color: cat.color, borderColor: cat.border }
+                }
+              >
+                <i className={`ph-bold ${cat.icon} text-[10px]`}></i>
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ── Create / Edit Form ── */}
+      {editingId !== null && (
+        <form
+          onSubmit={handleSaveDraft}
+          className="rounded-xl bg-[#faf4e8] border-2 border-[#8b6914]/55 p-3 flex flex-col gap-2.5 shadow-sm"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-cinzel text-xs font-black text-[#2c1a0e]">
+              {editingId === 'new' ? 'Nueva mecánica / bloque de lore' : 'Editar mecánica'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              className="text-[#6b4c2a] hover:text-[#2c1a0e] p-0.5"
+              aria-label="Cancelar"
+            >
+              <i className="ph-bold ph-x text-xs"></i>
+            </button>
+          </div>
+
+          {/* Category chips */}
+          <div className="flex flex-wrap gap-1">
+            {Object.values(MECHANIC_CATEGORIES).map(cat => {
+              const active = draft.category === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setDraft(d => ({ ...d, category: cat.id }))}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border transition-all"
+                  style={active
+                    ? { backgroundColor: cat.color, color: '#f2e0b6', borderColor: cat.color }
+                    : { backgroundColor: cat.bg, color: cat.color, borderColor: cat.border }
+                  }
+                >
+                  <i className={`ph-bold ${cat.icon} text-[10px]`}></i>
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Title */}
+          <input
+            type="text"
+            required
+            autoFocus
+            placeholder="Título (ej. Marca del Abismo, Bendición de la Luna, Pacto de Sangre...)"
+            value={draft.title}
+            onChange={e => setDraft(d => ({ ...d, title: e.target.value }))}
+            className="w-full bg-white border border-[#8b6914]/45 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#2c1a0e] focus:border-[#8b6914] focus:outline-none"
+          />
+
+          {/* Description */}
+          <textarea
+            rows={3}
+            placeholder="Reglas, condiciones, efecto narrativo o secreto de campaña..."
+            value={draft.description}
+            onChange={e => setDraft(d => ({ ...d, description: e.target.value }))}
+            className="w-full bg-white border border-[#8b6914]/35 rounded-lg p-2 text-xs text-[#2c1a0e] leading-snug focus:border-[#8b6914] focus:outline-none resize-y custom-scrollbar"
+          />
+
+          {/* Optional Charges + Recharge + Roll formula */}
+          <div className="flex flex-col gap-2 rounded-lg bg-[#e8d4a8]/45 border border-[#8b6914]/25 p-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2c1a0e] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.hasCharges}
+                  onChange={e => setDraft(d => ({
+                    ...d,
+                    hasCharges: e.target.checked,
+                    chargesMax: d.chargesMax || 3,
+                    chargesCurrent: d.chargesMax || 3,
+                  }))}
+                  className="accent-[#8b6914]"
+                />
+                Usar contador / cargas
+              </label>
+
+              {draft.hasCharges && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold text-[#6b4c2a]">Actual</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="99"
+                    value={draft.chargesCurrent}
+                    onChange={e => setDraft(d => ({ ...d, chargesCurrent: e.target.value }))}
+                    className="w-11 text-center bg-white border border-[#8b6914]/40 rounded py-0.5 text-xs font-mono font-bold text-[#2c1a0e]"
+                  />
+                  <span className="text-[10px] text-[#6b4c2a]">/</span>
+                  <span className="text-[10px] font-bold text-[#6b4c2a]">Máx</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="99"
+                    value={draft.chargesMax}
+                    onChange={e => setDraft(d => ({ ...d, chargesMax: e.target.value }))}
+                    className="w-11 text-center bg-white border border-[#8b6914]/40 rounded py-0.5 text-xs font-mono font-bold text-[#2c1a0e]"
+                  />
+                  <select
+                    value={draft.recharge}
+                    onChange={e => setDraft(d => ({ ...d, recharge: e.target.value }))}
+                    title="Cuándo se recuperan las cargas"
+                    className="bg-white border border-[#8b6914]/40 rounded px-1.5 py-0.5 text-[11px] font-bold text-[#2c1a0e] focus:outline-none"
+                  >
+                    <option value="none">Recarga: Manual</option>
+                    <option value="short">Recarga: D. Corto</option>
+                    <option value="long">Recarga: D. Largo</option>
+                    <option value="dawn">Recarga: Al amanecer</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <i className="ph-bold ph-dice-five text-[#8b6914] text-sm flex-shrink-0"></i>
+              <input
+                type="text"
+                placeholder="Tirada rápida opcional (ej. 2d6 Necrótico, 1d20+5, 1d4)"
+                value={draft.rollFormula}
+                onChange={e => setDraft(d => ({ ...d, rollFormula: e.target.value }))}
+                className="flex-1 bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-[11px] font-mono text-[#2c1a0e] focus:border-[#8b6914] focus:outline-none placeholder-[#a08060]"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              className="px-3 py-1 rounded-lg text-xs font-bold text-[#6b4c2a] hover:bg-[#e8d4a8] transition-colors"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1 px-3.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#144820] text-[#f2e0b6] text-xs font-bold transition-colors"
+            >
+              <i className="ph-bold ph-check text-xs"></i>
+              {editingId === 'new' ? 'Añadir' : 'Guardar'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* ── Empty state with quick starter templates ── */}
+      {mechanics.length === 0 && editingId === null && (
+        <div className="rounded-xl bg-[#faf4e8]/75 border border-dashed border-[#8b6914]/40 p-4 flex flex-col gap-3">
+          <p className="text-xs text-[#6b4c2a] leading-snug">
+            Registra aquí <strong>bendiciones, maldiciones, pactos, reliquias, mecánicas homebrew o secretos</strong> propios de <span className="font-bold text-[#2c1a0e]">{creature.name}</span>. Si añades cargas con descanso corto o largo, se recuperan automáticamente al descansar.
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {QUICK_STARTERS.map(st => {
+              const cat = MECHANIC_CATEGORIES[st.category];
+              return (
+                <button
+                  key={st.title}
+                  type="button"
+                  onClick={() => openNew(st)}
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-left text-[11px] font-bold hover:brightness-95 transition-all"
+                  style={{ backgroundColor: cat.bg, borderColor: cat.border, color: cat.color }}
+                >
+                  <i className={`ph-bold ${cat.icon} text-sm flex-shrink-0`}></i>
+                  <span className="truncate">+ {st.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ── Mechanics Cards List ── */}
+      {filtered.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {filtered.map((m, i) => {
+            const cat = MECHANIC_CATEGORIES[m.category] || MECHANIC_CATEGORIES.mecanica;
+            const isInactive = m.active === false;
+            const hasRoll = Boolean(m.rollFormula && /\d*d\d+/i.test(m.rollFormula));
+            const maxC = Math.max(1, parseInt(m.chargesMax, 10) || 1);
+            const curC = Math.max(0, Math.min(maxC, m.chargesCurrent ?? 0));
+
+            return (
+              <div
+                key={m.id}
+                className={`rounded-xl bg-[#faf4e8]/90 border border-[#8b6914]/30 border-l-4 p-2.5 flex flex-col gap-1.5 transition-opacity ${
+                  isInactive ? 'opacity-55' : ''
+                }`}
+                style={{ borderLeftColor: cat.color }}
+              >
+                {/* Row 1: Category badge + Title + Actions */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
+                    <span
+                      className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border flex-shrink-0"
+                      style={{ color: cat.color, backgroundColor: cat.bg, borderColor: cat.border }}
+                    >
+                      <i className={`ph-bold ${cat.icon} text-[10px]`}></i>
+                      {cat.label}
+                    </span>
+                    <h4 className={`font-cinzel font-bold text-xs text-[#2c1a0e] ${isInactive ? 'line-through' : ''}`}>
+                      {m.title}
+                    </h4>
+                    {m.hasCharges && m.recharge && m.recharge !== 'none' && (
+                      <span className="text-[9px] font-semibold text-[#6b4c2a] bg-[#e8d4a8]/70 px-1.5 py-0.5 rounded-full">
+                        {RECHARGE_LABELS[m.recharge]}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Card actions */}
+                  <div className="flex items-center gap-0.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleActive(m.id)}
+                      title={isInactive ? 'Marcar como activa' : 'Marcar como inactiva / suspendida'}
+                      className={`p-1 rounded text-xs transition-colors ${
+                        isInactive ? 'text-[#8a6d50] hover:text-[#1a5c2a]' : 'text-[#1a5c2a] hover:text-[#6b4c2a]'
+                      }`}
+                    >
+                      <i className={`ph-bold ${isInactive ? 'ph-toggle-left' : 'ph-toggle-right'}`}></i>
+                    </button>
+                    {mechanics.length > 1 && filterCat === 'all' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={i === 0}
+                          onClick={() => moveMechanic(m.id, -1)}
+                          title="Subir"
+                          className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
+                        >
+                          <i className="ph-bold ph-caret-up text-[11px]"></i>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={i === mechanics.length - 1}
+                          onClick={() => moveMechanic(m.id, 1)}
+                          title="Bajar"
+                          className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
+                        >
+                          <i className="ph-bold ph-caret-down text-[11px]"></i>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEdit(m)}
+                      title="Editar"
+                      className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] rounded transition-colors"
+                    >
+                      <i className="ph-bold ph-pencil-simple text-xs"></i>
+                    </button>
+                    {confirmDelId === m.id ? (
+                      <div className="inline-flex items-center gap-1 pl-1">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelId(null)}
+                          className="text-[10px] font-bold text-[#6b4c2a]"
+                        >
+                          No
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteMechanic(m.id)}
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c] text-[#f2e0b6]"
+                        >
+                          Sí
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelId(m.id)}
+                        title="Eliminar"
+                        className="p-1 text-[#6b4c2a] hover:text-[#7a1c1c] rounded transition-colors"
+                      >
+                        <i className="ph-bold ph-x text-xs"></i>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Row 2: Description */}
+                {m.description && (
+                  <p className="text-[11px] text-[#3d2512] leading-relaxed whitespace-pre-line">
+                    {m.description}
+                  </p>
+                )}
+
+                {/* Row 3: Charges tracker + Quick roll button */}
+                {(m.hasCharges || hasRoll) && (
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-1.5 mt-0.5 border-t border-[#8b6914]/20">
+                    {m.hasCharges ? (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <div className="inline-flex items-center gap-1 bg-[#e8d4a8]/60 border border-[#8b6914]/30 rounded-lg px-1.5 py-0.5">
+                          <button
+                            type="button"
+                            disabled={curC <= 0}
+                            onClick={() => updateCharges(m.id, -1)}
+                            className="w-5 h-5 flex items-center justify-center rounded bg-[#7a1c1c]/12 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] font-bold text-xs disabled:opacity-30"
+                            title="Gastar 1 carga"
+                          >
+                            −
+                          </button>
+                          <span className="font-mono font-black text-xs text-[#2c1a0e] px-1">
+                            {curC} / {maxC}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={curC >= maxC}
+                            onClick={() => updateCharges(m.id, 1)}
+                            className="w-5 h-5 flex items-center justify-center rounded bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] font-bold text-xs disabled:opacity-30"
+                            title="Añadir 1 carga"
+                          >
+                            +
+                          </button>
+                        </div>
+
+                        {/* Interactive charge pips when max <= 10 */}
+                        {maxC <= 10 && (
+                          <div className="flex items-center gap-1">
+                            {Array.from({ length: maxC }, (_, idx) => {
+                              const filled = idx < curC;
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => setChargesExact(m.id, filled ? idx : idx + 1)}
+                                  title={filled ? 'Marcar como gastada' : 'Marcar como disponible'}
+                                  className="w-3.5 h-3.5 rounded-full border-2 transition-transform hover:scale-110"
+                                  style={filled
+                                    ? { backgroundColor: cat.color, borderColor: cat.color }
+                                    : { backgroundColor: '#faf4e8', borderColor: cat.border }
+                                  }
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : <span />}
+
+                    {hasRoll && (
+                      <button
+                        type="button"
+                        onClick={() => rollMechanicFormula(m.rollFormula, `${creature.name} — ${m.title}`)}
+                        title={`Tirar ${m.rollFormula}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#8b6914]/15 hover:bg-[#8b6914]/30 text-[#5c3317] border border-[#8b6914]/40 text-[10px] font-mono font-bold transition-colors"
+                      >
+                        <i className="ph-bold ph-dice-five text-xs text-[#8b6914]"></i>
+                        Tirar {m.rollFormula}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

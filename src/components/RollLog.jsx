@@ -2,35 +2,45 @@ import { useState, useEffect, useRef } from 'react';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { createPortal } from 'react-dom';
 
-const MAX_ENTRIES = 100;
+function isD20Roll(entry) {
+  return entry.dieSides === 20 || Boolean(entry.label?.toLowerCase().includes('d20'));
+}
 
-function formatTime(ts) {
-  const d = new Date(ts);
-  return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function getEffectiveD20(entry) {
+  if (!isD20Roll(entry)) return null;
+  if (typeof entry.keptRoll === 'number') return entry.keptRoll;
+  if (entry.rolls?.length === 1) return entry.rolls[0];
+  return null;
 }
 
 function isNat20(entry) {
-  return entry.rolls?.length === 1 && entry.rolls[0] === 20 && entry.label?.includes('d20');
+  return getEffectiveD20(entry) === 20;
 }
 
 function isNat1(entry) {
-  return entry.rolls?.length === 1 && entry.rolls[0] === 1 && entry.label?.includes('d20');
+  return getEffectiveD20(entry) === 1;
 }
 
 export default function RollLog({ entries = [], onClear }) {
   const [open, setOpen] = useState(false);
+  const [seenCount, setSeenCount] = useState(0);
   const listRef = useRef(null);
   const prevLenRef = useRef(0);
 
-  // Auto-scroll to bottom when new entries arrive
+  // Auto-scroll to top (newest entries are rendered first)
   useEffect(() => {
     if (entries.length !== prevLenRef.current && listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
+      listRef.current.scrollTop = 0;
+    }
+    if (open) {
+      setSeenCount(entries.length);
+    } else if (entries.length < seenCount) {
+      setSeenCount(entries.length);
     }
     prevLenRef.current = entries.length;
-  }, [entries.length]);
+  }, [entries.length, open, seenCount]);
 
-  const unread = entries.length - prevLenRef.current;
+  const unread = open ? 0 : Math.max(0, entries.length - seenCount);
 
   return createPortal(
     <div style={{
@@ -46,7 +56,7 @@ export default function RollLog({ entries = [], onClear }) {
       {/* Toggle button */}
       {!open && (
         <button
-          onClick={() => setOpen(true)}
+          onClick={() => { setOpen(true); setSeenCount(entries.length); }}
           title="Registro de tiradas"
           style={{
             display: 'flex', alignItems: 'center', gap: '.4rem',
@@ -67,7 +77,7 @@ export default function RollLog({ entries = [], onClear }) {
           Tiradas
           {entries.length > 0 && (
             <span style={{
-              background: '#8b1c1c',
+              background: unread > 0 ? '#8b1c1c' : 'rgba(139,105,20,.35)',
               color: '#fff',
               borderRadius: '999px',
               fontSize: '.6rem',
@@ -80,7 +90,7 @@ export default function RollLog({ entries = [], onClear }) {
               display: 'flex',
               alignItems: 'center',
             }}>
-              {entries.length}
+              {unread > 0 ? `+${unread}` : entries.length}
             </span>
           )}
         </button>
@@ -199,10 +209,11 @@ export default function RollLog({ entries = [], onClear }) {
                       <div style={{
                         fontSize: '.65rem', fontWeight: 700,
                         color: nat20 ? '#5aaa5a' : nat1 ? '#c05a5a' : '#c8a050',
-                        truncate: true, overflow: 'hidden',
+                        overflow: 'hidden',
                         whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                       }}>
                         {e.name}
+                        {e.secret && ' 🔒'}
                         {nat20 && ' ✦ ¡20 natural!'}
                         {nat1  && ' ✦ ¡Pifia!'}
                       </div>

@@ -1,17 +1,15 @@
 import {
-  doc, setDoc, updateDoc, getDoc, onSnapshot,
+  doc, setDoc, updateDoc, getDoc, onSnapshot, deleteField,
 } from 'firebase/firestore';
 import { db } from './config.js';
 
-// Fields the player is allowed to edit on their own creature.
-// The DM sync skips these for canEdit creatures to avoid overwriting player changes.
 // Fields that are excluded from the DM's debounced full-creature sync for editable creatures,
-// to avoid overwriting player changes. Conditions are intentionally NOT here — the DM is
-// authoritative on conditions and they must always propagate to players.
+// to avoid overwriting player changes. When the DM edits any of these fields directly,
+// App.jsx pushes them via immediateHpSync (updateSingleCreature).
 export const PLAYER_EDITABLE_FIELDS = [
   'currentHp', 'tempHp', 'conditions', 'deathSaves', 'classResources', 'notes', 'items',
   'gold', 'silver', 'electrum', 'copper',
-  'weapons', 'spells', 'actionDescription',
+  'weapons', 'spells', 'preparedSpells', 'spellSlotsUsed', 'actionDescription',
   'legendaryActionsText', 'lairActionsText',
   'stats', 'savingThrowProfs', 'skillProfs', 'profBonus',
   'armorProf', 'weaponProf', 'spellcastingAbility',
@@ -21,6 +19,60 @@ export const PLAYER_EDITABLE_FIELDS = [
 // Generate a short session/token id
 const shortId = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 
+// Remove undefined keys so Firestore never throws on updateDoc / setDoc
+function cleanUndefined(obj) {
+  const out = {};
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+
+// Fog-of-War sanitizer:
+// - Non-player creatures (enemy/boss/neutral) ONLY expose public combat info.
+//   HP, AC, stats, weapons, RIV, DM notes, and secret mechanics never reach Firestore.
+// - Player creatures strip any DM-only secret customMechanics (dmOnly === true).
+export function sanitizeCreatureForSession(creature) {
+  if (!creature) return null;
+
+  if (creature.type === 'player') {
+    const safe = cleanUndefined(creature);
+    if (Array.isArray(safe.customMechanics)) {
+      safe.customMechanics = safe.customMechanics.filter(m => !m?.dmOnly);
+    }
+    return safe;
+  }
+
+  // Public Fog-of-War projection for enemies, bosses and neutral NPCs
+  return cleanUndefined({
+    id: creature.id,
+    name: creature.name || '',
+    type: creature.type || 'enemy',
+    initiative: creature.initiative ?? 0,
+    inCombat: creature.inCombat !== false,
+    conditions: Array.isArray(creature.conditions) ? creature.conditions : [],
+    groupId: creature.groupId || null,
+    groupName: creature.groupName || null,
+    token: creature.token || '',
+    tokenFrame: creature.tokenFrame || 'auto',
+    tokenMode: creature.tokenMode || 'circle',
+    characterClass: creature.characterClass || '',
+    isDefeated: (creature.currentHp ?? 1) <= 0,
+  });
+}
+
+function deriveCombatMeta(creatures, turnIndex) {
+  const activeCreature = turnIndex >= 0 ? (creatures[turnIndex] || null) : null;
+  const creatureOrder = creatures
+    .filter(c => c.inCombat !== false)
+    .map(c => c.id);
+  return {
+    activeCreatureId: activeCreature?.id ?? null,
+    activeGroupId: activeCreature?.groupId ?? null,
+    creatureOrder,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // createSession
 // Creates a new Firestore session document.
@@ -29,9 +81,11 @@ const shortId = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 export async function createSession(dmId, creatures, round, turnIndex, playerCreatureIds) {
   const sessionId = shortId();
 
-  // Build creatures map (keyed by id)
+  // Build sanitized creatures map (keyed by id)
   const creaturesMap = {};
-  creatures.forEach(c => { creaturesMap[c.id] = c; });
+  creatures.forEach(c => {
+    creaturesMap[c.id] = sanitizeCreatureForSession(c);
+  });
 
   // Build players map with a unique shareToken per included player creature
   const players = {};
@@ -39,11 +93,16 @@ export async function createSession(dmId, creatures, round, turnIndex, playerCre
     players[id] = { canEdit: true, shareToken: shortId() };
   });
 
+  const { activeCreatureId, activeGroupId, creatureOrder } = deriveCombatMeta(creatures, turnIndex);
+
   await setDoc(doc(db, 'sessions', sessionId), {
     dmId,
     active: true,
     round,
     turnIndex,
+    activeCreatureId,
+    activeGroupId,
+    creatureOrder,
     creatures: creaturesMap,
     players,
     createdAt: Date.now(),
@@ -59,33 +118,81 @@ export async function createSession(dmId, creatures, round, turnIndex, playerCre
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// updateSessionCombatState  (round + turnIndex only)
+// resumeSession
+// Reconnects the DM after a browser refresh (F5) if the stored sessionId is
+// still active and belongs to this dmId.
 // ─────────────────────────────────────────────────────────────────────────────
-export async function updateSessionCombatState(sessionId, { round, turnIndex }) {
-  await updateDoc(doc(db, 'sessions', sessionId), { round, turnIndex });
+export async function resumeSession(sessionId, dmId) {
+  const snap = await getDoc(doc(db, 'sessions', sessionId));
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  if (!data.active || data.dmId !== dmId) return null;
+
+  const playerLinks = {};
+  const permissions = {};
+  Object.entries(data.players || {}).forEach(([id, p]) => {
+    if (p?.shareToken) playerLinks[id] = p.shareToken;
+    permissions[id] = Boolean(p?.canEdit);
+  });
+
+  return {
+    sessionId,
+    playerLinks,
+    permissions,
+    remoteCreatureIds: Object.keys(data.creatures || {}),
+    rollLog: data.rollLog ? Object.values(data.rollLog).sort((a, b) => (a.ts || 0) - (b.ts || 0)) : [],
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// updateSessionCombatState  (round + turnIndex + exact active creature/group + order)
+// ─────────────────────────────────────────────────────────────────────────────
+export async function updateSessionCombatState(
+  sessionId,
+  { round, turnIndex, activeCreatureId = null, activeGroupId = null, creatureOrder }
+) {
+  const payload = {
+    round,
+    turnIndex,
+    activeCreatureId: activeCreatureId ?? null,
+    activeGroupId: activeGroupId ?? null,
+  };
+  if (Array.isArray(creatureOrder)) {
+    payload.creatureOrder = creatureOrder;
+  }
+  await updateDoc(doc(db, 'sessions', sessionId), payload);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // updateSessionCreatures
-// Writes the full creatures map but skips PLAYER_EDITABLE_FIELDS for creatures
-// where canEdit === true, so player edits are never overwritten by the DM debounce.
+// Writes sanitized creatures, skips PLAYER_EDITABLE_FIELDS for canEdit players,
+// deletes removed creatures with deleteField(), and keeps creatureOrder in sync.
 // ─────────────────────────────────────────────────────────────────────────────
-export async function updateSessionCreatures(sessionId, creatures, editableIds = []) {
+export async function updateSessionCreatures(sessionId, creatures, editableIds = [], removedIds = []) {
   const editableSet = new Set(editableIds);
   const update = {};
 
-  creatures.forEach(creature => {
+  creatures.forEach(raw => {
+    const creature = sanitizeCreatureForSession(raw);
+    if (!creature) return;
     if (editableSet.has(creature.id)) {
-      // Only sync non-player-editable fields for editable creatures
       const safe = { ...creature };
       PLAYER_EDITABLE_FIELDS.forEach(f => delete safe[f]);
       Object.entries(safe).forEach(([k, v]) => {
-        update[`creatures.${creature.id}.${k}`] = v;
+        if (v !== undefined) update[`creatures.${creature.id}.${k}`] = v;
       });
     } else {
       update[`creatures.${creature.id}`] = creature;
     }
   });
+
+  removedIds.forEach(id => {
+    update[`creatures.${id}`] = deleteField();
+  });
+
+  update.creatureOrder = creatures
+    .filter(c => c.inCombat !== false)
+    .map(c => c.id);
 
   if (Object.keys(update).length > 0) {
     await updateDoc(doc(db, 'sessions', sessionId), update);
@@ -94,14 +201,20 @@ export async function updateSessionCreatures(sessionId, creatures, editableIds =
 
 // ─────────────────────────────────────────────────────────────────────────────
 // updateSingleCreature
-// Targeted field-level update — used by DM for immediate HP changes and by
-// the player for their own edits.
+// Targeted field-level update — used by DM for immediate HP/inspector changes
+// and by the player for their own edits.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function updateSingleCreature(sessionId, creatureId, fields) {
   const update = {};
-  Object.entries(fields).forEach(([k, v]) => {
-    update[`creatures.${creatureId}.${k}`] = v;
+  Object.entries(fields || {}).forEach(([k, v]) => {
+    if (v === undefined) return;
+    if (k === 'customMechanics' && Array.isArray(v)) {
+      update[`creatures.${creatureId}.${k}`] = v.filter(m => !m?.dmOnly);
+    } else {
+      update[`creatures.${creatureId}.${k}`] = v;
+    }
   });
+  if (Object.keys(update).length === 0) return;
   await updateDoc(doc(db, 'sessions', sessionId), update);
 }
 
@@ -110,7 +223,7 @@ export async function updateSingleCreature(sessionId, creatureId, fields) {
 // ─────────────────────────────────────────────────────────────────────────────
 export async function setPlayerPermission(sessionId, dmId, creatureId, canEdit) {
   await updateDoc(doc(db, 'sessions', sessionId), {
-    [`players.${creatureId}.canEdit`]: canEdit,
+    [`players.${creatureId}.canEdit`]: Boolean(canEdit),
   });
 }
 
@@ -149,18 +262,17 @@ export async function resolvePlayerCreature(sessionId, shareToken) {
   );
   if (!entry) return null;
 
-  return { creatureId: entry[0], canEdit: entry[1].canEdit };
+  return { creatureId: entry[0], canEdit: Boolean(entry[1].canEdit) };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // appendRollEntry
 // Appends a roll log entry using a timestamp-keyed map field so concurrent
 // writes never collide or deduplicate.
-// entry: { name, total, rolls, mod, label, ts }
 // ─────────────────────────────────────────────────────────────────────────────
 export async function appendRollEntry(sessionId, entry) {
-  const key = `rollLog.${entry.ts}_${Math.random().toString(36).slice(2, 6)}`;
-  await updateDoc(doc(db, 'sessions', sessionId), { [key]: entry });
+  const key = `rollLog.${entry.ts || Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  await updateDoc(doc(db, 'sessions', sessionId), { [key]: cleanUndefined(entry) });
 }
 
 export async function clearRollLog(sessionId) {

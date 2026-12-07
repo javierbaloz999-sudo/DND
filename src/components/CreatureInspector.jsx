@@ -17,6 +17,7 @@ import ExpandableDetails from './ExpandableDetails.jsx';
 import HealthOrb from './HealthOrb.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import TokenEditorModal from './TokenEditorModal.jsx';
+import { rollDice } from '../utils/dice.js';
 
 const MONSTER_TYPE_OPTIONS = [
   { key: '',            label: 'Sin tipo' },
@@ -46,10 +47,11 @@ const STAT_DEFS = [
 ];
 
 const DETAIL_TABS = [
-  { id: 'combate', label: 'Combate', icon: 'ph-sword'       },
-  { id: 'magia',   label: 'Magia',   icon: 'ph-magic-wand'  },
-  { id: 'clase',   label: 'Clase',   icon: 'ph-shield-star' },
-  { id: 'perfil',  label: 'Perfil',  icon: 'ph-user'        },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'       },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'  },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-shield-star' },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'        },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'     },
 ];
 
 const TYPE_LABELS = {
@@ -549,7 +551,8 @@ export default function CreatureInspector({
                   if (!Number.isNaN(parsed)) {
                     const nextMax = Math.max(0, parsed);
                     const wasFull = creature.currentHp === creature.maxHp;
-                    onUpdate(creature.id, wasFull ? { maxHp: nextMax, currentHp: nextMax } : { maxHp: nextMax });
+                    const nextCur = wasFull ? nextMax : Math.min(creature.currentHp, nextMax);
+                    onUpdate(creature.id, { maxHp: nextMax, currentHp: nextCur });
                   }
                 }}
                 className="w-12 text-center bg-[#f0e6cc] border border-[#8b6914]/40 rounded px-1 py-0.5 text-[11px] font-mono font-bold text-[#2c1a0e] focus:outline-none focus:bg-white focus:border-[#8b6914]"
@@ -644,22 +647,32 @@ export default function CreatureInspector({
         </div>
 
         {/* Row 3: Inspector Detail Tabs */}
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-5 gap-1">
           {DETAIL_TABS.map(tab => {
             const isActive = activeTab === tab.id;
+            const mechCount = tab.id === 'especial' ? (creature.customMechanics?.length || 0) : 0;
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => onTabChange(tab.id)}
-                className={`flex items-center justify-center gap-1.5 text-xs font-bold py-1.5 px-2 rounded-lg border transition-all ${
+                className={`flex items-center justify-center gap-1 text-[11px] font-bold py-1.5 px-1.5 rounded-lg border transition-all ${
                   isActive
                     ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-sm'
                     : 'bg-[#faf4e8]/80 text-[#5c3317] border-[#8b6914]/35 hover:bg-[#e8d4a8] hover:text-[#2c1a0e]'
                 }`}
               >
-                <i className={`ph-bold ${tab.icon} text-xs`}></i>
-                <span>{tab.label}</span>
+                <i className={`ph-bold ${tab.icon} text-xs flex-shrink-0`}></i>
+                <span className="truncate">{tab.label}</span>
+                {mechCount > 0 && (
+                  <span
+                    className={`text-[9px] font-mono px-1 rounded-full leading-4 flex-shrink-0 ${
+                      isActive ? 'bg-[#f2e0b6]/20 text-[#f2e0b6]' : 'bg-[#8b6914]/20 text-[#5c3317]'
+                    }`}
+                  >
+                    {mechCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -728,7 +741,15 @@ export default function CreatureInspector({
                         }}
                         className="w-8 h-6 text-center font-bold bg-[#faf4e8] border border-[#8b6914]/35 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors text-[#2c1a0e]"
                       />
-                      <span className="text-[11px] text-[#5c3317] font-mono font-bold leading-tight">{modStr}</span>
+                      <button
+                        type="button"
+                        disabled={Number.isNaN(v)}
+                        onClick={() => rollDice(mod >= 0 ? `1d20+${mod}` : `1d20${mod}`, `${creature.name} — Prueba ${stat.label}`)}
+                        title={Number.isNaN(v) ? 'Sin valor' : `Tirar Prueba de ${stat.label} (1d20${modStr})`}
+                        className="text-[11px] text-[#5c3317] hover:text-[#1a3a6b] hover:bg-[#e8d4a8] px-1 rounded font-mono font-bold leading-tight transition-colors disabled:pointer-events-none"
+                      >
+                        {modStr}
+                      </button>
                       <div className="flex items-center gap-1 mt-0.5">
                         <button
                           type="button"
@@ -737,9 +758,15 @@ export default function CreatureInspector({
                           aria-label={`Competencia salvación ${stat.label}`}
                           className={`w-3 h-3 rounded-sm border transition-colors ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50 hover:border-[#1a3a6b]'}`}
                         />
-                        <span className={`text-[10px] font-mono font-bold leading-tight ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`} title="Tirada de Salvación">
+                        <button
+                          type="button"
+                          disabled={Number.isNaN(v)}
+                          onClick={() => rollDice(saveVal >= 0 ? `1d20+${saveVal}` : `1d20${saveVal}`, `${creature.name} — Salvación ${stat.label}`)}
+                          className={`text-[10px] font-mono font-bold leading-tight px-1 rounded hover:bg-[#1a3a6b]/15 transition-colors disabled:pointer-events-none ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`}
+                          title={Number.isNaN(v) ? 'Tirada de Salvación' : `Tirar Salvación de ${stat.label} (1d20${saveStr})`}
+                        >
                           {saveStr}
-                        </span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -777,12 +804,23 @@ export default function CreatureInspector({
                                         : 'bg-[#e8d4a8] border-[#8b6914]/40 hover:border-[#8b6914]'
                                   }`}
                                 />
-                                <span className={`text-[11px] truncate ${skillProf ? 'font-bold text-[#1a5c2a]' : isClassSkill ? 'text-[#2c6b3a]' : 'text-[#5c3317]'}`}>
-                                  {skill.label}
-                                </span>
-                                <span className={`text-[11px] font-mono font-bold ml-auto flex-shrink-0 ${skillProf ? 'text-[#1a5c2a]' : 'text-[#8b6914]'}`}>
-                                  {skillMod}
-                                </span>
+                                <button
+                                  type="button"
+                                  disabled={Number.isNaN(v)}
+                                  onClick={() => {
+                                    const s = skillProf ? mod + pb : mod;
+                                    rollDice(s >= 0 ? `1d20+${s}` : `1d20${s}`, `${creature.name} — ${skill.label}`);
+                                  }}
+                                  title={Number.isNaN(v) ? skill.label : `Tirar ${skill.label} (1d20${skillMod})`}
+                                  className="flex-1 min-w-0 flex items-center gap-1 text-left rounded px-1 hover:bg-[#e8d4a8]/70 transition-colors disabled:pointer-events-none"
+                                >
+                                  <span className={`text-[11px] truncate ${skillProf ? 'font-bold text-[#1a5c2a]' : isClassSkill ? 'text-[#2c6b3a]' : 'text-[#5c3317]'}`}>
+                                    {skill.label}
+                                  </span>
+                                  <span className={`text-[11px] font-mono font-bold ml-auto flex-shrink-0 ${skillProf ? 'text-[#1a5c2a]' : 'text-[#8b6914]'}`}>
+                                    {skillMod}
+                                  </span>
+                                </button>
                               </div>
                             );
                           })}
@@ -853,8 +891,9 @@ export default function CreatureInspector({
           )}
         </div>
 
-        {/* ── Active Tab Details (Combate / Magia / Clase / Perfil) ── */}
+        {/* ── Active Tab Details (Combate / Magia / Clase / Perfil / Especial) ── */}
         <ExpandableDetails
+          key={creature.id}
           inInspector
           creature={creature}
           activeTab={activeTab}

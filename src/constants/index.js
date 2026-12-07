@@ -51,6 +51,7 @@ export const SCHOOL_COLORS = {
   'Conjuración':   { color: '#1a6b35', icon: 'ph-sparkle'     },
   'Ilusión':       { color: '#5a1a8b', icon: 'ph-eye'         },
   'Transmutación': { color: '#8b6914', icon: 'ph-flask'       },
+  'Nigromancia':   { color: '#5c3317', icon: 'ph-skull'       },
   'Necromancia':   { color: '#5c3317', icon: 'ph-skull'       },
   'Adivinación':   { color: '#1a5c8b', icon: 'ph-crystal-ball'},
   'Encantamiento': { color: '#8b1a60', icon: 'ph-heart'       },

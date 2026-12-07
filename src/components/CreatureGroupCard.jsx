@@ -35,6 +35,7 @@ function GroupMemberRow({
   const [hpInput, setHpInput] = useState('');
   const [editingMemberName, setEditingMemberName] = useState(false);
   const [memberNameDraft, setMemberNameDraft] = useState(creature.name);
+  const [pendingDelete, setPendingDelete] = useState(false);
   const isDead = creature.currentHp <= 0;
   const isHurt = creature.maxHp > 0 && creature.currentHp < creature.maxHp;
 
@@ -44,11 +45,12 @@ function GroupMemberRow({
     setEditingMemberName(false);
   };
 
-  const handleApply = (isDamage) => {
+  const handleApply = (isDamage, half = false) => {
     const val = hpInput || '1';
     const parsed = parseInt(val, 10);
     if (Number.isNaN(parsed) || parsed <= 0) { setHpInput(''); return; }
-    onApplyHpChange(creature.id, isDamage, parsed);
+    const finalAmt = half ? Math.floor(parsed / 2) : parsed;
+    if (finalAmt > 0) onApplyHpChange(creature.id, isDamage, finalAmt);
     setHpInput('');
   };
 
@@ -163,7 +165,14 @@ function GroupMemberRow({
                   tempHp={creature.tempHp}
                   size="sm"
                 />
-                <span className="text-[10px] text-[#8a6d50] font-bold font-cinzel">/{creature.maxHp}</span>
+                <div className="flex flex-col leading-none">
+                  <span className="text-[10px] text-[#8a6d50] font-bold font-cinzel">/{creature.maxHp}</span>
+                  {(creature.tempHp || 0) > 0 && (
+                    <span className="text-[8px] font-bold text-[#1a3a6b]" title="PG Temporales">
+                      +{creature.tempHp} tmp
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center gap-0.5">
@@ -173,8 +182,8 @@ function GroupMemberRow({
                   min="0"
                   value={hpInput}
                   onChange={e => setHpInput(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleApply(true); }}
-                  title="Cantidad (Enter aplica daño)"
+                  onKeyDown={e => { if (e.key === 'Enter') handleApply(true, e.shiftKey); }}
+                  title="Cantidad (Enter = daño, Shift+Enter = ½ daño)"
                   className="w-9 bg-[#faf4e8] border border-[#8b6914]/40 rounded text-center text-[11px] font-cinzel font-bold focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] py-0.5"
                 />
                 <button
@@ -193,19 +202,46 @@ function GroupMemberRow({
                 >
                   <i className="ph-bold ph-sword text-[10px]"></i>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleApply(true, true)}
+                  className="w-5 h-5 flex items-center justify-center rounded bg-[#9a2c12]/12 hover:bg-[#9a2c12]/25 text-[#9a2c12] border border-[#9a2c12]/35 text-[9px] font-black transition-colors"
+                  title={`Mitad de daño a ${creature.name} (Shift+Enter)`}
+                >
+                  ½
+                </button>
               </div>
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => onRemove(creature.id)}
-            className="text-[#7a1c1c]/55 hover:text-[#7a1c1c] p-0.5 rounded transition-colors"
-            title={`Quitar a ${creature.name}`}
-            aria-label={`Quitar a ${creature.name}`}
-          >
-            <i className="ph-bold ph-x text-[10px]"></i>
-          </button>
+          {pendingDelete ? (
+            <div className="flex items-center gap-1 pl-1">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(false)}
+                className="text-[9px] font-bold text-[#6b4c2a] hover:text-[#2c1a0e]"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemove(creature.id)}
+                className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c] text-[#f2e0b6]"
+              >
+                Sí
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPendingDelete(true)}
+              className="text-[#7a1c1c]/55 hover:text-[#7a1c1c] p-0.5 ml-1 rounded transition-colors"
+              title={`Quitar a ${creature.name}`}
+              aria-label={`Quitar a ${creature.name}`}
+            >
+              <i className="ph-bold ph-x text-[10px]"></i>
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -240,6 +276,17 @@ export default function CreatureGroupCard({
   const [pendingDelete, setPendingDelete] = useState(false);
   const [editingGroupName, setEditingGroupName] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState(groupName);
+  const [aoeInput, setAoeInput] = useState('');
+
+  const handleGroupAoe = (half = false) => {
+    const parsed = parseInt(aoeInput, 10);
+    if (Number.isNaN(parsed) || parsed <= 0) { setAoeInput(''); return; }
+    const dmg = half ? Math.floor(parsed / 2) : parsed;
+    if (dmg > 0) {
+      members.filter(m => m.currentHp > 0).forEach(m => onApplyHpChange(m.id, true, dmg));
+    }
+    setAoeInput('');
+  };
 
   const commitGroupName = () => {
     const trimmed = groupNameDraft.trim();
@@ -401,8 +448,41 @@ export default function CreatureGroupCard({
           {lead.ac}
         </span>
 
-        {/* Group actions */}
+        {/* Group actions + Combat AoE Damage */}
         <div className="flex items-center gap-1 ml-auto flex-shrink-0" onClick={e => e.stopPropagation()}>
+          {!isPrepMode && aliveCount > 0 && (
+            <div
+              className="flex items-center gap-0.5 bg-[#faf4e8]/80 border border-[#7a1c1c]/30 rounded px-1 py-0.5 mr-0.5"
+              title="Daño en área (AoE) a todos los miembros vivos del grupo"
+            >
+              <span className="text-[8px] font-black uppercase text-[#7a1c1c] px-0.5">AoE</span>
+              <input
+                type="number"
+                min="0"
+                placeholder="0"
+                value={aoeInput}
+                onChange={e => setAoeInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') handleGroupAoe(e.shiftKey); }}
+                className="w-8 bg-white border border-[#8b6914]/35 rounded text-center text-[10px] font-mono font-bold text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c]"
+              />
+              <button
+                type="button"
+                onClick={() => handleGroupAoe(false)}
+                title={`Aplicar daño completo a los ${aliveCount} vivos`}
+                className="hp-btn-dmg w-5 h-5"
+              >
+                <i className="ph-bold ph-flame text-[10px]"></i>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleGroupAoe(true)}
+                title={`Aplicar mitad de daño a los ${aliveCount} vivos (Shift+Enter)`}
+                className="w-5 h-5 flex items-center justify-center rounded bg-[#9a2c12]/15 hover:bg-[#9a2c12]/30 text-[#9a2c12] border border-[#9a2c12]/35 text-[9px] font-black transition-colors"
+              >
+                ½
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => onAddMemberToGroup(groupId)}

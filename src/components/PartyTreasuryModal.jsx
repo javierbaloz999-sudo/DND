@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { formatCoinsSummary, totalInGold, deductFromPurse, COIN_LABELS } from '../hooks/usePartyTreasury.js';
 import { generateId } from '../utils/index.jsx';
 
@@ -19,6 +19,7 @@ export default function PartyTreasuryModal({
   onSetPartyCoinDirect,
   onTransferPartyToPlayer,
   onTransferPlayerToParty,
+  onSplitCoinsAmongPlayers,
   onAddPartyItem,
   onUpdatePartyItemQty,
   onRemovePartyItem,
@@ -40,12 +41,35 @@ export default function PartyTreasuryModal({
   const [rowInputs, setRowInputs] = useState({});
   const [txFeedback, setTxFeedback] = useState(null);
 
+  // Split loot form
+  const [splitAmount, setSplitAmount] = useState('');
+  const [splitCoin, setSplitCoin] = useState('gold');
+  const [splitSource, setSplitSource] = useState('new'); // 'new' | 'party'
+  const [splitNote, setSplitNote] = useState('');
+  const [splitFeedback, setSplitFeedback] = useState(null);
+
+  // Per-item transfer quantity for stacked items in party bag { [itemId]: number }
+  const [moveQtyMap, setMoveQtyMap] = useState({});
+
   // Quick gift / party bag item form
   const [itemName, setItemName] = useState('');
   const [itemQty, setItemQty] = useState('1');
   const [itemDesc, setItemDesc] = useState('');
   const [itemTarget, setItemTarget] = useState('party'); // 'party' | playerId
   const [itemFeedback, setItemFeedback] = useState(null);
+  const flashTimersRef = useRef(new Map());
+
+  useEffect(() => {
+    if (itemTarget !== 'party' && !players.some(p => p.id === itemTarget)) {
+      setItemTarget('party');
+    }
+  }, [players, itemTarget]);
+
+  useEffect(() => {
+    return () => {
+      flashTimersRef.current.forEach(clearTimeout);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -58,7 +82,10 @@ export default function PartyTreasuryModal({
 
   const flashMsg = (setter, ok, text) => {
     setter({ ok, text });
-    setTimeout(() => setter(null), 2600);
+    const prevTimer = flashTimersRef.current.get(setter);
+    if (prevTimer) clearTimeout(prevTimer);
+    const t = setTimeout(() => setter(null), 2600);
+    flashTimersRef.current.set(setter, t);
   };
 
   const getRowInput = (pid) => rowInputs[pid] || { amount: '', coin: 'gold' };
@@ -118,6 +145,38 @@ export default function PartyTreasuryModal({
     setRowField(player.id, 'amount', '');
     flashMsg(setTxFeedback, true, `${player.name} gastó ${qty} ${COIN_LABELS[coin]}`);
   };
+
+  const handleSplitLoot = (e) => {
+    e?.preventDefault?.();
+    if (!onSplitCoinsAmongPlayers) return;
+    const res = onSplitCoinsAmongPlayers(
+      players,
+      splitCoin,
+      splitAmount,
+      splitSource,
+      onUpdateCreature,
+      splitNote
+    );
+    if (!res.ok) {
+      flashMsg(setSplitFeedback, false, res.error);
+      return;
+    }
+    const lbl = COIN_LABELS[splitCoin];
+    const remTxt = splitSource === 'new' && res.remainder > 0
+      ? ` (+${res.remainder} ${lbl} al fondo común)`
+      : '';
+    setSplitAmount('');
+    setSplitNote('');
+    flashMsg(
+      setSplitFeedback,
+      true,
+      `Repartido: ${res.perPlayer} ${lbl} a cada PJ (${players.length})${remTxt}`
+    );
+  };
+
+  const parsedSplitQty = Math.max(0, parseInt(splitAmount, 10) || 0);
+  const splitPerPlayer = players.length > 0 ? Math.floor(parsedSplitQty / players.length) : 0;
+  const splitRemainder = players.length > 0 ? parsedSplitQty % players.length : 0;
 
   const handleQuickGiveItem = (e) => {
     e.preventDefault();
@@ -295,6 +354,102 @@ export default function PartyTreasuryModal({
                   </p>
                 )}
               </div>
+
+              {/* Split loot evenly among players */}
+              {players.length > 0 && onSplitCoinsAmongPlayers && (
+                <form
+                  onSubmit={handleSplitLoot}
+                  className="rounded-xl border border-[#8b6914]/35 bg-[#faf4e8]/80 p-3 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-cinzel font-bold uppercase tracking-wider text-[#5c3317] flex items-center gap-1.5">
+                      <i className="ph-bold ph-scales text-[#8b6914]"></i>
+                      Repartir botín equitativamente ({players.length} PJs)
+                    </div>
+                    <div className="inline-flex rounded-lg border border-[#8b6914]/35 overflow-hidden bg-[#f0e6cc]">
+                      <button
+                        type="button"
+                        onClick={() => setSplitSource('new')}
+                        className={`px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                          splitSource === 'new'
+                            ? 'bg-[#3d2512] text-[#f2e0b6]'
+                            : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                        }`}
+                      >
+                        Botín nuevo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSplitSource('party')}
+                        className={`px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                          splitSource === 'party'
+                            ? 'bg-[#3d2512] text-[#f2e0b6]'
+                            : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                        }`}
+                      >
+                        Desde la Party
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Total"
+                      value={splitAmount}
+                      onChange={e => setSplitAmount(e.target.value)}
+                      className="w-24 bg-white border border-[#8b6914]/40 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                    />
+                    <select
+                      value={splitCoin}
+                      onChange={e => setSplitCoin(e.target.value)}
+                      className="bg-[#e8d4a8] border border-[#8b6914]/40 rounded-lg px-2 py-1.5 text-xs font-bold text-[#2c1a0e] focus:outline-none"
+                    >
+                      {Object.entries(COIN_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>{lbl}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Motivo (ej. Tesoro del dragón…)"
+                      value={splitNote}
+                      onChange={e => setSplitNote(e.target.value)}
+                      className="flex-1 min-w-[9rem] bg-white border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors flex items-center gap-1"
+                    >
+                      <i className="ph-bold ph-arrows-split text-xs"></i> Repartir
+                    </button>
+                  </div>
+
+                  {parsedSplitQty > 0 && (
+                    <div className="text-[11px] text-[#5c3317] bg-[#e8d4a8]/45 border border-[#8b6914]/25 rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 flex-wrap">
+                      <span>
+                        Cada PJ recibe{' '}
+                        <strong className="font-mono text-[#1a5c2a]">
+                          {splitPerPlayer} {COIN_LABELS[splitCoin]}
+                        </strong>
+                      </span>
+                      {splitRemainder > 0 && (
+                        <span className="text-[10px] text-[#6b4c2a]">
+                          {splitSource === 'new'
+                            ? `Sobrante: +${splitRemainder} ${COIN_LABELS[splitCoin]} a la Bolsa de la Party`
+                            : `Sobrante (${splitRemainder} ${COIN_LABELS[splitCoin]}) queda en la Party`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {splitFeedback && (
+                    <p className={`text-[11px] font-bold ${splitFeedback.ok ? 'text-[#1a5c2a]' : 'text-[#7a1c1c]'}`}>
+                      {splitFeedback.text}
+                    </p>
+                  )}
+                </form>
+              )}
 
               {/* Direct per-player rows: give from Party or deposit to Party */}
               <div className="rounded-xl border border-[#8b6914]/35 bg-[#faf4e8]/80 p-3 space-y-2">
@@ -493,22 +648,65 @@ export default function PartyTreasuryModal({
                             </button>
                           </div>
 
-                          {players.length > 0 && (
-                            <select
-                              value=""
-                              onChange={e => {
-                                const target = players.find(p => p.id === e.target.value);
-                                if (target) onMovePartyItemToPlayer(it.id, target, onGiveItemToPlayer);
-                              }}
-                              title="Pasar 1 unidad al inventario de un PJ"
-                              className="bg-[#e8d4a8] hover:bg-[#d8c290] border border-[#8b6914]/40 rounded px-1.5 py-1 text-[10px] font-bold text-[#5c3317] cursor-pointer focus:outline-none"
-                            >
-                              <option value="">Dar a PJ…</option>
-                              {players.map(p => (
-                                <option key={p.id} value={p.id}>{p.name}</option>
-                              ))}
-                            </select>
-                          )}
+                          {players.length > 0 && (() => {
+                            const rawQty = moveQtyMap[it.id] ?? 1;
+                            const moveQty = Math.max(1, Math.min(it.quantity, parseInt(rawQty, 10) || 1));
+                            return (
+                              <div className="flex items-center gap-1">
+                                {it.quantity > 1 && (
+                                  <>
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      max={it.quantity}
+                                      value={moveQty}
+                                      onChange={e => setMoveQtyMap(prev => ({
+                                        ...prev,
+                                        [it.id]: Math.max(1, Math.min(it.quantity, parseInt(e.target.value, 10) || 1)),
+                                      }))}
+                                      title="Cantidad a transferir"
+                                      className="w-10 text-center bg-white border border-[#8b6914]/40 rounded px-1 py-0.5 text-[10px] font-mono font-bold text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setMoveQtyMap(prev => ({ ...prev, [it.id]: it.quantity }))}
+                                      title={`Seleccionar todo (${it.quantity})`}
+                                      className={`px-1.5 py-0.5 rounded border text-[9px] font-bold transition-colors ${
+                                        moveQty === it.quantity
+                                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                                          : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/35 hover:bg-[#e8d4a8]'
+                                      }`}
+                                    >
+                                      Todo
+                                    </button>
+                                  </>
+                                )}
+                                <select
+                                  value=""
+                                  onChange={e => {
+                                    const target = players.find(p => p.id === e.target.value);
+                                    if (target) {
+                                      onMovePartyItemToPlayer(it.id, target, onGiveItemToPlayer, moveQty);
+                                      setMoveQtyMap(prev => {
+                                        const next = { ...prev };
+                                        delete next[it.id];
+                                        return next;
+                                      });
+                                    }
+                                  }}
+                                  title={`Pasar ${moveQty} unidad(es) al inventario de un PJ`}
+                                  className="bg-[#e8d4a8] hover:bg-[#d8c290] border border-[#8b6914]/40 rounded px-1.5 py-1 text-[10px] font-bold text-[#5c3317] cursor-pointer focus:outline-none"
+                                >
+                                  <option value="">
+                                    {it.quantity > 1 ? `Dar ×${moveQty} a PJ…` : 'Dar a PJ…'}
+                                  </option>
+                                  {players.map(p => (
+                                    <option key={p.id} value={p.id}>{p.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          })()}
 
                           <button
                             type="button"

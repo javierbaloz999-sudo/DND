@@ -1,8 +1,17 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import SpellPickerModal from './SpellPickerModal.jsx';
 import SpellCard from './SpellCard.jsx';
-import spellsData from '../data/spells.json';
-import { SCHOOL_COLORS } from '../constants/index.js';
+import CustomSpellModal from './CustomSpellModal.jsx';
+import { SCHOOL_COLORS, WARLOCK_SLOTS } from '../constants/index.js';
+import {
+  getAllSpellsMap,
+  CUSTOM_SPELLS_EVENT,
+  isPreparedCasterClass,
+  getMaxCastableSpellLevel,
+  getPreparedSpellLimit,
+  getClassAvailableSpells,
+  normalizeSpellSearch,
+} from '../utils/customSpells.js';
 
 const LEVEL_LABELS = ['Trucos', 'Nivel 1', 'Nivel 2', 'Nivel 3', 'Nivel 4', 'Nivel 5', 'Nivel 6', 'Nivel 7', 'Nivel 8', 'Nivel 9'];
 
@@ -17,108 +26,251 @@ const DAMAGE_TYPE_ES = {
 function spellDmgFormula(spData) {
   const rawType = (spData?.damage || '').replace(/\s*\(.*?\)/g, '').trim();
   const spanishType = DAMAGE_TYPE_ES[rawType] || rawType;
-  const dice = (spData?.description || '').match(/\d+d\d+/)?.[0] || '';
-  return dice ? `${dice} ${spanishType}` : spanishType;
+  const dice = (spData?.description || '').match(/\d+d\d+/)?.[0]
+    || (spData?.damage || '').match(/\d+d\d+/)?.[0]
+    || '';
+  if (dice && spanishType.includes(dice)) return spanishType;
+  return dice ? `${dice} ${spanishType}`.trim() : spanishType;
 }
 
-export default function SpellPanelInline({ creature, subclassSpells = [], onAddSpells, onRemoveSpell, onUpdateClassResource, onAddWeapon = null, pickerOpen, onPickerClose }) {
-  const [selected, setSelected] = useState(null);
-  const spells = creature.spells || [];
+function SpellPill({ name, fromSubclass, isSelected, sp, isPreparedClass, onToggle, onRemove }) {
+  const school = sp?.school;
+  const sc = SCHOOL_COLORS[school] || { color: '#6b4c2a', icon: 'ph-magic-wand' };
+  const pillStyle = isSelected
+    ? { backgroundColor: sc.color, borderColor: sc.color, color: '#f2e0b6' }
+    : { backgroundColor: `${sc.color}18`, borderColor: `${sc.color}50`, color: sc.color };
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[10px] border px-2 py-0.5 rounded-full font-semibold cursor-pointer transition-colors hover:opacity-85"
+      style={pillStyle}
+      onClick={() => onToggle(name)}
+    >
+      {fromSubclass
+        ? <i className="ph-fill ph-star text-[8px]" style={{ color: isSelected ? '#f2e0b6' : '#b87de8' }} title="Conjuro de subclase (siempre preparado)"></i>
+        : <i className={`ph-bold ${sc.icon} text-[8px]`}></i>
+      }
+      <span>{name}</span>
+      {sp?.concentration && (
+        <span className="text-[8px] font-black opacity-75 leading-none" title="Concentración">
+          [C]
+        </span>
+      )}
+      {sp?.ritual && (
+        <span className="text-[8px] font-black opacity-75 leading-none" title="Ritual">
+          [R]
+        </span>
+      )}
+      {sp?.isCustom && (
+        <span className="w-1.5 h-1.5 rounded-full bg-[#1a5c2a] inline-block flex-shrink-0" title="Conjuro propio" />
+      )}
+      {!fromSubclass && (
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            onRemove(name);
+          }}
+          className="leading-none ml-0.5 opacity-60 hover:opacity-100 transition-opacity"
+          title={isPreparedClass && (sp?.level ?? 0) >= 1 ? 'Despreparar conjuro' : 'Quitar conjuro'}
+        >
+          <i className="ph-bold ph-x text-[8px]"></i>
+        </button>
+      )}
+    </span>
+  );
+}
 
-  const [addedToast, setAddedToast] = useState(false);
+export default function SpellPanelInline({
+  creature,
+  subclassSpells = [],
+  onUpdate = null,
+  onAddSpells,
+  onRemoveSpell,
+  onUpdateClassResource,
+  onAddWeapon = null,
+  pickerOpen,
+  onPickerClose,
+}) {
+  const [spellsMap, setSpellsMap] = useState(() => getAllSpellsMap());
+  const [selected, setSelected] = useState(null);
+  const [customModalState, setCustomModalState] = useState(null); // null | { name, data }
+
+  // Prepared class spellbook browser state
+  const [classBookOpen, setClassBookOpen] = useState(false);
+  const [bookSearch, setBookSearch] = useState('');
+  const [bookLevel, setBookLevel] = useState(0); // 0 = all levels
+  const [bookOnlyConc, setBookOnlyConc] = useState(false);
+  const [bookOnlyRitual, setBookOnlyRitual] = useState(false);
+
+  const [addedToast, setAddedToast] = useState(null); // null | { kind: 'ok'|'warn', text }
   const toastTimer = useRef(null);
 
-  const toggle = (name) => setSelected(prev => prev === name ? null : name);
+  useEffect(() => {
+    const refresh = () => setSpellsMap(getAllSpellsMap());
+    window.addEventListener(CUSTOM_SPELLS_EVENT, refresh);
+    return () => {
+      window.removeEventListener(CUSTOM_SPELLS_EVENT, refresh);
+      clearTimeout(toastTimer.current);
+    };
+  }, []);
 
-  const showAddedToast = () => {
-    setAddedToast(true);
+  const spells = creature.spells || [];
+  const isPlayer = creature.type === 'player';
+  const cls = creature.characterClass || '';
+  const charLevel = creature.characterLevel || 1;
+
+  const isPreparedClass = isPlayer && isPreparedCasterClass(cls);
+  const maxCastableLevel = isPreparedClass ? getMaxCastableSpellLevel(cls, charLevel) : 0;
+  const preparedLimit = isPreparedClass ? getPreparedSpellLimit(creature) : null;
+
+  const classAvailableSpells = useMemo(
+    () => (isPreparedClass && maxCastableLevel > 0
+      ? getClassAvailableSpells(cls, maxCastableLevel, spellsMap)
+      : []),
+    [isPreparedClass, cls, maxCastableLevel, spellsMap]
+  );
+
+  const filteredClassSpells = useMemo(() => {
+    const q = normalizeSpellSearch(bookSearch.trim());
+    return classAvailableSpells.filter(([name, data]) => {
+      if (bookLevel > 0 && data.level !== bookLevel) return false;
+      if (bookOnlyConc && !data.concentration) return false;
+      if (bookOnlyRitual && !data.ritual) return false;
+      if (q && !normalizeSpellSearch(name).includes(q) && !normalizeSpellSearch(data.nameAlt || '').includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [classAvailableSpells, bookSearch, bookLevel, bookOnlyConc, bookOnlyRitual]);
+
+  // Count prepared leveled spells (excluding cantrips and always-prepared subclass spells)
+  const preparedCount = useMemo(() => {
+    if (!isPreparedClass) return 0;
+    return spells.filter(name => {
+      if (subclassSpells.includes(name)) return false;
+      const lv = spellsMap[name]?.level ?? 0;
+      return lv >= 1;
+    }).length;
+  }, [isPreparedClass, spells, subclassSpells, spellsMap]);
+
+  const toggle = (name) => setSelected(prev => (prev === name ? null : name));
+
+  const showToast = (text, kind = 'ok') => {
+    setAddedToast({ kind, text });
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setAddedToast(false), 2500);
+    toastTimer.current = setTimeout(() => setAddedToast(null), 3000);
   };
 
-  // Group regular spells by level
+  // Group active/prepared spells by level
   const byLevel = spells.reduce((acc, name) => {
-    const level = spellsData[name]?.level ?? 0;
+    const level = spellsMap[name]?.level ?? 0;
     (acc[level] ??= []).push({ name, fromSubclass: false });
     return acc;
   }, {});
 
   // Merge subclass spells into the same structure (skip duplicates already in spells[])
   subclassSpells.forEach(name => {
+    const level = spellsMap[name]?.level ?? 0;
     if (spells.includes(name)) {
-      // Mark existing pill as subclass origin instead of adding duplicate
-      const level = spellsData[name]?.level ?? 0;
       if (byLevel[level]) {
         const existing = byLevel[level].find(e => e.name === name);
         if (existing) existing.fromSubclass = true;
       }
     } else {
-      const level = spellsData[name]?.level ?? 0;
       (byLevel[level] ??= []).push({ name, fromSubclass: true });
     }
   });
 
   const levels = Object.keys(byLevel).map(Number).sort((a, b) => a - b);
-  // All spell names (regular + subclass) for SpellCard detection
   const allSpellNames = [...new Set([...spells, ...subclassSpells])];
+  const classAvailableNames = new Set(classAvailableSpells.map(([n]) => n));
 
-  const Pill = ({ name, fromSubclass }) => {
-    const isSelected = selected === name;
-    const school = spellsData[name]?.school;
-    const sc = SCHOOL_COLORS[school] || { color: '#6b4c2a', icon: 'ph-magic-wand' };
-    const pillStyle = isSelected
-      ? { backgroundColor: sc.color, borderColor: sc.color, color: '#f2e0b6' }
-      : { backgroundColor: `${sc.color}18`, borderColor: `${sc.color}50`, color: sc.color };
-    return (
-      <span
-        className="inline-flex items-center gap-1 text-[10px] border px-2 py-0.5 rounded-full font-semibold cursor-pointer transition-colors hover:opacity-80"
-        style={pillStyle}
-        onClick={() => toggle(name)}
-      >
-        {fromSubclass
-          ? <i className="ph-fill ph-star text-[8px]" style={{ color: isSelected ? '#f2e0b6' : '#b87de8' }} title="Conjuro de subclase (siempre preparado)"></i>
-          : <i className={`ph-bold ${sc.icon} text-[8px]`}></i>
-        }
-        {name}
-        {!fromSubclass && (
-          <button
-            onClick={e => { e.stopPropagation(); onRemoveSpell(creature.id, name); if (selected === name) setSelected(null); }}
-            className="leading-none ml-0.5 opacity-60 hover:opacity-100 transition-opacity"
-            title="Quitar hechizo"
-          >
-            <i className="ph-bold ph-x text-[8px]"></i>
-          </button>
-        )}
-      </span>
-    );
+  const handleRemovePill = (name) => {
+    onRemoveSpell(creature.id, name);
+    if (selected === name) setSelected(null);
   };
 
   const hasSubclass = subclassSpells.length > 0;
+  const canShowSelectedCard = selected && (allSpellNames.includes(selected) || classAvailableNames.has(selected));
+
+  // Collect all castable spell slots >= selLevel (supports standard upcasting + Warlock pactSlots)
+  const resolveCastOptions = (selLevel) => {
+    if (!isPlayer || selLevel <= 0 || !creature.classResources) return [];
+    const options = [];
+    for (let lv = selLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0) {
+        options.push({
+          key: k,
+          label: lv === selLevel ? `Nv.${lv}` : `Nv.${lv} ↑`,
+          current: r.current,
+          restType: r.restType || 'long',
+        });
+      }
+    }
+    const pactRes = creature.classResources.pactSlots;
+    if (pactRes && pactRes.max > 0) {
+      const pactLevelFromTable = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLevel - 1))]?.[1] ?? 1;
+      const pactLevelFromLabel = parseInt(pactRes.label?.match(/Nv\.(\d+)/)?.[1], 10);
+      const pactLevel = Number.isNaN(pactLevelFromLabel) ? pactLevelFromTable : pactLevelFromLabel;
+      if (pactLevel >= selLevel) {
+        options.push({
+          key: 'pactSlots',
+          label: `Pacto Nv.${pactLevel}`,
+          current: pactRes.current,
+          restType: pactRes.restType || 'short',
+        });
+      }
+    }
+    return options;
+  };
 
   return (
     <div className="flex flex-col gap-2 px-1 pb-2 relative">
       {addedToast && (
-        <div className="flex items-center gap-1.5 bg-[#2a5c1a]/90 text-[#c8f0b0] text-[10px] font-bold px-3 py-1.5 rounded border border-[#4a9c2a]/50 self-start animate-in fade-in duration-150">
-          <i className="ph-bold ph-sword text-xs"></i>
-          Conjuro añadido a combate
+        <div
+          className={`flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded border self-start animate-in fade-in duration-150 ${
+            addedToast.kind === 'warn'
+              ? 'bg-[#8b6914]/90 text-[#faf4e8] border-[#c49a3a]'
+              : 'bg-[#2a5c1a]/90 text-[#c8f0b0] border-[#4a9c2a]/50'
+          }`}
+        >
+          <i className={`ph-bold ${addedToast.kind === 'warn' ? 'ph-brain' : 'ph-check-circle'} text-xs`}></i>
+          {addedToast.text}
         </div>
-      )}
-      {allSpellNames.length === 0 && (
-        <span className="text-[10px] text-[#a08060] italic">Sin hechizos</span>
       )}
 
-      {levels.map(level => (
-        <div key={level} className="flex items-start gap-2">
-          <span className="text-[9px] font-bold uppercase tracking-wider text-[#8b6914] w-12 flex-shrink-0 pt-0.5">
-            {LEVEL_LABELS[level] ?? `Nv ${level}`}
-          </span>
-          <div className="flex flex-wrap gap-1">
-            {byLevel[level].map(({ name, fromSubclass }) => (
-              <Pill key={name} name={name} fromSubclass={fromSubclass} />
-            ))}
+      {/* Active / Prepared Spells */}
+      {allSpellNames.length === 0 ? (
+        <span className="text-[10px] text-[#a08060] italic">
+          {isPreparedClass && maxCastableLevel > 0
+            ? `Sin conjuros preparados aún. Abre la lista de ${cls} abajo para marcar los que preparas hoy.`
+            : 'Sin conjuros'}
+        </span>
+      ) : (
+        levels.map(level => (
+          <div key={level} className="flex items-start gap-2">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-[#8b6914] w-12 flex-shrink-0 pt-0.5">
+              {LEVEL_LABELS[level] ?? `Nv ${level}`}
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {byLevel[level].map(({ name, fromSubclass }) => (
+                <SpellPill
+                  key={name}
+                  name={name}
+                  fromSubclass={fromSubclass}
+                  isSelected={selected === name}
+                  sp={spellsMap[name]}
+                  isPreparedClass={isPreparedClass}
+                  onToggle={toggle}
+                  onRemove={handleRemovePill}
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        ))
+      )}
 
       {hasSubclass && (
         <div className="flex items-center gap-1 mt-0.5">
@@ -127,22 +279,43 @@ export default function SpellPanelInline({ creature, subclassSpells = [], onAddS
         </div>
       )}
 
-      {selected && allSpellNames.includes(selected) && (() => {
-        const selLevel = spellsData[selected]?.level ?? 0;
-        const isPlayer = creature.type === 'player';
-        const slotKey = selLevel > 0 ? `slot${selLevel}` : null;
-        const slotRes = isPlayer && slotKey ? (creature.classResources?.[slotKey] ?? null) : null;
-        const slotsAvailable = slotRes ? slotRes.current : null;
-        const restType = slotRes?.restType ?? 'long';
-        const onCast = slotRes
-          ? () => onUpdateClassResource(creature.id, slotKey, slotRes.current - 1)
+      {/* Selected Spell Detail Card */}
+      {canShowSelectedCard && (() => {
+        const spData = spellsMap[selected] || null;
+        const selLevel = spData?.level ?? 0;
+        const isKnownOrPrepared = allSpellNames.includes(selected);
+        const castOptions = isKnownOrPrepared ? resolveCastOptions(selLevel) : [];
+        const primaryOpt = castOptions.find(o => o.current > 0) || castOptions[0] || null;
+        const slotsAvailable = primaryOpt ? primaryOpt.current : null;
+        const restType = primaryOpt?.restType ?? 'long';
+        const castLabel = primaryOpt ? `Conjurar (${primaryOpt.label})` : 'Conjurar';
+
+        const onCast = (isKnownOrPrepared && primaryOpt)
+          ? (chosenKey) => {
+              const keyToUse = chosenKey || primaryOpt.key;
+              const targetOpt = castOptions.find(o => o.key === keyToUse) || primaryOpt;
+              if (!targetOpt || targetOpt.current <= 0) return;
+              onUpdateClassResource(creature.id, targetOpt.key, targetOpt.current - 1);
+
+              // Auto-manage Concentración condition when casting a [C] spell
+              if (spData?.concentration && onUpdate) {
+                const conds = creature.conditions || [];
+                if (conds.includes('Concentración')) {
+                  showToast(`Concentración: el conjuro anterior termina al lanzar ${selected}`, 'warn');
+                } else {
+                  onUpdate(creature.id, { conditions: [...conds, 'Concentración'] });
+                  showToast(`Concentración activada (${selected})`, 'warn');
+                }
+              }
+            }
           : null;
-        const spData = spellsData[selected];
+
         const alreadyAdded = (creature.weapons || []).some(w => w.isSpell && w.name === selected);
         const onAddAsAttack = (onAddWeapon && spData?.attack)
           ? () => {
               if (alreadyAdded) return;
               onAddWeapon(creature.id, {
+                kind: 'attack',
                 name: selected,
                 hit: '',
                 dmg: spellDmgFormula(spData),
@@ -152,8 +325,12 @@ export default function SpellPanelInline({ creature, subclassSpells = [], onAddS
                 isSpell: true,
                 spellLevel: spData?.level ?? 0,
                 spellRange: spData?.range || '',
-              }); showAddedToast(); }
+                range: spData?.range || '',
+              });
+              showToast('Conjuro añadido a Ataques y Acciones');
+            }
           : null;
+
         return (
           <SpellCard
             key={selected}
@@ -162,19 +339,215 @@ export default function SpellPanelInline({ creature, subclassSpells = [], onAddS
             onRemove={spells.includes(selected) ? () => { onRemoveSpell(creature.id, selected); setSelected(null); } : null}
             defaultOpen={true}
             onCast={onCast}
+            castLabel={castLabel}
+            castOptions={castOptions}
             slotsAvailable={slotsAvailable}
             restType={restType}
             onAddAsAttack={onAddAsAttack}
             attackAlreadyAdded={alreadyAdded}
+            onEditCustom={(n, d) => setCustomModalState({ name: n, data: d })}
+            onCreateMissing={(missingName) => setCustomModalState({ name: missingName, data: null })}
           />
         );
       })()}
 
+      {/* ── Prepared Caster Auto Class Spellbook (Clérigo / Druida / Paladín / Artificiero) ── */}
+      {isPreparedClass && maxCastableLevel > 0 && (
+        <div className="mt-1 rounded-lg border border-[#4a1c6b]/30 bg-[#4a1c6b]/6 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setClassBookOpen(o => !o)}
+            className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#4a1c6b]/10 transition-colors"
+          >
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              <i className="ph-bold ph-book-open-text text-[#4a1c6b] text-sm flex-shrink-0"></i>
+              <span className="text-[11px] font-bold text-[#2c1a0e]">
+                Lista de {cls} (Nv. 1–{maxCastableLevel})
+              </span>
+              <span className="text-[10px] text-[#6b4c2a]">
+                · {classAvailableSpells.length} disponibles
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              {preparedLimit !== null && (
+                <span
+                  title="Conjuros preparados de nivel 1+ (sin contar trucos ni conjuros de subclase)"
+                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                    preparedCount > preparedLimit
+                      ? 'bg-[#8b6914]/20 text-[#7a4a00] border-[#8b6914]/50'
+                      : 'bg-[#faf4e8] text-[#4a1c6b] border-[#4a1c6b]/30'
+                  }`}
+                >
+                  Preparados {preparedCount}/{preparedLimit}
+                </span>
+              )}
+              <i className={`ph-bold ${classBookOpen ? 'ph-caret-up' : 'ph-caret-down'} text-[#4a1c6b] text-xs`}></i>
+            </div>
+          </button>
+
+          {classBookOpen && (
+            <div className="border-t border-[#4a1c6b]/20 p-2.5 bg-[#faf4e8]/80 flex flex-col gap-2">
+              {/* Search + Level + C/R filters */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <input
+                  type="text"
+                  value={bookSearch}
+                  onChange={e => setBookSearch(e.target.value)}
+                  placeholder={`Buscar conjuro de ${cls}...`}
+                  className="flex-1 min-w-[8rem] bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-[11px] text-[#2c1a0e] focus:border-[#4a1c6b] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setBookOnlyConc(v => !v)}
+                  title="Filtrar Concentración"
+                  className={`px-1.5 py-1 rounded text-[10px] font-black border ${
+                    bookOnlyConc
+                      ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                      : 'bg-[#faf4e8] text-[#7a4a00] border-[#8b6914]/35'
+                  }`}
+                >
+                  C
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBookOnlyRitual(v => !v)}
+                  title="Filtrar Ritual"
+                  className={`px-1.5 py-1 rounded text-[10px] font-black border ${
+                    bookOnlyRitual
+                      ? 'bg-[#1a3a6b] text-[#faf4e8] border-[#1a3a6b]'
+                      : 'bg-[#faf4e8] text-[#1a3a6b] border-[#1a3a6b]/35'
+                  }`}
+                >
+                  R
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setBookLevel(0)}
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold transition-colors ${
+                    bookLevel === 0 ? 'bg-[#4a1c6b] text-[#f2e0b6]' : 'bg-[#e8d4a8] text-[#6b4c2a]'
+                  }`}
+                >
+                  Todos
+                </button>
+                {Array.from({ length: maxCastableLevel }, (_, i) => i + 1).map(lv => (
+                  <button
+                    key={lv}
+                    type="button"
+                    onClick={() => setBookLevel(lv)}
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold transition-colors ${
+                      bookLevel === lv ? 'bg-[#4a1c6b] text-[#f2e0b6]' : 'bg-[#e8d4a8] text-[#6b4c2a]'
+                    }`}
+                  >
+                    Nv.{lv}
+                  </button>
+                ))}
+              </div>
+
+              {/* Scrollable class spell list */}
+              <div className="max-h-60 overflow-y-auto custom-scrollbar divide-y divide-[#8b6914]/15 rounded border border-[#8b6914]/25 bg-white/80">
+                {filteredClassSpells.length === 0 ? (
+                  <div className="text-[11px] text-[#8a6d50] italic text-center py-4">
+                    Sin conjuros con ese filtro.
+                  </div>
+                ) : (
+                  filteredClassSpells.map(([name, data]) => {
+                    const isSub = subclassSpells.includes(name);
+                    const isPrepared = isSub || spells.includes(name);
+                    const sc = SCHOOL_COLORS[data.school] || { color: '#6b4c2a', icon: 'ph-magic-wand' };
+                    const isViewing = selected === name;
+                    return (
+                      <div
+                        key={name}
+                        className={`px-2.5 py-1.5 flex items-center gap-2 transition-colors ${
+                          isViewing ? 'bg-[#4a1c6b]/12' : 'hover:bg-[#f0e6cc]/60'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggle(name)}
+                          className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                          title="Clic para ver descripción"
+                        >
+                          <i className={`ph-bold ${sc.icon} text-xs flex-shrink-0`} style={{ color: sc.color }}></i>
+                          <span className="text-[11px] font-semibold text-[#2c1a0e] truncate">{name}</span>
+                          <span className="text-[9px] font-bold text-[#6b4c2a] flex-shrink-0">Nv.{data.level}</span>
+                          {data.concentration && (
+                            <span className="text-[8px] font-black px-1 rounded bg-[#8b6914]/18 text-[#7a4a00] border border-[#8b6914]/35">C</span>
+                          )}
+                          {data.ritual && (
+                            <span className="text-[8px] font-black px-1 rounded bg-[#1a3a6b]/15 text-[#1a3a6b] border border-[#1a3a6b]/35">R</span>
+                          )}
+                          {data.isCustom && (
+                            <span className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/30">Propio</span>
+                          )}
+                        </button>
+
+                        {isSub ? (
+                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#4a1c6b]/15 text-[#4a1c6b] border border-[#4a1c6b]/30 flex-shrink-0">
+                            ★ Subclase
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isPrepared) onRemoveSpell(creature.id, name);
+                              else onAddSpells(creature.id, [name]);
+                            }}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors flex-shrink-0 ${
+                              isPrepared
+                                ? 'bg-[#1a5c2a] text-[#f2e0b6] border-[#1a5c2a] hover:bg-[#7a1c1c] hover:border-[#7a1c1c]'
+                                : 'bg-[#faf4e8] text-[#5c3317] border-[#8b6914]/40 hover:bg-[#4a1c6b] hover:text-[#f2e0b6] hover:border-[#4a1c6b]'
+                            }`}
+                          >
+                            {isPrepared ? '✓ Preparado' : '+ Preparar'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {pickerOpen && (
         <SpellPickerModal
           addedSpells={spells}
+          defaultClass={cls}
           onAddMany={names => onAddSpells(creature.id, names)}
           onClose={onPickerClose}
+        />
+      )}
+
+      {customModalState && (
+        <CustomSpellModal
+          initialName={customModalState.name}
+          initialData={customModalState.data}
+          defaultClass={cls}
+          onSaved={(savedName) => {
+            const origName = customModalState.data?.isCustom ? customModalState.name : null;
+            setSpellsMap(getAllSpellsMap());
+            setSelected(savedName);
+            if (origName && origName !== savedName && spells.includes(origName)) {
+              onRemoveSpell(creature.id, origName);
+            }
+            if (!spells.includes(savedName)) {
+              onAddSpells(creature.id, [savedName]);
+            }
+          }}
+          onDeleted={(deletedName) => {
+            setSpellsMap(getAllSpellsMap());
+            if (spells.includes(deletedName)) {
+              onRemoveSpell(creature.id, deletedName);
+            }
+            if (selected === deletedName) setSelected(null);
+          }}
+          onClose={() => setCustomModalState(null)}
         />
       )}
     </div>

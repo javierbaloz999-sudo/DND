@@ -45,6 +45,7 @@ const EMPTY_FORM = {
   actionDescription: '',
   legendaryActionsText: '', lairActionsText: '',
   token: '', tokenFrame: 'auto', tokenMode: 'circle',
+  customMechanics: [],
 };
 
 const TYPE_CHIPS = [
@@ -1188,6 +1189,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                 token:                m.token || '',
                 tokenFrame:           m.tokenFrame || 'auto',
                 tokenMode:            m.tokenMode || 'circle',
+                customMechanics:      Array.isArray(m.customMechanics) ? m.customMechanics.map(x => ({ ...x })) : [],
                 template:             m,
               }));
               setShowAdvancedMonster(true);
@@ -1199,6 +1201,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
         {showSpellPicker && (
           <SpellPickerModal
             addedSpells={form.spells || []}
+            defaultClass={form.characterClass || ''}
             onAddMany={names => {
               setForm(f => {
                 const cur = f.spells || [];

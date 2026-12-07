@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { CONDITION_ICONS, CONDITION_DESCRIPTIONS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { getTypeIcon } from '../utils/index.jsx';
+import TokenAvatar from './TokenAvatar.jsx';
 
 const RIV_GROUPS = [
   { key: 'resistances',     label: 'RES',  labelColor: '#1a3a6b' },
@@ -101,7 +102,7 @@ function ConditionBadges({ conditions }) {
 }
 
 export default function PlayerCombatPanel({ combatInfo }) {
-  const { round, turnIndex, sortedCreatures = [] } = combatInfo || {};
+  const { round, turnIndex, activeCreatureId, activeGroupId, sortedCreatures = [] } = combatInfo || {};
 
   return (
     <aside className="flex flex-col gap-4 w-full lg:w-72 xl:w-80 flex-shrink-0">
@@ -122,8 +123,11 @@ export default function PlayerCombatPanel({ combatInfo }) {
             <p className="text-[#5a3410] text-xs text-center py-4 italic">Combate no iniciado.</p>
           ) : (
             sortedCreatures.map((c, idx) => {
-              const isActive = idx === turnIndex;
+              const isActive = activeCreatureId
+                ? (c.id === activeCreatureId || Boolean(activeGroupId && c.groupId === activeGroupId))
+                : idx === turnIndex;
               const isPlayer = c.type === 'player';
+              const isDefeated = isPlayer ? (c.currentHp ?? 1) <= 0 : Boolean(c.isDefeated);
               return (
                 <div
                   key={c.id}
@@ -131,7 +135,7 @@ export default function PlayerCombatPanel({ combatInfo }) {
                     isActive
                       ? 'bg-[#1a3a1a]/50 border border-[#3d7a3d]/50'
                       : 'border border-transparent'
-                  }`}
+                  } ${isDefeated ? 'opacity-60' : ''}`}
                 >
                   <div className="flex items-center gap-2">
                     {/* Active indicator */}
@@ -140,12 +144,27 @@ export default function PlayerCombatPanel({ combatInfo }) {
                     {/* Initiative */}
                     <span className="text-[#5a3410] text-xs font-mono w-5 text-right flex-shrink-0">{c.initiative}</span>
 
-                    {/* Icon */}
-                    <span className="flex-shrink-0 text-sm leading-none">{getTypeIcon(c.type, c.characterClass)}</span>
+                    {/* Token or Icon */}
+                    {c.token ? (
+                      <TokenAvatar
+                        token={c.token}
+                        tokenFrame={c.tokenFrame || 'auto'}
+                        tokenMode={c.tokenMode || 'circle'}
+                        creatureType={c.type}
+                        name={c.name}
+                        size="xs"
+                        isTurn={isActive}
+                        isDead={isDefeated}
+                      />
+                    ) : (
+                      <span className="flex-shrink-0 text-sm leading-none">{getTypeIcon(c.type, c.characterClass)}</span>
+                    )}
 
                     {/* Name */}
                     <div className="flex-1 min-w-0">
-                      <div className="text-[#2c1a0e] text-xs truncate font-medium">{c.name}</div>
+                      <div className={`text-[#2c1a0e] text-xs truncate font-medium ${isDefeated ? 'line-through' : ''}`}>
+                        {c.name}
+                      </div>
                     </div>
 
                     {/* HP text for players */}
@@ -156,6 +175,9 @@ export default function PlayerCombatPanel({ combatInfo }) {
                       }`}>
                         {c.currentHp}/{c.maxHp}
                       </span>
+                    )}
+                    {!isPlayer && isDefeated && (
+                      <i className="ph-bold ph-skull text-[#7a1c1c]/70 text-xs flex-shrink-0" title="Derrotado"></i>
                     )}
                   </div>
 
@@ -173,8 +195,8 @@ export default function PlayerCombatPanel({ combatInfo }) {
                     </div>
                   )}
 
-                  {/* Resistances / Immunities / Vulnerabilities */}
-                  {(c.resistances?.length > 0 || c.immunities?.length > 0 || c.vulnerabilities?.length > 0) && (
+                  {/* Resistances / Immunities / Vulnerabilities — Players only (Fog of War) */}
+                  {isPlayer && (c.resistances?.length > 0 || c.immunities?.length > 0 || c.vulnerabilities?.length > 0) && (
                     <div className="pl-[2.125rem]">
                       <RivBadges creature={c} />
                     </div>

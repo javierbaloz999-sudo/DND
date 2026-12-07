@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import AddCreatureModal from './AddCreatureModal.jsx';
-import ShopModal from './ShopModal.jsx';
 import SessionSharePanel from './SessionSharePanel.jsx';
 import EncounterIOModal from './EncounterIOModal.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
@@ -70,10 +69,9 @@ export default function Sidebar({
   onStartSession,
   onStopSession,
   onSetPlayerPermission,
-  onGiveItemToPlayer,
+  onOpenShop,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
-  const [showShop,          setShowShop]          = useState(false);
   const [showEncounterIO,   setShowEncounterIO]   = useState(false);
   const [utilitiesOpen,     setUtilitiesOpen]     = useState(false);
   const [showReorderDialog, setShowReorderDialog] = useState(false);
@@ -410,7 +408,7 @@ export default function Sidebar({
                 <button
                   type="button"
                   onClick={handleConfirmReorder}
-                  disabled={combatEntries.length === 0}
+                  disabled={combatEntries.length === 0 || (viewMode === 'module' && includedCount === 0)}
                   className="px-4 py-1.5 text-xs bg-[#7a1c1c] hover:bg-[#5c1010] disabled:opacity-40 text-[#f2e0b6] font-bold rounded-lg shadow transition-colors flex items-center gap-1.5"
                 >
                   <i className="ph-bold ph-sword text-sm"></i>
@@ -434,7 +432,7 @@ export default function Sidebar({
               <button onClick={onExitCombat} title="Volver al Módulo" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-arrow-u-up-left text-lg"></i></button>
             )}
             <button onClick={openReorderDialog} title="Iniciativas y Grupos" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sort-ascending text-lg"></i></button>
-            <button onClick={() => setShowShop(true)} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
+            <button onClick={() => onOpenShop && onOpenShop()} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
             <button onClick={() => setShowEncounterIO(true)} title="Importar / Exportar (Excel / IA)" className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-file-xls text-lg"></i></button>
             <button onClick={onClear}           title="Limpiar Enemigos/PNJs"  className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-broom text-lg"></i></button>
           </div>
@@ -518,13 +516,9 @@ export default function Sidebar({
                     <i className="ph-bold ph-broom text-base"></i>
                     Limpiar Enemigos / PNJs
                   </button>
-                  <button onClick={() => setShowShop(true)} className="util-btn util-btn-sort">
+                  <button onClick={() => onOpenShop && onOpenShop()} className="util-btn util-btn-sort">
                     <i className="ph-bold ph-storefront text-base"></i>
                     Tienda
-                  </button>
-                  <button onClick={() => setShowEncounterIO(true)} className="util-btn util-btn-import">
-                    <i className="ph-bold ph-file-arrow-up text-base"></i>
-                    Excel / IA / JSON
                   </button>
                 </div>
               )}
@@ -549,13 +543,6 @@ export default function Sidebar({
         <AddCreatureModal
           onAddCreature={onAddCreature}
           onClose={() => setShowAddModal(false)}
-        />
-      )}
-      {showShop && (
-        <ShopModal
-          onClose={() => setShowShop(false)}
-          players={(creatures || []).filter(c => c.type === 'player')}
-          onGiveItem={onGiveItemToPlayer}
         />
       )}
       {showEncounterIO && (
