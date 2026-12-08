@@ -707,6 +707,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           setConcCheck({
             creatureId: c.id,
             name: c.name,
+            spellName: c.concentrationSpell || '',
             dc: Math.max(10, Math.floor(parsed / 2)),
             conSaveMod,
           });
@@ -730,8 +731,10 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       let newShowDetails = c.showDetails;
 
       // Dropping to 0 HP breaks concentration automatically (5e rule)
+      let newConcSpell = c.concentrationSpell || '';
       if (isDamage && hp === 0 && newConditions.includes('Concentración')) {
         newConditions = newConditions.filter(cond => cond !== 'Concentración');
+        newConcSpell = '';
       }
 
       if (c.type === 'player') {
@@ -748,7 +751,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         }
       }
 
-      return { ...c, currentHp: hp, tempHp: tmp, deathSaves: ds, conditions: newConditions, showDetails: newShowDetails };
+      return { ...c, currentHp: hp, tempHp: tmp, deathSaves: ds, conditions: newConditions, concentrationSpell: newConcSpell, showDetails: newShowDetails };
     }));
 
     setHpFlash(p => ({ ...p, [id]: isDamage ? 'damage' : 'heal' }));
@@ -762,7 +765,14 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
   const toggleCondition = (id, v) => {
     const target = creatures.find(c => c.id === id);
     if (target) pushHistory(`Estado "${v}" en ${target.name}`);
-    setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.conditions; return { ...c, conditions: a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
+    setCreatures(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      const a = c.conditions;
+      const removing = a.includes(v);
+      const nextConditions = removing ? a.filter(x => x !== v) : [...a, v];
+      const nextConcSpell = (v === 'Concentración' && removing) ? '' : (c.concentrationSpell || '');
+      return { ...c, conditions: nextConditions, concentrationSpell: nextConcSpell };
+    }));
   };
   const toggleResistance    = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.resistances    || []; return { ...c, resistances:     a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
   const toggleImmunity      = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.immunities     || []; return { ...c, immunities:      a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));

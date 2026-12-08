@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { diceIcons, combatIcons } from '../icons/index.js';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
+import { useDistanceUnit } from '../utils/distanceUnits.js';
 
 export default function Header({
   round,
@@ -28,6 +29,7 @@ export default function Header({
   onRedo = null,
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
+  const [distanceUnit, , toggleDistanceUnit] = useDistanceUnit();
 
   useEffect(() => {
     if (!sessionActive) setConfirmEndSession(false);
@@ -258,6 +260,19 @@ export default function Header({
               </button>
             </>
           )}
+
+          {/* Distance unit toggle (ft / m) */}
+          <button
+            type="button"
+            onClick={toggleDistanceUnit}
+            title={distanceUnit === 'ft'
+              ? 'Mostrando distancias en pies (ft · 5 ft = 1,5 m) — clic para cambiar a metros'
+              : 'Mostrando distancias en metros (m · 1,5 m = 5 ft) — clic para cambiar a pies (ft)'}
+            aria-label="Cambiar unidad de distancia entre pies y metros"
+            className="flex items-center justify-center px-2 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2d08b] font-mono text-[11px] font-black tracking-tight transition-colors shadow-sm min-w-[2.2rem]"
+          >
+            {distanceUnit}
+          </button>
 
           {/* Theme toggle (Pergamino / Grimorio Oscuro) */}
           {onToggleTheme && (

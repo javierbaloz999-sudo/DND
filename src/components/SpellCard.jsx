@@ -1,32 +1,31 @@
 import { useState } from 'react';
-import { SCHOOL_COLORS } from '../constants/index.js';
+import { SCHOOL_COLORS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { computeSpellAction } from '../utils/spellMath.js';
+import { rollDice } from '../utils/dice.js';
+import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 
 const LEVEL_LABELS = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
-
-function isHealingSpell(spellData) {
-  const raw = `${spellData?.damage || ''} ${spellData?.damageType || ''}`
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  return raw.includes('healing') || raw.includes('curacion');
-}
 
 export default function SpellCard({
   spellName,
   spellData,
+  creature = null,
   onRemove,
   defaultOpen = false,
   onCast = null,
   castLabel = 'Conjurar',
-  castOptions = null, // optional [{ key, label, current, restType }] for upcasting
+  castOptions = null, // optional [{ key, label, slotLevel, current, restType }] for upcasting
   slotsAvailable = null,
   restType = 'long',
   onAddAsAttack = null,
   attackAlreadyAdded = false,
   onEditCustom = null,
   onCreateMissing = null,
+  onTogglePrepare = null,
+  isPrepared = false,
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [distanceUnit] = useDistanceUnit();
   const [selectedSlotKey, setSelectedSlotKey] = useState(() => {
     if (!Array.isArray(castOptions) || castOptions.length === 0) return '';
     const firstAvail = castOptions.find(o => o.current > 0);
@@ -59,8 +58,14 @@ export default function SpellCard({
     );
   }
 
-  const healing = isHealingSpell(spellData);
-  const hasDamageBadge = Boolean(spellData.damage && spellData.damage !== 'Ninguno');
+  const hasMultiOptions = Array.isArray(castOptions) && castOptions.length > 1;
+  const activeOpt = Array.isArray(castOptions) && castOptions.length > 0
+    ? (castOptions.find(o => o.key === selectedSlotKey) || castOptions[0])
+    : null;
+  const activeCastLevel = activeOpt?.slotLevel ?? (spellData.level ?? 0);
+  const action = computeSpellAction(spellName, spellData, creature, activeCastLevel);
+  const dmgStyle = action.damageType ? DAMAGE_TYPE_STYLES[action.damageType] : null;
+  const hasCombatBar = action.isAttack || action.isSave || action.area || action.hasRoll;
 
   return (
     <div className="bg-[#faf4e8]/85 rounded border border-[#8b6914]/30 overflow-hidden">
@@ -127,7 +132,7 @@ export default function SpellCard({
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px]">
             {[
               { label: 'Tiempo de lanzamiento', value: spellData.castingTime },
-              { label: 'Alcance',               value: spellData.range       },
+              { label: 'Alcance',               value: formatDistances(spellData.range, distanceUnit) },
               { label: 'Duración',              value: spellData.concentration && !/concentraci/i.test(spellData.duration || '') ? `Concentración, ${spellData.duration}` : spellData.duration },
               { label: 'Componentes',           value: spellData.components  },
             ].map(({ label, value }) => value && (
@@ -138,52 +143,113 @@ export default function SpellCard({
             ))}
           </div>
 
-          {/* Damage / Healing / Save / Area row */}
-          {(hasDamageBadge || spellData.savingThrow || spellData.areaOfEffect) && (
-            <div className="flex flex-wrap gap-2">
-              {hasDamageBadge && (
-                healing ? (
-                  <span className="inline-flex items-center gap-1 bg-[#1a5c2a]/12 text-[#1a5c2a] border border-[#1a5c2a]/30 rounded px-2 py-0.5 text-[10px] font-bold font-mono">
-                    <i className="ph-bold ph-heart text-xs"></i> {spellData.damage}
+          {/* Direct-roll Combat Bar (Attack / Save DC / Area / Scaled Damage or Healing) */}
+          {hasCombatBar && (
+            <div className="flex items-stretch gap-1.5 flex-wrap">
+              {action.isAttack && (
+                <button
+                  type="button"
+                  disabled={!action.attackNotation}
+                  onClick={() => {
+                    if (!action.attackNotation) return;
+                    rollDice(action.attackNotation, `Ataque de conjuro — ${spellName}`);
+                  }}
+                  title={
+                    action.attackNotation
+                      ? `Clic para tirar ataque (${action.attackNotation})${action.profile.atkBreakdown ? ` · ${action.profile.atkBreakdown}` : ''}`
+                      : 'Configura la característica de lanzamiento en Magia'
+                  }
+                  className={`min-w-[4.4rem] px-2.5 py-1.5 rounded-lg border text-center flex flex-col items-center justify-center leading-none transition-all ${
+                    action.attackNotation
+                      ? 'bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 border-[#1a3a6b]/40 text-[#1a3a6b] active:scale-95 cursor-pointer'
+                      : 'bg-[#e8d4a8]/55 border-[#8b6914]/30 text-[#8a6d50] cursor-default'
+                  }`}
+                >
+                  <span className="text-sm font-mono font-black">
+                    {action.profile.spellAtkDisplay || 'Atq'}
                   </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 bg-[#7a1c1c]/10 text-[#7a1c1c] border border-[#7a1c1c]/25 rounded px-2 py-0.5 text-[10px] font-bold font-mono">
-                    <i className="ph-bold ph-sword text-xs"></i> {spellData.damage}
-                    {spellData.damageType && !['Curación', 'Utilidad', 'Abjuración'].includes(spellData.damageType)
-                      ? ` ${spellData.damageType}` : ''}
+                  <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 opacity-85">
+                    <i className="ph-bold ph-crosshair text-[8px]"></i>
+                    {action.profile.abilityLabel || 'ATQ'}
                   </span>
-                )
+                </button>
               )}
-              {spellData.savingThrow && spellData.savingThrow !== 'Ninguna' && (
-                <span className="inline-flex items-center gap-1 bg-[#8b6914]/10 text-[#8b6914] border border-[#8b6914]/25 rounded px-2 py-0.5 text-[10px] font-bold">
-                  <i className="ph-bold ph-dice-five text-xs"></i> Sal. {spellData.savingThrow}
-                </span>
+
+              {action.isSave && (
+                <div
+                  title={action.profile.dcBreakdown ? `Salvación: ${action.profile.dcBreakdown}` : `Tirada de salvación de ${action.saveStat}`}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#4a1c6b]/35 bg-[#4a1c6b]/10 text-[#4a1c6b] flex flex-col items-center justify-center leading-none"
+                >
+                  <span className="text-xs font-mono font-black">{action.saveDisplay}</span>
+                  <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 opacity-80">
+                    <i className="ph-bold ph-shield-warning text-[8px]"></i>
+                    Salvación
+                  </span>
+                </div>
               )}
-              {spellData.areaOfEffect && (
-                <span className="inline-flex items-center gap-1 bg-[#1a3a6b]/10 text-[#1a3a6b] border border-[#1a3a6b]/25 rounded px-2 py-0.5 text-[10px] font-bold">
-                  <i className="ph-bold ph-circles-three text-xs"></i> {spellData.areaOfEffect}
-                </span>
+
+              {action.hasRoll && (
+                <button
+                  type="button"
+                  onClick={() => rollDice(
+                    action.rollNotation,
+                    `${action.isHealing ? 'Curación' : 'Daño'} — ${spellName}${action.scaledNote ? ` (${action.scaledNote})` : ''}`,
+                    null,
+                    action.damageComponents && action.damageComponents.length > 0 ? action.damageComponents : null
+                  )}
+                  title={`Clic para tirar ${action.formulaDisplay} en dados 3D`}
+                  className={`flex-1 min-w-[7.5rem] px-2.5 py-1.5 rounded-lg border text-left flex flex-col justify-center leading-tight transition-all active:scale-[0.98] ${
+                    action.isHealing
+                      ? 'bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/22 border-[#1a5c2a]/35 text-[#1a5c2a]'
+                      : 'bg-[#7a1c1c]/8 hover:bg-[#7a1c1c]/16 border-[#7a1c1c]/30 text-[#7a1c1c]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono font-black">
+                    <i
+                      className={`ph-bold ${action.isHealing ? 'ph-heart' : (dmgStyle?.icon || 'ph-fire')} text-xs`}
+                      style={!action.isHealing && dmgStyle ? { color: dmgStyle.color } : undefined}
+                    ></i>
+                    <span>{action.formulaDisplay}</span>
+                  </span>
+                  <span className="text-[8px] font-bold uppercase tracking-tight opacity-75 mt-0.5">
+                    {action.isHealing ? 'Curación' : 'Daño'}
+                    {action.scaledNote ? ` · ${action.scaledNote}` : ''}
+                  </span>
+                </button>
+              )}
+
+              {action.area && (
+                <div
+                  className="px-2.5 py-1.5 rounded-lg border border-[#1a5c8b]/30 bg-[#1a5c8b]/8 text-[#1a5c8b] flex flex-col items-center justify-center leading-none"
+                  title={`Área de efecto: ${formatDistances(action.area, distanceUnit)}`}
+                >
+                  <span className="text-[11px] font-bold whitespace-nowrap">{formatDistances(action.area, distanceUnit)}</span>
+                  <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 opacity-80">
+                    <i className="ph-bold ph-circles-three text-[8px]"></i>
+                    Área
+                  </span>
+                </div>
               )}
             </div>
           )}
 
           {/* Description */}
-          <p className="text-[10px] text-[#2c1a0e] leading-relaxed whitespace-pre-line">{spellData.description}</p>
+          <p className="text-[10px] text-[#2c1a0e] leading-relaxed whitespace-pre-line">
+            {formatDistances(spellData.description, distanceUnit)}
+          </p>
 
           {/* Higher levels */}
           {spellData.higherLevels && (
             <div className="bg-[#e8d4a8]/50 border border-[#8b6914]/25 rounded p-2">
               <span className="text-[9px] uppercase font-bold text-[#8b6914] tracking-wider">En niveles superiores: </span>
-              <span className="text-[10px] text-[#2c1a0e]">{spellData.higherLevels}</span>
+              <span className="text-[10px] text-[#2c1a0e]">
+                {formatDistances(spellData.higherLevels, distanceUnit)}
+              </span>
             </div>
           )}
 
-          {/* Action row: cast (with optional upcasting) + add as attack */}
-          {(onCast !== null || onAddAsAttack) && (() => {
-            const hasMultiOptions = Array.isArray(castOptions) && castOptions.length > 1;
-            const activeOpt = hasMultiOptions
-              ? (castOptions.find(o => o.key === selectedSlotKey) || castOptions[0])
-              : null;
+          {/* Action row: cast (with optional upcasting) + prepare/unprepare + add as attack */}
+          {(onCast !== null || onAddAsAttack || onTogglePrepare) && (() => {
             const effectiveSlots = activeOpt ? activeOpt.current : slotsAvailable;
             const effectiveRest = activeOpt ? activeOpt.restType : restType;
             const effectiveLabel = activeOpt ? `Conjurar (${activeOpt.label})` : castLabel;
@@ -223,6 +289,20 @@ export default function SpellCard({
                     </span>
                   )}
                 </div>
+              )}
+              {onTogglePrepare && (
+                <button
+                  type="button"
+                  onClick={e => onTogglePrepare(e)}
+                  className={`flex items-center gap-1.5 rounded px-3 py-1 text-[10px] font-bold border transition-colors ${
+                    isPrepared
+                      ? 'bg-[#1a5c2a]/12 hover:bg-[#7a1c1c]/15 text-[#1a5c2a] hover:text-[#7a1c1c] border-[#1a5c2a]/35 hover:border-[#7a1c1c]/35'
+                      : 'bg-[#4a1c6b] hover:bg-[#5e2687] text-[#f2e0b6] border-[#4a1c6b]'
+                  }`}
+                >
+                  <i className={`ph-bold ${isPrepared ? 'ph-check-circle' : 'ph-plus-circle'} text-xs`}></i>
+                  {isPrepared ? 'Preparado (quitar)' : 'Preparar conjuro'}
+                </button>
               )}
               {onAddAsAttack && spellData.attack && (
                 attackAlreadyAdded ? (

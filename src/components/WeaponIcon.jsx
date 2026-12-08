@@ -1,37 +1,54 @@
 import {
+  GiAcidBlob,
   GiBattleAxe,
   GiBo,
   GiBolas,
   GiBowArrow,
   GiBroadsword,
+  GiBullHorns,
   GiChakram,
   GiClawSlashes,
   GiCrossbow,
   GiCrossedSwords,
   GiDart,
+  GiDeathSkull,
+  GiDragonBreath,
+  GiEvilEyes,
   GiFangs,
+  GiFireBreath,
   GiFishingNet,
   GiFist,
   GiFlail,
+  GiFlame,
   GiGlaive,
   GiGladius,
   GiHalberd,
   GiHammerDrop,
   GiHatchet,
+  GiIceBolt,
   GiKatana,
+  GiLightningArc,
   GiMaceHead,
+  GiMagicSwirl,
   GiMusket,
   GiPistolGun,
   GiPlainDagger,
   GiPocketBow,
+  GiPoisonGas,
+  GiPsychicWaves,
   GiScythe,
+  GiSharkBite,
   GiShield,
   GiSickle,
   GiSling,
+  GiSonicShout,
   GiSpearFeather,
   GiSpearHook,
+  GiSpiderWeb,
   GiSpikedMace,
   GiStiletto,
+  GiSwordsPower,
+  GiTentacleStrike,
   GiThrownSpear,
   GiTrident,
   GiTwoHandedSword,
@@ -39,6 +56,7 @@ import {
   GiWarhammer,
   GiWarPick,
   GiWhip,
+  GiWingCloak,
   GiWizardStaff,
   GiWoodClub,
 } from 'react-icons/gi';
@@ -132,4 +150,44 @@ export function WeaponsHeaderIcon({ className = 'w-4 h-4' }) {
 export default function WeaponIcon({ name, category = 'melee', className = 'w-4 h-4' }) {
   const Icon = getWeaponIconComponent(name, category);
   return <Icon className={className} aria-hidden="true" />;
+}
+
+const ATTACK_ACTION_ICON_RULES = [
+  // Dragon / elemental breaths
+  { re: /\b(aliento|breath|soplo)\b.*(fuego|llama|fire|flame)|\b(aliento de fuego|fire breath)\b/, Icon: GiFireBreath },
+  { re: /\b(aliento|breath|soplo)\b/, Icon: GiDragonBreath },
+  // Natural monster attacks
+  { re: /\b(garra|garras|zarpa|zarpazo|claw|claws|talon|rasguno)\b/, Icon: GiClawSlashes },
+  { re: /\b(mordisco|mordida|morder|bite|fauces|dentellada|colmillo|colmillos|fang|fangs|picotazo|beak)\b/, Icon: GiSharkBite },
+  { re: /\b(tentaculo|tentaculos|tentacle|tentacles|zarcillo)\b/, Icon: GiTentacleStrike },
+  { re: /\b(cola|coletazo|tail|azote|latigazo)\b/, Icon: GiWhip },
+  { re: /\b(cuerno|cuernos|cornada|embestida|embestir|horn|horns|gore|tusk|charge)\b/, Icon: GiBullHorns },
+  { re: /\b(ala|alas|aletazo|wing|wings)\b/, Icon: GiWingCloak },
+  { re: /\b(telarana|web|seda)\b/, Icon: GiSpiderWeb },
+  { re: /\b(multiataque|multiattack|rafaga|frenesi)\b/, Icon: GiSwordsPower },
+  { re: /\b(rugido|aullido|grito|alarido|roar|howl|wail|screech|trueno|thunder)\b/, Icon: GiSonicShout },
+  { re: /\b(mirada|ojo|ojos|vision|gaze|eye|glare|petrificar|miedo|aterrorizar|fright)\b/, Icon: GiEvilEyes },
+  { re: /\b(psiquic|mente|mental|telepat|psychic|mind)\b/, Icon: GiPsychicWaves },
+  { re: /\b(golpe|puno|punetazo|slam|smash|aplastar|pisoton|stomp|hoof|demoledor|desarmado)\b/, Icon: GiFist },
+  // Elemental & damage-type fallbacks
+  { re: /\b(relampago|rayo|electric|lightning|shock)\b/, Icon: GiLightningArc },
+  { re: /\b(hielo|escarcha|frio|congel|frost|cold|ice)\b/, Icon: GiIceBolt },
+  { re: /\b(acido|acid|corrosiv)\b/, Icon: GiAcidBlob },
+  { re: /\b(veneno|venenoso|aguijon|ponzona|poison|venom|sting)\b/, Icon: GiPoisonGas },
+  { re: /\b(necrotic|necro|drenar|drenaje|muerte|toque|drain|death|wither)\b/, Icon: GiDeathSkull },
+  { re: /\b(fuego|llama|llamas|incend|fire|flame|burn)\b/, Icon: GiFlame },
+];
+
+export function AttackActionIcon({ name = '', dmg = '', isSpell = false, className = 'w-[17px] h-[17px]' }) {
+  const combined = normalize(`${name} ${dmg}`);
+  if (combined) {
+    for (const rule of ATTACK_ACTION_ICON_RULES) {
+      if (rule.re.test(combined)) {
+        const Icon = rule.Icon;
+        return <Icon className={className} aria-hidden="true" />;
+      }
+    }
+  }
+  const Fallback = isSpell ? GiMagicSwirl : GiClawSlashes;
+  return <Fallback className={className} aria-hidden="true" />;
 }

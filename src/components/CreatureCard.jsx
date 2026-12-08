@@ -13,8 +13,9 @@ import PlayerGoldBadge from './PlayerGoldBadge.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 
-export function ConditionIconBadge({ cond, onRemove }) {
+export function ConditionIconBadge({ cond, concSpell = '', onRemove }) {
   const [tooltipPos, setTooltipPos] = useState(null);
+  const isConcWithSpell = cond === 'Concentración' && Boolean(concSpell);
 
   const handleEnter = useCallback((e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -29,10 +30,16 @@ export function ConditionIconBadge({ cond, onRemove }) {
       <button
         type="button"
         onClick={e => { e.stopPropagation(); onRemove(); }}
-        aria-label={`Quitar condición ${cond}`}
-        className="w-[22px] h-[22px] flex items-center justify-center rounded bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] hover:text-[#7a1c1c] border border-[#4a1c6b]/40 hover:border-[#7a1c1c]/50 transition-colors"
+        aria-label={isConcWithSpell ? `Quitar concentración en ${concSpell}` : `Quitar condición ${cond}`}
+        className={isConcWithSpell
+          ? 'h-[22px] inline-flex items-center gap-1 px-1.5 rounded bg-[#4a1c6b]/18 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] hover:text-[#7a1c1c] border border-[#4a1c6b]/45 hover:border-[#7a1c1c]/50 transition-colors max-w-[130px]'
+          : 'w-[22px] h-[22px] flex items-center justify-center rounded bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] hover:text-[#7a1c1c] border border-[#4a1c6b]/40 hover:border-[#7a1c1c]/50 transition-colors'
+        }
       >
-        <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
+        <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs flex-shrink-0`}></i>
+        {isConcWithSpell && (
+          <span className="text-[10px] font-bold truncate leading-none">{concSpell}</span>
+        )}
       </button>
       {tooltipPos && createPortal(
         <div
@@ -41,12 +48,12 @@ export function ConditionIconBadge({ cond, onRemove }) {
         >
           <div className="font-bold mb-0.5 flex items-center gap-1.5 text-[#f2d08b]">
             <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
-            {cond}
+            {isConcWithSpell ? `Concentración: ${concSpell}` : cond}
           </div>
           {CONDITION_DESCRIPTIONS[cond] && (
             <div className="leading-snug opacity-90">{CONDITION_DESCRIPTIONS[cond]}</div>
           )}
-          <div className="text-[9px] text-[#c9a96e] mt-1">Clic en el icono para quitar</div>
+          <div className="text-[9px] text-[#c9a96e] mt-1">Clic para quitar</div>
         </div>,
         document.body
       )}
@@ -332,6 +339,7 @@ export default function CreatureCard({
                 <ConditionIconBadge
                   key={cond}
                   cond={cond}
+                  concSpell={creature.concentrationSpell || ''}
                   onRemove={() => onToggleCondition(creature.id, cond)}
                 />
               ))}
@@ -462,6 +470,7 @@ export default function CreatureCard({
                 <ConditionIconBadge
                   key={cond}
                   cond={cond}
+                  concSpell={creature.concentrationSpell || ''}
                   onRemove={() => onToggleCondition(creature.id, cond)}
                 />
               ))}

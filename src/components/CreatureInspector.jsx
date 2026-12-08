@@ -783,6 +783,27 @@ export default function CreatureInspector({
               <span className="font-mono">{passivePerception}</span>
             </span>
           )}
+
+          {/* Active Concentration spell tag right in the character overview */}
+          {(creature.conditions || []).includes('Concentración') && (
+            <button
+              type="button"
+              onClick={() => onUpdate(creature.id, {
+                conditions: (creature.conditions || []).filter(c => c !== 'Concentración'),
+                concentrationSpell: '',
+              })}
+              title={creature.concentrationSpell
+                ? `Concentrado en ${creature.concentrationSpell} — clic para terminar concentración`
+                : 'Concentración activa — clic para quitar'}
+              className="inline-flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-lg bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/18 text-[#4a1c6b] hover:text-[#7a1c1c] border border-[#4a1c6b]/45 hover:border-[#7a1c1c]/45 transition-colors max-w-[220px]"
+            >
+              <i className="ph-bold ph-brain text-sm flex-shrink-0"></i>
+              <span className="truncate">
+                {creature.concentrationSpell ? `Conc.: ${creature.concentrationSpell}` : 'Concentración'}
+              </span>
+              <i className="ph-bold ph-x text-[10px] opacity-70 flex-shrink-0"></i>
+            </button>
+          )}
         </div>
 
         {/* Row 3: Inspector Detail Tabs */}
@@ -878,7 +899,7 @@ export default function CreatureInspector({
                   const saveVal = saveProf ? mod + pb : mod;
                   const saveStr = Number.isNaN(v) ? '—' : (saveVal >= 0 ? `+${saveVal}` : `${saveVal}`);
                   return (
-                    <div key={stat.key} className="flex flex-col items-center gap-0.5 bg-[#f2e8d5]/60 rounded py-1 px-0.5 border border-[#8b6914]/15">
+                    <div key={stat.key} className="flex flex-col items-center gap-1 bg-[#f2e8d5]/60 rounded py-1.5 px-0.5 border border-[#8b6914]/15">
                       <span className="text-[10px] font-bold text-[#5c3317] uppercase">{stat.label}</span>
                       <input
                         type="text"
@@ -891,32 +912,43 @@ export default function CreatureInspector({
                         }}
                         className="w-8 h-6 text-center font-bold bg-[#faf4e8] border border-[#8b6914]/35 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white transition-colors text-[#2c1a0e]"
                       />
-                      <button
-                        type="button"
-                        disabled={Number.isNaN(v)}
-                        onClick={() => rollDice(mod >= 0 ? `1d20+${mod}` : `1d20${mod}`, `${creature.name} — Prueba ${stat.label}`)}
-                        title={Number.isNaN(v) ? 'Sin valor' : `Tirar Prueba de ${stat.label} (1d20${modStr})`}
-                        className="text-[11px] text-[#5c3317] hover:text-[#1a3a6b] hover:bg-[#e8d4a8] px-1 rounded font-mono font-bold leading-tight transition-colors disabled:pointer-events-none"
-                      >
-                        {modStr}
-                      </button>
-                      <div className="flex items-center gap-1 mt-0.5">
+                      <div className="relative group/statval flex items-center gap-1 mt-0.5">
                         <button
                           type="button"
                           onClick={() => onToggleSavingThrowProf(creature.id, stat.key)}
-                          title={saveProf ? 'Salvación competente' : 'Sin competencia en salvación'}
+                          title={saveProf ? 'Competente en salvación (clic para quitar)' : 'Sin competencia en salvación (clic para activar)'}
                           aria-label={`Competencia salvación ${stat.label}`}
                           className={`w-3 h-3 rounded-sm border transition-colors ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50 hover:border-[#1a3a6b]'}`}
                         />
                         <button
                           type="button"
                           disabled={Number.isNaN(v)}
-                          onClick={() => rollDice(saveVal >= 0 ? `1d20+${saveVal}` : `1d20${saveVal}`, `${creature.name} — Salvación ${stat.label}`)}
-                          className={`text-[10px] font-mono font-bold leading-tight px-1 rounded hover:bg-[#1a3a6b]/15 transition-colors disabled:pointer-events-none ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`}
-                          title={Number.isNaN(v) ? 'Tirada de Salvación' : `Tirar Salvación de ${stat.label} (1d20${saveStr})`}
+                          onClick={() => rollDice(
+                            saveVal >= 0 ? `1d20+${saveVal}` : `1d20${saveVal}`,
+                            `${creature.name} — ${saveProf ? 'Salvación' : 'Prueba / Salvación'} ${stat.label}`
+                          )}
+                          className={`text-xs font-mono font-bold leading-tight px-1 rounded hover:bg-[#1a3a6b]/15 transition-colors disabled:pointer-events-none ${saveProf ? 'text-[#1a3a6b]' : 'text-[#5c3317]'}`}
                         >
                           {saveStr}
                         </button>
+                        {!Number.isNaN(v) && (
+                          <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-44 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-1.5 shadow-xl z-30 pointer-events-none invisible group-hover/statval:visible opacity-0 group-hover/statval:opacity-100 transition-opacity duration-150 text-left">
+                            <div className="font-bold text-[#f2d08b]">
+                              {stat.label} ({v}) · {saveStr}
+                            </div>
+                            <div className="leading-snug opacity-90 mt-0.5">
+                              {saveProf
+                                ? `Modificador (${modStr}) + Competencia (+${pb})`
+                                : `Modificador de ${stat.label} (${modStr})`}
+                            </div>
+                            <div className="text-[9px] opacity-70 mt-0.5">
+                              {saveProf
+                                ? `Prueba sin comp.: ${modStr} · Clic para tirar`
+                                : `Sin comp. en salvación · Clic para tirar`}
+                            </div>
+                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#2c1a0e]"></div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

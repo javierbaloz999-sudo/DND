@@ -1,5 +1,6 @@
 import { buildCardSubtitle } from './customCards.js';
 import { getVisibleCardBullets } from '../components/ItemCardPreview.jsx';
+import { formatDistances, getDistanceUnit } from './distanceUnits.js';
 
 const safeSlug = (str) =>
   String(str || 'carta')
@@ -85,10 +86,14 @@ export async function exportCardAsPng(card) {
   const PAD_BOTTOM = 48;
   const CONTENT_W = W - PAD_X * 2;
 
+  const unit = getDistanceUnit();
   const title = (card.name || 'Sin nombre').trim().toUpperCase();
   const subtitle = buildCardSubtitle(card);
-  const loreText = (card.lore || card.description || '').trim();
-  const traits = getVisibleCardBullets(card);
+  const loreText = formatDistances((card.lore || card.description || '').trim(), unit);
+  const traits = getVisibleCardBullets(card).map(tr => ({
+    ...tr,
+    text: formatDistances(tr.text, unit),
+  }));
   const chargesMax = Math.min(20, Number(card.charges?.max) || 0);
   const chargesRecharge = (card.charges?.recharge || '').trim();
   const quoteText = (card.quote || '').trim().replace(/^["«]|["»]$/g, '');
@@ -99,7 +104,7 @@ export async function exportCardAsPng(card) {
     if (mb !== 0) weaponStats.push(`Bono: ${mb > 0 ? `+${mb}` : mb} Atq/Daño`);
     if (card.dmg) weaponStats.push(`Daño: ${card.dmg}`);
     if (card.hit && mb === 0) weaponStats.push(`Ataque: ${card.hit}`);
-    if (card.range) weaponStats.push(`Alcance: ${card.range}`);
+    if (card.range) weaponStats.push(`Alcance: ${formatDistances(card.range, unit)}`);
     if (card.mastery) weaponStats.push(`Maestría: ${card.mastery}`);
   }
 
@@ -452,10 +457,11 @@ export function printCardsSheet(cards, { columns = 2, showCutMarks = true, sheet
   const win = window.open('', '_blank', 'width=1024,height=840');
   if (!win) return false;
 
+  const unit = getDistanceUnit();
   const cardsHtml = list.map(card => {
     const title = escapeHtml((card.name || 'Sin nombre').trim());
     const subtitle = escapeHtml(buildCardSubtitle(card));
-    const lore = escapeHtml((card.lore || card.description || '').trim()).replace(/\r?\n/g, '<br/>');
+    const lore = escapeHtml(formatDistances((card.lore || card.description || '').trim(), unit)).replace(/\r?\n/g, '<br/>');
     const posY = typeof card.imagePosY === 'number' ? card.imagePosY : 50;
     const artAspectCss = card.imageAspect === '4/3' ? '4 / 3' : card.imageAspect === '1/1' ? '1 / 1' : '16 / 7';
     const artFrame = ['solid', 'none'].includes(card.imageFrame) ? card.imageFrame : 'soft';
@@ -465,7 +471,10 @@ export function printCardsSheet(cards, { columns = 2, showCutMarks = true, sheet
       : artFrame === 'none'
         ? 'border:none;background:transparent;border-radius:4px;'
         : `border:none;background:transparent;border-radius:0;-webkit-mask-image:${SOFT_MASK};-webkit-mask-composite:source-in;mask-image:${SOFT_MASK};mask-composite:intersect;`;
-    const traits = getVisibleCardBullets(card);
+    const traits = getVisibleCardBullets(card).map(tr => ({
+      ...tr,
+      text: formatDistances(tr.text, unit),
+    }));
     const chargesMax = Math.min(20, Number(card.charges?.max) || 0);
     const chargesRecharge = escapeHtml((card.charges?.recharge || '').trim());
     const quote = escapeHtml((card.quote || '').trim().replace(/^["«]|["»]$/g, ''));
@@ -476,7 +485,7 @@ export function printCardsSheet(cards, { columns = 2, showCutMarks = true, sheet
       if (mb !== 0) weaponStats.push(`<strong>Bono:</strong> ${mb > 0 ? `+${mb}` : mb} Atq/Daño`);
       if (card.dmg) weaponStats.push(`<strong>Daño:</strong> ${escapeHtml(card.dmg)}`);
       if (card.hit && mb === 0) weaponStats.push(`<strong>Ataque:</strong> ${escapeHtml(card.hit)}`);
-      if (card.range) weaponStats.push(`<strong>Alcance:</strong> ${escapeHtml(card.range)}`);
+      if (card.range) weaponStats.push(`<strong>Alcance:</strong> ${escapeHtml(formatDistances(card.range, unit))}`);
       if (card.mastery) weaponStats.push(`<strong>Maestría:</strong> ${escapeHtml(card.mastery)}`);
     }
 

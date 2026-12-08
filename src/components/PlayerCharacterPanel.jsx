@@ -149,17 +149,20 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
 
         {/* Conditions */}
         <div className="flex flex-wrap gap-1 mb-3">
-          {(creature.conditions || []).map(cond => (
-            <button
-              key={cond}
-              onClick={() => toggleCondition(cond)}
-              className={`inline-flex items-center gap-1 text-xs bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-2 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
-              title={canEdit ? 'Clic para quitar' : undefined}
-            >
-              <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
-              {cond}
-            </button>
-          ))}
+          {(creature.conditions || []).map(cond => {
+            const isConcSpell = cond === 'Concentración' && Boolean(creature.concentrationSpell);
+            return (
+              <button
+                key={cond}
+                onClick={() => toggleCondition(cond)}
+                className={`inline-flex items-center gap-1 text-xs bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-2 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
+                title={canEdit ? (isConcSpell ? `Concentrado en ${creature.concentrationSpell} — clic para quitar` : 'Clic para quitar') : undefined}
+              >
+                <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
+                {isConcSpell ? `Concentración: ${creature.concentrationSpell}` : cond}
+              </button>
+            );
+          })}
           {canEdit && (
             <select
               className="bg-[#faf4e8] text-[#6b4c2a] text-[10px] uppercase font-bold rounded border border-[#8b6914]/30 px-1 py-0.5 appearance-none cursor-pointer hover:bg-[#e0ccaa] focus:outline-none"
@@ -186,13 +189,21 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                 const saveProf = creature.savingThrowProfs?.[stat.key] || false;
                 const save     = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod);
                 return (
-                  <div key={stat.key} className="flex flex-col items-center gap-0.5">
+                  <div
+                    key={stat.key}
+                    className="flex flex-col items-center gap-0.5"
+                    title={isNaN(v)
+                      ? stat.label
+                      : saveProf
+                        ? `${stat.label} (${v}): Modificador (${modStr}) + Competencia (+${pb}) = ${save}`
+                        : `${stat.label} (${v}): Modificador (${modStr})`}
+                  >
                     <span className="text-[8px] font-bold text-[#6b4c2a] uppercase leading-tight">{stat.label}</span>
                     <span className="w-6 h-5 flex items-center justify-center font-bold text-[10px] text-[#2c1a0e]">{creature.stats?.[stat.key] || '—'}</span>
-                    <span className="text-[9px] text-[#6b4c2a] font-mono font-bold leading-tight">{modStr}</span>
-                    {/* Save prof indicator (read-only) */}
-                    <div className={`w-3 h-3 rounded-sm border ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50'}`} />
-                    <span className={`text-[9px] font-mono font-bold leading-tight ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]'}`}>{save}</span>
+                    <div className="flex items-center gap-1 mt-0.5">
+                      <div className={`w-2.5 h-2.5 rounded-sm border ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50'}`} />
+                      <span className={`text-[10px] font-mono font-bold leading-tight ${saveProf ? 'text-[#1a3a6b]' : 'text-[#5c3317]'}`}>{save}</span>
+                    </div>
                   </div>
                 );
               })}

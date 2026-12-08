@@ -49,7 +49,11 @@ export default function ConcentrationModal({ concCheck, onBreakConcentration, on
         </div>
 
         <p className="text-[#2c1a0e] text-xs mb-3 leading-snug">
-          <span className="font-bold">{concCheck.name}</span> recibió daño mientras mantenía un conjuro de concentración.
+          <span className="font-bold">{concCheck.name}</span> recibió daño mientras mantenía{' '}
+          {concCheck.spellName
+            ? <span className="font-bold text-[#4a1c6b]">«{concCheck.spellName}»</span>
+            : 'un conjuro de concentración'}
+          .
         </p>
 
         <div className="flex items-center justify-between bg-[#faf4e8]/85 border border-[#8b6914]/40 rounded-lg px-3 py-2 mb-3">

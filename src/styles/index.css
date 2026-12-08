@@ -1589,6 +1589,79 @@ html[data-theme="dark"] .spell-orb {
   background: linear-gradient(160deg, rgba(146,68,204,0.18) 0%, rgba(33,24,17,0.94) 55%, rgba(146,68,204,0.12) 100%);
   border-color: rgba(192,132,252,0.38);
 }
+
+/* ── Arcane Spell Slots Table (Light & Grimorio Oscuro) ── */
+.spell-slots-panel {
+  background: linear-gradient(160deg, rgba(74,28,107,0.06) 0%, rgba(250,244,232,0.92) 60%, rgba(139,105,20,0.06) 100%);
+  border: 1px solid rgba(74,28,107,0.28);
+  border-radius: 0.65rem;
+}
+.spell-slot-cell {
+  background: rgba(250,244,232,0.88);
+  border: 1px solid rgba(74,28,107,0.2);
+  border-radius: 0.5rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.spell-slot-cell:hover {
+  border-color: rgba(74,28,107,0.42);
+}
+.spell-slot-cell.depleted {
+  opacity: 0.62;
+}
+.spell-slot-level {
+  color: #4a1c6b;
+  background: rgba(74,28,107,0.1);
+  border: 1px solid rgba(74,28,107,0.22);
+}
+.spell-slot-count {
+  color: #5c3317;
+  font-variant-numeric: tabular-nums;
+}
+.spell-slot-gem {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 9999px;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+.spell-slot-gem.avail {
+  background: radial-gradient(circle at 35% 30%, #a855f7 0%, #6b21a8 58%, #3b0764 100%);
+  border: 1.5px solid #4a1c6b;
+  box-shadow: 0 1px 4px rgba(74,28,107,0.4);
+}
+.spell-slot-gem.spent {
+  background: rgba(74,28,107,0.06);
+  border: 1.5px dashed rgba(107,76,42,0.45);
+}
+
+html[data-theme="dark"] .spell-slots-panel {
+  background: linear-gradient(160deg, rgba(146,68,204,0.16) 0%, rgba(28,20,16,0.94) 55%, rgba(146,68,204,0.1) 100%);
+  border-color: rgba(192,132,252,0.34);
+}
+html[data-theme="dark"] .spell-slot-cell {
+  background: rgba(24,17,28,0.82);
+  border-color: rgba(192,132,252,0.26);
+}
+html[data-theme="dark"] .spell-slot-cell:hover {
+  border-color: rgba(216,180,254,0.5);
+  background: rgba(34,23,40,0.9);
+}
+html[data-theme="dark"] .spell-slot-level {
+  color: #e9d5ff;
+  background: rgba(168,85,247,0.2);
+  border-color: rgba(192,132,252,0.38);
+}
+html[data-theme="dark"] .spell-slot-count {
+  color: #f2d08b;
+}
+html[data-theme="dark"] .spell-slot-gem.avail {
+  background: radial-gradient(circle at 35% 30%, #f3e8ff 0%, #c084fc 45%, #7e22ce 100%);
+  border-color: #d8b4fe;
+  box-shadow: 0 0 8px rgba(192,132,252,0.55);
+}
+html[data-theme="dark"] .spell-slot-gem.spent {
+  background: rgba(192,132,252,0.06);
+  border-color: rgba(192,132,252,0.35);
+}
 html[data-theme="dark"] .spell-ability-chip {
   color: #cfa0ff;
   border-color: rgba(192,132,252,0.38);

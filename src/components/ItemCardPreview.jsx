@@ -1,4 +1,5 @@
 import { buildCardSubtitle } from '../utils/customCards.js';
+import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 
 /**
  * Resolves the visible bullet blocks for a card (evolving levels + extra traits),
@@ -43,11 +44,12 @@ export function getVisibleCardBullets(card) {
  * even when the DM is working in Grimorio Oscuro dark mode.
  */
 export default function ItemCardPreview({ card, compact = false, className = '' }) {
+  const [distanceUnit] = useDistanceUnit();
   if (!card) return null;
 
   const title = (card.name || 'Sin nombre').trim();
   const subtitle = buildCardSubtitle(card);
-  const loreText = (card.lore || card.description || '').trim();
+  const loreText = formatDistances((card.lore || card.description || '').trim(), distanceUnit);
   const bullets = getVisibleCardBullets(card);
   const chargesMax = Number(card.charges?.max) || 0;
   const quote = (card.quote || '').trim();
@@ -58,7 +60,7 @@ export default function ItemCardPreview({ card, compact = false, className = '' 
     if (mb !== 0) weaponStats.push({ label: 'Bono', value: mb > 0 ? `+${mb} Atq/Daño` : `${mb} Atq/Daño` });
     if (card.dmg) weaponStats.push({ label: 'Daño', value: card.dmg });
     if (card.hit && mb === 0) weaponStats.push({ label: 'Ataque', value: card.hit });
-    if (card.range) weaponStats.push({ label: 'Alcance', value: card.range });
+    if (card.range) weaponStats.push({ label: 'Alcance', value: formatDistances(card.range, distanceUnit) });
     if (card.mastery) weaponStats.push({ label: 'Maestría', value: card.mastery });
   }
 
@@ -159,7 +161,7 @@ export default function ItemCardPreview({ card, compact = false, className = '' 
                   )}
                   {tr.text && (
                     <div className="whitespace-pre-line" style={{ color: '#24160b' }}>
-                      {tr.text}
+                      {formatDistances(tr.text, distanceUnit)}
                     </div>
                   )}
                 </div>

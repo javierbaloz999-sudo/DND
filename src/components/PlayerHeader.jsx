@@ -1,5 +1,8 @@
+import { useDistanceUnit } from '../utils/distanceUnits.js';
+
 export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDark = false, onToggleTheme = null }) {
   const { round, activeCreatureName } = combatInfo || {};
+  const [distanceUnit, , toggleDistanceUnit] = useDistanceUnit();
 
   return (
     <header className="header-gradient sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b border-[#8b6914]/30">
@@ -27,6 +30,17 @@ export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDa
           <i className="ph-bold ph-wifi-high text-[#3d7a3d] text-sm"></i>
           En vivo
         </div>
+        <button
+          type="button"
+          onClick={toggleDistanceUnit}
+          className="px-2 py-1 rounded-lg transition-colors text-[#f2d08b] bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 font-mono text-[11px] font-black"
+          title={distanceUnit === 'ft'
+            ? 'Distancias en pies (ft) — clic para cambiar a metros'
+            : 'Distancias en metros (m) — clic para cambiar a pies (ft)'}
+          aria-label="Cambiar unidad de distancia entre pies y metros"
+        >
+          {distanceUnit}
+        </button>
         {onToggleTheme && (
           <button
             type="button"

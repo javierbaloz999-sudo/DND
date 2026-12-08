@@ -8,7 +8,7 @@ import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
-import WeaponIcon, { WeaponsHeaderIcon } from './WeaponIcon.jsx';
+import WeaponIcon, { WeaponsHeaderIcon, AttackActionIcon } from './WeaponIcon.jsx';
 import { hasRichCardData, RARITY_BADGE_CLS } from '../utils/customCards.js';
 import {
   computeWeaponRolls,
@@ -19,8 +19,10 @@ import {
   classHasNativeFightingStyle,
 } from '../utils/weaponMath.js';
 import { rollDice, parseDamageFormula } from '../utils/dice.js';
+import { getSpellcastingProfile, formatSignedSpell } from '../utils/spellMath.js';
+import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import { getEntryKind } from '../utils/combatActions.js';
-import { isPreparedCasterClass, getMaxCastableSpellLevel } from '../utils/spellSlotMath.js';
+import { isPreparedCasterClass, getMaxCastableSpellLevel, getClassSpellLimits } from '../utils/spellSlotMath.js';
 
 const SpellPanelInline      = lazy(() => import('./SpellPanelInline.jsx'));
 const WeaponPickerModal     = lazy(() => import('./WeaponPickerModal.jsx'));
@@ -310,20 +312,24 @@ export default function ExpandableDetails({
   const [weaponAddMenuOpen, setWeaponAddMenuOpen] = useState(false);
   const [openWeaponMenuIdx, setOpenWeaponMenuIdx] = useState(null);
   const [openWeaponCalcIdx, setOpenWeaponCalcIdx] = useState(null);
+  const [openAttackMenuIdx, setOpenAttackMenuIdx] = useState(null);
+  const [editingAttackIdx, setEditingAttackIdx] = useState(null);
   const [expandedWeaponLevels, setExpandedWeaponLevels] = useState({});
   const [showFightingStylesOverride, setShowFightingStylesOverride] = useState(false);
   const [dmgPopup, setDmgPopup] = useState(null); // { idx, suggestions }
+  const [distanceUnit] = useDistanceUnit();
 
   useEffect(() => {
-    if (!weaponAddMenuOpen && openWeaponMenuIdx === null && openWeaponCalcIdx === null) return undefined;
+    if (!weaponAddMenuOpen && openWeaponMenuIdx === null && openWeaponCalcIdx === null && openAttackMenuIdx === null) return undefined;
     const closeMenus = () => {
       setWeaponAddMenuOpen(false);
       setOpenWeaponMenuIdx(null);
       setOpenWeaponCalcIdx(null);
+      setOpenAttackMenuIdx(null);
     };
     window.addEventListener('click', closeMenus);
     return () => window.removeEventListener('click', closeMenus);
-  }, [weaponAddMenuOpen, openWeaponMenuIdx, openWeaponCalcIdx]);
+  }, [weaponAddMenuOpen, openWeaponMenuIdx, openWeaponCalcIdx, openAttackMenuIdx]);
   const [showActionDescEditor, setShowActionDescEditor] = useState(false);
 
   function getDmgToken(value) {
@@ -1179,7 +1185,7 @@ export default function ExpandableDetails({
                                     </span>
                                     <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-52 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/mastery:visible opacity-0 group-hover/mastery:opacity-100 transition-opacity duration-150">
                                       <div className="font-bold mb-0.5">{mastery}</div>
-                                      <div className="leading-snug opacity-90">{MASTERY_DESCRIPTIONS[mastery]}</div>
+                                      <div className="leading-snug opacity-90">{formatDistances(MASTERY_DESCRIPTIONS[mastery], distanceUnit)}</div>
                                       <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#2c1a0e]"></div>
                                     </div>
                                   </div>
@@ -1291,7 +1297,43 @@ export default function ExpandableDetails({
           </div>
         );
 
-        const attacksSection = (
+        const isPlayer = creature.type === 'player';
+
+        const parseAttackRecharge = (raw) => {
+          const s = String(raw || '').trim();
+          if (!s) return null;
+          const usesMatch = s.match(/(\d+)\s*\/\s*(d[ií]a|descanso|corto|largo|combate|turno)/i);
+          if (usesMatch) {
+            const max = Math.max(1, Math.min(10, parseInt(usesMatch[1], 10)));
+            return { kind: 'uses', max, label: s };
+          }
+          const diceMatch = s.match(/([4-6])(?:\s*[-–]\s*6)?/);
+          if (diceMatch && !/\//.test(s)) {
+            const min = parseInt(diceMatch[1], 10);
+            return { kind: 'dice', min, label: min === 6 ? '6' : `${min}-6` };
+          }
+          return { kind: 'text', label: s };
+        };
+
+        const addNewAttack = () => {
+          const nextIdx = (creature.weapons || []).length;
+          setCollapsed(p => ({ ...p, attacks: false }));
+          onAddWeapon(creature.id, { kind: 'attack', name: '', hit: '', saveDc: '', recharge: '', range: '', dmg: '', description: '' });
+          setEditingAttackIdx(nextIdx);
+        };
+
+        const attacksSection = (isPlayer && attackEntries.length === 0) ? (
+          <div key="attacks-section" className="flex justify-end -mt-1">
+            <button
+              type="button"
+              onClick={addNewAttack}
+              className="text-[10px] font-bold text-[#7a1c1c]/80 hover:text-[#7a1c1c] inline-flex items-center gap-1 transition-colors"
+            >
+              <i className="ph-bold ph-plus text-[10px]"></i>
+              Añadir ataque / acción especial
+            </button>
+          </div>
+        ) : (
           <div key="attacks-section">
             <div className="flex items-center justify-between gap-2 mb-2">
               <button
@@ -1311,10 +1353,7 @@ export default function ExpandableDetails({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setCollapsed(p => ({ ...p, attacks: false }));
-                  onAddWeapon(creature.id, { kind: 'attack', name: '', hit: '', saveDc: '', recharge: '', range: '', dmg: '', description: '' });
-                }}
+                onClick={addNewAttack}
                 className="text-[10px] uppercase font-bold text-[#7a1c1c] hover:text-[#5c1010] inline-flex items-center gap-0.5 transition-colors"
               >
                 <i className="ph-bold ph-plus text-[10px]"></i> Añadir Ataque / Acción
@@ -1332,118 +1371,461 @@ export default function ExpandableDetails({
                     const isSpell = weapon.isSpell === true;
                     const spellLevelLabel = isSpell ? (weapon.spellLevel === 0 ? 'Truco' : `Nv.${weapon.spellLevel}`) : null;
                     const borderAccent = isSpell ? 'border-l-[#6b35a8]' : 'border-l-[#7a1c1c]';
-                    const cardStyle = isSpell ? { background: 'color-mix(in srgb, #7a35c0 8%, #faf4e8 92%)' } : {};
-                    return (
-                      <div
-                        key={idx}
-                        className={`group/attack flex flex-row gap-2 bg-[#faf4e8]/90 rounded-lg p-2 border border-[#8b6914]/30 border-l-2 ${borderAccent}`}
-                        style={cardStyle}
-                      >
-                        <div className="flex flex-col gap-1.5 flex-1 min-w-0">
-                          {/* Row 1: Icon + Name + Badges/Quick metadata + +Atq + Swap + Delete */}
-                          <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                            <span className="flex-shrink-0 w-4 h-4 flex items-center justify-center" title={isSpell ? 'Ataque de conjuro' : 'Ataque / Acción'}>
-                              <i className={`ph-bold ${isSpell ? 'ph-sparkle text-[#7a35c0]' : 'ph-flame text-[#7a1c1c]'} text-sm`}></i>
+                    const isEditing = editingAttackIdx === idx;
+                    const menuOpen = openAttackMenuIdx === idx;
+
+                    // Compute attack bonus (manual override OR auto from stat + prof + focus)
+                    const pb = creature.profBonus ?? (PROF_BONUS[(creature.characterLevel || 1) - 1] ?? 2);
+                    const hitStatScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat], 10) : NaN;
+                    const hitStatMod = Number.isNaN(hitStatScore) ? null : Math.floor((hitStatScore - 10) / 2);
+                    const focusBonus = isSpell ? (parseInt(creature.spellFocusAtk, 10) || 0) : 0;
+                    const autoHitVal = hitStatMod !== null
+                      ? (weapon.hitProficient !== false ? pb + hitStatMod : hitStatMod) + focusBonus
+                      : null;
+                    const hasManualHit = weapon.hit !== '' && weapon.hit != null;
+                    const displayHit = hasManualHit
+                      ? String(weapon.hit).trim()
+                      : (autoHitVal !== null ? formatSigned(autoHitVal) : '');
+                    const canRollAtk = Boolean(displayHit && /^[+-]?\d+$/.test(displayHit));
+                    const atkNotation = canRollAtk
+                      ? (() => {
+                          const n = parseInt(displayHit.replace('+', ''), 10);
+                          return n >= 0 ? `1d20+${n}` : `1d20${n}`;
+                        })()
+                      : null;
+
+                    // Compute Save DC (manual override OR auto from saveDcStat: 8 + pb + mod)
+                    const dcStatScore = weapon.saveDcStat ? parseInt(creature.stats?.[weapon.saveDcStat], 10) : NaN;
+                    const dcStatMod = Number.isNaN(dcStatScore) ? null : Math.floor((dcStatScore - 10) / 2);
+                    const autoDcStr = dcStatMod !== null
+                      ? `CD ${8 + pb + dcStatMod}${weapon.saveTargetStat ? ` ${weapon.saveTargetStat}` : ''}`
+                      : '';
+                    const hasManualDc = Boolean(weapon.saveDc && String(weapon.saveDc).trim());
+                    const displayDc = hasManualDc ? String(weapon.saveDc).trim() : autoDcStr;
+
+                    // Damage components & notation
+                    const dmgComps = weapon.dmg ? parseDamageFormula(weapon.dmg) : [];
+                    const dmgNotation = dmgComps
+                      .map(c => (c.dice ? `${c.dice}${c.mod || ''}` : c.flat))
+                      .filter(Boolean)
+                      .join('+');
+                    const hasDmgRoll = Boolean(dmgNotation);
+
+                    // Range & Recharge
+                    const rawRange = (weapon.range || weapon.spellRange || '').trim();
+                    const formattedRange = rawRange ? formatDistances(rawRange, distanceUnit) : '';
+                    const rechargeInfo = parseAttackRecharge(weapon.recharge);
+                    const usesLeft = rechargeInfo?.kind === 'uses'
+                      ? Math.max(0, Math.min(rechargeInfo.max, weapon.usesLeft ?? rechargeInfo.max))
+                      : 0;
+
+                    const hasCombatBlocks = Boolean(displayHit || displayDc || hasDmgRoll || formattedRange);
+
+                    if (isEditing) {
+                      const useAutoHit = !hasManualHit && Boolean(weapon.hitStat);
+                      const useAutoDc = !hasManualDc && Boolean(weapon.saveDcStat);
+                      return (
+                        <div
+                          key={idx}
+                          className={`flex flex-col gap-2 bg-[#faf4e8] rounded-lg p-2.5 border border-[#8b6914]/55 border-l-[3px] ${borderAccent} shadow-sm`}
+                        >
+                          {/* Editor Header */}
+                          <div className="flex items-center gap-1.5">
+                            <span className={`flex-shrink-0 ${isSpell ? 'text-[#7a35c0]' : 'text-[#7a1c1c]'}`}>
+                              <AttackActionIcon name={weapon.name} dmg={weapon.dmg} isSpell={isSpell} className="w-[17px] h-[17px]" />
                             </span>
                             <input
                               type="text"
-                              placeholder="Ataque o acción (ej. Mordisco, Aliento de Fuego, Multiataque)"
+                              autoFocus
+                              placeholder="Nombre (ej. Mordisco, Aliento de Fuego, Multiataque)"
                               value={weapon.name || ''}
                               onChange={e => onUpdateWeapon(creature.id, idx, 'name', e.target.value)}
-                              className="flex-1 min-w-[7rem] bg-transparent text-xs px-1 border-b border-transparent focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] font-bold"
+                              className="flex-1 min-w-0 bg-white border border-[#8b6914]/40 rounded px-2 py-1 text-xs font-bold text-[#2c1a0e] focus:border-[#7a1c1c] focus:outline-none"
                             />
-                            {spellLevelLabel && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0" style={{ color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }}>
-                                {spellLevelLabel}
-                              </span>
-                            )}
-                            {(() => {
-                              const pb = creature.profBonus ?? 2;
-                              const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat], 10) : NaN;
-                              const statMod = Number.isNaN(statScore) ? null : Math.floor((statScore - 10) / 2);
-                              const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
-                              const isAuto = (weapon.hit === '' || weapon.hit == null) && calcHit !== null;
-                              const displayHit = weapon.hit !== '' && weapon.hit != null
-                                ? weapon.hit
-                                : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : '');
-                              return (
-                                <input
-                                  type="text"
-                                  placeholder="+Atq"
-                                  title={isAuto ? `Bono automático (${displayHit}) — escribe para sobrescribir` : 'Bono de ataque (ej. +6)'}
-                                  value={displayHit}
-                                  onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
-                                  className={`w-11 text-center border rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-0.5 font-mono flex-shrink-0 ${
-                                    isAuto
-                                      ? 'bg-[#e8d4a8]/65 border-[#8b6914]/25 text-[#8b6914]'
-                                      : 'bg-[#faf4e8] border-[#8b6914]/35 text-[#1a3a6b]'
-                                  }`}
-                                />
-                              );
-                            })()}
-                            <input
-                              type="text"
-                              placeholder="CD"
-                              title="Tirada de salvación (ej. CD 14 DES)"
-                              value={weapon.saveDc || ''}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'saveDc', e.target.value)}
-                              className="w-20 text-center bg-[#4a1c6b]/8 border border-[#4a1c6b]/30 rounded text-[11px] focus:border-[#4a1c6b] focus:outline-none focus:bg-white py-0.5 text-[#4a1c6b] font-bold flex-shrink-0 placeholder-[#4a1c6b]/45"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Recarga"
-                              title="Recarga o usos (ej. 5-6, 1/día)"
-                              value={weapon.recharge || ''}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'recharge', e.target.value)}
-                              className="w-16 text-center bg-[#8b6914]/10 border border-[#8b6914]/30 rounded text-[10px] focus:border-[#8b6914] focus:outline-none focus:bg-white py-0.5 text-[#5c3317] font-semibold flex-shrink-0 placeholder-[#8a6d50]/60"
-                            />
-                            {!isSpell && (
-                              <button
-                                type="button"
-                                onClick={() => onUpdateWeapon(creature.id, idx, 'kind', 'weapon')}
-                                className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#7a3c10]/10 hover:bg-[#7a3c10]/20 text-[#7a3c10] border border-[#7a3c10]/30 transition-colors flex-shrink-0"
-                                title="Mover a la sección Armas"
-                              >
-                                <i className="ph-bold ph-arrows-left-right text-[9px]"></i>
-                                <span>Arma</span>
-                              </button>
-                            )}
                             <button
                               type="button"
-                              onClick={() => onRemoveWeapon(creature.id, idx)}
-                              className="text-[#6b4c2a] hover:text-[#7a1c1c] p-0.5 transition-colors flex-shrink-0"
-                              title="Eliminar Ataque / Acción"
+                              onClick={() => setEditingAttackIdx(null)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1a5c2a] hover:bg-[#144720] text-[#f2e0b6] text-[10px] font-bold transition-colors flex-shrink-0"
                             >
-                              <i className="ph-bold ph-x text-xs"></i>
+                              <i className="ph-bold ph-check text-xs"></i>
+                              Listo
                             </button>
                           </div>
 
-                          {/* Row 2: Range/Area + Damage formula */}
-                          <div className="flex items-start gap-1.5 pl-5">
-                            <input
-                              type="text"
-                              placeholder="Alcance / Área"
-                              title="Alcance o área (ej. 5 pies, Cono 15 pies)"
-                              value={weapon.range || weapon.spellRange || ''}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'range', e.target.value)}
-                              className="w-28 bg-[#faf4e8] border border-[#8b6914]/30 rounded px-1.5 py-1 text-[11px] text-[#1a5c8b] font-semibold focus:border-[#1a5c8b] focus:outline-none focus:bg-white flex-shrink-0 placeholder-[#8a6d50]/60"
-                            />
-                            {renderDmgInput(weapon, idx, 'Daño y tipo (ej. 3d6 Fuego)')}
+                          {/* Attack & Save DC (Manual or Auto from stat) */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {/* Attack config */}
+                            <div className="bg-[#f0e6cc]/60 border border-[#8b6914]/25 rounded-lg p-2 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[9.5px] uppercase font-bold text-[#1a3a6b]">Ataque</span>
+                                <div className="inline-flex rounded border border-[#8b6914]/35 overflow-hidden text-[9px] font-bold">
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateWeapon(creature.id, idx, 'hitStat', '')}
+                                    className={`px-1.5 py-px ${!useAutoHit ? 'bg-[#3d2512] text-[#f2e0b6]' : 'bg-white text-[#5c3317]'}`}
+                                  >Manual</button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = (creature.weapons || []).map((w, i) =>
+                                        i === idx ? { ...w, hit: '', hitStat: w.hitStat || 'str', hitProficient: true } : w
+                                      );
+                                      onUpdate(creature.id, { weapons: updated });
+                                    }}
+                                    className={`px-1.5 py-px ${useAutoHit ? 'bg-[#1a3a6b] text-[#f2e0b6]' : 'bg-white text-[#5c3317]'}`}
+                                  >Auto</button>
+                                </div>
+                              </div>
+                              {useAutoHit ? (
+                                <div className="flex items-center gap-1.5">
+                                  <select
+                                    value={weapon.hitStat || 'str'}
+                                    onChange={e => onUpdateWeapon(creature.id, idx, 'hitStat', e.target.value)}
+                                    className="flex-1 bg-white border border-[#8b6914]/35 rounded px-1.5 py-0.5 text-[11px] font-bold text-[#2c1a0e]"
+                                  >
+                                    {Object.entries(STAT_LABELS).map(([k, lbl]) => (
+                                      <option key={k} value={k}>{lbl}</option>
+                                    ))}
+                                  </select>
+                                  <label className="inline-flex items-center gap-1 text-[10px] font-bold text-[#5c3317] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={weapon.hitProficient !== false}
+                                      onChange={e => onUpdateWeapon(creature.id, idx, 'hitProficient', e.target.checked)}
+                                      className="accent-[#1a3a6b]"
+                                    />
+                                    +Comp
+                                  </label>
+                                  <span className="text-xs font-mono font-black text-[#1a3a6b]">{displayHit}</span>
+                                </div>
+                              ) : (
+                                <input
+                                  type="text"
+                                  placeholder="ej. +7 (vacío si no tira ataque)"
+                                  value={weapon.hit || ''}
+                                  onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
+                                  className="w-full bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-xs font-mono text-[#1a3a6b] focus:outline-none focus:border-[#1a3a6b]"
+                                />
+                              )}
+                            </div>
+
+                            {/* Save DC config */}
+                            <div className="bg-[#f0e6cc]/60 border border-[#8b6914]/25 rounded-lg p-2 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[9.5px] uppercase font-bold text-[#4a1c6b]">Salvación (CD)</span>
+                                <div className="inline-flex rounded border border-[#8b6914]/35 overflow-hidden text-[9px] font-bold">
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateWeapon(creature.id, idx, 'saveDcStat', '')}
+                                    className={`px-1.5 py-px ${!useAutoDc ? 'bg-[#3d2512] text-[#f2e0b6]' : 'bg-white text-[#5c3317]'}`}
+                                  >Manual</button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = (creature.weapons || []).map((w, i) =>
+                                        i === idx ? { ...w, saveDc: '', saveDcStat: w.saveDcStat || 'con', saveTargetStat: w.saveTargetStat || 'DES' } : w
+                                      );
+                                      onUpdate(creature.id, { weapons: updated });
+                                    }}
+                                    className={`px-1.5 py-px ${useAutoDc ? 'bg-[#4a1c6b] text-[#f2e0b6]' : 'bg-white text-[#5c3317]'}`}
+                                  >Auto</button>
+                                </div>
+                              </div>
+                              {useAutoDc ? (
+                                <div className="flex items-center gap-1">
+                                  <select
+                                    value={weapon.saveDcStat || 'con'}
+                                    onChange={e => onUpdateWeapon(creature.id, idx, 'saveDcStat', e.target.value)}
+                                    title="Atributo base (8 + Comp + Atributo)"
+                                    className="flex-1 bg-white border border-[#8b6914]/35 rounded px-1 py-0.5 text-[10.5px] font-bold text-[#2c1a0e]"
+                                  >
+                                    {Object.entries(STAT_LABELS).map(([k, lbl]) => (
+                                      <option key={k} value={k}>8+Comp+{lbl}</option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={weapon.saveTargetStat || 'DES'}
+                                    onChange={e => onUpdateWeapon(creature.id, idx, 'saveTargetStat', e.target.value)}
+                                    title="Salvación del objetivo"
+                                    className="w-16 bg-white border border-[#8b6914]/35 rounded px-1 py-0.5 text-[10.5px] font-bold text-[#4a1c6b]"
+                                  >
+                                    {Object.values(STAT_LABELS).map(lbl => (
+                                      <option key={lbl} value={lbl}>vs {lbl}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                              ) : (
+                                <input
+                                  type="text"
+                                  placeholder="ej. CD 15 DES"
+                                  value={weapon.saveDc || ''}
+                                  onChange={e => onUpdateWeapon(creature.id, idx, 'saveDc', e.target.value)}
+                                  className="w-full bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-xs font-bold text-[#4a1c6b] focus:outline-none focus:border-[#4a1c6b]"
+                                />
+                              )}
+                            </div>
                           </div>
 
-                          {/* Row 3: Always-visible Description / Effect */}
-                          <div className="pl-5">
-                            <textarea
-                              rows={weapon.description && weapon.description.length > 90 ? 2 : 1}
-                              value={weapon.description || ''}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'description', e.target.value)}
-                              placeholder="Descripción / efecto (ej. Hace dos ataques, derriba si falla FUE, mitad daño con éxito...)"
-                              className="w-full bg-[#f0e6cc]/45 hover:bg-[#faf4e8] focus:bg-white border border-[#8b6914]/20 focus:border-[#8b6914]/60 rounded px-2 py-1 text-[11px] text-[#3d2512] leading-snug focus:outline-none resize-y placeholder-[#a08060]"
+                          {/* Damage + Range + Recharge */}
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-start">
+                            <div className="sm:col-span-6">
+                              {renderDmgInput(weapon, idx, 'Daño y tipo (ej. 6d6 Fuego)')}
+                            </div>
+                            <input
+                              type="text"
+                              placeholder="Alcance / Área (ej. Cono 15 ft)"
+                              value={weapon.range || weapon.spellRange || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'range', e.target.value)}
+                              className="sm:col-span-3 bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-[11px] text-[#1a5c8b] font-semibold focus:border-[#1a5c8b] focus:outline-none placeholder-[#a08060]"
                             />
+                            <input
+                              type="text"
+                              placeholder="Recarga (5-6, 1/día)"
+                              value={weapon.recharge || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'recharge', e.target.value)}
+                              className="sm:col-span-3 bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-[11px] text-[#5c3317] font-semibold focus:border-[#8b6914] focus:outline-none placeholder-[#a08060]"
+                            />
+                          </div>
+
+                          {/* Description */}
+                          <textarea
+                            rows={2}
+                            value={weapon.description || ''}
+                            onChange={e => onUpdateWeapon(creature.id, idx, 'description', e.target.value)}
+                            placeholder="Descripción / efecto (ej. Hace dos ataques, derriba si falla FUE, mitad de daño con éxito...)"
+                            className="w-full bg-white border border-[#8b6914]/35 rounded px-2 py-1.5 text-[11px] text-[#2c1a0e] leading-snug focus:border-[#8b6914] focus:outline-none resize-y placeholder-[#a08060]"
+                          />
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={idx}
+                        className={`group/attack flex flex-col gap-1.5 bg-[#faf4e8]/85 rounded-lg p-2 border border-[#8b6914]/30 border-l-[3px] ${borderAccent}`}
+                      >
+                        {/* Row 1: Icon + Name + Recharge / Uses interactive widget + Single ⋮ Menu */}
+                        <div className="flex items-center gap-1.5 pb-1 border-b border-[#8b6914]/15">
+                          <span
+                            className={`flex-shrink-0 flex items-center justify-center ${isSpell ? 'text-[#7a35c0]' : 'text-[#7a1c1c]'}`}
+                            title={isSpell ? 'Ataque de conjuro' : 'Ataque / Acción'}
+                          >
+                            <AttackActionIcon name={weapon.name} dmg={weapon.dmg} isSpell={isSpell} className="w-[17px] h-[17px]" />
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => setEditingAttackIdx(idx)}
+                            className="flex-1 min-w-0 text-left text-xs font-bold text-[#2c1a0e] truncate hover:text-[#7a1c1c] transition-colors"
+                            title="Clic para editar esta acción"
+                          >
+                            {weapon.name?.trim() || <span className="italic text-[#a08060]">Acción sin nombre</span>}
+                          </button>
+
+                          {spellLevelLabel && (
+                            <span
+                              className="text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0"
+                              style={{ color: '#7a35c0', backgroundColor: '#7a35c018', border: '1px solid #7a35c040' }}
+                            >
+                              {spellLevelLabel}
+                            </span>
+                          )}
+
+                          {/* Interactive Recharge 5-6 / 6 OR daily uses dots */}
+                          {rechargeInfo?.kind === 'dice' && (
+                            weapon.rechargeSpent ? (
+                              <div className="inline-flex items-center gap-1 flex-shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => rollDice(
+                                    '1d6',
+                                    `Recarga ${rechargeInfo.label} — ${weapon.name || 'Acción'}`,
+                                    (total) => {
+                                      if (total >= rechargeInfo.min) {
+                                        onUpdateWeapon(creature.id, idx, 'rechargeSpent', false);
+                                      }
+                                    }
+                                  )}
+                                  title={`Gastada — clic para tirar 1d6 (se recarga con ${rechargeInfo.min}+)`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#7a1c1c]/15 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] border border-[#7a1c1c]/40 text-[9.5px] font-bold transition-colors"
+                                >
+                                  <i className="ph-bold ph-dice-six text-[10px]"></i>
+                                  Recargar ({rechargeInfo.label})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onUpdateWeapon(creature.id, idx, 'rechargeSpent', false)}
+                                  title="Marcar como recargada manualmente"
+                                  className="p-0.5 text-[#6b4c2a] hover:text-[#1a5c2a] text-[10px]"
+                                >
+                                  <i className="ph-bold ph-arrow-counter-clockwise"></i>
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateWeapon(creature.id, idx, 'rechargeSpent', true)}
+                                title={`Recarga ${rechargeInfo.label} lista — clic al usarla para marcar como gastada`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1a5c2a]/12 hover:bg-[#8b6914]/20 text-[#1a5c2a] border border-[#1a5c2a]/35 text-[9.5px] font-bold flex-shrink-0 transition-colors"
+                              >
+                                <i className="ph-bold ph-lightning text-[9px]"></i>
+                                Recarga {rechargeInfo.label}
+                              </button>
+                            )
+                          )}
+
+                          {rechargeInfo?.kind === 'uses' && (
+                            <div
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#8b6914]/10 border border-[#8b6914]/30 flex-shrink-0"
+                              title={`${rechargeInfo.label} (${usesLeft}/${rechargeInfo.max} restantes)`}
+                            >
+                              <span className="text-[9px] font-bold text-[#6b4c2a]">{rechargeInfo.label}</span>
+                              <div className="flex items-center gap-0.5">
+                                {Array.from({ length: rechargeInfo.max }, (_, ui) => {
+                                  const filled = ui < usesLeft;
+                                  return (
+                                    <button
+                                      key={ui}
+                                      type="button"
+                                      onClick={() => onUpdateWeapon(creature.id, idx, 'usesLeft', filled ? ui : ui + 1)}
+                                      className={`w-2.5 h-2.5 rounded-full border transition-colors ${
+                                        filled ? 'bg-[#8b6914] border-[#8b6914]' : 'bg-transparent border-[#8b6914]/50'
+                                      }`}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {rechargeInfo?.kind === 'text' && (
+                            <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-[#8b6914]/12 text-[#5c3317] border border-[#8b6914]/30 flex-shrink-0">
+                              {rechargeInfo.label}
+                            </span>
+                          )}
+
+                          {/* Single clean ⋮ menu */}
+                          <div className="relative flex-shrink-0" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenWeaponMenuIdx(null);
+                                setOpenWeaponCalcIdx(null);
+                                setOpenAttackMenuIdx(menuOpen ? null : idx);
+                              }}
+                              className={`p-1 rounded transition-colors ${
+                                menuOpen ? 'bg-[#3d2512] text-[#f2e0b6]' : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                              }`}
+                              title="Opciones de la acción"
+                              aria-label="Opciones de la acción"
+                            >
+                              <i className="ph-bold ph-dots-three-vertical text-sm"></i>
+                            </button>
+
+                            {menuOpen && (
+                              <div className="absolute right-0 top-full mt-1 w-44 rounded-lg bg-[#f0e6cc] border border-[#8b6914]/60 shadow-xl py-1 z-30 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenAttackMenuIdx(null); setEditingAttackIdx(idx); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#2c1a0e] font-semibold flex items-center gap-2 transition-colors"
+                                >
+                                  <i className="ph-bold ph-pencil-simple text-xs text-[#4a1c6b]"></i>
+                                  Editar acción
+                                </button>
+                                {!isSpell && (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setOpenAttackMenuIdx(null); onUpdateWeapon(creature.id, idx, 'kind', 'weapon'); }}
+                                    className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#2c1a0e] font-semibold flex items-center gap-2 transition-colors"
+                                  >
+                                    <i className="ph-bold ph-arrows-left-right text-xs text-[#7a3c10]"></i>
+                                    Mover a Armas
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenAttackMenuIdx(null); onRemoveWeapon(creature.id, idx); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-[#7a1c1c]/12 text-[#7a1c1c] font-semibold flex items-center gap-2 border-t border-[#8b6914]/20 mt-0.5 pt-1.5 transition-colors"
+                                >
+                                  <i className="ph-bold ph-trash text-xs"></i>
+                                  Eliminar
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        {renderRollButtons(weapon)}
+                        {/* Row 2: Direct-roll Attack / Save DC / Damage / Range blocks (only what applies!) */}
+                        {hasCombatBlocks && (
+                          <div className="flex items-stretch gap-1.5 flex-wrap">
+                            {displayHit && (
+                              <button
+                                type="button"
+                                disabled={!atkNotation}
+                                onClick={() => {
+                                  if (atkNotation) rollDice(atkNotation, `Ataque — ${weapon.name || 'Acción'}`);
+                                }}
+                                title={atkNotation ? `Clic para tirar ataque (${atkNotation})` : displayHit}
+                                className={`min-w-[4.1rem] px-2.5 py-1.5 rounded-lg border text-center flex flex-col items-center justify-center leading-none transition-all ${
+                                  atkNotation
+                                    ? 'bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 border-[#1a3a6b]/40 text-[#1a3a6b] active:scale-95 cursor-pointer'
+                                    : 'bg-[#e8d4a8]/65 border-[#8b6914]/35 text-[#5c3317] cursor-default'
+                                }`}
+                              >
+                                <span className="text-sm font-mono font-black">{displayHit}</span>
+                                <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 opacity-80">
+                                  <i className="ph-bold ph-crosshair text-[8px]"></i>
+                                  {!hasManualHit && weapon.hitStat ? STAT_LABELS[weapon.hitStat] : 'ATQ'}
+                                </span>
+                              </button>
+                            )}
+
+                            {displayDc && (
+                              <div
+                                className="px-2.5 py-1.5 rounded-lg border border-[#4a1c6b]/35 bg-[#4a1c6b]/10 text-[#4a1c6b] flex flex-col items-center justify-center leading-none"
+                                title={!hasManualDc && weapon.saveDcStat ? `Calculado: 8 + ${pb} comp + ${STAT_LABELS[weapon.saveDcStat]}` : 'Tirada de salvación'}
+                              >
+                                <span className="text-xs font-mono font-black">{displayDc}</span>
+                                <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 opacity-80">
+                                  <i className="ph-bold ph-shield-warning text-[8px]"></i>
+                                  Salvación
+                                </span>
+                              </div>
+                            )}
+
+                            {hasDmgRoll && (
+                              <button
+                                type="button"
+                                onClick={() => rollDice(dmgNotation, `Daño — ${weapon.name || 'Acción'}`, null, dmgComps)}
+                                title={`Clic para tirar daño (${dmgNotation})`}
+                                className="flex-1 min-w-[7rem] px-2.5 py-1.5 rounded-lg border border-[#7a1c1c]/30 bg-[#7a1c1c]/8 hover:bg-[#7a1c1c]/16 transition-all active:scale-[0.98] text-left flex flex-col justify-center"
+                              >
+                                <DamageFormulaIcons dmgString={weapon.dmg} showDiceText />
+                                <span className="inline-flex items-center gap-1 text-[8px] font-bold uppercase tracking-tight text-[#8a6d50] mt-0.5">
+                                  <i className="ph-bold ph-flame text-[8px] text-[#7a1c1c]"></i>
+                                  Daño
+                                </span>
+                              </button>
+                            )}
+
+                            {formattedRange && (
+                              <div className="px-2 py-1.5 rounded-lg border border-[#1a5c8b]/30 bg-[#1a5c8b]/8 text-[#1a5c8b] flex flex-col items-center justify-center leading-none">
+                                <span className="text-[11px] font-bold whitespace-nowrap">{formattedRange}</span>
+                                <span className="inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 opacity-80">
+                                  <i className="ph-bold ph-arrows-out-simple text-[8px]"></i>
+                                  Alcance
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Row 3: Clean Description (only when present, converted to ft/m) */}
+                        {weapon.description?.trim() && (
+                          <p className="text-[11px] text-[#3d2512] leading-snug whitespace-pre-line pt-0.5">
+                            {formatDistances(weapon.description, distanceUnit)}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -1452,8 +1834,6 @@ export default function ExpandableDetails({
             )}
           </div>
         );
-
-        const isPlayer = creature.type === 'player';
 
         return (
         <div className="flex flex-col gap-4">
@@ -1601,13 +1981,9 @@ export default function ExpandableDetails({
               && getMaxCastableSpellLevel(cls, lv) > 0;
             if (totalSpells === 0 && !creature.spellcastingAbility && !hasPreparedBook) return null;
 
-            const ABILITY_LABELS = { str: 'FUE', dex: 'DES', con: 'CON', int: 'INT', wis: 'SAB', cha: 'CAR' };
-            const ability = creature.spellcastingAbility || '';
-            const pb = creature.profBonus ?? (PROF_BONUS[(creature.characterLevel || 1) - 1] ?? 2);
-            const score = ability ? (parseInt(creature.stats?.[ability], 10) || 10) : null;
-            const mod = score !== null ? Math.floor((score - 10) / 2) : null;
-            const spellDC = mod !== null ? 8 + pb + mod : null;
-            const spellAtk = mod !== null ? pb + mod : null;
+            const spellProfile = getSpellcastingProfile(creature);
+            const { ability, abilityLabel, mod, spellDC, spellAtk, focusAtk, focusDc } = spellProfile;
+            const combatLimits = getClassSpellLimits(creature);
 
             return (
               <div className="mt-4 pt-3 border-t border-[#4a1c6b]/25">
@@ -1618,10 +1994,30 @@ export default function ExpandableDetails({
                       Magia ({totalSpells})
                     </span>
                     {mod !== null && (
-                      <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/25">
-                        <span>{ABILITY_LABELS[ability]}</span>
+                      <span
+                        className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/25"
+                        title={`CD: ${spellProfile.dcBreakdown} · Atq: ${spellProfile.atkBreakdown}`}
+                      >
+                        <span>{abilityLabel}</span>
                         <span>CD {spellDC}</span>
-                        <span>Atq {spellAtk >= 0 ? `+${spellAtk}` : spellAtk}</span>
+                        <span>Atq {formatSignedSpell(spellAtk)}</span>
+                        {(focusAtk > 0 || focusDc > 0) && (
+                          <span className="text-[#8b6914]">
+                            · Foco {focusAtk === focusDc ? `+${focusAtk}` : `+${focusAtk}/+${focusDc}`}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {combatLimits.slots.length > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1.5 text-[9.5px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#faf4e8]/80 text-[#5c3317] border border-[#8b6914]/30"
+                        title="Espacios de conjuro disponibles"
+                      >
+                        {combatLimits.slots.map((s, si) => (
+                          <span key={s.key} className={s.current === 0 ? 'opacity-45' : ''}>
+                            {si > 0 ? '· ' : ''}{s.label} <strong className="text-[#4a1c6b]">{s.current}/{s.max}</strong>
+                          </span>
+                        ))}
                       </span>
                     )}
                     <button
@@ -1708,21 +2104,20 @@ export default function ExpandableDetails({
       {activeTab === 'magia' && (
         <div className="flex flex-col gap-4">
 
-          {/* Spell stats: casting ability, save DC, attack modifier */}
+          {/* Spell stats: casting ability, save DC, attack modifier & optional magic focus */}
           {(() => {
             const ABILITY_ENTRIES = [
               ['str','FUE'], ['dex','DES'], ['con','CON'],
               ['int','INT'], ['wis','SAB'], ['cha','CAR'],
             ];
-            const stats = creature.stats || {};
-            const pb = creature.profBonus ?? (PROF_BONUS[(creature.characterLevel || 1) - 1] ?? 2);
-            const ability = creature.spellcastingAbility || '';
-            const score = ability ? (parseInt(stats[ability]) || 10) : null;
-            const mod = score !== null ? Math.floor((score - 10) / 2) : null;
-            const spellDC = mod !== null ? 8 + pb + mod : null;
-            const spellAtk = mod !== null ? pb + mod : null;
-            const fmtMod = v => v >= 0 ? `+${v}` : `${v}`;
-            const fmtSigned = v => v >= 0 ? `+${v}` : `${v}`;
+            const spellProfile = getSpellcastingProfile(creature);
+            const { ability, inferred, mod, spellDC, spellAtk, focusAtk, focusDc, dcBreakdown, atkBreakdown } = spellProfile;
+            const explicitAbility = creature.spellcastingAbility || '';
+            const stepFocus = (field, delta) => {
+              const cur = parseInt(creature[field], 10) || 0;
+              const next = Math.max(0, Math.min(5, cur + delta));
+              onUpdate(creature.id, { [field]: next });
+            };
             return (
               <div className="spell-stat-panel p-3">
                 {/* Title */}
@@ -1734,15 +2129,19 @@ export default function ExpandableDetails({
 
                 {/* Ability chip picker */}
                 <div className="mb-3">
-                  <p className="font-cinzel text-[8px] uppercase tracking-widest text-[#4a1c6b]/60 mb-1.5 text-center">Característica</p>
+                  <p className="font-cinzel text-[8px] uppercase tracking-widest text-[#4a1c6b]/60 mb-1.5 text-center">
+                    Característica{inferred ? ` (auto: ${spellProfile.abilityLabel})` : ''}
+                  </p>
                   <div className="flex gap-1 justify-center flex-wrap">
                     <button
+                      type="button"
                       onClick={() => onUpdate(creature.id, { spellcastingAbility: '' })}
-                      className={`spell-ability-chip ${!ability ? 'active' : ''}`}
+                      className={`spell-ability-chip ${!explicitAbility ? 'active' : ''}`}
                     >—</button>
                     {ABILITY_ENTRIES.map(([key, label]) => (
                       <button
                         key={key}
+                        type="button"
                         onClick={() => onUpdate(creature.id, { spellcastingAbility: key })}
                         className={`spell-ability-chip ${ability === key ? 'active' : ''}`}
                       >{label}</button>
@@ -1762,7 +2161,7 @@ export default function ExpandableDetails({
                     <span className="font-cinzel text-[8px] font-bold uppercase tracking-wider text-[#4a1c6b]/70 text-center leading-tight">CD<br/>Conjuro</span>
                     {mod !== null && (
                       <span className="text-[7.5px] text-[#6b4c2a]/70 text-center leading-tight">
-                        8 + {pb} {fmtSigned(mod)}
+                        {dcBreakdown}
                       </span>
                     )}
                   </div>
@@ -1774,20 +2173,150 @@ export default function ExpandableDetails({
                     <div className="w-px h-8 bg-[#4a1c6b]"></div>
                   </div>
 
-                  {/* Spell Attack Mod */}
+                  {/* Spell Attack Mod (clickable to roll 1d20+spellAtk) */}
                   <div className="flex flex-col items-center gap-1.5">
-                    <div className={`spell-orb ${mod !== null ? 'active' : ''}`}>
+                    <button
+                      type="button"
+                      disabled={spellAtk === null}
+                      onClick={() => {
+                        if (spellAtk === null) return;
+                        const notation = spellAtk >= 0 ? `1d20+${spellAtk}` : `1d20${spellAtk}`;
+                        rollDice(notation, `Ataque de conjuro — ${creature.name}`);
+                      }}
+                      title={spellAtk !== null ? `Clic para tirar ataque de conjuro (1d20${formatSignedSpell(spellAtk)})` : 'Elige característica de lanzamiento'}
+                      className={`spell-orb ${mod !== null ? 'active cursor-pointer hover:scale-105 transition-transform' : 'cursor-default'}`}
+                    >
                       <span className="font-cinzel font-black text-lg leading-none text-[#4a1c6b]">
-                        {spellAtk !== null ? fmtMod(spellAtk) : '—'}
+                        {spellAtk !== null ? formatSignedSpell(spellAtk) : '—'}
                       </span>
-                    </div>
+                    </button>
                     <span className="font-cinzel text-[8px] font-bold uppercase tracking-wider text-[#4a1c6b]/70 text-center leading-tight">Ataque<br/>Conjuro</span>
                     {mod !== null && (
                       <span className="text-[7.5px] text-[#6b4c2a]/70 text-center leading-tight">
-                        {pb} {fmtSigned(mod)}
+                        {atkBreakdown}
                       </span>
                     )}
                   </div>
+                </div>
+
+                {/* Optional Magic Focus bonus (+1/+2/+3 to Spell Attack &/or Save DC) */}
+                {mod !== null && (
+                  <div className="mt-3 pt-2.5 border-t border-[#4a1c6b]/15 flex items-center justify-center gap-3 flex-wrap text-[10px]">
+                    <span
+                      className="inline-flex items-center gap-1 font-bold text-[#6b4c2a]"
+                      title="Bono de foco mágico: ej. Varita del Mago de Guerra (+Atq), Grimorio Arcano / Vara del Pacto (+Atq y +CD)"
+                    >
+                      <i className="ph-bold ph-magic-wand text-[#8b6914] text-xs"></i>
+                      Foco mágico:
+                    </span>
+                    <div className="inline-flex items-center gap-1 bg-[#faf4e8]/80 border border-[#4a1c6b]/25 rounded-full px-1.5 py-0.5">
+                      <span className="font-bold text-[#4a1c6b] text-[9.5px]">Atq</span>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => stepFocus('spellFocusAtk', -1)}
+                          disabled={focusAtk <= 0}
+                          className="w-4 h-4 rounded-full hover:bg-[#4a1c6b]/15 text-[#4a1c6b] font-bold leading-none disabled:opacity-30"
+                        >−</button>
+                      )}
+                      <span className="font-mono font-black text-[#8b6914] min-w-[1.25rem] text-center">
+                        +{focusAtk}
+                      </span>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => stepFocus('spellFocusAtk', 1)}
+                          disabled={focusAtk >= 5}
+                          className="w-4 h-4 rounded-full hover:bg-[#4a1c6b]/15 text-[#4a1c6b] font-bold leading-none disabled:opacity-30"
+                        >+</button>
+                      )}
+                    </div>
+                    <div className="inline-flex items-center gap-1 bg-[#faf4e8]/80 border border-[#4a1c6b]/25 rounded-full px-1.5 py-0.5">
+                      <span className="font-bold text-[#4a1c6b] text-[9.5px]">CD</span>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => stepFocus('spellFocusDc', -1)}
+                          disabled={focusDc <= 0}
+                          className="w-4 h-4 rounded-full hover:bg-[#4a1c6b]/15 text-[#4a1c6b] font-bold leading-none disabled:opacity-30"
+                        >−</button>
+                      )}
+                      <span className="font-mono font-black text-[#8b6914] min-w-[1.25rem] text-center">
+                        +{focusDc}
+                      </span>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => stepFocus('spellFocusDc', 1)}
+                          disabled={focusDc >= 5}
+                          className="w-4 h-4 rounded-full hover:bg-[#4a1c6b]/15 text-[#4a1c6b] font-bold leading-none disabled:opacity-30"
+                        >+</button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Interactive Spell Slots table (by class & level) */}
+          {(() => {
+            const limits = getClassSpellLimits(creature);
+            if (limits.slots.length === 0) return null;
+            const totalAvail = limits.slots.reduce((s, r) => s + r.current, 0);
+            const totalMax = limits.slots.reduce((s, r) => s + r.max, 0);
+            return (
+              <div className="spell-slots-panel p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 font-cinzel text-[10px] uppercase font-black text-[#4a1c6b] tracking-wider">
+                    <i className="ph-bold ph-sparkle text-xs"></i>
+                    Espacios de Conjuro
+                  </span>
+                  <span className="spell-slot-count text-[10px] font-mono font-bold">
+                    {totalAvail}/{totalMax} disponibles
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {limits.slots.map(slot => (
+                    <div
+                      key={slot.key}
+                      className={`spell-slot-cell flex items-center justify-between gap-2 px-2 py-1.5 ${slot.current === 0 ? 'depleted' : ''}`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="spell-slot-level font-cinzel text-[10px] font-black px-1.5 py-0.5 rounded whitespace-nowrap leading-none">
+                          {slot.label}
+                        </span>
+                        {slot.isPact && (
+                          <span className="text-[8.5px] font-semibold text-[#1a5c8b] whitespace-nowrap">
+                            D. Corto
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {Array.from({ length: slot.max }, (_, i) => {
+                            const avail = i < slot.current;
+                            return (
+                              <button
+                                key={i}
+                                type="button"
+                                disabled={!onUpdateClassResource}
+                                onClick={() => onUpdateClassResource?.(creature.id, slot.key, avail ? slot.current - 1 : slot.current + 1)}
+                                title={avail ? `Gastar espacio ${slot.label}` : `Recuperar espacio ${slot.label}`}
+                                className="p-0.5 flex items-center justify-center rounded-full transition-transform hover:scale-115 active:scale-95 disabled:cursor-default"
+                              >
+                                <span className={`spell-slot-gem block ${avail ? 'avail' : 'spent'}`} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="spell-slot-count text-[10.5px] font-mono font-bold min-w-[1.8rem] text-right">
+                          {slot.current}/{slot.max}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             );
@@ -2047,11 +2576,7 @@ export default function ExpandableDetails({
                   <p className="text-xs text-[#a08060] italic">Sin recursos en este nivel.</p>
                 );
 
-                const slotEntries = allRes
-                  .filter(([k]) => /^slot\d+$/.test(k))
-                  .sort(([a], [b]) => parseInt(a.slice(4)) - parseInt(b.slice(4)));
-                const cantripsEntry = allRes.find(([k]) => k === 'cantrips');
-                const otherRes = allRes.filter(([k]) => !/^slot\d+$/.test(k) && k !== 'cantrips');
+                const otherRes = allRes.filter(([k]) => !/^slot\d+$/.test(k) && k !== 'cantrips' && k !== 'pactSlots');
 
                 const longRes  = otherRes.filter(([, r]) => r.restType === 'long');
                 const shortRes = otherRes.filter(([, r]) => r.restType === 'short');
@@ -2059,56 +2584,8 @@ export default function ExpandableDetails({
 
                 return (
                   <>
-                    {/* ── Spell slots (left) + Right column: short rest + proficiencies ── */}
+                    {/* ── Short rest resources + proficiencies (spell slots now live in Magia tab) ── */}
                     <div className="flex gap-3 items-start">
-                      {/* Spell slot dot grid */}
-                      {(slotEntries.length > 0 || cantripsEntry) && (
-                        <div className="bg-[#faf4e8]/60 border border-[#8b6914]/25 rounded p-2 flex-shrink-0">
-                          <div className="flex items-center gap-1 mb-2">
-                            <i className="ph-bold ph-magic-wand text-[10px] text-[#4a1c6b]"></i>
-                            <span className="text-[9px] font-bold uppercase tracking-wider text-[#4a1c6b]">Conjuros</span>
-                          </div>
-                          {/* Cantrips row */}
-                          {cantripsEntry && (() => {
-                            const [, res] = cantripsEntry;
-                            return (
-                              <div className="flex items-center gap-1.5 mb-1">
-                                <span className="text-[9px] font-bold text-[#8b6914] w-4 text-right flex-shrink-0">T</span>
-                                <div className="flex gap-1">
-                                  {Array.from({ length: res.max }, (_, i) => (
-                                    <span key={i} className="w-4 h-4 flex items-center justify-center">
-                                      <span className="w-3 h-3 rounded-sm bg-[#8b6914]/30 border-2 border-[#8b6914]/50 block" title="Truco (a voluntad)" />
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          {slotEntries.map(([key, res]) => (
-                            <div key={key} className="flex items-center gap-1.5 mb-1 last:mb-0">
-                              <span className="text-[9px] font-bold text-[#6b4c2a] w-4 text-right flex-shrink-0">{key.slice(4)}</span>
-                              <div className="flex gap-1">
-                                {Array.from({ length: res.max }, (_, i) => {
-                                  const avail = i < res.current;
-                                  return (
-                                    <button key={i}
-                                      onClick={() => onUpdateClassResource(creature.id, key, avail ? res.current - 1 : res.current + 1)}
-                                      title={avail ? 'Gastar espacio' : 'Recuperar espacio'}
-                                      className="w-4 h-4 flex items-center justify-center rounded-full transition-all hover:scale-110"
-                                    >
-                                      <span className={`w-3 h-3 rounded-full border-2 transition-colors block ${
-                                        avail ? 'bg-[#4a1c6b] border-[#4a1c6b] shadow-sm' : 'bg-[#e8d4a8] border-[#8b6914]/40'
-                                      }`} />
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Right column: short rest + proficiencies side by side */}
                       <div className="flex-1 flex flex-row gap-3 items-start flex-wrap">
                         {shortRes.length > 0 && (
                           <div>
