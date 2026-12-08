@@ -182,8 +182,8 @@ function DropdownWithTooltip({ label, icon, value, onChange, options, emptyLabel
   );
 }
 
-export default function AddCreatureModal({ onAddCreature, onClose }) {
-  const [form, setForm] = useState(EMPTY_FORM);
+export default function AddCreatureModal({ onAddCreature, onClose, initialType = 'enemy', lockType = false }) {
+  const [form, setForm] = useState(() => ({ ...EMPTY_FORM, type: initialType }));
   const [showMonsterPicker, setShowMonsterPicker] = useState(false);
   const [showSpellPicker, setShowSpellPicker] = useState(false);
   const [showTokenEditor, setShowTokenEditor] = useState(false);
@@ -277,7 +277,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
       }
       onAddCreature({ ...form, stats: finalStats });
     }
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, type: initialType });
     setDdbImported(false);
     onClose();
   };
@@ -309,7 +309,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#8b6914]/40 bg-[#e8d4a8]/60 flex-shrink-0">
           <div className="sidebar-chapter-heading">
             <i className="ph-bold ph-plus-circle text-[#1a5c2a] text-base flex-shrink-0"></i>
-            Añadir Entidad
+            {lockType && initialType === 'player' ? 'Nuevo Personaje Jugador (PJ)' : 'Añadir Entidad'}
           </div>
           <button
             type="button"
@@ -324,54 +324,56 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
         <div className="overflow-y-auto custom-scrollbar">
           <form onSubmit={handleSubmit} className="p-4 flex flex-col gap-3.5">
 
-            {/* Type selector */}
-            <div>
-              <p className="form-field-label mb-2">
-                <i className="ph-bold ph-tag text-[9px]"></i>Tipo
-              </p>
-              <div className="grid grid-cols-4 gap-2">
-                {TYPE_CHIPS.map(t => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      setDdbImported(false);
-                      setForm(f => ({
-                        ...EMPTY_FORM,
-                        type: t.id,
-                        name: f.name,
-                        hp: f.hp,
-                        ac: f.ac,
-                        initiative: f.initiative,
-                        speed: f.speed,
-                        cr: f.cr,
-                        monsterType: f.monsterType,
-                        stats: f.stats,
-                        weapons: f.weapons,
-                        spells: f.spells,
-                        spellcastingAbility: f.spellcastingAbility,
-                        actionDescription: f.actionDescription,
-                        legendaryActionsText: f.legendaryActionsText,
-                        lairActionsText: f.lairActionsText,
-                        characterClass: f.characterClass,
-                        subclass: f.subclass,
-                        level: f.level,
-                        race: f.race,
-                        background: f.background,
-                        token: f.token,
-                        tokenFrame: f.tokenFrame,
-                        tokenMode: f.tokenMode,
-                        template: t.id === 'player' ? null : f.template,
-                      }));
-                    }}
-                    className={`type-chip ${form.type === t.id ? t.activeClass : ''}`}
-                  >
-                    <i className={`ph-bold ${t.icon} text-base`}></i>
-                    {t.label}
-                  </button>
-                ))}
+            {/* Type selector (hidden when locked to a specific type, e.g. PJ from Módulos) */}
+            {!lockType && (
+              <div>
+                <p className="form-field-label mb-2">
+                  <i className="ph-bold ph-tag text-[9px]"></i>Tipo
+                </p>
+                <div className="grid grid-cols-4 gap-2">
+                  {TYPE_CHIPS.map(t => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setDdbImported(false);
+                        setForm(f => ({
+                          ...EMPTY_FORM,
+                          type: t.id,
+                          name: f.name,
+                          hp: f.hp,
+                          ac: f.ac,
+                          initiative: f.initiative,
+                          speed: f.speed,
+                          cr: f.cr,
+                          monsterType: f.monsterType,
+                          stats: f.stats,
+                          weapons: f.weapons,
+                          spells: f.spells,
+                          spellcastingAbility: f.spellcastingAbility,
+                          actionDescription: f.actionDescription,
+                          legendaryActionsText: f.legendaryActionsText,
+                          lairActionsText: f.lairActionsText,
+                          characterClass: f.characterClass,
+                          subclass: f.subclass,
+                          level: f.level,
+                          race: f.race,
+                          background: f.background,
+                          token: f.token,
+                          tokenFrame: f.tokenFrame,
+                          tokenMode: f.tokenMode,
+                          template: t.id === 'player' ? null : f.template,
+                        }));
+                      }}
+                      className={`type-chip ${form.type === t.id ? t.activeClass : ''}`}
+                    >
+                      <i className={`ph-bold ${t.icon} text-base`}></i>
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Name + Optional Token */}
             <div className="flex items-end gap-2.5">

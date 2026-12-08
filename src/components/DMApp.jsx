@@ -14,7 +14,7 @@ import RollLog from './RollLog.jsx';
 // Lazy-loaded tabs, inspector & heavy modals (loaded on demand)
 const CreatureInspector  = lazy(() => import('./CreatureInspector.jsx'));
 const NPCTracker         = lazy(() => import('./NPCTracker.jsx'));
-const SessionTracker     = lazy(() => import('./SessionTracker.jsx'));
+const ModulesManager     = lazy(() => import('./modules/ModulesManager.jsx'));
 const PartyTreasuryModal = lazy(() => import('./PartyTreasuryModal.jsx'));
 const ShopModal          = lazy(() => import('./ShopModal.jsx'));
 
@@ -473,9 +473,15 @@ export default function DMApp({ isDark, onToggleTheme }) {
             />
           </Suspense>
         )}
-        {activeView === 'session' && (
-          <Suspense fallback={<PanelFallback label="Cargando diario de sesión…" />}>
-            <SessionTracker />
+        {activeView === 'modules' && (
+          <Suspense fallback={<PanelFallback label="Cargando módulos…" />}>
+            <ModulesManager
+              combatPlayers={players}
+              onCreateCombatPlayer={combat.handleAddCreature}
+              sessionActive={sync.active}
+              sessionId={sync.sessionId}
+              sessionPlayerUrls={sync.playerUrls}
+            />
           </Suspense>
         )}
       </main>

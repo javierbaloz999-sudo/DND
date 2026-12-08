@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   resolvePlayerCreature,
   subscribeToSession,
+  subscribeToSharedResources,
   updateSingleCreature,
   appendRollEntry,
 } from '../firebase/sessionService.js';
@@ -34,10 +35,12 @@ export function usePlayerSession(sessionId, shareToken) {
   });
   const [partyInfo,  setPartyInfo]  = useState([]);
   const [enemies,    setEnemies]    = useState([]);
+  const [sharedResources, setSharedResources] = useState([]);
 
   const creatureIdRef  = useRef(null);
   const canEditRef     = useRef(false);
   const unsubscribeRef = useRef(null);
+  const unsubscribeResourcesRef = useRef(null);
 
   // ── Resolve shareToken → creatureId on mount ────────────────────────────
   useEffect(() => {
@@ -60,6 +63,14 @@ export function usePlayerSession(sessionId, shareToken) {
       creatureIdRef.current = result.creatureId;
       canEditRef.current = Boolean(result.canEdit);
       setCanEdit(Boolean(result.canEdit));
+
+      // Subscribe to DM-shared resources targeted to this player
+      unsubscribeResourcesRef.current = subscribeToSharedResources(sessionId, items => {
+        const mine = (items || [])
+          .filter(item => Array.isArray(item.targetCreatureIds) && item.targetCreatureIds.includes(result.creatureId))
+          .sort((a, b) => (b.sharedAt || 0) - (a.sharedAt || 0));
+        setSharedResources(mine);
+      });
 
       // Subscribe to the live session
       unsubscribeRef.current = subscribeToSession(sessionId, data => {
@@ -174,6 +185,7 @@ export function usePlayerSession(sessionId, shareToken) {
     return () => {
       cancelled = true;
       if (unsubscribeRef.current) unsubscribeRef.current();
+      if (unsubscribeResourcesRef.current) unsubscribeResourcesRef.current();
     };
   }, [sessionId, shareToken]);
 
@@ -204,6 +216,7 @@ export function usePlayerSession(sessionId, shareToken) {
     combatInfo,
     partyInfo,
     enemies,
+    sharedResources,
     updateMyCreature,
     appendRoll,
   };
