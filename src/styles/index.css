@@ -2,11 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── Base ── */
+/* ── Base (Hybrid Typography: crisp Inter UI + Cinzel headers + Palatino lore) ── */
 body {
   background-color: #f2e8d5;
-  font-family: 'Palatino Linotype', Palatino, Georgia, serif;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: #2c1a0e;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-lore {
+  font-family: 'Palatino Linotype', Palatino, Georgia, serif;
+}
+
+/* Tabular numbers so HP, AC, Initiative and coins never jitter horizontally */
+input[type=number],
+.font-mono,
+.round-counter,
+.hp-orb-value,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── Scrollbar ── */
@@ -1369,4 +1384,276 @@ body::after {
   white-space: nowrap;
 }
 .dice-init-btn:hover { background: rgba(139,105,20,.22); color: #d4aa70; transform: translateY(-1px); }
+
+/* ═════════════════════════════════════════════════════════════════════════════
+ *  TEMA: GRIMORIO OSCURO ("Mesa a la Luz de las Velas")
+ *  Activado vía <html data-theme="dark">
+ * ═════════════════════════════════════════════════════════════════════════════ */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html[data-theme="dark"] body {
+  background-color: #140f0b;
+  color: #f2e6ce;
+}
+
+html[data-theme="dark"] body::before {
+  opacity: 0.045;
+}
+
+html[data-theme="dark"] body::after {
+  background: radial-gradient(ellipse at center, transparent 48%, rgba(0,0,0,0.48) 100%);
+}
+
+html[data-theme="dark"] .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #6e5220;
+}
+html[data-theme="dark"] .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #9a742e;
+}
+
+/* ── Header & main dark leather surfaces ── */
+html[data-theme="dark"] .header-gradient {
+  background: linear-gradient(180deg, #120c08 0%, #1d140d 60%, #120c08 100%);
+  border-bottom: 3px double #9a742e;
+  box-shadow: 0 2px 0 rgba(212,168,75,0.16), 0 6px 26px rgba(0,0,0,0.7);
+}
+
+html[data-theme="dark"] .sidebar-panel {
+  background: linear-gradient(180deg, #211811 0%, #1a120d 100%);
+  border-color: rgba(212,168,75,0.3);
+  box-shadow: 0 6px 26px rgba(0,0,0,0.5);
+}
+
+html[data-theme="dark"] .sidebar-panel-header {
+  background: linear-gradient(90deg, rgba(212,168,75,0.12) 0%, rgba(36,26,18,0.65) 100%);
+  border-bottom-color: rgba(212,168,75,0.28);
+}
+
+html[data-theme="dark"] .sidebar-chapter-heading {
+  color: #f2e0b6;
+}
+
+html[data-theme="dark"] .combat-list-section {
+  background: linear-gradient(180deg, rgba(28,20,14,0.92) 0%, rgba(22,16,11,0.96) 100%);
+  border-color: rgba(212,168,75,0.28);
+}
+
+html[data-theme="dark"] .inspector-panel {
+  background: linear-gradient(180deg, rgba(31,22,16,0.98) 0%, rgba(23,16,11,0.98) 100%);
+  border-color: rgba(212,168,75,0.32);
+}
+
+html[data-theme="dark"] .conc-modal {
+  background: linear-gradient(180deg, #251b13 0%, #1a130d 100%);
+  border-color: #b88b2e;
+  box-shadow: 0 0 0 4px rgba(212,168,75,0.12), 0 24px 64px rgba(0,0,0,0.75);
+}
+
+/* ── Creature card gradients in Dark Grimoire ── */
+html[data-theme="dark"] .card-player  { background: linear-gradient(135deg, rgba(38,84,158,0.28)  0%, rgba(32,24,18,0.94) 65%); }
+html[data-theme="dark"] .card-enemy   { background: linear-gradient(135deg, rgba(168,42,42,0.28)  0%, rgba(32,24,18,0.94) 65%); }
+html[data-theme="dark"] .card-neutral { background: linear-gradient(135deg, rgba(168,128,36,0.26) 0%, rgba(32,24,18,0.94) 65%); }
+html[data-theme="dark"] .card-boss    { background: linear-gradient(135deg, rgba(118,52,168,0.30) 0%, rgba(32,24,18,0.94) 65%); }
+
+html[data-theme="dark"] .card-active-player  { background: linear-gradient(135deg, rgba(52,110,204,0.38) 0%, rgba(42,32,23,0.98) 72%); box-shadow: inset 0 0 36px rgba(96,165,250,0.12); }
+html[data-theme="dark"] .card-active-enemy   { background: linear-gradient(135deg, rgba(196,52,52,0.38)  0%, rgba(42,32,23,0.98) 72%); box-shadow: inset 0 0 36px rgba(248,113,113,0.12); }
+html[data-theme="dark"] .card-active-neutral { background: linear-gradient(135deg, rgba(202,154,44,0.34) 0%, rgba(42,32,23,0.98) 72%); box-shadow: inset 0 0 36px rgba(234,179,8,0.12); }
+html[data-theme="dark"] .card-active-boss    { background: linear-gradient(135deg, rgba(146,68,204,0.40) 0%, rgba(42,32,23,0.98) 72%); box-shadow: inset 0 0 36px rgba(192,132,252,0.14); }
+
+/* ── Parchment Tailwind utility remapping (exact class matches — no hover: false positives) ── */
+html[data-theme="dark"] :is(
+  .bg-\[\#f2e8d5\], .bg-\[\#f2e8d5\]\/60
+) { background-color: #16100b !important; }
+
+html[data-theme="dark"] :is(
+  .bg-\[\#f0e6cc\], .bg-\[\#f0e6cc\]\/90, .bg-\[\#f0e6cc\]\/85, .bg-\[\#f0e6cc\]\/80,
+  .bg-\[\#f0e6cc\]\/60, .bg-\[\#f0e6cc\]\/45, .bg-\[\#f0e6cc\]\/40
+) { background-color: #211811 !important; }
+
+html[data-theme="dark"] :is(
+  .bg-\[\#faf4e8\], .bg-\[\#faf4e8\]\/95, .bg-\[\#faf4e8\]\/90, .bg-\[\#faf4e8\]\/85,
+  .bg-\[\#faf4e8\]\/80, .bg-\[\#faf4e8\]\/75, .bg-\[\#faf4e8\]\/70, .bg-\[\#faf4e8\]\/65,
+  .bg-\[\#faf4e8\]\/60, .bg-\[\#faf4e8\]\/50, .bg-\[\#faf4e8\]\/45, .bg-\[\#faf4e8\]\/40,
+  .bg-\[\#faf4e8\]\/35
+) { background-color: #281d15 !important; }
+
+html[data-theme="dark"] :is(
+  .bg-\[\#e8d4a8\], .bg-\[\#e8d4a8\]\/85, .bg-\[\#e8d4a8\]\/80, .bg-\[\#e8d4a8\]\/75,
+  .bg-\[\#e8d4a8\]\/70, .bg-\[\#e8d4a8\]\/65, .bg-\[\#e8d4a8\]\/60, .bg-\[\#e8d4a8\]\/55,
+  .bg-\[\#e8d4a8\]\/50, .bg-\[\#e8d4a8\]\/45, .bg-\[\#e8d4a8\]\/40, .bg-\[\#e8d4a8\]\/35,
+  .bg-\[\#e8d4a8\]\/30, .bg-\[\#e8dcc8\]\/60
+) { background-color: #302317 !important; }
+
+html[data-theme="dark"] :is(.bg-\[\#f0f7ee\]\/80) { background-color: rgba(26, 92, 42, 0.22) !important; }
+
+html[data-theme="dark"] :is(.bg-white, .bg-white\/80, .bg-white\/75) {
+  background-color: #19120c !important;
+}
+
+/* Hover surface remapping */
+html[data-theme="dark"] [class*="hover:bg-[#e8d4a8]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#e0ccaa]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#d8c290]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#faf4e8]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#f0e6cc]"]:hover {
+  background-color: #3d2d1e !important;
+}
+
+/* Primary & secondary ink colors → warm candlelit ivory & burnished gold */
+html[data-theme="dark"] .text-\[\#2c1a0e\]:not(.bg-\[\#d4a84b\]) { color: #f3e7cf !important; }
+html[data-theme="dark"] .text-\[\#3d2512\]:not(.bg-\[\#d4a84b\]) { color: #ead8b8 !important; }
+html[data-theme="dark"] .text-\[\#4a3520\]:not(.bg-\[\#d4a84b\]) { color: #e2cfa9 !important; }
+html[data-theme="dark"] :is(.text-\[\#5c3317\], .text-\[\#5a3410\], .text-\[\#5c4a10\]):not(.bg-\[\#d4a84b\]) { color: #dec499 !important; }
+html[data-theme="dark"] :is(.text-\[\#6b4c2a\], .text-\[\#6b4c2a\]\/85, .text-\[\#6b4c2a\]\/70, .text-\[\#6b4c2a\]\/60, .text-\[\#6b4c00\]):not(.bg-\[\#d4a84b\]) { color: #cbb187 !important; }
+html[data-theme="dark"] :is(.text-\[\#8b6914\], .text-\[\#8b6914\]\/60, .text-\[\#7a4a00\], .text-\[\#7a3c10\], .text-\[\#7a4020\]):not(.bg-\[\#d4a84b\]) { color: #e2bc62 !important; }
+html[data-theme="dark"] .text-\[\#8b6914\]\/40 { color: rgba(226, 188, 98, 0.48) !important; }
+html[data-theme="dark"] .text-\[\#8a6d50\] { color: #b79f7d !important; }
+html[data-theme="dark"] .text-\[\#a08060\] { color: #a79070 !important; }
+html[data-theme="dark"] :is(.text-\[\#5a6472\], .text-\[\#52525b\]) { color: #b4becb !important; }
+
+/* Semantic accent text lifted for high contrast on dark surfaces */
+html[data-theme="dark"] :is(.text-\[\#1a3a6b\], .text-\[\#1a3a6b\]\/80, .text-\[\#1a2c4a\], .text-\[\#1a5c6b\], .text-\[\#1a5c8b\]) { color: #8cbcff !important; }
+html[data-theme="dark"] :is(.text-\[\#7a1c1c\], .text-\[\#7a1c1c\]\/70, .text-\[\#7a1c1c\]\/65, .text-\[\#7a1c1c\]\/60, .text-\[\#7a1c1c\]\/55, .text-\[\#8b1c1c\], .text-\[\#6b1c1c\], .text-\[\#9b1c1c\]) { color: #f48484 !important; }
+html[data-theme="dark"] :is(.text-\[\#9a2c12\], .text-\[\#9a3412\], .text-\[\#c2410c\]) { color: #fb9a6b !important; }
+html[data-theme="dark"] :is(.text-\[\#1a5c2a\], .text-\[\#2c6b3a\], .text-\[\#3a6a3a\], .text-\[\#3d6b2a\]) { color: #6ee090 !important; }
+html[data-theme="dark"] :is(.text-\[\#4a1c6b\], .text-\[\#4a1c6b\]\/70, .text-\[\#4a1c6b\]\/60, .text-\[\#6b1a8b\], .text-\[\#6b35a8\], .text-\[\#7a35c0\]) { color: #cfa0ff !important; }
+
+/* Keep crisp cream text on solid filled dark-accent buttons */
+html[data-theme="dark"] :is(.bg-\[\#3d2512\], .bg-\[\#1a3a6b\], .bg-\[\#1a5c2a\], .bg-\[\#7a1c1c\], .bg-\[\#8b6914\], .bg-\[\#4a1c6b\]).text-\[\#f2e0b6\] {
+  color: #f6ead0 !important;
+}
+
+/* Borders softened to warm antique gold */
+html[data-theme="dark"] [class*="border-[#8b6914]"] { border-color: rgba(212,168,75,0.34) !important; }
+html[data-theme="dark"] [class*="border-[#2c1a0e]"] { border-color: rgba(212,168,75,0.22) !important; }
+
+/* Form controls, inputs & dropdowns */
+html[data-theme="dark"] .input-scroll-name,
+html[data-theme="dark"] .input-rune-slot {
+  background: #19120c;
+  color: #f3e7cf;
+  border-color: rgba(212,168,75,0.38);
+}
+html[data-theme="dark"] .input-scroll-name:focus,
+html[data-theme="dark"] .input-rune-slot:focus {
+  background: #120d09;
+  border-color: #d4a84b;
+}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+  color: #8f7a5e;
+}
+html[data-theme="dark"] select option {
+  background-color: #211811;
+  color: #f3e7cf;
+}
+
+/* Utility buttons & HP controls in dark mode */
+html[data-theme="dark"] .util-btn {
+  background: linear-gradient(135deg, #2b1f15, #21170f);
+  border-color: rgba(212,168,75,0.32);
+  color: #ead8b8;
+}
+html[data-theme="dark"] .util-btn:hover {
+  background: linear-gradient(135deg, #3a2a1c, #2c1f14);
+  border-color: rgba(212,168,75,0.55);
+}
+html[data-theme="dark"] .util-btn-clear {
+  background: linear-gradient(135deg, rgba(138,32,32,0.28), rgba(92,20,20,0.24));
+  border-color: rgba(244,132,132,0.4);
+  color: #f6a0a0;
+}
+html[data-theme="dark"] .hp-btn-heal {
+  background: rgba(34,197,94,0.16);
+  border-color: rgba(74,222,128,0.45);
+  color: #6ee090;
+}
+html[data-theme="dark"] .hp-btn-dmg {
+  background: rgba(239,68,68,0.16);
+  border-color: rgba(248,113,113,0.45);
+  color: #f48484;
+}
+html[data-theme="dark"] .death-saves-panel {
+  background: linear-gradient(135deg, rgba(168,42,42,0.22) 0%, rgba(33,24,17,0.95) 100%);
+  border-color: rgba(244,132,132,0.4);
+}
+html[data-theme="dark"] .death-save-dot {
+  background: #302317;
+  border-color: rgba(212,168,75,0.45);
+}
+html[data-theme="dark"] .spell-stat-panel,
+html[data-theme="dark"] .spell-orb {
+  background: linear-gradient(160deg, rgba(146,68,204,0.18) 0%, rgba(33,24,17,0.94) 55%, rgba(146,68,204,0.12) 100%);
+  border-color: rgba(192,132,252,0.38);
+}
+html[data-theme="dark"] .spell-ability-chip {
+  color: #cfa0ff;
+  border-color: rgba(192,132,252,0.38);
+}
+html[data-theme="dark"] .type-chip {
+  background: rgba(40,29,21,0.9);
+  border-color: rgba(212,168,75,0.28);
+  color: #cbb187;
+}
+html[data-theme="dark"] .type-chip.active-player  { background: rgba(52,110,204,0.28); border-color: #60a5fa; color: #93c5fd; }
+html[data-theme="dark"] .type-chip.active-enemy   { background: rgba(185,48,48,0.28);  border-color: #f87171; color: #fca5a5; }
+html[data-theme="dark"] .type-chip.active-neutral { background: rgba(180,134,36,0.28); border-color: #e2bc62; color: #f4d68c; }
+html[data-theme="dark"] .type-chip.active-boss    { background: rgba(130,58,185,0.30); border-color: #c084fc; color: #ddb8ff; }
+
+/* Inspector header subtle dark gradient tint */
+html[data-theme="dark"] .inspector-panel > div:first-child {
+  background: linear-gradient(90deg, rgba(44,32,22,0.95) 0%, rgba(28,20,14,0.98) 100%) !important;
+}
+
+/* ── Semantic SVG icon tints (Pergamino light → Grimorio Oscuro luminous) ── */
+.svg-ink {
+  filter: brightness(0.28) sepia(1) hue-rotate(-10deg) saturate(3);
+}
+.svg-ink-player {
+  filter: brightness(0) saturate(100%) invert(18%) sepia(52%) saturate(1600%) hue-rotate(196deg) brightness(90%) contrast(95%);
+}
+.svg-type-player {
+  filter: brightness(0.25) sepia(1) hue-rotate(-10deg) saturate(3);
+}
+.svg-type-enemy {
+  filter: brightness(0.15) sepia(1) hue-rotate(330deg) saturate(3);
+}
+.svg-type-boss {
+  filter: brightness(0.15) sepia(1) hue-rotate(270deg) saturate(3);
+}
+.svg-type-neutral {
+  filter: brightness(0.3) sepia(1) hue-rotate(15deg) saturate(2);
+}
+
+/* Brighten dark monochrome SVG class/monster icons on dark backgrounds (preserves inline color filters) */
+html[data-theme="dark"] img[src$=".svg"],
+html[data-theme="dark"] img[src^="data:image/svg+xml"],
+html[data-theme="dark"] .svg-ink {
+  filter: brightness(0) saturate(100%) invert(88%) sepia(24%) saturate(520%) hue-rotate(344deg) brightness(98%) contrast(94%);
+}
+html[data-theme="dark"] .svg-ink-player,
+html[data-theme="dark"] .svg-type-player {
+  filter: brightness(0) saturate(100%) invert(76%) sepia(38%) saturate(1100%) hue-rotate(184deg) brightness(104%) contrast(96%);
+}
+html[data-theme="dark"] .svg-type-enemy {
+  filter: brightness(0) saturate(100%) invert(66%) sepia(42%) saturate(1450%) hue-rotate(316deg) brightness(102%) contrast(96%);
+}
+html[data-theme="dark"] .svg-type-boss {
+  filter: brightness(0) saturate(100%) invert(74%) sepia(34%) saturate(1200%) hue-rotate(234deg) brightness(102%) contrast(96%);
+}
+html[data-theme="dark"] .svg-type-neutral {
+  filter: brightness(0) saturate(100%) invert(82%) sepia(44%) saturate(650%) hue-rotate(4deg) brightness(98%) contrast(94%);
+}
+
+/* Action Toast slide-up animation */
+@keyframes toast-pop {
+  0%   { opacity: 0; transform: translate(-50%, 10px) scale(0.97); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.action-toast {
+  animation: toast-pop 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
 

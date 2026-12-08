@@ -442,8 +442,8 @@ export default function MonsterPickerModal({ onSelect, onClose }) {
                     <img
                       src={iconUrl}
                       alt={label}
-                      className="w-3.5 h-3.5"
-                      style={{ filter: active ? 'brightness(0) invert(0.95) sepia(0.2)' : 'brightness(0.35) sepia(1) hue-rotate(-10deg) saturate(3)' }}
+                      className={`w-3.5 h-3.5 ${active ? '' : 'svg-ink'}`}
+                      style={active ? { filter: 'brightness(0) invert(0.95) sepia(0.2)' } : undefined}
                     />
                   ) : null}
                   {!iconUrl && <span>{label}</span>}
@@ -490,8 +490,7 @@ export default function MonsterPickerModal({ onSelect, onClose }) {
                       <img
                         src={monsterIcons[m.monsterType]}
                         alt={m.monsterType}
-                        className="w-4 h-4 flex-shrink-0"
-                        style={{ filter: 'brightness(0.35) sepia(1) hue-rotate(-10deg) saturate(3)' }}
+                        className="w-4 h-4 flex-shrink-0 svg-ink"
                       />
                     ) : null}
                     <span className="text-xs font-bold text-[#2c1a0e] group-hover:text-[#7a1c1c] truncate">

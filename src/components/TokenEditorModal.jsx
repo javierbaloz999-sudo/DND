@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import {
   TOKEN_FRAMES,
   resolveTokenFrame,
+  loadCustomTokenColors,
+  saveCustomTokenColor,
+  deleteCustomTokenColor,
   loadImageFromFile,
   loadImageFromSrc,
   renderTokenCanvas,
@@ -11,22 +14,30 @@ import {
 import TokenAvatar from './TokenAvatar.jsx';
 
 const FRAME_ORDER = [
-  'auto', 'gold', 'blue', 'crimson', 'purple', 'emerald', 'silver', 'bronze', 'obsidian', 'none',
+  'gold', 'blue', 'crimson', 'purple', 'emerald', 'silver', 'bronze', 'obsidian', 'none',
 ];
 
 export default function TokenEditorModal({
   creatureName = '',
   creatureType = 'enemy',
   initialToken = '',
-  initialFrame = 'auto',
+  initialFrame = 'gold',
   initialMode = 'circle',
+  titleLabel = 'Peana / Retrato',
+  saveLabel = 'Guardar peana',
+  removeLabel = 'Quitar peana',
+  outputSize = 256,
   onSave,
   onRemove,
   onClose,
 }) {
   const [imgEl, setImgEl] = useState(null);
   const [mode, setMode] = useState(initialMode || 'circle'); // 'circle' | 'cutout'
-  const [frame, setFrame] = useState(initialFrame || 'auto');
+  const [frame, setFrame] = useState(!initialFrame || initialFrame === 'auto' ? 'gold' : initialFrame);
+  const [customColors, setCustomColors] = useState(() => loadCustomTokenColors());
+  const [addingColor, setAddingColor] = useState(false);
+  const [newColorHex, setNewColorHex] = useState('#14b8a6');
+  const [newColorName, setNewColorName] = useState('');
   const [zoom, setZoom] = useState(1.08);
   const [offsetX, setOffsetX] = useState(0);
   const [offsetY, setOffsetY] = useState(0);
@@ -187,13 +198,31 @@ export default function TokenEditorModal({
           offsetX,
           offsetY,
           tolerance,
-          size: 256,
+          size: outputSize,
         });
     onSave({ token: dataUrl, tokenFrame: frame, tokenMode: mode });
     onClose();
   };
 
-  const resolvedFrame = resolveTokenFrame(frame, creatureType);
+  const resolvedFrame = resolveTokenFrame(frame);
+  const activeCustomEntry = customColors.find(c => c.hex === String(frame || '').toLowerCase());
+  const activeFrameLabel = TOKEN_FRAMES[frame]?.label || activeCustomEntry?.label || resolvedFrame.label;
+
+  const handleSaveCustomColor = () => {
+    const next = saveCustomTokenColor(newColorHex, newColorName);
+    setCustomColors(next);
+    setFrame(newColorHex.toLowerCase());
+    setNewColorName('');
+    setAddingColor(false);
+  };
+
+  const handleDeleteCustomColor = (hex) => {
+    const next = deleteCustomTokenColor(hex);
+    setCustomColors(next);
+    if (String(frame || '').toLowerCase() === hex) {
+      setFrame('gold');
+    }
+  };
 
   return createPortal(
     <div
@@ -213,7 +242,7 @@ export default function TokenEditorModal({
           <div className="flex items-center gap-2 min-w-0">
             <i className="ph-bold ph-user-circle text-[#8b6914] text-lg flex-shrink-0"></i>
             <h3 className="font-cinzel text-[#2c1a0e] text-sm font-black tracking-wide truncate">
-              Peana / Retrato {creatureName ? `— ${creatureName}` : ''}
+              {titleLabel} {creatureName ? `— ${creatureName}` : ''}
             </h3>
           </div>
           <button
@@ -350,46 +379,37 @@ export default function TokenEditorModal({
               </button>
             </div>
 
-            {/* Mode selector */}
+            {/* Mode / Shape selector */}
             <div className="flex flex-col gap-1.5">
               <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
-                Estilo de recorte
+                Forma y estilo de marco
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleModeSwitch('circle')}
-                  className={`text-left rounded-lg border px-2.5 py-2 transition-colors ${
-                    mode === 'circle'
-                      ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
-                      : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/35 hover:border-[#8b6914]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <i className="ph-bold ph-circle text-sm"></i>
-                    Recorte circular
-                  </div>
-                  <div className={`text-[10px] mt-0.5 leading-tight ${mode === 'circle' ? 'opacity-80' : 'text-[#6b4c2a]'}`}>
-                    Ideal para retratos y peanas con fondo texturizado.
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleModeSwitch('cutout')}
-                  className={`text-left rounded-lg border px-2.5 py-2 transition-colors ${
-                    mode === 'cutout'
-                      ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
-                      : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/35 hover:border-[#8b6914]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <i className="ph-bold ph-magic-wand text-sm"></i>
-                    Quitar esquinas
-                  </div>
-                  <div className={`text-[10px] mt-0.5 leading-tight ${mode === 'cutout' ? 'opacity-80' : 'text-[#6b4c2a]'}`}>
-                    Borra el fondo liso exterior y conserva sombreros o armas sobresaliendo.
-                  </div>
-                </button>
+              <div className="grid grid-cols-5 gap-1">
+                {[
+                  { id: 'circle', label: 'Circular',   icon: 'ph-circle',       tip: 'Peana redonda clásica' },
+                  { id: 'cutout', label: 'Sin fondo',  icon: 'ph-magic-wand',   tip: 'Borra el fondo liso exterior y conserva detalles sobresaliendo' },
+                  { id: 'square', label: 'Cuadrado',   icon: 'ph-square',       tip: 'Marco cuadrado 1:1 con esquinas redondeadas' },
+                  { id: 'rect',   label: 'Vertical',   icon: 'ph-rectangle',    tip: 'Marco rectangular vertical (3:4), ideal para estandartes o retratos' },
+                  { id: 'wide',   label: 'Horizontal', icon: 'ph-browser',      tip: 'Marco rectangular horizontal (4:3), ideal para placas o insignias' },
+                ].map(opt => {
+                  const active = mode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleModeSwitch(opt.id)}
+                      title={opt.tip}
+                      className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-2 transition-colors ${
+                        active
+                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-sm'
+                          : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/35 hover:border-[#8b6914]'
+                      }`}
+                    >
+                      <i className={`ph-bold ${opt.icon} text-base ${opt.id === 'rect' ? 'rotate-90' : ''}`}></i>
+                      <span className="text-[9.5px] font-bold leading-tight text-center">{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -431,17 +451,17 @@ export default function TokenEditorModal({
               </div>
             )}
 
-            {/* Ring color selector */}
+            {/* Ring color selector + custom palette */}
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
                   Color del contorno
                 </label>
-                <span className="text-[10px] font-bold text-[#5c3317]">
-                  {TOKEN_FRAMES[frame]?.label || 'Automático'}
-                  {frame === 'auto' ? ` (${resolvedFrame.label})` : ''}
+                <span className="text-[10px] font-bold text-[#5c3317] truncate">
+                  {activeFrameLabel}
                 </span>
               </div>
+
               <div className="flex flex-wrap gap-1.5">
                 {FRAME_ORDER.map(id => {
                   const opt = TOKEN_FRAMES[id];
@@ -470,7 +490,100 @@ export default function TokenEditorModal({
                     </button>
                   );
                 })}
+
+                {/* User's saved custom palette colors */}
+                {customColors.map(cc => {
+                  const active = String(frame || '').toLowerCase() === cc.hex;
+                  return (
+                    <div
+                      key={cc.hex}
+                      className={`inline-flex items-center rounded-lg border text-[11px] font-bold transition-all overflow-hidden ${
+                        active
+                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-sm'
+                          : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/35 hover:border-[#8b6914]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setFrame(cc.hex)}
+                        title={`${cc.label} (${cc.hex})`}
+                        className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1"
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/25 flex-shrink-0"
+                          style={{ background: cc.hex }}
+                        />
+                        <span className="text-[10px] max-w-[6rem] truncate">{cc.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCustomColor(cc.hex)}
+                        title={`Quitar "${cc.label}" de tu paleta`}
+                        aria-label={`Quitar color ${cc.label}`}
+                        className={`pr-1.5 pl-0.5 py-1 transition-colors ${
+                          active ? 'text-[#f2e0b6]/70 hover:text-white' : 'text-[#8a6d50] hover:text-[#7a1c1c]'
+                        }`}
+                      >
+                        <i className="ph-bold ph-x text-[9px]"></i>
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {/* Add custom color toggle button */}
+                <button
+                  type="button"
+                  onClick={() => setAddingColor(v => !v)}
+                  title="Añadir un nuevo color a tu paleta permanente de peanas"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed text-[10px] font-bold transition-colors ${
+                    addingColor
+                      ? 'bg-[#1a3a6b] text-[#f2e0b6] border-[#1a3a6b]'
+                      : 'bg-[#faf4e8]/70 text-[#1a3a6b] border-[#1a3a6b]/45 hover:bg-[#1a3a6b]/10'
+                  }`}
+                >
+                  <i className={`ph-bold ${addingColor ? 'ph-x' : 'ph-plus'} text-[10px]`}></i>
+                  <span>Nuevo color</span>
+                </button>
               </div>
+
+              {/* Inline custom color creator (live previews on the token ring) */}
+              {addingColor && (
+                <div className="mt-1 rounded-lg bg-[#faf4e8] border border-[#8b6914]/45 p-2 flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="color"
+                      value={newColorHex}
+                      onChange={e => {
+                        const hex = e.target.value.toLowerCase();
+                        setNewColorHex(hex);
+                        setFrame(hex);
+                      }}
+                      title="Elegir color"
+                      className="w-7 h-7 rounded cursor-pointer border border-[#8b6914]/40 bg-transparent p-0"
+                    />
+                    <span className="text-[10px] font-mono font-bold text-[#5c3317] uppercase">
+                      {newColorHex}
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newColorName}
+                    onChange={e => setNewColorName(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleSaveCustomColor(); } }}
+                    placeholder="Nombre (ej. Turquesa, Solar…)"
+                    maxLength={24}
+                    className="flex-1 min-w-[7rem] bg-white border border-[#8b6914]/40 rounded px-2 py-1 text-[11px] text-[#2c1a0e] focus:border-[#8b6914] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCustomColor}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#144820] text-[#f2e0b6] text-[10px] font-bold transition-colors"
+                  >
+                    <i className="ph-bold ph-floppy-disk text-xs"></i>
+                    Guardar
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -485,7 +598,7 @@ export default function TokenEditorModal({
                 className="inline-flex items-center gap-1 text-xs font-bold text-[#7a1c1c] hover:bg-[#7a1c1c]/10 px-2.5 py-1.5 rounded-lg transition-colors"
               >
                 <i className="ph-bold ph-trash text-xs"></i>
-                Quitar peana
+                {removeLabel}
               </button>
             )}
           </div>
@@ -504,7 +617,7 @@ export default function TokenEditorModal({
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#144820] disabled:opacity-45 text-[#f2e0b6] text-xs font-bold transition-colors"
             >
               <i className="ph-bold ph-check text-xs"></i>
-              Guardar peana
+              {saveLabel}
             </button>
           </div>
         </div>

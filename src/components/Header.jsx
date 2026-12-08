@@ -18,6 +18,14 @@ export default function Header({
   sessionActive = false,
   sessionSyncing = false,
   onStopSession = null,
+  isDark = false,
+  onToggleTheme = null,
+  canUndo = false,
+  canRedo = false,
+  undoLabel = '',
+  redoLabel = '',
+  onUndo = null,
+  onRedo = null,
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
 
@@ -207,6 +215,40 @@ export default function Header({
                 </>
               )}
 
+              {/* Undo / Redo history pair */}
+              {onUndo && onRedo && (
+                <div className="flex items-center gap-0.5 bg-[#3d2512]/35 rounded-lg p-0.5 border border-[#d4a84b]/20">
+                  <button
+                    type="button"
+                    onClick={onUndo}
+                    disabled={!canUndo}
+                    title={canUndo ? `Deshacer: ${undoLabel} (Ctrl+Z)` : 'Nada que deshacer (Ctrl+Z)'}
+                    aria-label="Deshacer"
+                    className={`p-1.5 rounded transition-colors ${
+                      canUndo
+                        ? 'text-[#f2e0b6] hover:bg-[#5c3317]/80 hover:text-[#f2d08b]'
+                        : 'text-[#8b6914]/40 cursor-not-allowed'
+                    }`}
+                  >
+                    <i className="ph-bold ph-arrow-u-up-left text-sm" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRedo}
+                    disabled={!canRedo}
+                    title={canRedo ? `Rehacer: ${redoLabel} (Ctrl+Y)` : 'Nada que rehacer (Ctrl+Y)'}
+                    aria-label="Rehacer"
+                    className={`p-1.5 rounded transition-colors ${
+                      canRedo
+                        ? 'text-[#f2e0b6] hover:bg-[#5c3317]/80 hover:text-[#f2d08b]'
+                        : 'text-[#8b6914]/40 cursor-not-allowed'
+                    }`}
+                  >
+                    <i className="ph-bold ph-arrow-u-up-right text-sm" />
+                  </button>
+                </div>
+              )}
+
               <button
                 onClick={onReset}
                 title="Reiniciar Combate"
@@ -215,6 +257,19 @@ export default function Header({
                 <i className="ph-bold ph-arrow-counter-clockwise text-xl"></i>
               </button>
             </>
+          )}
+
+          {/* Theme toggle (Pergamino / Grimorio Oscuro) */}
+          {onToggleTheme && (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              title={isDark ? 'Cambiar a tema Pergamino (claro)' : 'Cambiar a tema Grimorio Oscuro'}
+              aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+              className="flex items-center justify-center p-2 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2d08b] transition-colors shadow-sm"
+            >
+              <i className={`ph-bold ${isDark ? 'ph-sun' : 'ph-moon-stars'} text-base`} />
+            </button>
           )}
 
         </div>

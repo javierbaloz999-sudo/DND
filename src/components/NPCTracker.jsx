@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { generateId } from '../utils/index.jsx';
 import { NPC_NAMES, RACE_LIST } from '../data/npcNames.js';
 import TokenAvatar from './TokenAvatar.jsx';
-import TokenEditorModal from './TokenEditorModal.jsx';
+
+const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 
 const ATTITUDE_CONFIG = [
   { label: 'Hostil',       cls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/40',   icon: 'ph-warning' },
@@ -505,22 +506,24 @@ export default function NPCTracker({ onSendToCombat = null, onOpenShop = null })
 
       {/* Token Editor Modal for selected NPC */}
       {tokenEditorNpc && (
-        <TokenEditorModal
-          creatureName={tokenEditorNpc.name || 'PNJ'}
-          creatureType={tokenEditorNpc.attitude === 0 ? 'enemy' : 'neutral'}
-          initialToken={tokenEditorNpc.token || ''}
-          initialFrame={tokenEditorNpc.tokenFrame || 'auto'}
-          initialMode={tokenEditorNpc.tokenMode || 'circle'}
-          onSave={({ token, tokenFrame, tokenMode }) => {
-            updateNPCFields(tokenEditorNpc.id, { token, tokenFrame, tokenMode });
-            setTokenEditorNpcId(null);
-          }}
-          onRemove={() => {
-            updateNPCFields(tokenEditorNpc.id, { token: '', tokenFrame: 'auto', tokenMode: 'circle' });
-            setTokenEditorNpcId(null);
-          }}
-          onClose={() => setTokenEditorNpcId(null)}
-        />
+        <Suspense fallback={null}>
+          <TokenEditorModal
+            creatureName={tokenEditorNpc.name || 'PNJ'}
+            creatureType={tokenEditorNpc.attitude === 0 ? 'enemy' : 'neutral'}
+            initialToken={tokenEditorNpc.token || ''}
+            initialFrame={tokenEditorNpc.tokenFrame || 'auto'}
+            initialMode={tokenEditorNpc.tokenMode || 'circle'}
+            onSave={({ token, tokenFrame, tokenMode }) => {
+              updateNPCFields(tokenEditorNpc.id, { token, tokenFrame, tokenMode });
+              setTokenEditorNpcId(null);
+            }}
+            onRemove={() => {
+              updateNPCFields(tokenEditorNpc.id, { token: '', tokenFrame: 'auto', tokenMode: 'circle' });
+              setTokenEditorNpcId(null);
+            }}
+            onClose={() => setTokenEditorNpcId(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

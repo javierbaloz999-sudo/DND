@@ -1,21 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
-import { useCombatLogic } from './hooks/useCombatLogic.js';
-import { useSyncSession } from './hooks/useSyncSession.js';
-import { usePartyTreasury } from './hooks/usePartyTreasury.js';
-import { PLAYER_EDITABLE_FIELDS } from './firebase/sessionService.js';
-import ConcentrationModal from './components/ConcentrationModal.jsx';
-import PartyTreasuryModal from './components/PartyTreasuryModal.jsx';
-import ShopModal from './components/ShopModal.jsx';
-import DiceTray from './components/DiceTray.jsx';
-import Header from './components/Header.jsx';
-import Sidebar from './components/Sidebar.jsx';
-import CombatList from './components/CombatList.jsx';
-import CreatureInspector from './components/CreatureInspector.jsx';
-import NPCTracker from './components/NPCTracker.jsx';
-import SessionTracker from './components/SessionTracker.jsx';
-import PlayerView from './components/PlayerView.jsx';
-import PlayerViewPopup from './components/PlayerViewPopup.jsx';
-import RollLog from './components/RollLog.jsx';
+import { lazy, Suspense } from 'react';
+import { useTheme } from './hooks/useTheme.js';
+
+const DMApp           = lazy(() => import('./components/DMApp.jsx'));
+const PlayerView      = lazy(() => import('./components/PlayerView.jsx'));
+const PlayerViewPopup = lazy(() => import('./components/PlayerViewPopup.jsx'));
 
 // Detect player view via URL query params (?session=X&char=Y)
 const urlParams  = new URLSearchParams(window.location.search);
@@ -24,430 +12,43 @@ const urlChar    = urlParams.get('char');
 const IS_PLAYER  = Boolean(urlSession && urlChar);
 const IS_POPUP   = IS_PLAYER && urlParams.get('mode') === 'popup';
 
-export default function App() {
-  // ── Player mode: render the player sheet, nothing else ─────────────────
-  if (IS_PLAYER) {
-    if (IS_POPUP) return <PlayerViewPopup sessionId={urlSession} shareToken={urlChar} />;
-    return <PlayerView sessionId={urlSession} shareToken={urlChar} />;
-  }
-
-  return <DMApp />;
+function AppLoader() {
+  return (
+    <div className="min-h-screen bg-[#f2e8d5] flex items-center justify-center">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <i className="ph-bold ph-circle-notch text-[#8b6914] text-4xl animate-spin" />
+        <p className="font-cinzel text-[#8b6914] text-sm">
+          {IS_PLAYER ? 'Abriendo hoja de personaje…' : 'Preparando tablero de DM…'}
+        </p>
+      </div>
+    </div>
+  );
 }
 
-function DMApp() {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeView, setActiveView] = useState('combat');
-  const [localRollLog, setLocalRollLog] = useState([]);
-  const [selectedCreatureId, setSelectedCreatureId] = useState(null);
-  const [inspectorTab, setInspectorTab] = useState('combate');
-  const [followTurn, setFollowTurn] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('dndTracker_FollowTurn') || 'true'); } catch { return true; }
-  });
-  const [treasuryOpen, setTreasuryOpen] = useState(false);
-  const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
-
-  const openShop = (attitude = 2, merchantName = '') => {
-    setShopState({ open: true, attitude, merchantName: merchantName || '' });
-  };
-
-  const combat = useCombatLogic({
-    shortcutsEnabled: activeView === 'combat',
-  });
-  const party = usePartyTreasury();
-
-  // Clear selection if the inspected creature was removed
-  const selectedCreature = combat.creatures.find(c => c.id === selectedCreatureId) || null;
-  useEffect(() => {
-    if (selectedCreatureId && !selectedCreature) {
-      setSelectedCreatureId(null);
-    }
-  }, [selectedCreatureId, selectedCreature]);
-
-  const handleSelectCreature = (creatureId, tab = null) => {
-    if (tab) {
-      setSelectedCreatureId(creatureId);
-      setInspectorTab(tab);
-      return;
-    }
-    setSelectedCreatureId(creatureId);
-  };
-
-  const sync = useSyncSession(
-    combat.creatures,
-    combat.round,
-    combat.turnIndex,
-    {
-      onRemoteCreatureUpdate: (id, fields) => combat.updateCreature(id, fields),
-    }
-  );
-
-  useEffect(() => {
-    try { localStorage.setItem('dndTracker_FollowTurn', JSON.stringify(followTurn)); } catch {}
-  }, [followTurn]);
-
-  // Auto-follow active turn creature in Inspector when enabled
-  useEffect(() => {
-    if (!followTurn || combat.viewMode !== 'combat' || combat.turnIndex < 0) return;
-    const active = combat.creatures[combat.turnIndex];
-    if (active && selectedCreatureId) {
-      setSelectedCreatureId(active.id);
-    }
-  }, [followTurn, combat.viewMode, combat.turnIndex]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Listen for DM dice rolls — add to local log and Firebase (when session active & not secret)
-  useEffect(() => {
-    const handler = (e) => {
-      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
-      const entry = { name: 'DM', total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret: Boolean(secret) };
-      setLocalRollLog(prev => [...prev, entry].slice(-100));
-      if (sync.active && !secret) sync.appendRoll(entry);
-    };
-    window.addEventListener('dnd-roll-result', handler);
-    return () => window.removeEventListener('dnd-roll-result', handler);
-  }, [sync.active, sync.appendRoll]);
-
-  // Merge: when session active include DM secret rolls locally alongside Firebase rolls
-  const rollLog = sync.active
-    ? [...sync.rollLog, ...localRollLog.filter(r => r.secret)].sort((a, b) => (a.ts || 0) - (b.ts || 0))
-    : localRollLog;
-  const handleClearRolls = () => {
-    setLocalRollLog([]);
-    if (sync.active) sync.clearRolls();
-  };
-
-  // When DM gives a shop item to a player creature, push it directly to Firebase
-  // because 'items' is in PLAYER_EDITABLE_FIELDS and the bulk sync skips it.
-  const handleGiveItemToPlayer = (creatureId, itemObj) => {
-    if (sync.active && sync.permissions[creatureId]) {
-      const creature = combat.creatures.find(c => c.id === creatureId);
-      if (creature) {
-        const existing = (creature.items || []).find(it => it.name === itemObj.name);
-        const nextItems = existing
-          ? (creature.items || []).map(it =>
-              it.id === existing.id ? { ...it, quantity: it.quantity + itemObj.quantity } : it
-            )
-          : [...(creature.items || []), itemObj];
-        sync.immediateHpSync(creatureId, { items: nextItems });
-      }
-    }
-    combat.addItemToCreature(creatureId, itemObj);
-  };
-
-  // Queue DM edits on PLAYER_EDITABLE_FIELDS so they flush to Firestore right after
-  // combat.creatures commits (bypasses debounced bulk sync which skips editable fields).
-  const pendingDmSyncRef = useRef(new Map());
-  const queuePlayerSync = (id, fields) => {
-    if (!sync.active || !sync.permissions[id]) return;
-    const set = pendingDmSyncRef.current.get(id) || new Set();
-    fields.forEach(f => set.add(f));
-    pendingDmSyncRef.current.set(id, set);
-  };
-  const queueAllEditablePlayersSync = (fields) => {
-    if (!sync.active) return;
-    Object.entries(sync.permissions).forEach(([id, canEd]) => {
-      if (canEd) queuePlayerSync(id, fields);
-    });
-  };
-
-  useEffect(() => {
-    if (!sync.active || pendingDmSyncRef.current.size === 0) return;
-    const entries = [...pendingDmSyncRef.current.entries()];
-    pendingDmSyncRef.current.clear();
-    entries.forEach(([id, fieldSet]) => {
-      if (!sync.permissions[id]) return;
-      const creature = combat.creatures.find(c => c.id === id);
-      if (!creature) return;
-      const payload = {};
-      fieldSet.forEach(f => {
-        if (creature[f] !== undefined) payload[f] = creature[f];
-      });
-      if (Object.keys(payload).length > 0) {
-        sync.immediateHpSync(id, payload);
-      }
-    });
-  }, [combat.creatures, sync.active, sync.permissions, sync.immediateHpSync]);
-
-  // For editable player creatures, ANY change to PLAYER_EDITABLE_FIELDS must bypass
-  // the bulk sync and push immediately to Firestore.
-  const handleCreatureUpdate = (id, fields) => {
-    combat.updateCreature(id, fields);
-    if (sync.active && sync.permissions[id]) {
-      const editableUpdate = Object.fromEntries(
-        Object.entries(fields).filter(([k]) => PLAYER_EDITABLE_FIELDS.includes(k))
-      );
-      if (Object.keys(editableUpdate).length > 0) {
-        sync.immediateHpSync(id, editableUpdate);
-      }
-    }
-  };
-
-  // For editable player creatures, DM condition changes must bypass the bulk sync
-  // (conditions is in PLAYER_EDITABLE_FIELDS so bulk sync skips it).
-  // We use immediateHpSync to write them directly to Firestore.
-  const handleToggleCondition = (id, cond) => {
-    combat.toggleCondition(id, cond);
-    if (sync.active && sync.permissions[id]) {
-      const creature = combat.creatures.find(c => c.id === id);
-      if (creature) {
-        const a = creature.conditions || [];
-        const next = a.includes(cond) ? a.filter(x => x !== cond) : [...a, cond];
-        sync.immediateHpSync(id, { conditions: next });
-      }
-    }
-  };
-
-  // For editable player creatures, DM HP/damage changes must bypass the bulk sync
-  // (currentHp, tempHp, deathSaves, conditions are all in PLAYER_EDITABLE_FIELDS).
-  const handleApplyHpChange = (id, isDamage, amount) => {
-    const parsed = parseInt(amount, 10);
-    if (isNaN(parsed) || parsed <= 0) return;
-
-    if (sync.active && sync.permissions[id]) {
-      const c = combat.creatures.find(x => x.id === id);
-      if (c) {
-        let hp = c.currentHp, tmp = c.tempHp || 0;
-        if (isDamage) {
-          const abs = Math.min(tmp, parsed);
-          tmp = tmp - abs;
-          hp  = Math.max(0, hp - (parsed - abs));
-        } else {
-          hp = Math.min(c.maxHp, hp + parsed);
-        }
-        const ds = (hp > 0 && c.type === 'player') ? { successes: 0, failures: 0 } : c.deathSaves;
-        let newConditions = [...(c.conditions || [])];
-        if (isDamage && hp === 0 && newConditions.includes('Concentración')) {
-          newConditions = newConditions.filter(cond => cond !== 'Concentración');
-        }
-        if (c.type === 'player') {
-          if (c.currentHp > 0 && hp === 0 && !newConditions.includes('Inconsciente')) {
-            newConditions = [...newConditions, 'Inconsciente'];
-          } else if (c.currentHp === 0 && hp > 0) {
-            newConditions = newConditions.filter(cond => cond !== 'Inconsciente');
-          }
-        }
-        sync.immediateHpSync(id, { currentHp: hp, tempHp: tmp, deathSaves: ds, conditions: newConditions });
-      }
-    }
-    combat.applyHpChange(id, isDamage, parsed);
-  };
-
-  const activeTurnCreature = combat.creatures[combat.turnIndex] || null;
-  const selectedIsTurn = Boolean(
-    selectedCreature && activeTurnCreature && (
-      activeTurnCreature.id === selectedCreature.id ||
-      (selectedCreature.groupId && activeTurnCreature.groupId === selectedCreature.groupId)
-    )
-  );
-
-  const handleSendNpcToCombat = (npc) => {
-    const descParts = [];
-    if (npc.tags) descParts.push(`Rol / Raza: ${npc.tags}`);
-    if (npc.voiceRef) descParts.push(`Voz: ${npc.voiceRef}`);
-    if (npc.notes) descParts.push(npc.notes);
-    combat.handleAddCreature({
-      name: npc.name,
-      type: npc.attitude === 0 ? 'enemy' : 'neutral',
-      hp: 10,
-      ac: 10,
-      actionDescription: descParts.join('\n'),
-      token: npc.token || '',
-      tokenFrame: npc.tokenFrame || 'auto',
-      tokenMode: npc.tokenMode || 'circle',
-    });
-  };
-
-  const players = combat.creatures.filter(c => c.type === 'player');
+export default function App() {
+  const { isDark, toggleTheme } = useTheme();
 
   return (
-    <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
-
-      <DiceTray />
-      <RollLog entries={rollLog} onClear={handleClearRolls} />
-
-      <ConcentrationModal
-        concCheck={combat.concCheck}
-        onBreakConcentration={(creatureId) => handleToggleCondition(creatureId, 'Concentración')}
-        onClose={() => combat.setConcCheck(null)}
-      />
-
-      <PartyTreasuryModal
-        isOpen={treasuryOpen}
-        onClose={() => setTreasuryOpen(false)}
-        treasury={party.treasury}
-        players={players}
-        onAddPartyCoins={party.addPartyCoins}
-        onSpendPartyCoins={party.spendPartyCoins}
-        onSetPartyCoinDirect={party.setPartyCoinDirect}
-        onTransferPartyToPlayer={party.transferPartyToPlayer}
-        onTransferPlayerToParty={party.transferPlayerToParty}
-        onSplitCoinsAmongPlayers={party.splitCoinsAmongPlayers}
-        onAddPartyItem={party.addPartyItem}
-        onUpdatePartyItemQty={party.updatePartyItemQty}
-        onRemovePartyItem={party.removePartyItem}
-        onMovePartyItemToPlayer={party.movePartyItemToPlayer}
-        onLogExternalGift={party.logExternalGift}
-        onClearLog={party.clearLog}
-        onUpdateCreature={handleCreatureUpdate}
-        onGiveItemToPlayer={handleGiveItemToPlayer}
-      />
-
-      {shopState.open && (
-        <ShopModal
-          onClose={() => setShopState(s => ({ ...s, open: false }))}
-          players={players}
-          initialAttitude={shopState.attitude}
-          merchantName={shopState.merchantName}
-          partyTreasury={party.treasury}
-          onSpendPartyCoins={party.spendPartyCoins}
-          onAddPartyItem={party.addPartyItem}
-          onUpdateCreature={handleCreatureUpdate}
-          onLogExternalGift={party.logExternalGift}
-          onGiveItem={handleGiveItemToPlayer}
-        />
-      )}
-
-      <Header
-        round={combat.round}
-        viewMode={combat.viewMode}
-        activeView={activeView}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen(o => !o)}
-        onNextTurn={combat.nextTurn}
-        onPrevTurn={combat.prevTurn}
-        onReset={combat.resetCombat}
-        onViewChange={setActiveView}
-        partyTreasury={party.treasury}
-        onOpenTreasury={() => setTreasuryOpen(true)}
-        onOpenShop={() => openShop(2, '')}
-        sessionActive={sync.active}
-        sessionSyncing={sync.syncing}
-        onStopSession={sync.stopSession}
-      />
-
-      <main
-        className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 lg:h-[calc(100vh-4.75rem)] lg:overflow-hidden ${
-          activeView === 'combat' ? 'max-w-[1760px]' : 'max-w-7xl'
-        }`}
-      >
-        {activeView === 'combat' && (
-          <>
-            <Sidebar
-              isOpen={sidebarOpen}
-              creatures={combat.creatures}
-              round={combat.round}
-              turnIndex={combat.turnIndex}
-              onAddCreature={combat.handleAddCreature}
-              onImportCreatures={combat.importEncounterCreatures}
-              onConfigureCombat={combat.startOrReorderCombat}
-              onClear={combat.clearNPCs}
-              onExport={combat.exportCombat}
-              onImport={combat.handleFileUpload}
-              fileInputRef={combat.fileInputRef}
-              viewMode={combat.viewMode}
-              onExitCombat={combat.exitCombat}
-              // Session sync props
-              sessionActive={sync.active}
-              sessionPlayerUrls={sync.playerUrls}
-              sessionPermissions={sync.permissions}
-              sessionSyncing={sync.syncing}
-              onStartSession={sync.startSession}
-              onStopSession={sync.stopSession}
-              onSetPlayerPermission={sync.setPermission}
-              onOpenShop={() => openShop(2, '')}
-            />
-
-            <CombatList
-              creatures={combat.creatures}
-              turnIndex={combat.turnIndex}
-              nextCreatureIndex={combat.nextCreatureIndex}
-              hpFlash={combat.hpFlash}
-              viewMode={combat.viewMode}
-              selectedCreatureId={selectedCreature?.id || null}
-              selectedTab={inspectorTab}
-              onSelectCreature={handleSelectCreature}
-              onExitCombat={combat.exitCombat}
-              onToggleInCombat={combat.toggleInCombat}
-              onUpdate={handleCreatureUpdate}
-              onRemove={combat.removeCreature}
-              onDuplicate={combat.duplicateCreature}
-              onAddMemberToGroup={combat.addMemberToGroup}
-              onRemoveGroup={combat.removeGroup}
-              onUpdateGroupInitiative={combat.updateGroupInitiative}
-              onUpdateGroupName={combat.updateGroupName}
-              onToggleGroupInCombat={combat.toggleGroupInCombat}
-              onRestoreAllHp={() => {
-                queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions']);
-                combat.restoreAllHp();
-              }}
-              onPartyRest={(restType) => {
-                queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
-                combat.applyPartyRest(restType);
-              }}
-              skipDefeated={combat.skipDefeated}
-              onToggleSkipDefeated={() => combat.setSkipDefeated(v => !v)}
-              followTurn={followTurn}
-              onToggleFollowTurn={() => setFollowTurn(v => !v)}
-              onApplyHpChange={handleApplyHpChange}
-              onToggleCondition={handleToggleCondition}
-              onToggleResistance={combat.toggleResistance}
-              onToggleImmunity={combat.toggleImmunity}
-              onToggleVulnerability={combat.toggleVulnerability}
-              onToggleDeathSave={(id, kind) => {
-                queuePlayerSync(id, ['deathSaves', 'currentHp', 'conditions']);
-                combat.toggleDeathSave(id, kind);
-              }}
-              onToggleBossStat={combat.toggleBossStat}
-              partyTreasury={party.treasury}
-              onTransferPartyToPlayer={party.transferPartyToPlayer}
-              onTransferPlayerToParty={party.transferPlayerToParty}
-            />
-
-            {selectedCreature && (
-              <CreatureInspector
-                creature={selectedCreature}
-                activeTab={inspectorTab}
-                onTabChange={setInspectorTab}
-                onClose={() => setSelectedCreatureId(null)}
-                isTurn={selectedIsTurn}
-                viewMode={combat.viewMode}
-                onUpdate={handleCreatureUpdate}
-                onToggleResistance={combat.toggleResistance}
-                onToggleImmunity={combat.toggleImmunity}
-                onToggleVulnerability={combat.toggleVulnerability}
-                onToggleArmorProf={(id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); }}
-                onToggleWeaponProf={(id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); }}
-                onUpdateStat={(id, stat, val) => { queuePlayerSync(id, ['stats']); combat.updateStat(id, stat, val); }}
-                onUpdateWeapon={(id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); }}
-                onAddWeapon={(id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); }}
-                onRemoveWeapon={(id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); }}
-                onAddSpell={(id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); }}
-                onAddSpells={(id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); }}
-                onRemoveSpell={(id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); }}
-                onSetCharacterClass={(id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); }}
-                onSetCreatureLevel={(id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); }}
-                onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
-                onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
-                onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
-                onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
-                onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
-                onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
-                onRemoveItem={(id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); }}
-                onUpdateItem={(id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); }}
-                onAddNote={(id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); }}
-                onRemoveNote={(id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); }}
-                onUpdateNote={(id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); }}
-              />
-            )}
-          </>
-        )}
-        {activeView === 'npcs' && (
-          <NPCTracker
-            onSendToCombat={handleSendNpcToCombat}
-            onOpenShop={(attitude, merchantName) => openShop(attitude, merchantName)}
+    <Suspense fallback={<AppLoader />}>
+      {IS_PLAYER ? (
+        IS_POPUP ? (
+          <PlayerViewPopup
+            sessionId={urlSession}
+            shareToken={urlChar}
+            isDark={isDark}
+            onToggleTheme={toggleTheme}
           />
-        )}
-        {activeView === 'session' && <SessionTracker />}
-      </main>
-    </div>
+        ) : (
+          <PlayerView
+            sessionId={urlSession}
+            shareToken={urlChar}
+            isDark={isDark}
+            onToggleTheme={toggleTheme}
+          />
+        )
+      ) : (
+        <DMApp isDark={isDark} onToggleTheme={toggleTheme} />
+      )}
+    </Suspense>
   );
 }

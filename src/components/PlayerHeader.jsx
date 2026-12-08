@@ -1,4 +1,4 @@
-export default function PlayerHeader({ characterName, combatInfo, onPopOut }) {
+export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDark = false, onToggleTheme = null }) {
   const { round, activeCreatureName } = combatInfo || {};
 
   return (
@@ -27,6 +27,17 @@ export default function PlayerHeader({ characterName, combatInfo, onPopOut }) {
           <i className="ph-bold ph-wifi-high text-[#3d7a3d] text-sm"></i>
           En vivo
         </div>
+        {onToggleTheme && (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="p-1.5 rounded-lg transition-colors text-[#f2d08b] bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35"
+            title={isDark ? 'Cambiar a tema Pergamino (claro)' : 'Cambiar a tema Grimorio Oscuro'}
+            aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+          >
+            <i className={`ph-bold ${isDark ? 'ph-sun' : 'ph-moon-stars'} text-sm`}></i>
+          </button>
+        )}
         {onPopOut && (
           <button
             onClick={onPopOut}

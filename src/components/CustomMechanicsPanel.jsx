@@ -1,16 +1,163 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { generateId } from '../utils/index.jsx';
 import { rollDice, parseDamageFormula } from '../utils/dice.js';
+import TokenAvatar from './TokenAvatar.jsx';
+
+const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 
 export const MECHANIC_CATEGORIES = {
   mecanica:  { id: 'mecanica',  label: 'Mecánica',    icon: 'ph-gear-six',     color: '#5c3317', bg: 'rgba(92,51,23,0.10)',   border: 'rgba(92,51,23,0.35)'   },
   bendicion: { id: 'bendicion', label: 'Bendición',   icon: 'ph-sun',          color: '#8b6914', bg: 'rgba(139,105,20,0.12)', border: 'rgba(139,105,20,0.40)' },
+  faccion:   { id: 'faccion',   label: 'Facción',     icon: 'ph-flag-banner',  color: '#1a5c2a', bg: 'rgba(26,92,42,0.10)',   border: 'rgba(26,92,42,0.38)'   },
   maldicion: { id: 'maldicion', label: 'Maldición',   icon: 'ph-skull',        color: '#7a1c1c', bg: 'rgba(122,28,28,0.10)',  border: 'rgba(122,28,28,0.38)'  },
   pacto:     { id: 'pacto',     label: 'Pacto',       icon: 'ph-flame',        color: '#4a1c6b', bg: 'rgba(74,28,107,0.10)',  border: 'rgba(74,28,107,0.38)'  },
   reliquia:  { id: 'reliquia',  label: 'Reliquia',    icon: 'ph-diamond',      color: '#1a5c6b', bg: 'rgba(26,92,107,0.10)',  border: 'rgba(26,92,107,0.38)'  },
   lore:      { id: 'lore',      label: 'Lore',        icon: 'ph-book-open',    color: '#1a3a6b', bg: 'rgba(26,58,107,0.10)',  border: 'rgba(26,58,107,0.35)'  },
   secreto:   { id: 'secreto',   label: 'Secreto DM',  icon: 'ph-eye-slash',    color: '#2c1a0e', bg: 'rgba(44,26,14,0.10)',   border: 'rgba(44,26,14,0.40)'   },
 };
+
+export const FACET_CATEGORY_IDS = ['bendicion', 'faccion', 'maldicion', 'pacto', 'reliquia', 'mecanica', 'lore'];
+
+export const FACET_ICON_PRESETS = [
+  { icon: 'ph-sun',            label: 'Sol' },
+  { icon: 'ph-moon-stars',     label: 'Luna' },
+  { icon: 'ph-crown',          label: 'Corona' },
+  { icon: 'ph-flame',          label: 'Llama' },
+  { icon: 'ph-skull',          label: 'Calavera' },
+  { icon: 'ph-eye',            label: 'Ojo' },
+  { icon: 'ph-shield-chevron', label: 'Escudo' },
+  { icon: 'ph-sword',          label: 'Espada' },
+  { icon: 'ph-sparkle',        label: 'Estrella' },
+  { icon: 'ph-feather',        label: 'Pluma' },
+  { icon: 'ph-compass',        label: 'Brújula' },
+  { icon: 'ph-tree',           label: 'Árbol' },
+  { icon: 'ph-scales',         label: 'Balanza' },
+  { icon: 'ph-mask-happy',     label: 'Máscara' },
+  { icon: 'ph-lightning',      label: 'Rayo' },
+  { icon: 'ph-paw-print',      label: 'Garra' },
+  { icon: 'ph-diamond',        label: 'Diamante' },
+  { icon: 'ph-scroll',         label: 'Pergamino' },
+  { icon: 'ph-flower-lotus',   label: 'Loto' },
+  { icon: 'ph-anchor',         label: 'Ancla' },
+];
+
+/**
+ * Normalizes a creature's special facets into an array (migrating legacy single `specialFacet` automatically).
+ */
+export function getCreatureSpecialFacets(creature) {
+  if (Array.isArray(creature?.specialFacets)) {
+    return creature.specialFacets;
+  }
+  const legacy = creature?.specialFacet;
+  if (legacy && typeof legacy === 'object' && (legacy.title?.trim() || legacy.mechanicsNotes?.trim() || legacy.iconImage || legacy.icon)) {
+    return [{
+      id: legacy.id || 'facet_legacy',
+      title: legacy.title || '',
+      category: legacy.category || 'bendicion',
+      mechanicsNotes: legacy.mechanicsNotes || '',
+      icon: legacy.icon || '',
+      iconImage: legacy.iconImage || '',
+      iconFrame: legacy.iconFrame || 'gold',
+      iconMode: legacy.iconMode || 'circle',
+    }];
+  }
+  return [];
+}
+
+/**
+ * Returns ALL compact badges `[{ id, title, category, iconImage, iconFrame, iconMode, creatureType, icon }]`
+ * to display beside the character's peana and under their name.
+ */
+export function getSpecialFacetBadges(creature, { isPlayerView = false } = {}) {
+  const facets = getCreatureSpecialFacets(creature);
+  const badges = [];
+  for (const facet of facets) {
+    if (!(facet?.title?.trim() || facet?.iconImage || facet?.icon)) continue;
+    const cat = MECHANIC_CATEGORIES[facet.category] || MECHANIC_CATEGORIES.bendicion;
+    badges.push({
+      id: facet.id || facet.title || `facet_${badges.length}`,
+      title: (facet.title || '').trim(),
+      category: cat,
+      iconImage: facet.iconImage || '',
+      iconFrame: facet.iconFrame || 'gold',
+      iconMode: facet.iconMode || 'circle',
+      creatureType: creature?.type || 'player',
+      icon: facet.icon || cat.icon,
+    });
+  }
+  if (badges.length > 0) return badges;
+
+  // Fallback: if no facet was configured yet, show the first active non-secret customMechanic title
+  const list = Array.isArray(creature?.customMechanics) ? creature.customMechanics : [];
+  const first = list.find(m =>
+    m?.title?.trim() &&
+    m.active !== false &&
+    (!isPlayerView || (!m.dmOnly && m.category !== 'secreto'))
+  );
+  if (first) {
+    const cat = MECHANIC_CATEGORIES[first.category] || MECHANIC_CATEGORIES.bendicion;
+    return [{
+      id: first.id || 'mech_fallback',
+      title: first.title.trim(),
+      category: cat,
+      iconImage: '',
+      iconFrame: 'gold',
+      iconMode: 'circle',
+      creatureType: creature?.type || 'player',
+      icon: cat.icon,
+    }];
+  }
+  return [];
+}
+
+export function getSpecialFacetBadge(creature, opts) {
+  return getSpecialFacetBadges(creature, opts)[0] || null;
+}
+
+/**
+ * Compact recognizable emblem/symbol for a character's faction, blessing, or special facet.
+ */
+export function SpecialEmblem({ badge, size = 'sm', className = '' }) {
+  if (!badge) return null;
+
+  if (badge.iconImage) {
+    const avatarSize =
+      size === 'xs' ? 'badge' :
+      size === 'lg' ? 'crest' :
+      size === 'md' ? 'sm' :
+      'emblemSm';
+    return (
+      <TokenAvatar
+        token={badge.iconImage}
+        tokenFrame={badge.iconFrame || 'gold'}
+        tokenMode={badge.iconMode || 'circle'}
+        creatureType={badge.creatureType || 'player'}
+        name={badge.title || badge.category.label}
+        size={avatarSize}
+        className={className}
+      />
+    );
+  }
+
+  const dims =
+    size === 'xs' ? 'w-[22px] h-[22px] text-[11px]' :
+    size === 'lg' ? 'w-[52px] h-[52px] text-xl' :
+    size === 'md' ? 'w-8 h-8 text-sm' :
+    'w-7 h-7 text-sm';
+
+  return (
+    <span
+      className={`inline-flex items-center justify-center rounded-full flex-shrink-0 border shadow-sm ${dims} ${className}`}
+      style={{
+        color: badge.category.color,
+        backgroundColor: badge.category.bg,
+        borderColor: badge.category.border,
+      }}
+    >
+      <i className={`ph-bold ${badge.icon || badge.category.icon}`}></i>
+    </span>
+  );
+}
 
 const RECHARGE_LABELS = {
   none:  'Manual',
@@ -63,14 +210,75 @@ function rollMechanicFormula(formula, title) {
   }
 }
 
-export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest = null }) {
-  const mechanics = Array.isArray(creature.customMechanics) ? creature.customMechanics : [];
+export default function CustomMechanicsPanel({
+  creature,
+  onUpdate,
+  onApplyRest = null,
+  readOnly = false,
+  isPlayerView = false,
+}) {
+  const rawMechanics = Array.isArray(creature.customMechanics) ? creature.customMechanics : [];
+  const mechanics = isPlayerView
+    ? rawMechanics.filter(m => !m?.dmOnly && m?.category !== 'secreto')
+    : rawMechanics;
+  const facets = getCreatureSpecialFacets(creature);
+
   const [filterCat, setFilterCat] = useState('all');
   const [editingId, setEditingId] = useState(null); // null | 'new' | mechanic.id
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [confirmDelId, setConfirmDelId] = useState(null);
+  const [iconPickerFacetId, setIconPickerFacetId] = useState(null);
+  const [emblemEditorFacetId, setEmblemEditorFacetId] = useState(null);
+  const [confirmDelFacetId, setConfirmDelFacetId] = useState(null);
+  const [collapsedFacets, setCollapsedFacets] = useState({});
+
+  const commitFacets = (nextFacets) => {
+    if (readOnly) return;
+    onUpdate(creature.id, { specialFacets: nextFacets, specialFacet: null });
+  };
+
+  const addFacet = (category = 'bendicion') => {
+    if (readOnly) return;
+    const newFacet = {
+      id: `facet_${generateId()}`,
+      title: '',
+      category,
+      mechanicsNotes: '',
+      icon: '',
+      iconImage: '',
+      iconFrame: 'gold',
+      iconMode: 'circle',
+    };
+    commitFacets([...facets, newFacet]);
+  };
+
+  const updateFacetById = (facetId, fields) => {
+    if (readOnly) return;
+    commitFacets(facets.map(f => (f.id === facetId ? { ...f, ...fields } : f)));
+  };
+
+  const moveFacet = (facetId, dir) => {
+    const idx = facets.findIndex(f => f.id === facetId);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= facets.length) return;
+    const copy = [...facets];
+    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+    commitFacets(copy);
+  };
+
+  const removeFacet = (facetId) => {
+    commitFacets(facets.filter(f => f.id !== facetId));
+    setConfirmDelFacetId(null);
+    if (iconPickerFacetId === facetId) setIconPickerFacetId(null);
+    if (emblemEditorFacetId === facetId) setEmblemEditorFacetId(null);
+  };
+
+  const editingEmblemFacet = emblemEditorFacetId
+    ? facets.find(f => f.id === emblemEditorFacetId) || null
+    : null;
 
   const commitMechanics = (nextList) => {
+    if (readOnly) return;
     onUpdate(creature.id, { customMechanics: nextList });
   };
 
@@ -115,6 +323,7 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
       id: editingId === 'new' ? `mech_${generateId()}` : editingId,
       title,
       category: draft.category || 'mecanica',
+      dmOnly: draft.category === 'secreto',
       description: draft.description.trim(),
       hasCharges: Boolean(draft.hasCharges),
       chargesCurrent: draft.hasCharges ? curC : 0,
@@ -125,15 +334,15 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
     };
 
     if (editingId === 'new') {
-      commitMechanics([...mechanics, payload]);
+      commitMechanics([...rawMechanics, payload]);
     } else {
-      commitMechanics(mechanics.map(m => (m.id === editingId ? payload : m)));
+      commitMechanics(rawMechanics.map(m => (m.id === editingId ? payload : m)));
     }
     setEditingId(null);
   };
 
   const updateCharges = (id, delta) => {
-    commitMechanics(mechanics.map(m => {
+    commitMechanics(rawMechanics.map(m => {
       if (m.id !== id) return m;
       const maxC = Math.max(1, parseInt(m.chargesMax, 10) || 1);
       const next = Math.max(0, Math.min(maxC, (m.chargesCurrent ?? 0) + delta));
@@ -142,7 +351,7 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
   };
 
   const setChargesExact = (id, val) => {
-    commitMechanics(mechanics.map(m => {
+    commitMechanics(rawMechanics.map(m => {
       if (m.id !== id) return m;
       const maxC = Math.max(1, parseInt(m.chargesMax, 10) || 1);
       return { ...m, chargesCurrent: Math.max(0, Math.min(maxC, val)) };
@@ -150,20 +359,20 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
   };
 
   const toggleActive = (id) => {
-    commitMechanics(mechanics.map(m => (m.id === id ? { ...m, active: m.active === false } : m)));
+    commitMechanics(rawMechanics.map(m => (m.id === id ? { ...m, active: m.active === false } : m)));
   };
 
   const moveMechanic = (id, dir) => {
-    const idx = mechanics.findIndex(m => m.id === id);
+    const idx = rawMechanics.findIndex(m => m.id === id);
     const target = idx + dir;
-    if (idx < 0 || target < 0 || target >= mechanics.length) return;
-    const copy = [...mechanics];
+    if (idx < 0 || target < 0 || target >= rawMechanics.length) return;
+    const copy = [...rawMechanics];
     [copy[idx], copy[target]] = [copy[target], copy[idx]];
     commitMechanics(copy);
   };
 
   const deleteMechanic = (id) => {
-    commitMechanics(mechanics.filter(m => m.id !== id));
+    commitMechanics(rawMechanics.filter(m => m.id !== id));
     setConfirmDelId(null);
     if (editingId === id) setEditingId(null);
   };
@@ -177,16 +386,324 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
 
   return (
     <div className="flex flex-col gap-3">
+      {/* ── Facetas Especiales de Campaña (múltiples: bendiciones, facciones, marcas, etc.) ── */}
+      {(!readOnly || facets.length > 0) && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <i className="ph-bold ph-sun text-[#8b6914] text-sm"></i>
+              <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                Facetas Especiales y Facciones ({facets.length})
+              </span>
+            </div>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => addFacet('bendicion')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#8b6914] hover:bg-[#6e520e] text-[#f2e0b6] text-[11px] font-bold transition-colors"
+              >
+                <i className="ph-bold ph-plus text-[10px]"></i>
+                Nueva faceta
+              </button>
+            )}
+          </div>
+
+          {facets.length === 0 && !readOnly && (
+            <div className="rounded-xl bg-[#faf4e8]/80 border border-dashed border-[#8b6914]/40 p-3 flex flex-col gap-2">
+              <p className="text-[11px] text-[#6b4c2a] leading-snug">
+                Añade una o varias facetas únicas de campaña (p. ej. una <strong>Bendición</strong> como <em>Macuil</em>, un símbolo de <strong>Facción</strong> o una <strong>Maldición</strong>). Sus emblemas aparecerán junto a la peana del personaje.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { cat: 'bendicion', label: '+ Bendición' },
+                  { cat: 'faccion',   label: '+ Facción'   },
+                  { cat: 'maldicion', label: '+ Maldición' },
+                  { cat: 'pacto',     label: '+ Pacto'     },
+                ].map(item => {
+                  const c = MECHANIC_CATEGORIES[item.cat];
+                  return (
+                    <button
+                      key={item.cat}
+                      type="button"
+                      onClick={() => addFacet(item.cat)}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg border hover:brightness-95 transition-all"
+                      style={{ color: c.color, backgroundColor: c.bg, borderColor: c.border }}
+                    >
+                      <i className={`ph-bold ${c.icon} text-xs`}></i>
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {facets.map((facet, fIdx) => {
+            const facetCat = MECHANIC_CATEGORIES[facet.category] || MECHANIC_CATEGORIES.bendicion;
+            const isPickerOpen = iconPickerFacetId === facet.id;
+            const isCollapsed = Boolean(collapsedFacets[facet.id]);
+            const isConfirmDel = confirmDelFacetId === facet.id;
+
+            return (
+              <div
+                key={facet.id}
+                className="rounded-xl bg-[#faf4e8]/95 border border-[#8b6914]/35 border-l-4 p-3 flex flex-col gap-2 shadow-sm"
+                style={{ borderLeftColor: facetCat.color }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    {!readOnly ? (
+                      <select
+                        value={facet.category || 'bendicion'}
+                        onChange={e => updateFacetById(facet.id, { category: e.target.value })}
+                        title="Tipo de faceta especial"
+                        className="text-[10px] font-bold rounded-full px-2 py-0.5 border cursor-pointer focus:outline-none"
+                        style={{ color: facetCat.color, backgroundColor: facetCat.bg, borderColor: facetCat.border }}
+                      >
+                        {FACET_CATEGORY_IDS.map(id => {
+                          const c = MECHANIC_CATEGORIES[id];
+                          return <option key={id} value={id}>{c.label}</option>;
+                        })}
+                      </select>
+                    ) : (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                        style={{ color: facetCat.color, backgroundColor: facetCat.bg, borderColor: facetCat.border }}
+                      >
+                        <i className={`ph-bold ${facetCat.icon} text-[10px]`}></i>
+                        {facetCat.label}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-0.5">
+                    {!readOnly && facets.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={fIdx === 0}
+                          onClick={() => moveFacet(facet.id, -1)}
+                          title="Subir faceta"
+                          className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
+                        >
+                          <i className="ph-bold ph-caret-up text-[11px]"></i>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={fIdx === facets.length - 1}
+                          onClick={() => moveFacet(facet.id, 1)}
+                          title="Bajar faceta"
+                          className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
+                        >
+                          <i className="ph-bold ph-caret-down text-[11px]"></i>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCollapsedFacets(prev => ({ ...prev, [facet.id]: !prev[facet.id] }))}
+                      title={isCollapsed ? 'Mostrar mecánicas' : 'Plegar mecánicas'}
+                      className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] rounded transition-colors"
+                    >
+                      <i className={`ph-bold ${isCollapsed ? 'ph-caret-right' : 'ph-caret-down'} text-xs`}></i>
+                    </button>
+                    {!readOnly && (
+                      isConfirmDel ? (
+                        <div className="inline-flex items-center gap-1 pl-1">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelFacetId(null)}
+                            className="text-[10px] font-bold text-[#6b4c2a]"
+                          >
+                            No
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeFacet(facet.id)}
+                            className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c] text-[#f2e0b6]"
+                          >
+                            Sí
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelFacetId(facet.id)}
+                          title="Eliminar faceta"
+                          className="p-1 text-[#6b4c2a] hover:text-[#7a1c1c] rounded transition-colors"
+                        >
+                          <i className="ph-bold ph-trash text-xs"></i>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {!readOnly ? (
+                  <>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setIconPickerFacetId(prev => prev === facet.id ? null : facet.id)}
+                        title="Elegir icono RPG o subir y recortar imagen de símbolo/facción"
+                        className="w-10 h-10 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all hover:scale-105 relative bg-white shadow-sm"
+                        style={{
+                          borderColor: isPickerOpen ? facetCat.color : facetCat.border,
+                          color: facetCat.color,
+                        }}
+                      >
+                        {facet.iconImage ? (
+                          <TokenAvatar
+                            token={facet.iconImage}
+                            tokenFrame={facet.iconFrame || 'gold'}
+                            tokenMode={facet.iconMode || 'circle'}
+                            creatureType={creature.type || 'player'}
+                            name={facet.title || 'Símbolo'}
+                            size="md"
+                          />
+                        ) : (
+                          <i className={`ph-bold ${facet.icon || facetCat.icon} text-lg`}></i>
+                        )}
+                        <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-[#3d2512] text-[#f2e0b6] flex items-center justify-center rounded-full border border-[#f0e6cc] text-[8px] z-[3]">
+                          <i className="ph-bold ph-pencil-simple"></i>
+                        </span>
+                      </button>
+
+                      <div className="flex-1 min-w-0">
+                        <input
+                          type="text"
+                          value={facet.title || ''}
+                          onChange={e => updateFacetById(facet.id, { title: e.target.value })}
+                          placeholder="Título único (ej. Macuil, Orden del Sol, Marca del Vacío…)"
+                          className="w-full font-cinzel font-black text-sm bg-white border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] focus:border-[#8b6914] focus:outline-none placeholder:font-sans placeholder:font-normal placeholder:text-xs placeholder-[#a08060]"
+                        />
+                      </div>
+                    </div>
+
+                    {isPickerOpen && (
+                      <div className="rounded-lg bg-white border border-[#8b6914]/40 p-2.5 flex flex-col gap-2 shadow-inner">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#5c3317]">
+                            Símbolo / Emblema
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => { setIconPickerFacetId(null); setEmblemEditorFacetId(facet.id); }}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors"
+                            >
+                              <i className="ph-bold ph-crop text-xs"></i>
+                              {facet.iconImage ? 'Editar / Recortar imagen' : 'Subir y recortar imagen'}
+                            </button>
+                            {(facet.iconImage || facet.icon) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateFacetById(facet.id, { iconImage: '', icon: '', iconFrame: 'gold', iconMode: 'circle' });
+                                  setIconPickerFacetId(null);
+                                }}
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded bg-[#7a1c1c]/12 hover:bg-[#7a1c1c]/22 text-[#7a1c1c] border border-[#7a1c1c]/30 transition-colors"
+                              >
+                                Quitar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setIconPickerFacetId(null)}
+                              className="p-0.5 text-[#6b4c2a] hover:text-[#2c1a0e]"
+                              aria-label="Cerrar selector de símbolo"
+                            >
+                              <i className="ph-bold ph-x text-xs"></i>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-10 gap-1">
+                          {FACET_ICON_PRESETS.map(p => {
+                            const selected = !facet.iconImage && facet.icon === p.icon;
+                            return (
+                              <button
+                                key={p.icon}
+                                type="button"
+                                onClick={() => { updateFacetById(facet.id, { icon: p.icon, iconImage: '' }); setIconPickerFacetId(null); }}
+                                title={p.label}
+                                className={`h-7 rounded border flex items-center justify-center transition-all ${
+                                  selected ? 'ring-2 ring-offset-1 scale-105' : 'hover:brightness-95'
+                                }`}
+                                style={selected
+                                  ? { backgroundColor: facetCat.color, color: '#f2e0b6', borderColor: facetCat.color }
+                                  : { backgroundColor: facetCat.bg, color: facetCat.color, borderColor: facetCat.border }
+                                }
+                              >
+                                <i className={`ph-bold ${p.icon} text-sm`}></i>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {!isCollapsed && (
+                      <div>
+                        <label className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1">
+                          Mecánicas y reglas a mano
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={facet.mechanicsNotes || ''}
+                          onChange={e => updateFacetById(facet.id, { mechanicsNotes: e.target.value })}
+                          placeholder="Anota aquí las mecánicas, efectos, triggers, beneficios de facción o lore..."
+                          className="w-full bg-white border border-[#8b6914]/35 rounded-lg p-2 text-xs text-[#2c1a0e] leading-relaxed focus:border-[#8b6914] focus:outline-none resize-y custom-scrollbar placeholder-[#a08060]"
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      {(facet.iconImage || facet.icon) && (
+                        <SpecialEmblem
+                          badge={{
+                            title: facet.title || '',
+                            category: facetCat,
+                            iconImage: facet.iconImage || '',
+                            iconFrame: facet.iconFrame || 'gold',
+                            iconMode: facet.iconMode || 'circle',
+                            creatureType: creature.type || 'player',
+                            icon: facet.icon || facetCat.icon,
+                          }}
+                          size="md"
+                        />
+                      )}
+                      {facet.title?.trim() && (
+                        <h3 className="font-cinzel font-black text-base text-[#2c1a0e] leading-tight">
+                          {facet.title.trim()}
+                        </h3>
+                      )}
+                    </div>
+                    {!isCollapsed && facet.mechanicsNotes?.trim() && (
+                      <div className="bg-white/75 border border-[#8b6914]/25 rounded-lg p-2.5 text-xs text-[#2c1a0e] leading-relaxed whitespace-pre-line">
+                        {facet.mechanicsNotes.trim()}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Header + Rest recharge + Add button */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5">
           <i className="ph-bold ph-sparkle text-[#8b6914] text-sm"></i>
           <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
-            Mecánicas de Campaña y Lore ({mechanics.length})
+            Cargas, Poderes y Detalles ({mechanics.length})
           </span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
-          {hasRechargeable && onApplyRest && (
+          {!readOnly && hasRechargeable && onApplyRest && (
             <>
               <button
                 type="button"
@@ -208,14 +725,14 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
               </button>
             </>
           )}
-          {editingId !== 'new' && (
+          {!readOnly && editingId !== 'new' && (
             <button
               type="button"
               onClick={() => openNew()}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#3d2512] hover:bg-[#2c1a0e] text-[#f2e0b6] text-[11px] font-bold transition-colors"
             >
               <i className="ph-bold ph-plus text-[10px]"></i>
-              Nueva mecánica / lore
+              Añadir poder / carga
             </button>
           )}
         </div>
@@ -279,7 +796,9 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
 
           {/* Category chips */}
           <div className="flex flex-wrap gap-1">
-            {Object.values(MECHANIC_CATEGORIES).map(cat => {
+            {Object.values(MECHANIC_CATEGORIES)
+              .filter(cat => !isPlayerView || cat.id !== 'secreto')
+              .map(cat => {
               const active = draft.category === cat.id;
               return (
                 <button
@@ -405,7 +924,7 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
       )}
 
       {/* ── Empty state with quick starter templates ── */}
-      {mechanics.length === 0 && editingId === null && (
+      {!readOnly && mechanics.length === 0 && editingId === null && (
         <div className="rounded-xl bg-[#faf4e8]/75 border border-dashed border-[#8b6914]/40 p-4 flex flex-col gap-3">
           <p className="text-xs text-[#6b4c2a] leading-snug">
             Registra aquí <strong>bendiciones, maldiciones, pactos, reliquias, mecánicas homebrew o secretos</strong> propios de <span className="font-bold text-[#2c1a0e]">{creature.name}</span>. Si añades cargas con descanso corto o largo, se recuperan automáticamente al descansar.
@@ -469,75 +988,77 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
                   </div>
 
                   {/* Card actions */}
-                  <div className="flex items-center gap-0.5 flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => toggleActive(m.id)}
-                      title={isInactive ? 'Marcar como activa' : 'Marcar como inactiva / suspendida'}
-                      className={`p-1 rounded text-xs transition-colors ${
-                        isInactive ? 'text-[#8a6d50] hover:text-[#1a5c2a]' : 'text-[#1a5c2a] hover:text-[#6b4c2a]'
-                      }`}
-                    >
-                      <i className={`ph-bold ${isInactive ? 'ph-toggle-left' : 'ph-toggle-right'}`}></i>
-                    </button>
-                    {mechanics.length > 1 && filterCat === 'all' && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={i === 0}
-                          onClick={() => moveMechanic(m.id, -1)}
-                          title="Subir"
-                          className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
-                        >
-                          <i className="ph-bold ph-caret-up text-[11px]"></i>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={i === mechanics.length - 1}
-                          onClick={() => moveMechanic(m.id, 1)}
-                          title="Bajar"
-                          className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
-                        >
-                          <i className="ph-bold ph-caret-down text-[11px]"></i>
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openEdit(m)}
-                      title="Editar"
-                      className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] rounded transition-colors"
-                    >
-                      <i className="ph-bold ph-pencil-simple text-xs"></i>
-                    </button>
-                    {confirmDelId === m.id ? (
-                      <div className="inline-flex items-center gap-1 pl-1">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelId(null)}
-                          className="text-[10px] font-bold text-[#6b4c2a]"
-                        >
-                          No
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteMechanic(m.id)}
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c] text-[#f2e0b6]"
-                        >
-                          Sí
-                        </button>
-                      </div>
-                    ) : (
+                  {!readOnly && (
+                    <div className="flex items-center gap-0.5 flex-shrink-0">
                       <button
                         type="button"
-                        onClick={() => setConfirmDelId(m.id)}
-                        title="Eliminar"
-                        className="p-1 text-[#6b4c2a] hover:text-[#7a1c1c] rounded transition-colors"
+                        onClick={() => toggleActive(m.id)}
+                        title={isInactive ? 'Marcar como activa' : 'Marcar como inactiva / suspendida'}
+                        className={`p-1 rounded text-xs transition-colors ${
+                          isInactive ? 'text-[#8a6d50] hover:text-[#1a5c2a]' : 'text-[#1a5c2a] hover:text-[#6b4c2a]'
+                        }`}
                       >
-                        <i className="ph-bold ph-x text-xs"></i>
+                        <i className={`ph-bold ${isInactive ? 'ph-toggle-left' : 'ph-toggle-right'}`}></i>
                       </button>
-                    )}
-                  </div>
+                      {mechanics.length > 1 && filterCat === 'all' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={i === 0}
+                            onClick={() => moveMechanic(m.id, -1)}
+                            title="Subir"
+                            className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
+                          >
+                            <i className="ph-bold ph-caret-up text-[11px]"></i>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={i === mechanics.length - 1}
+                            onClick={() => moveMechanic(m.id, 1)}
+                            title="Bajar"
+                            className="p-0.5 text-[#8a6d50] hover:text-[#2c1a0e] disabled:opacity-25"
+                          >
+                            <i className="ph-bold ph-caret-down text-[11px]"></i>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEdit(m)}
+                        title="Editar"
+                        className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] rounded transition-colors"
+                      >
+                        <i className="ph-bold ph-pencil-simple text-xs"></i>
+                      </button>
+                      {confirmDelId === m.id ? (
+                        <div className="inline-flex items-center gap-1 pl-1">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelId(null)}
+                            className="text-[10px] font-bold text-[#6b4c2a]"
+                          >
+                            No
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteMechanic(m.id)}
+                            className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c] text-[#f2e0b6]"
+                          >
+                            Sí
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelId(m.id)}
+                          title="Eliminar"
+                          className="p-1 text-[#6b4c2a] hover:text-[#7a1c1c] rounded transition-colors"
+                        >
+                          <i className="ph-bold ph-x text-xs"></i>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Row 2: Description */}
@@ -555,7 +1076,7 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
                         <div className="inline-flex items-center gap-1 bg-[#e8d4a8]/60 border border-[#8b6914]/30 rounded-lg px-1.5 py-0.5">
                           <button
                             type="button"
-                            disabled={curC <= 0}
+                            disabled={readOnly || curC <= 0}
                             onClick={() => updateCharges(m.id, -1)}
                             className="w-5 h-5 flex items-center justify-center rounded bg-[#7a1c1c]/12 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] font-bold text-xs disabled:opacity-30"
                             title="Gastar 1 carga"
@@ -567,7 +1088,7 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
                           </span>
                           <button
                             type="button"
-                            disabled={curC >= maxC}
+                            disabled={readOnly || curC >= maxC}
                             onClick={() => updateCharges(m.id, 1)}
                             className="w-5 h-5 flex items-center justify-center rounded bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] font-bold text-xs disabled:opacity-30"
                             title="Añadir 1 carga"
@@ -617,6 +1138,37 @@ export default function CustomMechanicsPanel({ creature, onUpdate, onApplyRest =
             );
           })}
         </div>
+      )}
+
+      {/* Interactive Crop / Cutout / Frame Editor for the selected Special Facet Emblem */}
+      {editingEmblemFacet && (
+        <Suspense fallback={null}>
+          <TokenEditorModal
+            creatureName={editingEmblemFacet.title?.trim() || creature.name}
+            creatureType={creature.type || 'player'}
+            initialToken={editingEmblemFacet.iconImage || ''}
+            initialFrame={editingEmblemFacet.iconFrame || 'gold'}
+            initialMode={editingEmblemFacet.iconMode || 'circle'}
+            titleLabel="Símbolo / Emblema"
+            saveLabel="Guardar símbolo"
+            removeLabel="Quitar símbolo"
+            outputSize={128}
+            onSave={({ token, tokenFrame, tokenMode }) => {
+              updateFacetById(editingEmblemFacet.id, {
+                iconImage: token,
+                iconFrame: tokenFrame,
+                iconMode: tokenMode,
+                icon: '',
+              });
+              setEmblemEditorFacetId(null);
+            }}
+            onRemove={() => {
+              updateFacetById(editingEmblemFacet.id, { iconImage: '', iconFrame: 'gold', iconMode: 'circle' });
+              setEmblemEditorFacetId(null);
+            }}
+            onClose={() => setEmblemEditorFacetId(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

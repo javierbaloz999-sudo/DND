@@ -115,11 +115,10 @@ export default function SpellPanelInline({
   }, []);
 
   const spells = creature.spells || [];
-  const isPlayer = creature.type === 'player';
   const cls = creature.characterClass || '';
   const charLevel = creature.characterLevel || 1;
 
-  const isPreparedClass = isPlayer && isPreparedCasterClass(cls);
+  const isPreparedClass = isPreparedCasterClass(cls);
   const maxCastableLevel = isPreparedClass ? getMaxCastableSpellLevel(cls, charLevel) : 0;
   const preparedLimit = isPreparedClass ? getPreparedSpellLimit(creature) : null;
 

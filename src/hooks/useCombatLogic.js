@@ -47,7 +47,7 @@ const normalizeCreature = (c) => ({
   customMechanics: Array.isArray(c.customMechanics) ? c.customMechanics : [],
 });
 
-export function useCombatLogic({ shortcutsEnabled = true } = {}) {
+export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = null } = {}) {
   const [creatures,     setCreatures]    = useState(() => load('dndTracker_React', []));
   const [round,         setRound]        = useState(() => load('dndTracker_Round', 1));
   const [turnIndex,     setTurnIndex]    = useState(() => load('dndTracker_Turn',  -1));
@@ -58,6 +58,144 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
 
   const fileInputRef = useRef(null);
   const flashTimersRef = useRef({});
+
+  // ── Undo / Redo History Stack (Ctrl+Z / Ctrl+Y) + Action Toast ───────────
+  const MAX_HISTORY = 25;
+  const pastRef = useRef([]);
+  const futureRef = useRef([]);
+  const batchMetaRef = useRef({ ts: 0, count: 0, kind: '' });
+  const latestStateRef = useRef({ creatures, round, turnIndex, viewMode });
+  latestStateRef.current = { creatures, round, turnIndex, viewMode };
+
+  const [historyMeta, setHistoryMeta] = useState({
+    canUndo: false,
+    canRedo: false,
+    undoLabel: '',
+    redoLabel: '',
+  });
+  const [actionToast, setActionToast] = useState(null);
+
+  const syncHistoryMeta = useCallback(() => {
+    const past = pastRef.current;
+    const future = futureRef.current;
+    setHistoryMeta({
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+      undoLabel: past.length > 0 ? past[past.length - 1].label : '',
+      redoLabel: future.length > 0 ? future[future.length - 1].label : '',
+    });
+  }, []);
+
+  const pushHistory = useCallback((label, { toast = false, kind = 'info', batchGroup = '' } = {}) => {
+    const now = Date.now();
+    // Coalesce synchronous multi-target actions (e.g. Group AoE damage hitting 4 enemies in 1 click)
+    if (batchGroup && batchMetaRef.current.kind === batchGroup && (now - batchMetaRef.current.ts) < 90 && pastRef.current.length > 0) {
+      batchMetaRef.current.count += 1;
+      batchMetaRef.current.ts = now;
+      const batchLabel = `${label.split(' a ')[0]} en área (${batchMetaRef.current.count} criaturas)`;
+      pastRef.current[pastRef.current.length - 1].label = batchLabel;
+      syncHistoryMeta();
+      if (toast) {
+        setActionToast({ id: generateId(), text: batchLabel, kind, canUndo: true });
+      }
+      return;
+    }
+
+    batchMetaRef.current = { ts: now, count: 1, kind: batchGroup };
+    const snap = {
+      creatures: deepClone(latestStateRef.current.creatures),
+      round: latestStateRef.current.round,
+      turnIndex: latestStateRef.current.turnIndex,
+      viewMode: latestStateRef.current.viewMode,
+      label,
+    };
+    pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), snap];
+    futureRef.current = [];
+    syncHistoryMeta();
+    if (toast) {
+      setActionToast({ id: generateId(), text: label, kind, canUndo: true });
+    }
+  }, [syncHistoryMeta]);
+
+  const undo = useCallback(() => {
+    if (pastRef.current.length === 0) return null;
+    const prevSnap = pastRef.current[pastRef.current.length - 1];
+    pastRef.current = pastRef.current.slice(0, -1);
+
+    const curSnap = {
+      creatures: deepClone(latestStateRef.current.creatures),
+      round: latestStateRef.current.round,
+      turnIndex: latestStateRef.current.turnIndex,
+      viewMode: latestStateRef.current.viewMode,
+      label: prevSnap.label,
+    };
+    futureRef.current = [...futureRef.current.slice(-(MAX_HISTORY - 1)), curSnap];
+
+    setCreatures(prevSnap.creatures);
+    setRound(prevSnap.round);
+    setTurnIndex(prevSnap.turnIndex);
+    setViewMode(prevSnap.viewMode);
+    setConcCheck(null);
+    syncHistoryMeta();
+    onHistoryRestored?.(prevSnap);
+    setActionToast({ id: generateId(), text: `Deshecho: ${prevSnap.label}`, kind: 'ok', canUndo: false });
+    return prevSnap;
+  }, [syncHistoryMeta, onHistoryRestored]);
+
+  const redo = useCallback(() => {
+    if (futureRef.current.length === 0) return null;
+    const nextSnap = futureRef.current[futureRef.current.length - 1];
+    futureRef.current = futureRef.current.slice(0, -1);
+
+    const curSnap = {
+      creatures: deepClone(latestStateRef.current.creatures),
+      round: latestStateRef.current.round,
+      turnIndex: latestStateRef.current.turnIndex,
+      viewMode: latestStateRef.current.viewMode,
+      label: nextSnap.label,
+    };
+    pastRef.current = [...pastRef.current.slice(-(MAX_HISTORY - 1)), curSnap];
+
+    setCreatures(nextSnap.creatures);
+    setRound(nextSnap.round);
+    setTurnIndex(nextSnap.turnIndex);
+    setViewMode(nextSnap.viewMode);
+    syncHistoryMeta();
+    onHistoryRestored?.(nextSnap);
+    setActionToast({ id: generateId(), text: `Rehecho: ${nextSnap.label}`, kind: 'info', canUndo: true });
+    return nextSnap;
+  }, [syncHistoryMeta, onHistoryRestored]);
+
+  const dismissToast = useCallback(() => setActionToast(null), []);
+
+  // Global Ctrl+Z / Ctrl+Y shortcuts (active in both Prep & Combat, ignored in text inputs & modals)
+  useEffect(() => {
+    if (!shortcutsEnabled) return;
+    const onUndoKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target;
+      const isTextField =
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName) ||
+        target?.isContentEditable;
+      if (isTextField) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (pastRef.current.length > 0) {
+          e.preventDefault();
+          undo();
+        }
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (futureRef.current.length > 0) {
+          e.preventDefault();
+          redo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onUndoKey);
+    return () => window.removeEventListener('keydown', onUndoKey);
+  }, [shortcutsEnabled, undo, redo]);
 
   // Persist with light debounce to avoid blocking typing, safely handling quota errors
   useEffect(() => {
@@ -165,6 +303,12 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
         customMechanics: Array.isArray(form.customMechanics)
           ? deepClone(form.customMechanics)
           : (Array.isArray(template?.customMechanics) ? deepClone(template.customMechanics) : []),
+        ...(Array.isArray(form.specialFacets)
+          ? { specialFacets: deepClone(form.specialFacets) }
+          : (Array.isArray(template?.specialFacets) ? { specialFacets: deepClone(template.specialFacets) } : {})),
+        ...(form.specialFacet
+          ? { specialFacet: { ...form.specialFacet } }
+          : (template?.specialFacet ? { specialFacet: { ...template.specialFacet } } : {})),
         ...classProfs,
         characterClass: cls,
         characterLevel: lv,
@@ -186,6 +330,11 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
           ...base,
           speed:                !Number.isNaN(parsedFormSpeed) ? parsedFormSpeed : (template.speed ?? base.speed),
           cr:                   formCr ? String(formCr) : (template.cr ? String(template.cr) : ''),
+          characterClass:       base.characterClass || template.characterClass || '',
+          characterSubclass:    base.characterSubclass || template.characterSubclass || '',
+          characterLevel:       base.characterClass ? base.characterLevel : (template.characterLevel || base.characterLevel),
+          race:                 base.race || template.race || '',
+          background:           base.background || template.background || '',
           stats:                hasFormStats ? deepClone(formStats) : (template.stats ? deepClone(template.stats) : base.stats),
           weapons:              hasFormWeapons ? deepClone(formWeapons) : (template.weapons && template.weapons.length > 0 ? deepClone(template.weapons) : base.weapons),
           spells:               hasFormSpells ? [...formSpells] : (Array.isArray(template.spells) ? [...template.spells] : base.spells),
@@ -218,6 +367,7 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
     const idx = creatures.findIndex(c => c.id === id);
     if (idx < 0) return;
     const removed = creatures[idx];
+    pushHistory(`Eliminado: ${removed.name}`, { toast: true, kind: 'warn' });
     let nextCreatures = creatures.filter(c => c.id !== id);
     // If removing leaves a single member in a group, ungroup it cleanly back to a standalone creature
     if (removed?.groupId) {
@@ -337,6 +487,9 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
   };
 
   const removeGroup = (groupId) => {
+    const groupLead = creatures.find(c => c.groupId === groupId);
+    const labelName = groupLead?.groupName || groupLead?.name || 'grupo';
+    pushHistory(`Grupo eliminado: ${labelName}`, { toast: true, kind: 'warn' });
     const nextCreatures = creatures.filter(c => c.groupId !== groupId);
     let nti = turnIndex;
     const active = creatures[turnIndex];
@@ -374,6 +527,7 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
   };
 
   const restoreAllHp = () => {
+    pushHistory('PV restaurados al máximo', { toast: true, kind: 'heal' });
     setCreatures(prev => prev.map(c => ({
       ...c,
       currentHp: c.maxHp,
@@ -525,8 +679,20 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
     const parsed = parseInt(amount, 10);
     if (isNaN(parsed) || parsed <= 0) return;
 
+    const targetCreature = creatures.find(x => x.id === id);
+    if (targetCreature) {
+      pushHistory(
+        `${isDamage ? '−' : '+'}${parsed} PV a ${targetCreature.name}`,
+        {
+          toast: true,
+          kind: isDamage ? 'dmg' : 'heal',
+          batchGroup: isDamage ? `dmg:${parsed}` : '',
+        }
+      );
+    }
+
     if (isDamage) {
-      const c = creatures.find(x => x.id === id);
+      const c = targetCreature;
       if (c?.conditions.includes('Concentración')) {
         const tmp = c.tempHp || 0;
         const abs = Math.min(tmp, parsed);
@@ -593,7 +759,11 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
     }, 700);
   };
 
-  const toggleCondition     = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.conditions;           return { ...c, conditions:      a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
+  const toggleCondition = (id, v) => {
+    const target = creatures.find(c => c.id === id);
+    if (target) pushHistory(`Estado "${v}" en ${target.name}`);
+    setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.conditions; return { ...c, conditions: a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
+  };
   const toggleResistance    = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.resistances    || []; return { ...c, resistances:     a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
   const toggleImmunity      = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.immunities     || []; return { ...c, immunities:      a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
   const toggleVulnerability = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.vulnerabilities|| []; return { ...c, vulnerabilities: a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
@@ -658,7 +828,14 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
       return { ...c, classResources: { ...c.classResources, [key]: { ...res, max, current: Math.min(res.current, max) } } };
     }));
 
-  const applyRest = (id, restType) =>
+  const applyRest = (id, restType) => {
+    const target = creatures.find(c => c.id === id);
+    if (target) {
+      pushHistory(
+        `${restType === 'long' ? 'Descanso Largo' : 'Descanso Corto'} en ${target.name}`,
+        { toast: true, kind: 'heal' }
+      );
+    }
     setCreatures(prev => prev.map(c => {
       if (c.id !== id) return c;
       const updatedResources = c.classResources
@@ -691,8 +868,13 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
 
       return { ...c, ...longRestVitals, classResources: updatedResources, customMechanics: updatedMechanics };
     }));
+  };
 
   const applyPartyRest = (restType) => {
+    pushHistory(
+      restType === 'long' ? 'Descanso Largo del grupo' : 'Descanso Corto del grupo',
+      { toast: true, kind: 'heal' }
+    );
     setCreatures(prev => prev.map(c => {
       const hasMech = Array.isArray(c.customMechanics) && c.customMechanics.some(m => m.hasCharges && m.recharge && m.recharge !== 'none');
       if (c.type !== 'player' && !hasMech) return c;
@@ -789,6 +971,7 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
 
   const nextTurn = useCallback(() => {
     if (!turnUnits.length) return;
+    pushHistory('Avanzar turno');
     const currentPos = findUnitIndexForTurn(turnIndex);
     let nextPos = currentPos;
     let nr = round;
@@ -822,10 +1005,11 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
     const ni = creatures.findIndex(c => c.id === nextUnit.first.id);
     setTurnIndex(ni >= 0 ? ni : 0);
     setRound(nr);
-  }, [turnUnits, creatures, turnIndex, round, skipDefeated]);
+  }, [turnUnits, creatures, turnIndex, round, skipDefeated, pushHistory]);
 
   const prevTurn = useCallback(() => {
     if (!turnUnits.length) return;
+    pushHistory('Retroceder turno');
     const currentPos = findUnitIndexForTurn(turnIndex);
     let prevPos = currentPos;
     let pr = round;
@@ -843,7 +1027,7 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
     const pi = creatures.findIndex(c => c.id === prevUnit.first.id);
     setTurnIndex(pi >= 0 ? pi : -1);
     setRound(pr);
-  }, [turnUnits, creatures, turnIndex, round, skipDefeated]);
+  }, [turnUnits, creatures, turnIndex, round, skipDefeated, pushHistory]);
 
   // ── Keyboard shortcuts ───────────────────────────────────────────────────
 
@@ -936,7 +1120,12 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
         const finalInit = included
           ? (Number.isNaN(parsedInit) ? 1 : parsedInit)
           : (Number.isNaN(parsedInit) ? (c.initiative || 0) : parsedInit);
-        const targetQty = Math.max(1, Math.min(20, parseInt(cfg.quantity, 10) || members.length));
+        const hasPlayerInGroup = members.some(m => m.type === 'player');
+        const distinctBaseNames = new Set(members.map(m => m.name.replace(/\s+\d+$/, '').trim().toLowerCase()));
+        const isLinkedMixedGroup = hasPlayerInGroup || distinctBaseNames.size > 1;
+        const targetQty = isLinkedMixedGroup
+          ? members.length
+          : Math.max(1, Math.min(20, parseInt(cfg.quantity, 10) || members.length));
         const gName = c.groupName || c.name.replace(/\s+\d+$/, '');
 
         let nextMembers = members.map(m => ({
@@ -1058,6 +1247,7 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
 
   const clearNPCs = () => {
     if (window.confirm('¿Seguro que quieres eliminar a todos los enemigos y PNJ?')) {
+      pushHistory('Enemigos y PNJs eliminados', { toast: true, kind: 'warn' });
       setCreatures(prev => prev.filter(c => c.type === 'player'));
       setTurnIndex(-1);
       setRound(1);
@@ -1066,6 +1256,7 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
 
   const resetCombat = () => {
     if (window.confirm('¿Reiniciar turnos y rondas? Los personajes se mantendrán.')) {
+      pushHistory('Combate reiniciado', { toast: true, kind: 'info' });
       setTurnIndex(-1);
       setRound(1);
       setCreatures(prev => prev.map(c => {
@@ -1209,6 +1400,145 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
 
   // ── Computed ─────────────────────────────────────────────────────────────
 
+  const linkCreaturesIntoGroup = (itemKeys, customName = '') => {
+    const keySet = new Set(Array.isArray(itemKeys) ? itemKeys : []);
+    if (keySet.size === 0) return null;
+    pushHistory(customName.trim() ? `Grupo vinculado: ${customName.trim()}` : 'Unidades vinculadas', { toast: true, kind: 'ok' });
+
+    let createdGroupId = null;
+    setCreatures(prev => {
+      const selected = [];
+      let firstIdx = -1;
+      prev.forEach((c, idx) => {
+        const match = keySet.has(`single:${c.id}`) || (c.groupId && keySet.has(`group:${c.groupId}`));
+        if (match) {
+          if (firstIdx === -1) firstIdx = idx;
+          selected.push(c);
+        }
+      });
+      if (selected.length < 2) return prev;
+
+      const selectedIds = new Set(selected.map(c => c.id));
+      // Put PJ(s) first inside the linked group so PJ + companion inherits PJ styling & initiative
+      const orderedSelected = [
+        ...selected.filter(c => c.type === 'player'),
+        ...selected.filter(c => c.type !== 'player'),
+      ];
+
+      const lead = orderedSelected[0];
+      const baseNames = [...new Set(orderedSelected.map(c => c.name.replace(/\s+\d+$/, '').trim()).filter(Boolean))];
+      const resolvedName = customName.trim() || (
+        baseNames.length === 1
+          ? baseNames[0]
+          : orderedSelected.length === 2
+            ? `${orderedSelected[0].name} + ${orderedSelected[1].name}`
+            : `${lead.name} + ${orderedSelected.length - 1}`
+      );
+
+      const newGroupId = generateId();
+      createdGroupId = newGroupId;
+      const sharedInit = lead.initiative ?? 0;
+
+      const linkedBlock = orderedSelected.map(c => ({
+        ...c,
+        groupId: newGroupId,
+        groupName: resolvedName,
+        initiative: sharedInit,
+      }));
+
+      // Remove selected items from their old slots and insert contiguous block at firstIdx
+      const before = prev.slice(0, firstIdx).filter(c => !selectedIds.has(c.id));
+      const after  = prev.slice(firstIdx).filter(c => !selectedIds.has(c.id));
+      const merged = [...before, ...linkedBlock, ...after];
+
+      // Dissolve any leftover old group that now has only 1 member
+      const counts = {};
+      for (const c of merged) {
+        if (c.groupId) counts[c.groupId] = (counts[c.groupId] || 0) + 1;
+      }
+      return merged.map(c => {
+        if (c.groupId && counts[c.groupId] === 1) {
+          const copy = { ...c };
+          delete copy.groupId;
+          delete copy.groupName;
+          return copy;
+        }
+        return c;
+      });
+    });
+    return createdGroupId;
+  };
+
+  const unlinkGroup = (groupId) => {
+    if (!groupId) return;
+    pushHistory('Grupo separado', { toast: true, kind: 'info' });
+    setCreatures(prev => prev.map(c => {
+      if (c.groupId !== groupId) return c;
+      const copy = { ...c };
+      delete copy.groupId;
+      delete copy.groupName;
+      return copy;
+    }));
+  };
+
+  const unlinkCreatureFromGroup = (creatureId) => {
+    if (!creatureId) return;
+    const targetName = creatures.find(c => c.id === creatureId)?.name;
+    pushHistory(targetName ? `${targetName} separado del grupo` : 'Separado del grupo', { toast: true, kind: 'info' });
+    setCreatures(prev => {
+      const target = prev.find(c => c.id === creatureId);
+      if (!target?.groupId) return prev;
+      const oldGroupId = target.groupId;
+      const remaining = prev.filter(c => c.groupId === oldGroupId && c.id !== creatureId);
+      return prev.map(c => {
+        if (c.id === creatureId || (c.groupId === oldGroupId && remaining.length <= 1)) {
+          const copy = { ...c };
+          delete copy.groupId;
+          delete copy.groupName;
+          return copy;
+        }
+        return c;
+      });
+    });
+  };
+
+  const reorderPrepItems = (fromKeysInput, toKey, position = 'before') => {
+    if (viewMode !== 'module' || !fromKeysInput || !toKey) return;
+    const fromKeys = Array.isArray(fromKeysInput) ? fromKeysInput : [fromKeysInput];
+    const fromSet = new Set(fromKeys);
+    if (fromSet.size === 0 || fromSet.has(toKey)) return;
+
+    setCreatures(prev => {
+      const blocks = [];
+      const groupMap = new Map();
+      for (const c of prev) {
+        if (c.groupId) {
+          const gKey = `group:${c.groupId}`;
+          if (!groupMap.has(gKey)) {
+            const blk = { key: gKey, items: [c] };
+            groupMap.set(gKey, blk);
+            blocks.push(blk);
+          } else {
+            groupMap.get(gKey).items.push(c);
+          }
+        } else {
+          blocks.push({ key: `single:${c.id}`, items: [c] });
+        }
+      }
+
+      const movedBlocks = blocks.filter(b => fromSet.has(b.key));
+      if (movedBlocks.length === 0) return prev;
+      const remaining = blocks.filter(b => !fromSet.has(b.key));
+
+      const toIdx = remaining.findIndex(b => b.key === toKey);
+      if (toIdx < 0) return prev;
+      const insertAt = position === 'after' ? toIdx + 1 : toIdx;
+      remaining.splice(insertAt, 0, ...movedBlocks);
+
+      return remaining.flatMap(b => b.items);
+    });
+  };
+
   // nextCreatureIndex in full creatures array (respecting grouped turns & skipDefeated)
   const nextCreatureIndex = (() => {
     if (turnUnits.length === 0 || turnIndex < 0) return -1;
@@ -1227,6 +1557,15 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
   return {
     // State
     creatures, round, turnIndex, viewMode, skipDefeated, setSkipDefeated, hpFlash, concCheck, setConcCheck, fileInputRef,
+    // Undo / Redo & Toast
+    canUndo: historyMeta.canUndo,
+    canRedo: historyMeta.canRedo,
+    undoLabel: historyMeta.undoLabel,
+    redoLabel: historyMeta.redoLabel,
+    undo,
+    redo,
+    actionToast,
+    dismissToast,
     // Computed
     nextCreatureIndex, combatCreatures,
     // Creature handlers
@@ -1247,6 +1586,6 @@ export function useCombatLogic({ shortcutsEnabled = true } = {}) {
     // View mode handlers
     enterCombat, exitCombat, toggleInCombat,
     // Utility handlers
-    sortInitiative, startOrReorderCombat, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,
+    sortInitiative, startOrReorderCombat, reorderPrepItems, linkCreaturesIntoGroup, unlinkGroup, unlinkCreatureFromGroup, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,
   };
 }

@@ -1,24 +1,33 @@
-import { useState, useEffect } from 'react';
-import AddCreatureModal from './AddCreatureModal.jsx';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import SessionSharePanel from './SessionSharePanel.jsx';
-import EncounterIOModal from './EncounterIOModal.jsx';
+import TokenAvatar from './TokenAvatar.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { TYPE_STYLES } from '../constants/index.js';
 import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
+
+const AddCreatureModal = lazy(() => import('./AddCreatureModal.jsx'));
+const EncounterIOModal = lazy(() => import('./EncounterIOModal.jsx'));
 
 function buildCombatEntries(list) {
   const entries = [];
   const seenGroups = new Map();
   for (const c of list || []) {
     if (c.groupId) {
+      const base = c.name.replace(/\s+\d+$/, '').trim().toLowerCase();
       if (!seenGroups.has(c.groupId)) {
         const entry = {
           key: `group:${c.groupId}`,
           name: c.groupName || c.name.replace(/\s+\d+$/, ''),
           count: 1,
           type: c.type,
+          hasPlayer: c.type === 'player',
+          _baseNames: new Set([base]),
+          isMixed: c.type === 'player',
           characterClass: c.characterClass,
           monsterType: c.monsterType,
+          token: c.token || '',
+          tokenFrame: c.tokenFrame || 'auto',
+          tokenMode: c.tokenMode || 'circle',
           stats: c.stats,
           initiative: c.initiative ?? 0,
           inCombat: Boolean(c.inCombat),
@@ -29,6 +38,21 @@ function buildCombatEntries(list) {
         const g = seenGroups.get(c.groupId);
         g.count += 1;
         g.inCombat = g.inCombat || Boolean(c.inCombat);
+        g._baseNames.add(base);
+        if (c.type === 'player') {
+          g.hasPlayer = true;
+          g.type = 'player';
+          if (c.token) {
+            g.token = c.token;
+            g.tokenFrame = c.tokenFrame || 'auto';
+            g.tokenMode = c.tokenMode || 'circle';
+          }
+        } else if (!g.token && c.token) {
+          g.token = c.token;
+          g.tokenFrame = c.tokenFrame || 'auto';
+          g.tokenMode = c.tokenMode || 'circle';
+        }
+        g.isMixed = g.hasPlayer || g._baseNames.size > 1;
       }
     } else {
       entries.push({
@@ -36,8 +60,13 @@ function buildCombatEntries(list) {
         name: c.name,
         count: 1,
         type: c.type,
+        hasPlayer: c.type === 'player',
+        isMixed: false,
         characterClass: c.characterClass,
         monsterType: c.monsterType,
+        token: c.token || '',
+        tokenFrame: c.tokenFrame || 'auto',
+        tokenMode: c.tokenMode || 'circle',
         stats: c.stats,
         initiative: c.initiative ?? 0,
         inCombat: Boolean(c.inCombat),
@@ -86,11 +115,11 @@ export default function Sidebar({
       const hasInit = Number(entry.initiative) !== 0 && entry.initiative !== '';
       const defaultIncluded = viewMode === 'combat'
         ? entry.inCombat
-        : (entry.type === 'player' || entry.inCombat || hasInit);
+        : (entry.type === 'player' || entry.hasPlayer);
 
       let initStr = hasInit ? String(entry.initiative) : '';
       // Auto-roll silently for included non-players without an initiative yet
-      if (defaultIncluded && entry.type !== 'player' && !hasInit) {
+      if (defaultIncluded && !entry.hasPlayer && entry.type !== 'player' && !hasInit) {
         initStr = String(rollQuickInitiative(entry.stats));
       }
 
@@ -111,7 +140,7 @@ export default function Sidebar({
       let nextInit = cur.initiative;
       const numInit = parseInt(nextInit, 10);
       // When checking a non-player with no initiative, silently auto-roll 1d20 + DEX
-      if (nextIncluded && entry.type !== 'player' && (nextInit === '' || Number.isNaN(numInit) || numInit === 0)) {
+      if (nextIncluded && !entry.hasPlayer && entry.type !== 'player' && (nextInit === '' || Number.isNaN(numInit) || numInit === 0)) {
         nextInit = String(rollQuickInitiative(entry.stats));
       }
       return {
@@ -172,7 +201,7 @@ export default function Sidebar({
     setDraftConfig(prev => {
       const next = { ...prev };
       for (const entry of combatEntries) {
-        if (entry.type === 'player') continue;
+        if (entry.type === 'player' || entry.hasPlayer) continue;
         const cur = next[entry.key];
         if (!cur?.included) continue;
         next[entry.key] = { ...cur, initiative: String(rollQuickInitiative(entry.stats)) };
@@ -180,6 +209,25 @@ export default function Sidebar({
       return next;
     });
   };
+
+  const setAllIncluded = (included) => {
+    setDraftConfig(prev => {
+      const next = { ...prev };
+      for (const entry of combatEntries) {
+        const cur = next[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
+        let nextInit = cur.initiative;
+        const numInit = parseInt(nextInit, 10);
+        if (included && !entry.hasPlayer && entry.type !== 'player' && (nextInit === '' || Number.isNaN(numInit) || numInit === 0)) {
+          nextInit = String(rollQuickInitiative(entry.stats));
+        }
+        next[entry.key] = { ...cur, included, initiative: nextInit };
+      }
+      return next;
+    });
+  };
+
+  const allIncluded = combatEntries.length > 0 && combatEntries.every(e => Boolean(draftConfig[e.key]?.included));
+  const someIncluded = combatEntries.some(e => Boolean(draftConfig[e.key]?.included));
 
   const handleConfirmReorder = () => {
     onConfigureCombat(draftConfig, true);
@@ -196,7 +244,9 @@ export default function Sidebar({
   const includedCount = combatEntries.reduce((acc, entry) => {
     const cfg = draftConfig[entry.key];
     if (!cfg?.included) return acc;
-    const qty = entry.type === 'player' ? 1 : Math.max(1, parseInt(cfg.quantity, 10) || 1);
+    const qty = (entry.type === 'player' || entry.isMixed)
+      ? entry.count
+      : Math.max(1, parseInt(cfg.quantity, 10) || 1);
     return acc + qty;
   }, 0);
 
@@ -251,11 +301,36 @@ export default function Sidebar({
               </div>
             </div>
 
-            {/* Column labels */}
+            {/* Column labels + Select/Deselect all */}
             {combatEntries.length > 0 && (
               <div className="px-4 py-1.5 bg-[#e8d4a8]/35 border-b border-[#8b6914]/20 flex items-center gap-2 text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a]">
-                <span className="w-5 text-center" title="Participa en el combate">✓</span>
-                <span className="flex-1">Criatura</span>
+                <input
+                  type="checkbox"
+                  checked={allIncluded}
+                  onChange={() => setAllIncluded(!allIncluded)}
+                  title={allIncluded ? 'Deseleccionar todos' : 'Seleccionar todos'}
+                  aria-label={allIncluded ? 'Deseleccionar todos' : 'Seleccionar todos'}
+                  className="w-4 h-4 accent-[#7a1c1c] rounded cursor-pointer flex-shrink-0"
+                />
+                <div className="flex-1 flex items-center gap-2 min-w-0">
+                  <span>Criatura</span>
+                  <button
+                    type="button"
+                    onClick={() => setAllIncluded(!allIncluded)}
+                    className="font-sans normal-case tracking-normal text-[10px] font-bold px-2 py-0.5 rounded bg-[#faf4e8] hover:bg-[#e0ccaa] text-[#5c3317] border border-[#8b6914]/35 transition-colors"
+                  >
+                    {allIncluded ? 'Deseleccionar todos' : 'Seleccionar todos'}
+                  </button>
+                  {someIncluded && !allIncluded && (
+                    <button
+                      type="button"
+                      onClick={() => setAllIncluded(false)}
+                      className="font-sans normal-case tracking-normal text-[10px] font-bold px-2 py-0.5 rounded bg-[#faf4e8]/70 hover:bg-[#e0ccaa] text-[#7a1c1c] border border-[#7a1c1c]/30 transition-colors"
+                    >
+                      Ninguno
+                    </button>
+                  )}
+                </div>
                 <span className="w-24 text-center" title="Cantidad en grupo con iniciativa compartida">Cant.</span>
                 <span className="w-24 text-center">Iniciativa</span>
               </div>
@@ -301,10 +376,21 @@ export default function Sidebar({
                           className="w-4 h-4 accent-[#7a1c1c] rounded cursor-pointer flex-shrink-0"
                         />
 
-                        {/* Icon + Name */}
-                        <span className="flex-shrink-0 scale-90">
-                          {getTypeIcon(entry.type, entry.characterClass, entry.monsterType)}
-                        </span>
+                        {/* Token (or type icon fallback) + Name */}
+                        {entry.token ? (
+                          <TokenAvatar
+                            token={entry.token}
+                            tokenFrame={entry.tokenFrame || 'auto'}
+                            tokenMode={entry.tokenMode || 'circle'}
+                            creatureType={entry.type}
+                            name={entry.name}
+                            size="sm"
+                          />
+                        ) : (
+                          <span className="flex-shrink-0 scale-90">
+                            {getTypeIcon(entry.type, entry.characterClass, entry.monsterType)}
+                          </span>
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-bold text-[#2c1a0e] truncate leading-tight">
                             {entry.name}
@@ -316,10 +402,20 @@ export default function Sidebar({
                           )}
                         </div>
 
-                        {/* Quantity stepper (enemies / NPCs / bosses) */}
+                        {/* Quantity stepper (only for homogeneous non-player squads; linked/PJ groups show fixed badge) */}
                         <div className="w-24 flex items-center justify-center flex-shrink-0">
-                          {isPlayer ? (
+                          {isPlayer && entry.count === 1 ? (
                             <span className="text-[10px] font-bold text-[#8a6d50]">PJ</span>
+                          ) : entry.hasPlayer ? (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1a3a6b]/12 text-[#1a3a6b] border border-[#1a3a6b]/30">
+                              <i className="ph-bold ph-link text-[9px]"></i>
+                              PJ ×{entry.count}
+                            </span>
+                          ) : entry.isMixed ? (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#8b6914]/15 text-[#5c3317] border border-[#8b6914]/35">
+                              <i className="ph-bold ph-link text-[9px]"></i>
+                              ×{entry.count} vinc.
+                            </span>
                           ) : (
                             <div
                               className="inline-flex items-center bg-[#f0e6cc] border border-[#8b6914]/40 rounded overflow-hidden"
@@ -540,19 +636,23 @@ export default function Sidebar({
       </aside>
 
       {showAddModal && (
-        <AddCreatureModal
-          onAddCreature={onAddCreature}
-          onClose={() => setShowAddModal(false)}
-        />
+        <Suspense fallback={null}>
+          <AddCreatureModal
+            onAddCreature={onAddCreature}
+            onClose={() => setShowAddModal(false)}
+          />
+        </Suspense>
       )}
       {showEncounterIO && (
-        <EncounterIOModal
-          creatures={creatures}
-          round={round}
-          turnIndex={turnIndex}
-          onImportCreatures={onImportCreatures}
-          onClose={() => setShowEncounterIO(false)}
-        />
+        <Suspense fallback={null}>
+          <EncounterIOModal
+            creatures={creatures}
+            round={round}
+            turnIndex={turnIndex}
+            onImportCreatures={onImportCreatures}
+            onClose={() => setShowEncounterIO(false)}
+          />
+        </Suspense>
       )}
     </>
   );

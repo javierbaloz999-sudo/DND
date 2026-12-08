@@ -22,14 +22,15 @@ const MONSTER_TYPE_LABELS = {
   undead:      'No-muerto',
 };
 
-const MONSTER_TYPE_FILTERS = {
-  enemy:   'brightness(0.15) sepia(1) hue-rotate(330deg) saturate(3)',
-  boss:    'brightness(0.15) sepia(1) hue-rotate(270deg) saturate(3)',
-  neutral: 'brightness(0.3) sepia(1) hue-rotate(15deg) saturate(2)',
+const MONSTER_TYPE_CLASSES = {
+  player:  'svg-type-player',
+  enemy:   'svg-type-enemy',
+  boss:    'svg-type-boss',
+  neutral: 'svg-type-neutral',
 };
 
 export const getTypeIcon = (type, characterClass, monsterType) => {
-  if (type === 'player' && characterClass) {
+  if (characterClass) {
     const iconUrl = getClassIconUrl(characterClass);
     if (iconUrl) {
       return (
@@ -37,8 +38,7 @@ export const getTypeIcon = (type, characterClass, monsterType) => {
           src={iconUrl}
           alt={characterClass}
           title={characterClass}
-          className="w-6 h-6 flex-shrink-0"
-          style={{ filter: 'brightness(0.25) sepia(1) hue-rotate(-10deg) saturate(3)' }}
+          className={`w-6 h-6 flex-shrink-0 ${MONSTER_TYPE_CLASSES[type] || 'svg-type-neutral'}`}
         />
       );
     }
@@ -50,8 +50,7 @@ export const getTypeIcon = (type, characterClass, monsterType) => {
         src={monsterIcons[monsterType]}
         alt={monsterType}
         title={MONSTER_TYPE_LABELS[monsterType] || monsterType}
-        className="w-6 h-6 flex-shrink-0"
-        style={{ filter: MONSTER_TYPE_FILTERS[type] || MONSTER_TYPE_FILTERS.enemy }}
+        className={`w-6 h-6 flex-shrink-0 ${MONSTER_TYPE_CLASSES[type] || 'svg-type-enemy'}`}
       />
     );
   }
@@ -59,16 +58,17 @@ export const getTypeIcon = (type, characterClass, monsterType) => {
   const icons = { player: 'ph-shield-star', enemy: 'ph-swords', neutral: 'ph-ghost', boss: 'ph-crown' };
   const fill  = type === 'boss' ? 'ph-fill ' : 'ph-bold ';
   const styles = {
-    player:  { color: '#3d2512', filter: 'none' },
-    enemy:   { color: '#c0392b', filter: 'drop-shadow(0 0 3px rgba(192,57,43,0.45))'  },
-    neutral: { color: '#b8860b', filter: 'none'                                         },
-    boss:    { color: '#7b2d8b', filter: 'drop-shadow(0 0 5px rgba(123,45,139,0.55))' },
+    player:  { className: 'text-[#3d2512]', style: undefined },
+    enemy:   { className: '', style: { color: '#e05252', filter: 'drop-shadow(0 0 3px rgba(192,57,43,0.45))' } },
+    neutral: { className: 'text-[#8b6914]', style: undefined },
+    boss:    { className: 'text-[#4a1c6b]', style: { filter: 'drop-shadow(0 0 5px rgba(123,45,139,0.55))' } },
   };
+  const st = styles[type] || { className: 'text-[#8a6d50]', style: undefined };
 
   return (
     <i
-      className={`${fill}${icons[type] || 'ph-circle'} text-xl`}
-      style={styles[type] || { color: '#888' }}
+      className={`${fill}${icons[type] || 'ph-circle'} text-xl ${st.className}`}
+      style={st.style}
     />
   );
 };

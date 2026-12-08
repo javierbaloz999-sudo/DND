@@ -4,6 +4,8 @@ import { getTypeIcon } from '../utils/index.jsx';
 import { ConditionIconBadge, RivIconBadge, AddConditionButton } from './CreatureCard.jsx';
 import HealthOrb from './HealthOrb.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
+import PlayerGoldBadge from './PlayerGoldBadge.jsx';
+import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 
 const TYPE_CARD_CLS = {
   player:  'card-player',
@@ -22,6 +24,7 @@ function GroupMemberRow({
   creature,
   isSelected,
   isPrepMode,
+  isMixed,
   flashCls,
   onSelect,
   onUpdate,
@@ -31,6 +34,10 @@ function GroupMemberRow({
   onToggleImmunity,
   onToggleVulnerability,
   onRemove,
+  onUnlinkMember,
+  partyTreasury,
+  onTransferPartyToPlayer,
+  onTransferPlayerToParty,
 }) {
   const [hpInput, setHpInput] = useState('');
   const [editingMemberName, setEditingMemberName] = useState(false);
@@ -59,16 +66,50 @@ function GroupMemberRow({
     ...(creature.immunities      || []).map(v => ({ key: `i-${v}`, kind: 'inm',  val: v, toggle: onToggleImmunity })),
     ...(creature.vulnerabilities || []).map(v => ({ key: `v-${v}`, kind: 'vuln', val: v, toggle: onToggleVulnerability })),
   ];
+  const specialBadges = isMixed ? getSpecialFacetBadges(creature) : [];
 
   return (
     <div
-      onClick={() => onSelect(creature.id)}
+      onClick={e => {
+        if (isPrepMode && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
+        onSelect(creature.id);
+      }}
       className={`px-2 pt-1 pb-1 border-t border-[#8b6914]/20 cursor-pointer transition-colors ${flashCls} ${
         isSelected ? 'bg-[#8b6914]/15' : 'hover:bg-[#faf4e8]/65'
       } ${isDead ? 'opacity-50' : ''}`}
     >
       {/* Single compact member line */}
       <div className="flex items-center gap-2 group/member">
+        {isMixed && (
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {creature.token ? (
+              <TokenAvatar
+                token={creature.token}
+                tokenFrame={creature.tokenFrame || 'gold'}
+                tokenMode={creature.tokenMode || 'circle'}
+                creatureType={creature.type}
+                name={creature.name}
+                size="xs"
+                isDead={!isPrepMode && isDead}
+              />
+            ) : (
+              <span className="flex-shrink-0 scale-75">
+                {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
+              </span>
+            )}
+            {specialBadges.map(badge => (
+              <button
+                key={badge.id}
+                type="button"
+                onClick={e => { e.stopPropagation(); onSelect(creature.id, 'especial'); }}
+                title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label}`}
+                className="flex-shrink-0 self-end hover:scale-110 transition-transform focus:outline-none rounded-full"
+              >
+                <SpecialEmblem badge={badge} size="xs" />
+              </button>
+            ))}
+          </div>
+        )}
         {isPrepMode && editingMemberName ? (
           <input
             type="text"
@@ -138,24 +179,46 @@ function GroupMemberRow({
           )}
         </div>
 
-        {/* Member Health Orb + Damage/Heal (combat) or Max HP (prep) + Remove */}
+        {/* Member AC (for mixed groups) + Gold (for PJs) + Health + Unlink/Remove */}
         <div className="flex items-center gap-1.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+          {isMixed && (
+            <span
+              className="inline-flex items-center gap-0.5 text-[10px] font-bold bg-[#e8d4a8] text-[#2c1a0e] px-1.5 py-0 rounded-full border border-[#8b6914]/40 flex-shrink-0 leading-4"
+              title="Clase de Armadura"
+            >
+              <i className="ph-bold ph-shield text-[10px] text-[#5c3317]"></i>
+              {creature.ac ?? '—'}
+            </span>
+          )}
+          {isMixed && creature.type === 'player' && (
+            <PlayerGoldBadge
+              creature={creature}
+              partyTreasury={partyTreasury}
+              onUpdate={onUpdate}
+              onTransferPartyToPlayer={onTransferPartyToPlayer}
+              onTransferPlayerToParty={onTransferPlayerToParty}
+            />
+          )}
           {isPrepMode ? (
-            <>
-              <span className="text-[11px] font-cinzel font-black text-[#5c3317]">
-                {isHurt ? `${creature.currentHp} / ` : ''}{creature.maxHp} PV
-              </span>
-              {isHurt && (
+            <div className="flex items-center gap-1">
+              {isHurt ? (
                 <button
                   type="button"
                   onClick={() => onUpdate(creature.id, { currentHp: creature.maxHp, tempHp: 0 })}
-                  title="Curar al máximo"
-                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35"
+                  title="Clic para curar al máximo"
+                  aria-label={`Curar al máximo a ${creature.name}`}
+                  className="w-4 h-4 flex items-center justify-center rounded-full bg-[#1a5c2a]/15 hover:bg-[#1a5c2a] text-[#1a5c2a] hover:text-[#f2e0b6] transition-colors flex-shrink-0"
                 >
-                  Máx
+                  <i className="ph-fill ph-heart text-[10px]"></i>
                 </button>
+              ) : (
+                <i className="ph-bold ph-heart text-[11px] text-[#1a5c2a] flex-shrink-0"></i>
               )}
-            </>
+              <span className="text-[11px] font-cinzel font-black text-[#5c3317] whitespace-nowrap">
+                {isHurt && <span className="text-[#c2410c]">{creature.currentHp} / </span>}
+                {creature.maxHp} PV
+              </span>
+            </div>
           ) : (
             <>
               <div className="flex items-center gap-1">
@@ -214,6 +277,18 @@ function GroupMemberRow({
             </>
           )}
 
+          {isPrepMode && onUnlinkMember && (
+            <button
+              type="button"
+              onClick={() => onUnlinkMember(creature.id)}
+              title={`Sacar a ${creature.name} del grupo`}
+              aria-label={`Desvincular a ${creature.name}`}
+              className="text-[#8b6914]/60 hover:text-[#1a3a6b] p-0.5 rounded transition-colors opacity-0 group-hover/member:opacity-100 focus:opacity-100"
+            >
+              <i className="ph-bold ph-link-break text-[11px]"></i>
+            </button>
+          )}
+
           {pendingDelete ? (
             <div className="flex items-center gap-1 pl-1">
               <button
@@ -265,12 +340,17 @@ export default function CreatureGroupCard({
   onToggleGroupInCombat,
   onAddMemberToGroup,
   onRemoveGroup,
+  onUnlinkGroup,
+  onUnlinkMember,
   onApplyHpChange,
   onToggleCondition,
   onToggleResistance,
   onToggleImmunity,
   onToggleVulnerability,
   onRemove,
+  partyTreasury,
+  onTransferPartyToPlayer,
+  onTransferPlayerToParty,
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(false);
@@ -300,9 +380,13 @@ export default function CreatureGroupCard({
   if (!lead) return null;
 
   const isPrepMode = viewMode === 'module';
-  const ts = TYPE_STYLES[lead.type] || TYPE_STYLES.enemy;
-  const baseCard = TYPE_CARD_CLS[lead.type] || 'card-enemy';
-  const activeCls = TYPE_ACTIVE_CLS[lead.type] || 'card-active-enemy';
+  const hasPlayer = members.some(m => m.type === 'player');
+  const distinctBases = new Set(members.map(m => m.name.replace(/\s+\d+$/, '').trim().toLowerCase()));
+  const isMixed = hasPlayer || distinctBases.size > 1;
+  const visualType = hasPlayer ? 'player' : lead.type;
+  const ts = TYPE_STYLES[visualType] || TYPE_STYLES.enemy;
+  const baseCard = TYPE_CARD_CLS[visualType] || 'card-enemy';
+  const activeCls = TYPE_ACTIVE_CLS[visualType] || 'card-active-enemy';
 
   const aliveCount = members.filter(m => m.currentHp > 0).length;
   const allDead = aliveCount === 0;
@@ -327,45 +411,44 @@ export default function CreatureGroupCard({
       {/* ── Shared Group Header ── */}
       <div
         className="px-2 py-1.5 flex items-center gap-2 bg-[#e8d4a8]/40 cursor-pointer group/ghead"
-        onClick={() => onSelect(inspectTarget.id)}
+        onClick={e => {
+          if (isPrepMode && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
+          onSelect(inspectTarget.id);
+        }}
       >
-        {/* Shared Initiative (combat) OR Include toggle (prep) */}
-        <div
-          className={`${isPrepMode ? 'w-7' : 'w-10'} flex flex-col items-center justify-center flex-shrink-0 leading-none`}
-          onClick={e => e.stopPropagation()}
-        >
-          {isPrepMode ? (
-            <button
-              type="button"
-              onClick={() => onToggleGroupInCombat(groupId)}
-              title={anyInCombat ? 'Grupo marcado para combate' : 'Marcar grupo para el próximo combate'}
-              className={`w-6 h-6 flex items-center justify-center rounded-md border transition-colors ${
-                anyInCombat
-                  ? 'bg-[#1a5c2a] text-[#f2e0b6] border-[#1a5c2a] shadow-sm'
-                  : 'bg-[#faf4e8]/80 text-[#8a6d50] border-[#8b6914]/35 hover:border-[#8b6914]'
-              }`}
-            >
-              <i className={`ph-bold ${anyInCombat ? 'ph-check' : 'ph-plus'} text-xs`}></i>
-            </button>
-          ) : (
-            <>
-              <input
-                type="number"
-                value={lead.initiative === '' ? '' : lead.initiative}
-                onChange={e => {
-                  const v = e.target.value;
-                  if (v === '') { onUpdateGroupInitiative(groupId, ''); return; }
-                  const parsed = parseInt(v, 10);
-                  if (!Number.isNaN(parsed)) onUpdateGroupInitiative(groupId, parsed);
-                }}
-                className={`w-10 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-lg font-black font-mono leading-none py-0.5 focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
-                title="Iniciativa compartida del grupo"
-              />
-              {isTurn && <span className={`text-[8px] font-black ${ts.text} uppercase tracking-wider mt-0.5`}>Turno</span>}
-              {isNext && <span className="text-[8px] font-bold text-[#6b4c2a] uppercase tracking-wider mt-0.5">Sig.</span>}
-            </>
-          )}
-        </div>
+        {/* Shared Initiative (combat mode only; selection happens in Start Combat dialog) */}
+        {!isPrepMode && (
+          <div
+            className="w-10 flex flex-col items-center justify-center flex-shrink-0 leading-none"
+            onClick={e => e.stopPropagation()}
+          >
+            <input
+              type="number"
+              value={lead.initiative === '' ? '' : lead.initiative}
+              onChange={e => {
+                const v = e.target.value;
+                if (v === '') { onUpdateGroupInitiative(groupId, ''); return; }
+                const parsed = parseInt(v, 10);
+                if (!Number.isNaN(parsed)) onUpdateGroupInitiative(groupId, parsed);
+              }}
+              className={`w-10 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-lg font-black font-mono leading-none py-0.5 focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
+              title="Iniciativa compartida del grupo"
+            />
+            {isTurn && <span className={`text-[8px] font-black ${ts.text} uppercase tracking-wider mt-0.5`}>Turno</span>}
+            {isNext && <span className="text-[8px] font-bold text-[#6b4c2a] uppercase tracking-wider mt-0.5">Sig.</span>}
+          </div>
+        )}
+
+        {/* Drag grip hint in Prep mode */}
+        {isPrepMode && (
+          <span
+            className="text-[#8b6914]/40 group-hover/ghead:text-[#8b6914] transition-colors cursor-grab active:cursor-grabbing flex-shrink-0 -ml-1 select-none"
+            title="Arrastra para reordenar el grupo"
+            aria-hidden="true"
+          >
+            <i className="ph-bold ph-dots-six-vertical text-xs"></i>
+          </span>
+        )}
 
         {/* Collapse toggle */}
         <button
@@ -436,17 +519,20 @@ export default function CreatureGroupCard({
           </div>
         )}
 
-        <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#faf4e8] border border-[#8b6914]/35 text-[#5c3317] flex-shrink-0 leading-5">
-          {aliveCount}/{members.length} vivos
+        <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#faf4e8] border border-[#8b6914]/35 text-[#5c3317] flex-shrink-0 leading-5 inline-flex items-center gap-1">
+          {isMixed && <i className="ph-bold ph-link text-[10px] text-[#1a3a6b]" title="Iniciativa vinculada"></i>}
+          {aliveCount}/{members.length} {isMixed ? 'vinculadas' : 'vivos'}
         </span>
 
-        <span
-          className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-[#e8d4a8] text-[#2c1a0e] px-1.5 py-0 rounded-full border border-[#8b6914]/40 flex-shrink-0 leading-5"
-          title="Clase de Armadura"
-        >
-          <i className="ph-bold ph-shield text-[11px] text-[#5c3317]"></i>
-          {lead.ac}
-        </span>
+        {!isMixed && (
+          <span
+            className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-[#e8d4a8] text-[#2c1a0e] px-1.5 py-0 rounded-full border border-[#8b6914]/40 flex-shrink-0 leading-5"
+            title="Clase de Armadura"
+          >
+            <i className="ph-bold ph-shield text-[11px] text-[#5c3317]"></i>
+            {lead.ac}
+          </span>
+        )}
 
         {/* Group actions + Combat AoE Damage */}
         <div className="flex items-center gap-1 ml-auto flex-shrink-0" onClick={e => e.stopPropagation()}>
@@ -483,16 +569,29 @@ export default function CreatureGroupCard({
               </button>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => onAddMemberToGroup(groupId)}
-            title={`Añadir otro miembro a ${groupName}`}
-            className="w-6 h-6 flex items-center justify-center rounded border bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border-[#1a5c2a]/35 transition-colors"
-          >
-            <i className="ph-bold ph-plus text-xs"></i>
-          </button>
+          {isPrepMode && onUnlinkGroup && (
+            <button
+              type="button"
+              onClick={() => onUnlinkGroup(groupId)}
+              title="Desvincular / separar grupo en fichas individuales"
+              className="inline-flex items-center gap-0.5 px-1.5 h-6 rounded border bg-[#1a3a6b]/10 hover:bg-[#1a3a6b]/20 text-[#1a3a6b] border-[#1a3a6b]/30 text-[10px] font-bold transition-colors"
+            >
+              <i className="ph-bold ph-link-break text-xs"></i>
+              <span className="hidden sm:inline">Separar</span>
+            </button>
+          )}
+          {!isMixed && (
+            <button
+              type="button"
+              onClick={() => onAddMemberToGroup(groupId)}
+              title={`Añadir otro miembro a ${groupName}`}
+              className="w-6 h-6 flex items-center justify-center rounded border bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border-[#1a5c2a]/35 transition-colors"
+            >
+              <i className="ph-bold ph-plus text-xs"></i>
+            </button>
+          )}
 
-          {pendingDelete ? (
+          {!hasPlayer && (pendingDelete ? (
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
@@ -518,7 +617,7 @@ export default function CreatureGroupCard({
             >
               <i className="ph-bold ph-trash text-xs"></i>
             </button>
-          )}
+          ))}
         </div>
       </div>
 
@@ -535,6 +634,7 @@ export default function CreatureGroupCard({
                 creature={member}
                 isSelected={selectedCreatureId === member.id}
                 isPrepMode={isPrepMode}
+                isMixed={isMixed}
                 flashCls={flashCls}
                 onSelect={onSelect}
                 onUpdate={onUpdate}
@@ -544,6 +644,10 @@ export default function CreatureGroupCard({
                 onToggleImmunity={onToggleImmunity}
                 onToggleVulnerability={onToggleVulnerability}
                 onRemove={onRemove}
+                onUnlinkMember={onUnlinkMember}
+                partyTreasury={partyTreasury}
+                onTransferPartyToPlayer={onTransferPartyToPlayer}
+                onTransferPlayerToParty={onTransferPlayerToParty}
               />
             );
           })}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   TYPE_STYLES,
   DAMAGE_TYPES,
@@ -7,6 +7,7 @@ import {
   CLASS_SKILL_POOL,
 } from '../constants/index.js';
 import { getTypeIcon } from '../utils/index.jsx';
+import { getClassIconUrl } from '../icons/index.js';
 import {
   saveCreatureToCompendium,
   loadModuleCompendiums,
@@ -14,10 +15,12 @@ import {
   getLastCompendiumDest,
 } from '../utils/customMonsters.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
+import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 import HealthOrb from './HealthOrb.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
-import TokenEditorModal from './TokenEditorModal.jsx';
 import { rollDice } from '../utils/dice.js';
+
+const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 
 const MONSTER_TYPE_OPTIONS = [
   { key: '',            label: 'Sin tipo' },
@@ -227,13 +230,14 @@ export default function CreatureInspector({
     ? null
     : 10 + wisMod + (creature.skillProfs?.percepcion ? pb : 0);
 
+  const resolvedSubclass = creature.characterSubclass || creature.subclass || '';
+  const classIconUrl = creature.characterClass ? getClassIconUrl(creature.characterClass) : null;
+  const specialBadges = getSpecialFacetBadges(creature);
+  const monsterTypeLabel = MONSTER_TYPE_OPTIONS.find(m => m.key === creature.monsterType)?.label || creature.monsterType || '';
   const subtitleParts = [];
-  if (creature.characterClass) {
-    subtitleParts.push(`${creature.characterClass} Nv. ${creature.characterLevel || 1}`);
-    if (creature.characterSubclass) subtitleParts.push(creature.characterSubclass);
-  } else {
+  if (!creature.characterClass) {
     subtitleParts.push(TYPE_LABELS[creature.type] || 'Criatura');
-    if (creature.monsterType) subtitleParts.push(creature.monsterType);
+    if (monsterTypeLabel) subtitleParts.push(monsterTypeLabel);
   }
 
   const hasAnyRiv =
@@ -251,42 +255,63 @@ export default function CreatureInspector({
         {/* Row 1: Identity + Save to Compendium (prep) + Close */}
         <div className="flex items-start justify-between gap-2 mb-2">
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => setTokenEditorOpen(true)}
-              title={creature.token ? 'Editar peana / cambiar color de contorno' : 'Añadir peana / retrato'}
-              aria-label={creature.token ? `Editar peana de ${creature.name}` : `Añadir peana a ${creature.name}`}
-              className="relative group/token flex-shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-[#8b6914]"
-            >
-              {creature.token ? (
-                <>
-                  <TokenAvatar
-                    token={creature.token}
-                    tokenFrame={creature.tokenFrame || 'auto'}
-                    tokenMode={creature.tokenMode || 'circle'}
-                    creatureType={creature.type}
-                    name={creature.name}
-                    size="lg"
-                    isTurn={isTurn}
-                    isDead={isDead}
-                  />
-                  <span className="absolute inset-0 rounded-full bg-[#2c1a0e]/55 opacity-0 group-hover/token:opacity-100 transition-opacity flex flex-col items-center justify-center text-[#f2e0b6] z-[2]">
-                    <i className="ph-bold ph-camera text-base"></i>
-                    <span className="text-[9px] font-bold uppercase tracking-wider">Peana</span>
-                  </span>
-                </>
-              ) : (
-                <div className="w-12 h-12 rounded-full bg-[#faf4e8]/85 border-2 border-dashed border-[#8b6914]/45 group-hover/token:border-[#8b6914] flex items-center justify-center transition-colors relative">
-                  <span className="group-hover/token:opacity-20 transition-opacity">
-                    {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
-                  </span>
-                  <span className="absolute inset-0 rounded-full opacity-0 group-hover/token:opacity-100 transition-opacity flex flex-col items-center justify-center text-[#5c3317]">
-                    <i className="ph-bold ph-camera-plus text-sm"></i>
-                    <span className="text-[8px] font-bold uppercase">Peana</span>
-                  </span>
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setTokenEditorOpen(true)}
+                title={creature.token ? 'Editar peana / cambiar color de contorno' : 'Añadir peana / retrato'}
+                aria-label={creature.token ? `Editar peana de ${creature.name}` : `Añadir peana a ${creature.name}`}
+                className="relative group/token flex-shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-[#8b6914]"
+              >
+                {creature.token ? (
+                  <>
+                    <TokenAvatar
+                      token={creature.token}
+                      tokenFrame={creature.tokenFrame || 'auto'}
+                      tokenMode={creature.tokenMode || 'circle'}
+                      creatureType={creature.type}
+                      name={creature.name}
+                      size="lg"
+                      isTurn={isTurn}
+                      isDead={isDead}
+                    />
+                    <span
+                      className={`absolute inset-0 bg-[#2c1a0e]/55 opacity-0 group-hover/token:opacity-100 transition-opacity flex flex-col items-center justify-center text-[#f2e0b6] z-[2] ${
+                        ['square', 'rect', 'wide'].includes(creature.tokenMode) ? 'rounded-lg' : 'rounded-full'
+                      }`}
+                    >
+                      <i className="ph-bold ph-camera text-base"></i>
+                      <span className="text-[9px] font-bold uppercase tracking-wider">Peana</span>
+                    </span>
+                  </>
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-[#faf4e8]/85 border-2 border-dashed border-[#8b6914]/45 group-hover/token:border-[#8b6914] flex items-center justify-center transition-colors relative">
+                    <span className="group-hover/token:opacity-20 transition-opacity">
+                      {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
+                    </span>
+                    <span className="absolute inset-0 rounded-full opacity-0 group-hover/token:opacity-100 transition-opacity flex flex-col items-center justify-center text-[#5c3317]">
+                      <i className="ph-bold ph-camera-plus text-sm"></i>
+                      <span className="text-[8px] font-bold uppercase">Peana</span>
+                    </span>
+                  </div>
+                )}
+              </button>
+              {specialBadges.length > 0 && (
+                <div className="flex items-center gap-1 self-end mb-0.5 flex-wrap max-w-[116px]">
+                  {specialBadges.map(badge => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => onTabChange('especial')}
+                      title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label} — clic para abrir Especial`}
+                      className="flex-shrink-0 hover:scale-110 transition-transform focus:outline-none rounded-full"
+                    >
+                      <SpecialEmblem badge={badge} size={specialBadges.length > 2 ? 'md' : 'lg'} />
+                    </button>
+                  ))}
                 </div>
               )}
-            </button>
+            </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 {isPrepMode ? (
@@ -311,10 +336,124 @@ export default function CreatureInspector({
                   </span>
                 )}
               </div>
-              {!isPrepMode && (
-                <p className="text-[11px] text-[#6b4c2a] font-medium truncate">
-                  {subtitleParts.join(' · ')}{creature.cr ? ` · CR ${creature.cr}` : ''}
-                </p>
+              {/* Class / Subclass / Level (always visible, prominent for PCs) */}
+              {creature.characterClass ? (
+                <div className="flex items-center gap-1 flex-wrap mt-1">
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('clase')}
+                      title="Ver o editar clase, subclase y nivel"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/20 text-[#1a3a6b] border border-[#1a3a6b]/30 transition-colors"
+                    >
+                      {classIconUrl ? (
+                        <img
+                          src={classIconUrl}
+                          alt={creature.characterClass}
+                          className="w-3.5 h-3.5 flex-shrink-0 svg-ink-player"
+                        />
+                      ) : (
+                        <i className="ph-bold ph-shield-star text-[10px]"></i>
+                      )}
+                      <span>{creature.characterClass}</span>
+                    </button>
+                  {resolvedSubclass && (
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('clase')}
+                      title="Subclase (clic para ir a Clase)"
+                      className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#4a1c6b]/10 hover:bg-[#4a1c6b]/18 text-[#4a1c6b] border border-[#4a1c6b]/25 transition-colors max-w-[14rem] truncate"
+                    >
+                      {resolvedSubclass}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('clase')}
+                    title="Nivel (clic para cambiar en pestaña Clase)"
+                    className="inline-flex items-center text-[11px] font-cinzel font-black px-2 py-0.5 rounded-full bg-[#8b6914]/15 hover:bg-[#8b6914]/25 text-[#5c3317] border border-[#8b6914]/35 transition-colors"
+                  >
+                    Nv. {creature.characterLevel || 1}
+                  </button>
+                  {creature.cr && (
+                    <span className="text-[10px] font-bold text-[#6b4c2a] ml-0.5">· CR {creature.cr}</span>
+                  )}
+                  {specialBadges.filter(b => b.title).map(badge => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => onTabChange('especial')}
+                      title={`${badge.title} (${badge.category.label}) — clic para ver todas sus mecánicas`}
+                      className="inline-flex items-center text-[11px] font-cinzel font-bold px-2 py-0.5 rounded-full border transition-all hover:brightness-95 max-w-[13rem]"
+                      style={{
+                        color: badge.category.color,
+                        backgroundColor: badge.category.bg,
+                        borderColor: badge.category.border,
+                      }}
+                    >
+                      <span className="truncate">{badge.title}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : creature.type === 'player' ? (
+                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('clase')}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-dashed border-[#8b6914]/45 transition-colors"
+                  >
+                    <i className="ph-bold ph-plus text-[9px]"></i>
+                    Asignar clase · Nv. {creature.characterLevel || 1}
+                  </button>
+                  {specialBadges.filter(b => b.title).map(badge => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => onTabChange('especial')}
+                      title={`${badge.title} (${badge.category.label}) — clic para ver todas sus mecánicas`}
+                      className="inline-flex items-center text-[11px] font-cinzel font-bold px-2 py-0.5 rounded-full border transition-all hover:brightness-95 max-w-[13rem]"
+                      style={{
+                        color: badge.category.color,
+                        backgroundColor: badge.category.bg,
+                        borderColor: badge.category.border,
+                      }}
+                    >
+                      <span className="truncate">{badge.title}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                  <p className="text-[11px] text-[#6b4c2a] font-medium truncate">
+                    {subtitleParts.join(' · ')}{creature.cr ? ` · CR ${creature.cr}` : ''}
+                  </p>
+                  {isPrepMode && (
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('clase')}
+                      title="Asignar clase, subclase y nivel a esta criatura"
+                      className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-dashed border-[#8b6914]/45 transition-colors"
+                    >
+                      <i className="ph-bold ph-plus text-[8px]"></i>
+                      Clase
+                    </button>
+                  )}
+                  {specialBadges.filter(b => b.title).map(badge => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => onTabChange('especial')}
+                      title={`${badge.title} (${badge.category.label}) — clic para ver todas sus mecánicas`}
+                      className="inline-flex items-center text-[10px] font-cinzel font-bold px-2 py-0.5 rounded-full border transition-all hover:brightness-95 max-w-[13rem]"
+                      style={{
+                        color: badge.category.color,
+                        backgroundColor: badge.category.bg,
+                        borderColor: badge.category.border,
+                      }}
+                    >
+                      <span className="truncate">{badge.title}</span>
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -662,7 +801,18 @@ export default function CreatureInspector({
                     : 'bg-[#faf4e8]/80 text-[#5c3317] border-[#8b6914]/35 hover:bg-[#e8d4a8] hover:text-[#2c1a0e]'
                 }`}
               >
-                <i className={`ph-bold ${tab.icon} text-xs flex-shrink-0`}></i>
+                {tab.id === 'clase' && classIconUrl ? (
+                  <img
+                    src={classIconUrl}
+                    alt={creature.characterClass}
+                    className={`w-3.5 h-3.5 flex-shrink-0 ${isActive ? '' : 'svg-ink'}`}
+                    style={isActive ? {
+                      filter: 'brightness(0) saturate(100%) invert(91%) sepia(24%) saturate(520%) hue-rotate(344deg) brightness(102%) contrast(93%)',
+                    } : undefined}
+                  />
+                ) : (
+                  <i className={`ph-bold ${tab.icon} text-xs flex-shrink-0`}></i>
+                )}
                 <span className="truncate">{tab.label}</span>
                 {mechCount > 0 && (
                   <span
@@ -924,20 +1074,22 @@ export default function CreatureInspector({
       </div>
 
       {tokenEditorOpen && (
-        <TokenEditorModal
-          creatureName={creature.name}
-          creatureType={creature.type}
-          initialToken={creature.token || ''}
-          initialFrame={creature.tokenFrame || 'auto'}
-          initialMode={creature.tokenMode || 'circle'}
-          onSave={({ token, tokenFrame, tokenMode }) =>
-            onUpdate(creature.id, { token, tokenFrame, tokenMode })
-          }
-          onRemove={() =>
-            onUpdate(creature.id, { token: '', tokenFrame: 'auto', tokenMode: 'circle' })
-          }
-          onClose={() => setTokenEditorOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <TokenEditorModal
+            creatureName={creature.name}
+            creatureType={creature.type}
+            initialToken={creature.token || ''}
+            initialFrame={creature.tokenFrame || 'auto'}
+            initialMode={creature.tokenMode || 'circle'}
+            onSave={({ token, tokenFrame, tokenMode }) =>
+              onUpdate(creature.id, { token, tokenFrame, tokenMode })
+            }
+            onRemove={() =>
+              onUpdate(creature.id, { token: '', tokenFrame: 'auto', tokenMode: 'circle' })
+            }
+            onClose={() => setTokenEditorOpen(false)}
+          />
+        </Suspense>
       )}
     </aside>
   );

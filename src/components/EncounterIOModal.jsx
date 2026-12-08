@@ -56,8 +56,8 @@ export default function EncounterIOModal({
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
 
-  // Export state
-  const [includePlayers, setIncludePlayers] = useState(false);
+  // Export state (includePlayers checked by default so full board + PC tokens are backed up)
+  const [includePlayers, setIncludePlayers] = useState(true);
   const [exportFilename, setExportFilename] = useState('encuentro_dnd5e');
 
   // Feedback / drag state
@@ -247,6 +247,8 @@ export default function EncounterIOModal({
 
   const nonPlayerCount = creatures.filter(c => c.type !== 'player').length;
   const playerCount = creatures.filter(c => c.type === 'player').length;
+  const exportableList = includePlayers ? creatures : creatures.filter(c => c.type !== 'player');
+  const exportTokenCount = exportableList.filter(c => Boolean(c.token)).length;
 
   return createPortal(
     <div
@@ -774,11 +776,11 @@ export default function EncounterIOModal({
                   <button
                     type="button"
                     onClick={handleExportJson}
-                    disabled={(includePlayers ? creatures.length : nonPlayerCount) === 0}
+                    disabled={exportableList.length === 0}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1a3a6b] hover:bg-[#122a4f] disabled:opacity-45 text-[#f2e0b6] text-xs font-bold transition-colors"
                   >
                     <i className="ph-bold ph-brackets-curly text-sm"></i>
-                    Exportar JSON (.json · incluye peanas)
+                    Exportar JSON (.json · {exportTokenCount > 0 ? `${exportTokenCount} ${exportTokenCount === 1 ? 'peana' : 'peanas'}` : 'sin peanas'})
                   </button>
                 </div>
                 <p className="text-[10px] text-[#6b4c2a]">

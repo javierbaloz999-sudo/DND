@@ -3,6 +3,7 @@ import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
+import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
 import { CONDITION_ICONS, CONDITIONS } from '../constants/index.js';
@@ -11,10 +12,11 @@ const COIN_KEYS   = ['gold', 'electrum', 'silver', 'copper'];
 const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
 
 const POPUP_TABS = [
-  { id: 'combate', label: 'Combate', icon: 'ph-sword'          },
-  { id: 'magia',   label: 'Magia',   icon: 'ph-magic-wand'     },
-  { id: 'clase',   label: 'Clase',   icon: 'ph-graduation-cap' },
-  { id: 'perfil',  label: 'Perfil',  icon: 'ph-user'           },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
 ];
 
 function HpBar({ currentHp, maxHp }) {
@@ -27,7 +29,7 @@ function HpBar({ currentHp, maxHp }) {
   );
 }
 
-export default function PlayerViewPopup({ sessionId, shareToken }) {
+export default function PlayerViewPopup({ sessionId, shareToken, isDark = false, onToggleTheme = null }) {
   const {
     loading, error, ended,
     myCreature, canEdit,
@@ -174,12 +176,29 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
                 {myCreature.name}
               </h1>
 
-              {myCreature.characterClass && (
-                <span className="text-[10px] font-medium truncate"
-                  style={{ color: '#a07830', letterSpacing: '0.04em' }}>
-                  {myCreature.characterClass}
-                  {myCreature.characterLevel > 0 && ` · Nv. ${myCreature.characterLevel}`}
-                </span>
+              {(myCreature.characterClass || getSpecialFacetBadges(myCreature, { isPlayerView: true }).length > 0) && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {myCreature.characterClass && (
+                    <span className="text-[10px] font-medium truncate"
+                      style={{ color: '#a07830', letterSpacing: '0.04em' }}>
+                      {myCreature.characterClass}
+                      {(myCreature.characterSubclass || myCreature.subclass) ? ` · ${myCreature.characterSubclass || myCreature.subclass}` : ''}
+                      {myCreature.characterLevel > 0 && ` · Nv. ${myCreature.characterLevel}`}
+                    </span>
+                  )}
+                  {getSpecialFacetBadges(myCreature, { isPlayerView: true }).filter(b => b.title).map(badge => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => setActiveTab('especial')}
+                      title={`${badge.title} (${badge.category.label}) — clic para abrir`}
+                      className="inline-flex items-center text-[9px] font-cinzel font-bold px-1.5 py-0 rounded-full border"
+                      style={{ color: '#f2e0b6', backgroundColor: 'rgba(212,168,75,0.2)', borderColor: 'rgba(212,168,75,0.5)' }}
+                    >
+                      <span>{badge.title}</span>
+                    </button>
+                  ))}
+                </div>
               )}
 
               <div className="flex items-center gap-2 flex-wrap">
@@ -197,38 +216,70 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
             </div>
           </div>
 
-          {/* Back to full player view */}
-          <button
-            onClick={() => {
-              const url = new URL(window.location.href);
-              url.searchParams.delete('mode');
-              window.location.href = url.toString();
-            }}
-            className="flex-shrink-0 self-start mt-0.5 flex items-center justify-center w-7 h-7 rounded transition-colors"
-            style={{
-              background: 'rgba(139,105,20,0.08)',
-              border: '1px solid rgba(139,105,20,0.25)',
-              color: '#a07830',
-            }}
-            title="Vista completa"
-          >
-            <i className="ph-bold ph-arrows-out text-sm" />
-          </button>
+          {/* Theme toggle + Back to full player view */}
+          <div className="flex-shrink-0 self-start mt-0.5 flex items-center gap-1">
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="flex items-center justify-center w-7 h-7 rounded transition-colors"
+                style={{
+                  background: 'rgba(139,105,20,0.12)',
+                  border: '1px solid rgba(212,168,75,0.3)',
+                  color: '#f2d08b',
+                }}
+                title={isDark ? 'Cambiar a tema Pergamino (claro)' : 'Cambiar a tema Grimorio Oscuro'}
+                aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+              >
+                <i className={`ph-bold ${isDark ? 'ph-sun' : 'ph-moon-stars'} text-sm`} />
+              </button>
+            )}
+            <button
+              onClick={() => {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('mode');
+                window.location.href = url.toString();
+              }}
+              className="flex items-center justify-center w-7 h-7 rounded transition-colors"
+              style={{
+                background: 'rgba(139,105,20,0.08)',
+                border: '1px solid rgba(139,105,20,0.25)',
+                color: '#a07830',
+              }}
+              title="Vista completa"
+            >
+              <i className="ph-bold ph-arrows-out text-sm" />
+            </button>
+          </div>
 
-          {/* Right: token avatar or legacy portrait painting */}
-          {myCreature.token ? (
-            <div className="flex-shrink-0 flex items-center">
-              <TokenAvatar
-                token={myCreature.token}
-                tokenFrame={myCreature.tokenFrame || 'auto'}
-                tokenMode={myCreature.tokenMode || 'circle'}
-                creatureType={myCreature.type}
-                name={myCreature.name}
-                size="md"
-                isDead={isDead}
-              />
-            </div>
-          ) : myCreature.photoUrl && (
+          {/* Right: special emblem (~50% size) beside token avatar or legacy portrait */}
+          {(() => {
+            const badges = getSpecialFacetBadges(myCreature, { isPlayerView: true });
+            if (badges.length === 0 && !myCreature.token && !myCreature.photoUrl) return null;
+            return (
+              <div className="flex-shrink-0 flex items-center gap-1">
+                {badges.map(badge => (
+                  <button
+                    key={badge.id}
+                    type="button"
+                    onClick={() => setActiveTab('especial')}
+                    title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label} — clic para abrir Especial`}
+                    className="flex-shrink-0 self-end hover:scale-110 transition-transform focus:outline-none rounded-full"
+                  >
+                    <SpecialEmblem badge={badge} size="sm" />
+                  </button>
+                ))}
+                {myCreature.token ? (
+                  <TokenAvatar
+                    token={myCreature.token}
+                    tokenFrame={myCreature.tokenFrame || 'auto'}
+                    tokenMode={myCreature.tokenMode || 'circle'}
+                    creatureType={myCreature.type}
+                    name={myCreature.name}
+                    size="md"
+                    isDead={isDead}
+                  />
+                ) : myCreature.photoUrl && (
             <div
               className="flex-shrink-0 relative"
               style={{
@@ -267,7 +318,10 @@ export default function PlayerViewPopup({ sessionId, shareToken }) {
                 background: 'linear-gradient(135deg, rgba(255,230,150,0.10) 0%, transparent 50%, rgba(0,0,0,0.08) 100%)',
               }} />
             </div>
-          )}
+                )}
+              </div>
+            );
+          })()}
 
         </div>
       </header>

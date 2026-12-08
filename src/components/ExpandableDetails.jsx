@@ -1,22 +1,37 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { CLASS_FEATURES } from '../data/classFeatures.js';
 import { SUBCLASS_FEATURES } from '../data/subclassFeatures.js';
 import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
-import SpellPanelInline from './SpellPanelInline.jsx';
-import WeaponPickerModal from './WeaponPickerModal.jsx';
-import Open5eItemPickerModal from './Open5eItemPickerModal.jsx';
 import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
+import WeaponIcon, { WeaponsHeaderIcon } from './WeaponIcon.jsx';
+import { hasRichCardData, RARITY_BADGE_CLS } from '../utils/customCards.js';
+import {
+  computeWeaponRolls,
+  inferWeaponCategory,
+  STAT_LABELS,
+  formatSigned,
+  FIGHTING_STYLES,
+  classHasNativeFightingStyle,
+} from '../utils/weaponMath.js';
 import { rollDice, parseDamageFormula } from '../utils/dice.js';
 import { getEntryKind } from '../utils/combatActions.js';
-import { isPreparedCasterClass, getMaxCastableSpellLevel } from '../utils/customSpells.js';
+import { isPreparedCasterClass, getMaxCastableSpellLevel } from '../utils/spellSlotMath.js';
+
+const SpellPanelInline      = lazy(() => import('./SpellPanelInline.jsx'));
+const WeaponPickerModal     = lazy(() => import('./WeaponPickerModal.jsx'));
+const SaveWeaponModal       = lazy(() => import('./SaveWeaponModal.jsx'));
+const ItemCardForgeModal    = lazy(() => import('./ItemCardForgeModal.jsx'));
+const ItemCardQuickViewModal = lazy(() => import('./ItemCardQuickViewModal.jsx'));
+const Open5eItemPickerModal = lazy(() => import('./Open5eItemPickerModal.jsx'));
 
 const WEAPON_MASTERY_MAP   = Object.fromEntries(weaponsData.map(w => [w.name, w.mastery]));
 const WEAPON_CATEGORY_MAP  = Object.fromEntries(weaponsData.map(w => [w.name, w.category]));
+const WEAPON_PROF_MAP      = Object.fromEntries(weaponsData.map(w => [w.name, w.proficiency]));
 const WEAPON_RANGE_MAP     = Object.fromEntries(weaponsData.filter(w => w.range).map(w => [w.name, w.range]));
 
 const CONSUMABLE_KEYWORDS = [
@@ -60,7 +75,7 @@ function SectionHeader({ icon, imgUrl, label, sectionKey, collapsed, toggle }) {
     >
       <div className="flex items-center gap-1">
         {imgUrl ? (
-          <img src={imgUrl} alt="" className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+          <img src={imgUrl} alt="" className="w-4 h-4 svg-ink" />
         ) : (
           <i className={`ph-bold ${icon} text-[#6b4c2a] text-sm`}></i>
         )}
@@ -191,8 +206,8 @@ function ClassProgression({ cls, currentLevel, subclass }) {
   );
 }
 
-function DamageFormulaIcons({ dmgString, large = false }) {
-  const components = parseDamageFormula(dmgString);
+function DamageFormulaIcons({ dmgString, componentsOverride = null, large = false, showDiceText = false }) {
+  const components = componentsOverride || parseDamageFormula(dmgString);
   if (!components.length) return null;
 
   const dieSize   = large ? 28 : 16;
@@ -204,7 +219,7 @@ function DamageFormulaIcons({ dmgString, large = false }) {
   const sepSize   = large ? 'text-[10px]' : 'text-[9px]';
 
   return (
-    <div className={`flex items-center ${gap} flex-wrap ${large ? 'mt-1' : 'mt-0.5'}`}>
+    <div className={`flex items-center ${gap} flex-wrap ${showDiceText ? '' : (large ? 'mt-1' : 'mt-0.5')}`}>
       {components.map((comp, i) => {
         const style = comp.type ? DAMAGE_TYPE_STYLES[comp.type] : null;
         const sides = comp.dice ? parseInt(comp.dice.match(/d(\d+)/i)?.[1]) : null;
@@ -212,21 +227,29 @@ function DamageFormulaIcons({ dmgString, large = false }) {
           <span key={i} className={`flex items-center ${innerGap}`}>
             {i > 0 && <span className={`text-[#8b6914]/60 ${sepSize} font-bold`}>+</span>}
             {sides && <DieIcon sides={sides} size={dieSize} />}
-            {comp.mod && (
-              <span className={`${textSize} font-mono text-[#7a4020]`}>{comp.mod}</span>
+            {showDiceText && comp.dice ? (
+              <span className="text-xs font-mono font-black text-[#7a1c1c]">
+                {comp.dice}{comp.mod || ''}
+              </span>
+            ) : (
+              comp.mod && (
+                <span className={`${textSize} font-mono text-[#7a4020]`}>{comp.mod}</span>
+              )
             )}
             {style ? (
               <span className={`flex items-center ${innerGap} ${textSize} font-bold ${badgePx} rounded border`}
                 style={{ color: style.color, borderColor: style.color + '60', backgroundColor: style.color + '18' }}>
                 {!comp.dice && comp.flat && (
-                  <span className="font-mono">+{comp.flat}</span>
+                  <span className="font-mono">{showDiceText ? comp.flat : `+${comp.flat}`}</span>
                 )}
                 <i className={`ph-bold ${style.icon} ${iconSize}`} />
                 <span>{comp.type}</span>
               </span>
             ) : (
               !comp.dice && comp.flat && (
-                <span className={`${textSize} font-mono text-[#7a4020]`}>+{comp.flat}</span>
+                <span className={`${showDiceText ? 'text-xs font-mono font-black text-[#7a1c1c]' : `${textSize} font-mono text-[#7a4020]`}`}>
+                  {showDiceText ? comp.flat : `+${comp.flat}`}
+                </span>
               )
             )}
           </span>
@@ -280,7 +303,27 @@ export default function ExpandableDetails({
     legActText: false, lairActText: false,
   });
   const [weaponPickerIdx, setWeaponPickerIdx] = useState(null);
+  const [savingWeapon, setSavingWeapon] = useState(null); // { weapon, category }
+  const [weaponSaveMsg, setWeaponSaveMsg] = useState(null);
+  const [cardForgeState, setCardForgeState] = useState(null);
+  const [quickViewCardState, setQuickViewCardState] = useState(null); // { card, onEdit }
+  const [weaponAddMenuOpen, setWeaponAddMenuOpen] = useState(false);
+  const [openWeaponMenuIdx, setOpenWeaponMenuIdx] = useState(null);
+  const [openWeaponCalcIdx, setOpenWeaponCalcIdx] = useState(null);
+  const [expandedWeaponLevels, setExpandedWeaponLevels] = useState({});
+  const [showFightingStylesOverride, setShowFightingStylesOverride] = useState(false);
   const [dmgPopup, setDmgPopup] = useState(null); // { idx, suggestions }
+
+  useEffect(() => {
+    if (!weaponAddMenuOpen && openWeaponMenuIdx === null && openWeaponCalcIdx === null) return undefined;
+    const closeMenus = () => {
+      setWeaponAddMenuOpen(false);
+      setOpenWeaponMenuIdx(null);
+      setOpenWeaponCalcIdx(null);
+    };
+    window.addEventListener('click', closeMenus);
+    return () => window.removeEventListener('click', closeMenus);
+  }, [weaponAddMenuOpen, openWeaponMenuIdx, openWeaponCalcIdx]);
   const [showActionDescEditor, setShowActionDescEditor] = useState(false);
 
   function getDmgToken(value) {
@@ -387,33 +430,21 @@ export default function ExpandableDetails({
         const weaponEntries = indexedEntries.filter(e => e.kind === 'weapon');
         const attackEntries = indexedEntries.filter(e => e.kind === 'attack');
 
-        const renderRollButtons = (weapon) => {
-          const pb = creature.profBonus ?? 2;
-          const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
-          const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
-          const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
-          const hitVal = weapon.hit !== '' && weapon.hit != null
-            ? String(weapon.hit)
-            : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : null);
-
-          const comps = parseDamageFormula(weapon.dmg);
-          const dmgParts = comps.map(c => {
-            if (c.dice) return c.dice + (c.mod || '');
-            if (c.flat) { const n = parseInt(c.flat); return isNaN(n) || n === 0 ? '' : n > 0 ? `+${n}` : `${n}`; }
-            return '';
-          }).filter(Boolean);
-          const dmgNotation = dmgParts.join('+').replace(/\+\+/g, '+').replace(/\+-/g, '-');
-          const hasDmgRoll = /\d*d\d+/i.test(dmgNotation);
+        const renderRollButtons = (weapon, precomputed = null) => {
+          const calc = precomputed || computeWeaponRolls(weapon, creature, {
+            fallbackCategory: WEAPON_CATEGORY_MAP[weapon.name] || null,
+            fallbackProficiency: weapon.proficiency || WEAPON_PROF_MAP[weapon.name] || 'martial',
+          });
 
           let atkBtn = null;
-          if (hitVal && /^[+-]?\d+$/.test(hitVal.trim())) {
-            const numericHit = parseInt(hitVal.trim().replace('+', ''), 10);
+          if (calc.hitDisplay && /^[+-]?\d+$/.test(calc.hitDisplay)) {
+            const numericHit = parseInt(calc.hitDisplay.replace('+', ''), 10);
             const notation = numericHit >= 0 ? `1d20+${numericHit}` : `1d20${numericHit}`;
             atkBtn = (
               <button
                 type="button"
                 className="dice-roll-btn dice-roll-btn-atk"
-                title={`Tirar ataque: ${notation}`}
+                title={`Tirar ataque: ${notation}${calc.hitBreakdown ? ` (${calc.hitBreakdown})` : ''}`}
                 onClick={e => { e.stopPropagation(); rollDice(notation, `Ataque — ${weapon.name || 'Ataque'}`); }}
               >
                 <i className="ph-bold ph-crosshair"></i>
@@ -422,12 +453,12 @@ export default function ExpandableDetails({
             );
           }
 
-          const dmgBtn = hasDmgRoll ? (
+          const dmgBtn = calc.hasDmgRoll ? (
             <button
               type="button"
               className="dice-roll-btn dice-roll-btn-dmg"
-              title={`Tirar daño: ${dmgNotation}`}
-              onClick={e => { e.stopPropagation(); rollDice(dmgNotation, `Daño — ${weapon.name || 'Ataque'}`, null, comps); }}
+              title={`Tirar daño: ${calc.dmgNotation}${calc.dmgBreakdown ? ` (${calc.dmgBreakdown})` : ''}`}
+              onClick={e => { e.stopPropagation(); rollDice(calc.dmgNotation, `Daño — ${weapon.name || 'Ataque'}`, null, calc.effectiveComps); }}
             >
               <i className="ph-bold ph-sword"></i>
               <span>DMG</span>
@@ -443,7 +474,7 @@ export default function ExpandableDetails({
           );
         };
 
-        const renderDmgInput = (weapon, idx, placeholder = 'Daño y tipo') => (
+        const renderDmgInput = (weapon, idx, placeholder = 'Daño y tipo', componentsOverride = null) => (
           <div className="flex flex-col gap-0.5 flex-1 min-w-0">
             {!isPlayerView && (
               <div className="flex items-center gap-1 relative">
@@ -491,7 +522,7 @@ export default function ExpandableDetails({
                 )}
               </div>
             )}
-            <DamageFormulaIcons dmgString={weapon.dmg} large={isPlayerView} />
+            <DamageFormulaIcons dmgString={weapon.dmg} componentsOverride={componentsOverride} large={isPlayerView} />
           </div>
         );
 
@@ -503,39 +534,79 @@ export default function ExpandableDetails({
                 onClick={() => toggle('weapons')}
                 className="flex items-center gap-1.5 group"
               >
-                {combatIcons['melee'] ? (
-                  <img src={combatIcons['melee']} alt="" className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
-                ) : (
-                  <i className="ph-bold ph-sword text-[#7a3c10] text-sm"></i>
-                )}
+                <WeaponsHeaderIcon className="w-4 h-4 text-[#7a3c10] flex-shrink-0" />
                 <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
                   Armas {weaponEntries.length > 0 ? `(${weaponEntries.length})` : ''}
                 </span>
                 <i className={`ph-bold ph-caret-down text-[#6b4c2a] text-xs transition-transform duration-150 ${collapsed.weapons ? '' : 'rotate-180'}`}></i>
               </button>
-              <div className="flex items-center gap-2">
+              <div className="relative" onClick={e => e.stopPropagation()}>
                 <button
                   type="button"
-                  onClick={() => {
-                    setCollapsed(p => ({ ...p, weapons: false }));
-                    setWeaponPickerIdx(-1);
-                  }}
-                  className="text-[10px] uppercase font-bold text-[#7a3c10] hover:text-[#a04010] inline-flex items-center gap-0.5 transition-colors"
+                  onClick={() => { setOpenWeaponMenuIdx(null); setWeaponAddMenuOpen(v => !v); }}
+                  className="inline-flex items-center gap-1 text-[10px] uppercase font-bold px-2 py-1 rounded-lg bg-[#e8d4a8]/75 hover:bg-[#d8c290] text-[#5c3317] border border-[#8b6914]/35 transition-colors"
                 >
-                  <i className="ph-bold ph-sword text-[10px]"></i> Del catálogo
+                  <i className="ph-bold ph-plus text-[10px]"></i>
+                  <span>Añadir</span>
+                  <i className={`ph-bold ph-caret-down text-[9px] transition-transform ${weaponAddMenuOpen ? 'rotate-180' : ''}`}></i>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCollapsed(p => ({ ...p, weapons: false }));
-                    onAddWeapon(creature.id, { kind: 'weapon', name: '', hit: '', dmg: '', description: '', hitStat: '', hitProficient: false });
-                  }}
-                  className="text-[10px] uppercase font-bold text-[#6b4c2a] hover:text-[#1a3a6b] inline-flex items-center gap-0.5 transition-colors"
-                >
-                  <i className="ph-bold ph-plus text-[10px]"></i> Arma manual
-                </button>
+                {weaponAddMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1 w-48 rounded-lg bg-[#f0e6cc] border border-[#8b6914]/60 shadow-xl py-1 z-30 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeaponAddMenuOpen(false);
+                        setCollapsed(p => ({ ...p, weapons: false }));
+                        setWeaponPickerIdx(-1);
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#2c1a0e] font-semibold flex items-center gap-2 transition-colors"
+                    >
+                      <i className="ph-bold ph-book-open text-xs text-[#7a3c10]"></i>
+                      Del catálogo / Módulos
+                    </button>
+                    {!isPlayerView && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWeaponAddMenuOpen(false);
+                          setCollapsed(p => ({ ...p, weapons: false }));
+                          setCardForgeState({
+                            initialCard: null,
+                            defaultKind: 'weapon',
+                            initialMode: 'edit',
+                            readOnly: false,
+                            target: { kind: 'newWeapon' },
+                          });
+                        }}
+                        className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#4a1c6b] font-semibold flex items-center gap-2 transition-colors"
+                      >
+                        <i className="ph-bold ph-plus-circle text-xs"></i>
+                        Crear arma nueva
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeaponAddMenuOpen(false);
+                        setCollapsed(p => ({ ...p, weapons: false }));
+                        onAddWeapon(creature.id, { kind: 'weapon', name: '', hit: '', magicBonus: 0, addModToDmg: true, dmg: '', description: '', hitStat: '' });
+                      }}
+                      className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#6b4c2a] font-semibold flex items-center gap-2 border-t border-[#8b6914]/20 mt-0.5 pt-1.5 transition-colors"
+                    >
+                      <i className="ph-bold ph-lightning text-xs"></i>
+                      Arma rápida en línea
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
+
+            {weaponSaveMsg && (
+              <div className="mb-2 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#1a5c2a]/12 text-[#1a5c2a] border border-[#1a5c2a]/35 flex items-center gap-1.5">
+                <i className="ph-bold ph-check-circle text-xs flex-shrink-0"></i>
+                <span className="truncate">{weaponSaveMsg}</span>
+              </div>
+            )}
 
             {!collapsed.weapons && (
               weaponEntries.length === 0 ? (
@@ -546,151 +617,671 @@ export default function ExpandableDetails({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {weaponEntries.map(({ weapon, idx }) => {
                     const rangeLabel = weapon.range || WEAPON_RANGE_MAP[weapon.name] || null;
-                    const wCat = WEAPON_CATEGORY_MAP[weapon.name] || 'melee';
-                    const borderAccent = wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]';
+                    const wCat = inferWeaponCategory(weapon, WEAPON_CATEGORY_MAP[weapon.name] || null);
+                    const wProf = weapon.proficiency || WEAPON_PROF_MAP[weapon.name] || 'martial';
+                    const mastery = weapon.mastery || WEAPON_MASTERY_MAP[weapon.name];
+                    const calc = computeWeaponRolls(weapon, creature, { fallbackCategory: WEAPON_CATEGORY_MAP[weapon.name] || null, fallbackProficiency: wProf });
+                    const calcOpen = openWeaponCalcIdx === idx;
+                    const hasCard = hasRichCardData(weapon);
+                    const levelsList = Array.isArray(weapon.levels) ? weapon.levels : [];
+                    const hasLevels = levelsList.length > 0;
+                    const curLevel = Number(weapon.currentLevel) || 0;
+                    const levelsExpanded = Boolean(expandedWeaponLevels[idx]);
+                    const chargesMax = Number(weapon.charges?.max) || 0;
+                    const chargesCur = Math.max(0, Math.min(chargesMax, Number(weapon.charges?.current ?? chargesMax) || 0));
+                    const menuOpen = openWeaponMenuIdx === idx;
+                    const RARITY_BORDER_L = {
+                      'Poco común': 'border-l-[#1a5c2a]',
+                      'Raro':       'border-l-[#1a3a6b]',
+                      'Muy raro':   'border-l-[#4a1c6b]',
+                      'Legendario': 'border-l-[#c2410c]',
+                      'Artefacto':  'border-l-[#7a1c1c]',
+                    };
+                    const borderAccent = (weapon.rarity && RARITY_BORDER_L[weapon.rarity])
+                      || (wCat === 'ranged' ? 'border-l-[#1a5c8b]' : 'border-l-[#7a3c10]');
+                    const nameHasMagicSuffix = calc.magicBonus !== 0 && new RegExp(`\\${formatSigned(calc.magicBonus)}\\s*$`).test((weapon.name || '').trim());
+
+                    const weaponCardData = {
+                      ...weapon,
+                      itemKind: 'weapon',
+                      category: wCat,
+                      proficiency: wProf,
+                      range: rangeLabel || weapon.range || '',
+                      mastery: mastery || '',
+                    };
+
+                    const openWeaponCard = () => setCardForgeState({
+                      initialCard: weaponCardData,
+                      defaultKind: 'weapon',
+                      initialMode: 'edit',
+                      readOnly: isPlayerView,
+                      target: { kind: 'weapon', idx },
+                    });
+
+                    const openWeaponQuickView = () => setQuickViewCardState({
+                      card: weaponCardData,
+                      onEdit: isPlayerView ? null : () => {
+                        setQuickViewCardState(null);
+                        openWeaponCard();
+                      },
+                    });
+
                     return (
-                      <div key={idx} className={`group/weapon flex flex-row gap-2 bg-[#faf4e8]/85 rounded p-1.5 border border-[#8b6914]/30 border-l-2 ${borderAccent}`}>
-                        <div className="flex flex-col gap-1 flex-1 min-w-0">
-                          {/* Row 1: icon | name | range | +atq | swap | delete */}
-                          <div className="flex items-center gap-1.5">
+                      <div key={idx} className={`group/weapon flex flex-col gap-1.5 bg-[#faf4e8]/85 rounded-lg p-2 border border-[#8b6914]/30 border-l-[3px] ${borderAccent}`}>
+                        {/* Row 1 (full width): Artwork/Icon + roomy Name + Quick-View Card + Menu */}
+                        <div className="flex items-center gap-1.5 pb-1 border-b border-[#8b6914]/15">
+                          {weapon.cardImage ? (
+                            <button
+                              type="button"
+                              onClick={openWeaponQuickView}
+                              className="w-7 h-7 rounded-md overflow-hidden border border-[#8b6914]/60 shadow-sm hover:scale-105 transition-transform flex-shrink-0 bg-[#1b120b]"
+                              title="Ver carta de esta arma"
+                            >
+                              <img
+                                src={weapon.cardImage}
+                                alt={weapon.name || 'Arma'}
+                                className="w-full h-full object-cover block"
+                                style={{ objectPosition: `50% ${typeof weapon.imagePosY === 'number' ? weapon.imagePosY : 50}%` }}
+                              />
+                            </button>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => setWeaponPickerIdx(idx)}
-                              className="text-[#7a3c10] hover:text-[#a04010] transition-colors flex-shrink-0"
-                              title="Elegir arma del catálogo"
+                              className={`${wCat === 'ranged' ? 'text-[#1a5c8b] hover:text-[#1a3a6b]' : 'text-[#7a3c10] hover:text-[#a04010]'} transition-colors flex-shrink-0`}
+                              title="Cambiar arma desde el catálogo"
                             >
-                              {combatIcons[wCat] || combatIcons['melee'] ? (
-                                <img src={combatIcons[wCat] || combatIcons['melee']} alt={wCat} className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
-                              ) : (
-                                <i className="ph-bold ph-sword text-base"></i>
-                              )}
+                              <WeaponIcon name={weapon.name} category={wCat} className="w-[18px] h-[18px]" />
                             </button>
-                            <div className="relative group/wdesc flex-1 min-w-0">
-                              <input
-                                type="text"
-                                placeholder="Nombre del arma"
-                                value={weapon.name || ''}
-                                onChange={e => onUpdateWeapon(creature.id, idx, 'name', e.target.value)}
-                                className="w-full bg-transparent text-xs px-1 border-b border-transparent focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] font-semibold"
-                              />
-                              {weapon.description && (
-                                <div className="absolute bottom-full left-0 mb-2 w-56 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/wdesc:visible opacity-0 group-hover/wdesc:opacity-100 transition-opacity duration-150">
-                                  <div className="leading-snug">{weapon.description}</div>
-                                  <div className="absolute top-full left-4 border-4 border-transparent border-t-[#2c1a0e]"></div>
-                                </div>
-                              )}
-                            </div>
-                            {weapon.description && (
-                              <i className="ph-bold ph-note-pencil text-[10px] flex-shrink-0 text-[#8b6914]/60" title={weapon.description}></i>
-                            )}
-                            {rangeLabel && (
-                              <span
-                                className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0"
-                                style={{ color: '#1a5c8b', backgroundColor: '#1a5c8b18', border: '1px solid #1a5c8b40' }}
-                              >
-                                <i className="ph-bold ph-arrows-out-simple text-[8px]"></i>
-                                {rangeLabel}
-                              </span>
-                            )}
-                            {creature.type === 'player' ? (() => {
-                              const pb = creature.profBonus ?? 2;
-                              const statScore = weapon.hitStat ? parseInt(creature.stats?.[weapon.hitStat]) || 10 : null;
-                              const statMod = statScore !== null ? Math.floor((statScore - 10) / 2) : null;
-                              const calcHit = statMod !== null ? (weapon.hitProficient ? pb + statMod : statMod) : null;
-                              const isAuto = (weapon.hit === '' || weapon.hit == null) && calcHit !== null;
-                              const displayVal = weapon.hit !== '' && weapon.hit != null ? weapon.hit : (calcHit !== null ? (calcHit >= 0 ? `+${calcHit}` : `${calcHit}`) : '');
-                              return (
-                                <div className="flex flex-col items-center gap-0.5">
-                                  <div className="flex items-center gap-0.5">
-                                    <select
-                                      value={weapon.hitStat || ''}
-                                      onChange={e => onUpdateWeapon(creature.id, idx, 'hitStat', e.target.value)}
-                                      title="Característica para el ataque"
-                                      className="w-9 text-[9px] bg-[#faf4e8] border border-[#8b6914]/30 rounded py-0.5 text-[#2c1a0e] focus:outline-none"
-                                    >
-                                      <option value="">—</option>
-                                      {[['str','FUE'],['dex','DES'],['int','INT'],['wis','SAB'],['cha','CAR']].map(([k,l]) => (
-                                        <option key={k} value={k}>{l}</option>
-                                      ))}
-                                    </select>
-                                    <button
-                                      type="button"
-                                      onClick={() => onUpdateWeapon(creature.id, idx, 'hitProficient', !weapon.hitProficient)}
-                                      title={weapon.hitProficient ? 'Con competencia' : 'Sin competencia'}
-                                      className={`w-4 h-4 rounded-sm border flex-shrink-0 transition-colors ${weapon.hitProficient ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/40'}`}
-                                    />
-                                  </div>
-                                  <input
-                                    type="text"
-                                    placeholder="+Atq"
-                                    value={displayVal}
-                                    onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
-                                    title={isAuto ? `Auto: ${displayVal} (borrar para recalcular)` : 'Bono manual (borrar para usar cálculo automático)'}
-                                    className={`w-10 text-center border rounded text-xs focus:outline-none py-0.5 font-mono ${isAuto ? 'bg-[#e8d4a8]/60 border-[#8b6914]/20 text-[#8b6914] focus:bg-[#faf4e8] focus:border-[#1a3a6b]' : 'bg-[#faf4e8] border-[#8b6914]/40 text-[#1a3a6b] focus:border-[#1a3a6b] focus:bg-white'}`}
-                                  />
-                                </div>
-                              );
-                            })() : (
-                              <input
-                                type="text"
-                                placeholder="+Atq"
-                                value={weapon.hit || ''}
-                                onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
-                                className="w-10 text-center bg-[#faf4e8] border border-[#8b6914]/40 rounded text-xs focus:border-[#1a3a6b] focus:outline-none focus:bg-white py-1 text-[#1a3a6b] font-mono"
-                              />
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onUpdateWeapon(creature.id, idx, 'kind', 'attack')}
-                              className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/10 hover:bg-[#7a1c1c]/20 text-[#7a1c1c] border border-[#7a1c1c]/30 transition-colors flex-shrink-0"
-                              title="Mover a la sección Ataques y Acciones"
-                            >
-                              <i className="ph-bold ph-arrows-left-right text-[9px]"></i>
-                              <span>Ataque</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onRemoveWeapon(creature.id, idx)}
-                              className="text-[#6b4c2a] hover:text-[#7a1c1c] p-0.5 transition-colors flex-shrink-0"
-                              title="Eliminar Arma"
-                            >
-                              <i className="ph-bold ph-x text-xs"></i>
-                            </button>
-                          </div>
+                          )}
 
-                          {/* Row 2: mastery | damage */}
-                          <div className="flex items-center justify-between gap-1.5 pl-6">
-                            {(() => {
-                              const mastery = WEAPON_MASTERY_MAP[weapon.name];
-                              if (!mastery) return <span />;
-                              return (
-                                <div className="relative group/mastery flex-shrink-0">
-                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border cursor-default select-none ${MASTERY_COLORS[mastery]}`}>
-                                    {mastery}
-                                  </span>
-                                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-52 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/mastery:visible opacity-0 group-hover/mastery:opacity-100 transition-opacity duration-150">
-                                    <div className="font-bold mb-0.5">{mastery}</div>
-                                    <div className="leading-snug opacity-90">{MASTERY_DESCRIPTIONS[mastery]}</div>
-                                    <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#2c1a0e]"></div>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                            {renderDmgInput(weapon, idx, 'Daño y tipo')}
-                          </div>
-
-                          {/* Weapon note — slides in on hover or focus */}
-                          <div className="max-h-0 overflow-hidden group-hover/weapon:max-h-16 focus-within:max-h-16 transition-all duration-200">
+                          <div className="flex-1 min-w-0 flex items-center gap-1">
                             <input
                               type="text"
-                              value={weapon.description || ''}
-                              onChange={e => onUpdateWeapon(creature.id, idx, 'description', e.target.value)}
-                              placeholder="Nota especial del arma (ej. +1 mágico, versátil 1d10)..."
-                              className="w-full bg-[#faf4e8]/40 border-t border-[#8b6914]/20 px-1.5 py-1 text-[10px] text-[#2c1a0e] focus:outline-none placeholder-[#a08060] italic"
+                              placeholder="Nombre del arma..."
+                              value={weapon.name || ''}
+                              onChange={e => onUpdateWeapon(creature.id, idx, 'name', e.target.value)}
+                              className="flex-1 min-w-0 bg-transparent text-xs px-1 py-0.5 border-b border-transparent hover:border-[#8b6914]/35 focus:border-[#8b6914] focus:outline-none text-[#2c1a0e] font-bold placeholder-[#a08060]"
                             />
+                            {calc.magicBonus !== 0 && !nameHasMagicSuffix && (
+                              <span
+                                className="text-xs font-mono font-black text-[#8b6914] flex-shrink-0 select-none"
+                                title={`Bono mágico ${formatSigned(calc.magicBonus)} aplicado a ataque y daño`}
+                              >
+                                {formatSigned(calc.magicBonus)}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* 1-click Quick Card Preview button */}
+                          <button
+                            type="button"
+                            onClick={openWeaponQuickView}
+                            className={`p-1 rounded transition-colors flex-shrink-0 ${
+                              hasCard
+                                ? 'text-[#4a1c6b] hover:bg-[#4a1c6b]/15'
+                                : 'text-[#8a6d50] hover:text-[#5c3317] hover:bg-[#e8d4a8]'
+                            }`}
+                            title="Ver carta del arma (imagen, habilidades, alcance, rareza)"
+                            aria-label="Ver carta del arma"
+                          >
+                            <i className={`ph-${hasCard ? 'fill' : 'bold'} ph-cards text-sm`}></i>
+                          </button>
+
+                          {/* Single clean dropdown menu trigger */}
+                          <div className="relative flex-shrink-0" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => { setWeaponAddMenuOpen(false); setOpenWeaponMenuIdx(menuOpen ? null : idx); }}
+                              className={`p-1 rounded transition-colors ${
+                                menuOpen
+                                  ? 'bg-[#3d2512] text-[#f2e0b6]'
+                                  : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                              }`}
+                              title="Opciones del arma (editar, cálculo, guardar, mover, eliminar)"
+                              aria-label="Opciones del arma"
+                            >
+                              <i className="ph-bold ph-dots-three-vertical text-sm"></i>
+                            </button>
+
+                            {menuOpen && (
+                              <div className="absolute right-0 top-full mt-1 w-48 rounded-lg bg-[#f0e6cc] border border-[#8b6914]/60 shadow-xl py-1 z-30 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenWeaponMenuIdx(null);
+                                    if (isPlayerView) openWeaponQuickView();
+                                    else openWeaponCard();
+                                  }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#4a1c6b] font-semibold flex items-center gap-2 transition-colors"
+                                >
+                                  <i className={`ph-bold ${isPlayerView ? 'ph-cards' : 'ph-pencil-simple'} text-xs`}></i>
+                                  {isPlayerView ? 'Ver / Imprimir carta' : 'Editar arma / Carta'}
+                                </button>
+                                {(!isPlayerView || !readOnly) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setOpenWeaponMenuIdx(null); setOpenWeaponCalcIdx(idx); }}
+                                    className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#1a3a6b] font-semibold flex items-center gap-2 transition-colors"
+                                  >
+                                    <i className="ph-bold ph-sliders text-xs"></i>
+                                    Ajustar cálculo / bono
+                                  </button>
+                                )}
+                                {!isPlayerView && weapon.name?.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenWeaponMenuIdx(null);
+                                      setSavingWeapon({ weapon: { ...weapon, category: wCat, mastery: mastery || null }, category: wCat });
+                                    }}
+                                    className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#1a5c2a] font-semibold flex items-center gap-2 transition-colors"
+                                  >
+                                    <i className="ph-bold ph-folder-simple-plus text-xs"></i>
+                                    Guardar en módulo
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenWeaponMenuIdx(null); setWeaponPickerIdx(idx); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#2c1a0e] font-semibold flex items-center gap-2 transition-colors"
+                                >
+                                  <i className="ph-bold ph-swap text-xs text-[#7a3c10]"></i>
+                                  Cambiar del catálogo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenWeaponMenuIdx(null); onUpdateWeapon(creature.id, idx, 'kind', 'attack'); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-[#e8d4a8] text-[#2c1a0e] font-semibold flex items-center gap-2 transition-colors"
+                                >
+                                  <i className="ph-bold ph-arrows-left-right text-xs text-[#7a1c1c]"></i>
+                                  Mover a Ataques
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setOpenWeaponMenuIdx(null); onRemoveWeapon(creature.id, idx); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-[#7a1c1c]/12 text-[#7a1c1c] font-semibold flex items-center gap-2 border-t border-[#8b6914]/20 mt-0.5 pt-1.5 transition-colors"
+                                >
+                                  <i className="ph-bold ph-trash text-xs"></i>
+                                  Eliminar arma
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
-                        {renderRollButtons(weapon)}
+
+                        {/* Row 2: Direct-roll Attack & Damage blocks (no duplicate ATQ/DMG buttons!) */}
+                        <div className="flex flex-col gap-1.5">
+                            <div className="flex items-stretch gap-1.5">
+                              {/* Direct-roll Attack button (+9) + anchored Weapon Config popover */}
+                              <div className="relative flex-shrink-0 flex" onClick={e => e.stopPropagation()}>
+                                {(() => {
+                                  const canRollAtk = Boolean(calc.hitDisplay && /^[+-]?\d+$/.test(calc.hitDisplay));
+                                  const atkNotation = canRollAtk
+                                    ? (() => {
+                                        const n = parseInt(calc.hitDisplay.replace('+', ''), 10);
+                                        return n >= 0 ? `1d20+${n}` : `1d20${n}`;
+                                      })()
+                                    : null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenWeaponMenuIdx(null);
+                                        setWeaponAddMenuOpen(false);
+                                        if (atkNotation) {
+                                          rollDice(atkNotation, `Ataque — ${weapon.name || 'Arma'}`);
+                                        } else if (!isPlayerView || !readOnly) {
+                                          setOpenWeaponCalcIdx(calcOpen ? null : idx);
+                                        }
+                                      }}
+                                      title={
+                                        atkNotation
+                                          ? `Clic para tirar ataque (${atkNotation})${calc.hitBreakdown ? ` · ${calc.hitBreakdown}` : ''}`
+                                          : 'Clic para configurar ataque'
+                                      }
+                                      className={`min-w-[4.1rem] px-2.5 py-1.5 rounded-lg border text-center transition-all active:scale-95 flex flex-col items-center justify-center leading-none ${
+                                        calcOpen
+                                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                                          : calc.hasManualHit
+                                            ? 'bg-[#e8d4a8]/75 hover:bg-[#d8c290] border-[#8b6914]/55 text-[#5c3317]'
+                                            : 'bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 border-[#1a3a6b]/40 text-[#1a3a6b]'
+                                      }`}
+                                    >
+                                      <span className="text-sm font-mono font-black">
+                                        {calc.hitDisplay || '+Atq'}
+                                      </span>
+                                      <span className={`inline-flex items-center gap-0.5 text-[8px] font-bold uppercase tracking-tight mt-0.5 ${
+                                        calcOpen
+                                          ? 'text-[#f2d08b]'
+                                          : calc.hasManualHit
+                                            ? 'text-[#7a3c10]'
+                                            : 'text-[#1a3a6b]/80'
+                                      }`}>
+                                        <i className="ph-bold ph-crosshair text-[8px]"></i>
+                                        {calc.hasManualHit ? 'Manual' : (STAT_LABELS[calc.statKey] || 'ATQ')}
+                                      </span>
+                                    </button>
+                                  );
+                                })()}
+
+                                {calcOpen && (
+                                  <div className="absolute left-0 top-full mt-1 w-64 rounded-xl bg-[#f0e6cc] border border-[#8b6914]/70 shadow-2xl p-2.5 z-40 space-y-2.5 text-xs">
+                                    <div className="flex items-center justify-between border-b border-[#8b6914]/25 pb-1">
+                                      <span className="font-cinzel text-[10px] font-black uppercase text-[#5c3317]">
+                                        Cálculo de Arma
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setOpenWeaponCalcIdx(null)}
+                                        className="text-[#6b4c2a] hover:text-[#2c1a0e]"
+                                      >
+                                        <i className="ph-bold ph-x text-xs"></i>
+                                      </button>
+                                    </div>
+
+                                    {/* Explicit Auto vs Manual mode toggle */}
+                                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#e8d4a8]/70 border border-[#8b6914]/30">
+                                      <button
+                                        type="button"
+                                        onClick={() => onUpdateWeapon(creature.id, idx, 'hit', '')}
+                                        className={`inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[10px] font-bold transition-colors ${
+                                          !calc.hasManualHit
+                                            ? 'bg-[#1a3a6b] text-[#f2e0b6] shadow-sm'
+                                            : 'text-[#5c3317] hover:bg-[#faf4e8]/60'
+                                        }`}
+                                      >
+                                        <i className="ph-bold ph-calculator text-[11px]"></i>
+                                        Automático
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (!calc.hasManualHit) {
+                                            const seed = calc.hitTotal !== null ? formatSigned(calc.hitTotal - calc.magicBonus) : '+0';
+                                            onUpdateWeapon(creature.id, idx, 'hit', seed);
+                                          }
+                                        }}
+                                        className={`inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[10px] font-bold transition-colors ${
+                                          calc.hasManualHit
+                                            ? 'bg-[#7a3c10] text-[#f2e0b6] shadow-sm'
+                                            : 'text-[#5c3317] hover:bg-[#faf4e8]/60'
+                                        }`}
+                                      >
+                                        <i className="ph-bold ph-pencil-simple text-[11px]"></i>
+                                        Manual
+                                      </button>
+                                    </div>
+
+                                    {/* Base damage formula input (moved here so the card never duplicates damage text) */}
+                                    {!isPlayerView && (
+                                      <div className="space-y-1">
+                                        <span className="block text-[10px] font-bold text-[#6b4c2a]">Daño base del arma</span>
+                                        <div className="relative">
+                                          <input
+                                            type="text"
+                                            placeholder="ej. 1d8 Perforante"
+                                            value={weapon.dmg || ''}
+                                            onChange={e => {
+                                              const val = e.target.value;
+                                              onUpdateWeapon(creature.id, idx, 'dmg', val);
+                                              const token = getDmgToken(val);
+                                              const allTypes = Object.keys(DAMAGE_TYPE_STYLES);
+                                              const suggestions = token === null ? [] :
+                                                token ? allTypes.filter(t => t.toLowerCase().startsWith(token.toLowerCase()))
+                                                      : allTypes;
+                                              setDmgPopup(suggestions.length ? { idx, suggestions } : null);
+                                            }}
+                                            onBlur={() => setTimeout(() => setDmgPopup(null), 120)}
+                                            onKeyDown={e => { if (e.key === 'Escape') setDmgPopup(null); }}
+                                            className="w-full bg-white border border-[#8b6914]/45 rounded-lg px-2.5 py-1 text-xs font-mono text-[#7a1c1c] placeholder-[#a08060] focus:outline-none focus:border-[#7a1c1c]"
+                                          />
+                                          {dmgPopup?.idx === idx && dmgPopup.suggestions.length > 0 && (
+                                            <div className="absolute top-full left-0 right-0 mt-0.5 bg-[#2c1a0e] rounded shadow-xl z-50 overflow-hidden border border-[#8b6914]/40 max-h-40 overflow-y-auto">
+                                              {dmgPopup.suggestions.map(type => {
+                                                const s = DAMAGE_TYPE_STYLES[type];
+                                                return (
+                                                  <button
+                                                    key={type}
+                                                    type="button"
+                                                    className="w-full flex items-center gap-1.5 px-2 py-1 text-left hover:bg-[#8b6914]/30 transition-colors"
+                                                    onMouseDown={e => {
+                                                      e.preventDefault();
+                                                      const token = getDmgToken(weapon.dmg || '');
+                                                      const next = applyDmgSuggestion(weapon.dmg || '', token, type);
+                                                      onUpdateWeapon(creature.id, idx, 'dmg', next);
+                                                      setDmgPopup(null);
+                                                    }}
+                                                  >
+                                                    <i className={`ph-bold ${s.icon} text-[10px] flex-shrink-0`} style={{ color: s.color }} />
+                                                    <span className="text-[11px] font-bold" style={{ color: s.color }}>{type}</span>
+                                                  </button>
+                                                );
+                                              })}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {/* Weapon Magic Bonus (+0, +1, +2, +3...) — applies in both modes */}
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div>
+                                        <div className="text-[11px] font-bold text-[#2c1a0e]">Bono del arma</div>
+                                        <div className="text-[9px] text-[#6b4c2a]">Suma a ataque y daño</div>
+                                      </div>
+                                      <div className="inline-flex items-center bg-[#faf4e8] border border-[#8b6914]/45 rounded-lg overflow-hidden">
+                                        <button
+                                          type="button"
+                                          onClick={() => onUpdateWeapon(creature.id, idx, 'magicBonus', Math.max(-5, calc.magicBonus - 1))}
+                                          className="w-6 h-6 flex items-center justify-center bg-[#e8d4a8]/70 hover:bg-[#d8c290] text-[#2c1a0e] font-bold"
+                                        >−</button>
+                                        <span className="w-8 text-center font-mono font-black text-xs text-[#8b6914]">
+                                          {calc.magicBonus >= 0 ? `+${calc.magicBonus}` : calc.magicBonus}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => onUpdateWeapon(creature.id, idx, 'magicBonus', Math.min(10, calc.magicBonus + 1))}
+                                          className="w-6 h-6 flex items-center justify-center bg-[#e8d4a8]/70 hover:bg-[#d8c290] text-[#2c1a0e] font-bold"
+                                        >+</button>
+                                      </div>
+                                    </div>
+
+                                    {!calc.hasManualHit ? (
+                                      <>
+                                        {/* Ability score & Melee/Ranged category */}
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-[11px] font-bold text-[#2c1a0e]">Atributo</span>
+                                          <select
+                                            value={weapon.hitStat || ''}
+                                            onChange={e => onUpdateWeapon(creature.id, idx, 'hitStat', e.target.value)}
+                                            className="bg-[#faf4e8] border border-[#8b6914]/40 rounded px-2 py-0.5 text-[11px] font-bold text-[#2c1a0e]"
+                                          >
+                                            <option value="">Auto ({STAT_LABELS[calc.statKey] || 'FUE'})</option>
+                                            {[['str','FUE'],['dex','DES'],['con','CON'],['int','INT'],['wis','SAB'],['cha','CAR']].map(([k,l]) => (
+                                              <option key={k} value={k}>{l}</option>
+                                            ))}
+                                          </select>
+                                        </div>
+
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-[11px] font-bold text-[#2c1a0e]">Alcance / Tipo</span>
+                                          <select
+                                            value={wCat}
+                                            onChange={e => onUpdateWeapon(creature.id, idx, 'category', e.target.value)}
+                                            className="bg-[#faf4e8] border border-[#8b6914]/40 rounded px-2 py-0.5 text-[11px] font-bold text-[#2c1a0e]"
+                                          >
+                                            <option value="melee">Cuerpo a cuerpo</option>
+                                            <option value="ranged">A distancia</option>
+                                          </select>
+                                        </div>
+
+                                        {/* Proficiency & Add MOD to damage checkboxes */}
+                                        <div className="flex flex-col gap-1">
+                                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2c1a0e] cursor-pointer">
+                                            <input
+                                              type="checkbox"
+                                              checked={calc.proficient}
+                                              onChange={e => onUpdateWeapon(creature.id, idx, 'hitProficient', e.target.checked)}
+                                              className="accent-[#1a3a6b]"
+                                            />
+                                            <span>Competente (+{calc.profBonus})</span>
+                                          </label>
+                                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2c1a0e] cursor-pointer">
+                                            <input
+                                              type="checkbox"
+                                              checked={calc.addModToDmg}
+                                              onChange={e => onUpdateWeapon(creature.id, idx, 'addModToDmg', e.target.checked)}
+                                              className="accent-[#7a1c1c]"
+                                            />
+                                            <span>Sumar MOD al daño</span>
+                                          </label>
+                                        </div>
+
+                                        {/* Helpful 1-click cleaner if legacy damage already has +N baked in */}
+                                        {(() => {
+                                          const bakedMatch = String(weapon.dmg || '').match(/^(\d*d\d+)\s*([+-]\s*\d+)/i);
+                                          if (!bakedMatch) return null;
+                                          const cleaned = String(weapon.dmg).replace(/^(\d*d\d+)\s*[+-]\s*\d+/i, '$1').trim();
+                                          return (
+                                            <div className="text-[10px] bg-[#8b6914]/12 border border-[#8b6914]/35 rounded-lg p-1.5 space-y-1 text-[#5c3317]">
+                                              <div>Tu daño ya trae <strong>{bakedMatch[2].replace(/\s+/g, '')}</strong> fijo. Para calcularlo automático:</div>
+                                              <button
+                                                type="button"
+                                                onClick={() => onUpdateWeapon(creature.id, idx, 'dmg', cleaned)}
+                                                className="w-full text-center py-0.5 px-2 rounded bg-[#8b6914] hover:bg-[#705310] text-[#f2e0b6] font-bold text-[10px] transition-colors"
+                                              >
+                                                Dejar daño base «{cleaned}»
+                                              </button>
+                                            </div>
+                                          );
+                                        })()}
+
+                                        {calc.statMod === null && (
+                                          <div className="text-[10px] text-[#7a1c1c] bg-[#7a1c1c]/10 border border-[#7a1c1c]/25 rounded px-2 py-1">
+                                            Esta criatura no tiene puntuación en <strong>{STAT_LABELS[calc.statKey]}</strong> (pestaña Perfil).
+                                          </div>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <div className="flex items-center justify-between gap-2 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded-lg px-2.5 py-2">
+                                        <span className="text-[11px] font-bold text-[#5c3317]">Ataque fijo</span>
+                                        <input
+                                          type="text"
+                                          placeholder="+5"
+                                          value={weapon.hit || ''}
+                                          autoFocus
+                                          onChange={e => onUpdateWeapon(creature.id, idx, 'hit', e.target.value)}
+                                          className="w-16 text-center bg-white border border-[#8b6914]/45 rounded px-1.5 py-1 text-xs font-mono font-bold text-[#1a3a6b] focus:outline-none focus:border-[#7a3c10]"
+                                        />
+                                      </div>
+                                    )}
+
+                                    {/* Optional independent Extra Atk / Extra Dmg (feats, spells, Rage, etc.) */}
+                                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                                      <div className="flex items-center justify-between gap-1 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded px-1.5 py-1">
+                                        <span className="text-[10px] font-bold text-[#6b4c2a]">Extra Atq</span>
+                                        <input
+                                          type="number"
+                                          min="-10"
+                                          max="20"
+                                          value={weapon.extraAtk || 0}
+                                          onChange={e => onUpdateWeapon(creature.id, idx, 'extraAtk', parseInt(e.target.value, 10) || 0)}
+                                          className="w-10 text-center bg-white border border-[#8b6914]/35 rounded text-[11px] font-mono font-bold text-[#1a3a6b] focus:outline-none"
+                                        />
+                                      </div>
+                                      <div className="flex items-center justify-between gap-1 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded px-1.5 py-1">
+                                        <span className="text-[10px] font-bold text-[#6b4c2a]">Extra Daño</span>
+                                        <input
+                                          type="number"
+                                          min="-10"
+                                          max="20"
+                                          value={weapon.extraDmg || 0}
+                                          onChange={e => onUpdateWeapon(creature.id, idx, 'extraDmg', parseInt(e.target.value, 10) || 0)}
+                                          className="w-10 text-center bg-white border border-[#8b6914]/35 rounded text-[11px] font-mono font-bold text-[#7a1c1c] focus:outline-none"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    {calc.activeStyleBadges.length > 0 && (
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        {calc.activeStyleBadges.map(st => (
+                                          <span
+                                            key={st}
+                                            className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#1a5c2a]/12 text-[#1a5c2a] border border-[#1a5c2a]/35"
+                                          >
+                                            <i className="ph-bold ph-medal text-[9px]"></i>
+                                            {st}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    {calc.hitBreakdown && (
+                                      <div className="text-[10px] text-[#5c3317] bg-[#faf4e8]/80 rounded px-2 py-1 border border-[#8b6914]/25">
+                                        <div><strong>Atq:</strong> {calc.hitBreakdown}</div>
+                                        {calc.dmgNotation && (
+                                          <div><strong>Daño:</strong> {calc.dmgNotation}</div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Direct-roll Damage button (clicks roll 3D damage directly; opens config if empty) */}
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setOpenWeaponMenuIdx(null);
+                                  setWeaponAddMenuOpen(false);
+                                  if (calc.hasDmgRoll) {
+                                    rollDice(calc.dmgNotation, `Daño — ${weapon.name || 'Arma'}`, null, calc.effectiveComps);
+                                  } else if (!isPlayerView || !readOnly) {
+                                    setOpenWeaponCalcIdx(calcOpen ? null : idx);
+                                  }
+                                }}
+                                title={
+                                  calc.hasDmgRoll
+                                    ? `Clic para tirar daño (${calc.dmgNotation})${calc.dmgBreakdown ? ` · ${calc.dmgBreakdown}` : ''}`
+                                    : 'Clic para configurar el daño del arma'
+                                }
+                                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[#7a1c1c]/30 bg-[#7a1c1c]/8 hover:bg-[#7a1c1c]/16 transition-all active:scale-[0.98] text-left flex flex-col justify-center min-h-[2.6rem]"
+                              >
+                                {calc.effectiveComps.length > 0 ? (
+                                  <>
+                                    <DamageFormulaIcons
+                                      dmgString={weapon.dmg}
+                                      componentsOverride={calc.effectiveComps}
+                                      showDiceText
+                                    />
+                                    <span className="inline-flex items-center gap-1 text-[8px] font-bold uppercase tracking-tight text-[#8a6d50] mt-0.5 truncate">
+                                      <i className="ph-bold ph-sword text-[8px] text-[#7a1c1c]"></i>
+                                      <span>Daño{calc.dmgBreakdown ? ` · ${calc.dmgBreakdown}` : ''}</span>
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="text-[10px] text-[#a08060] italic">
+                                    + Configurar daño…
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+
+                            {/* Minimal inline strip: only mastery / evolving levels (range, rarity, abilities & notes live inside Quick Card View) */}
+                            {(mastery || hasLevels) && (
+                              <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-[#6b4c2a]">
+                                {mastery && (
+                                  <div className="relative group/mastery inline-flex items-center">
+                                    <span className="font-bold text-[#8b6914] underline decoration-dotted underline-offset-2 cursor-help select-none">
+                                      {mastery}
+                                    </span>
+                                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-52 bg-[#2c1a0e] text-[#f2e0b6] text-[10px] rounded px-2.5 py-2 shadow-xl z-20 pointer-events-none invisible group-hover/mastery:visible opacity-0 group-hover/mastery:opacity-100 transition-opacity duration-150">
+                                      <div className="font-bold mb-0.5">{mastery}</div>
+                                      <div className="leading-snug opacity-90">{MASTERY_DESCRIPTIONS[mastery]}</div>
+                                      <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#2c1a0e]"></div>
+                                    </div>
+                                  </div>
+                                )}
+                                {mastery && hasLevels && (
+                                  <span className="opacity-40 select-none">·</span>
+                                )}
+                                {hasLevels && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedWeaponLevels(p => ({ ...p, [idx]: !p[idx] }))}
+                                    className="inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0 rounded-full bg-[#4a1c6b]/12 hover:bg-[#4a1c6b]/22 text-[#4a1c6b] border border-[#4a1c6b]/30 transition-colors"
+                                    title="Ver o avanzar niveles evolutivos del arma"
+                                  >
+                                    <i className="ph-bold ph-stairs text-[9px]"></i>
+                                    <span>{curLevel > 0 ? `Nv. ${curLevel}/${levelsList.length}` : `${levelsList.length} nv.`}</span>
+                                    <i className={`ph-bold ph-caret-down text-[8px] transition-transform ${levelsExpanded ? 'rotate-180' : ''}`}></i>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                        </div>
+
+                        {/* Optional Charges tracker (interactive dots right on the weapon card) */}
+                        {chargesMax > 0 && (
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#8b6914]/15 text-[10px]">
+                            <span className="font-bold text-[#8b6914] truncate">
+                              Cargas{weapon.charges?.recharge ? ` · ${weapon.charges.recharge}` : ''}
+                            </span>
+                            <div className="flex items-center gap-1 flex-wrap">
+                              {Array.from({ length: Math.min(12, chargesMax) }, (_, ci) => {
+                                const filled = ci < chargesCur;
+                                return (
+                                  <button
+                                    key={ci}
+                                    type="button"
+                                    onClick={() => {
+                                      const nextCur = filled ? ci : ci + 1;
+                                      onUpdateWeapon(creature.id, idx, 'charges', { ...weapon.charges, current: nextCur });
+                                    }}
+                                    title={`${chargesCur}/${chargesMax} cargas (clic para gastar o recargar)`}
+                                    className={`w-3.5 h-3.5 rounded-full border transition-colors ${
+                                      filled
+                                        ? 'bg-[#8b6914] border-[#8b6914]'
+                                        : 'bg-transparent border-[#8b6914]/50 hover:border-[#8b6914]'
+                                    }`}
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Optional expandable Evolving Levels section */}
+                        {hasLevels && levelsExpanded && (
+                          <div className="pt-1.5 mt-0.5 border-t border-[#4a1c6b]/25 space-y-1.5">
+                            {!isPlayerView && (
+                              <div className="flex items-center justify-between gap-1 text-[10px]">
+                                <span className="font-bold text-[#4a1c6b]">Progreso del arma</span>
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateWeapon(creature.id, idx, 'currentLevel', Math.max(0, (curLevel || levelsList.length) - 1))}
+                                    className="w-5 h-5 flex items-center justify-center rounded bg-[#e8d4a8] hover:bg-[#d8c290] text-[#2c1a0e] font-bold"
+                                    title="Bajar nivel desbloqueado"
+                                  >−</button>
+                                  <span className="font-mono font-bold text-[#4a1c6b] min-w-[3.2rem] text-center">
+                                    {curLevel > 0 ? `Nv. ${curLevel}/${levelsList.length}` : 'Todos'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateWeapon(creature.id, idx, 'currentLevel', Math.min(levelsList.length, curLevel + 1))}
+                                    className="w-5 h-5 flex items-center justify-center rounded bg-[#4a1c6b]/15 hover:bg-[#4a1c6b]/25 text-[#4a1c6b] font-bold"
+                                    title="Subir nivel desbloqueado"
+                                  >+</button>
+                                </div>
+                              </div>
+                            )}
+                            <div className="space-y-1">
+                              {levelsList.map((lv, li) => {
+                                const unlocked = curLevel === 0 || li + 1 <= curLevel;
+                                if (isPlayerView && weapon.printUnlockedOnly && !unlocked) return null;
+                                return (
+                                  <div
+                                    key={lv.id || li}
+                                    className={`text-[10.5px] leading-snug p-1.5 rounded border ${
+                                      unlocked
+                                        ? 'bg-[#4a1c6b]/8 border-[#4a1c6b]/25 text-[#2c1a0e]'
+                                        : 'bg-[#e8d4a8]/30 border-[#8b6914]/20 text-[#8a6d50] opacity-65'
+                                    }`}
+                                  >
+                                    <div className="font-bold flex items-center gap-1">
+                                      <i className={`ph-bold ${unlocked ? 'ph-check-circle text-[#1a5c2a]' : 'ph-lock-simple text-[#8a6d50]'} text-[10px]`}></i>
+                                      <span>{lv.levelLabel || `Nivel ${li + 1}`}{lv.title ? `: ${lv.title}` : ''}</span>
+                                    </div>
+                                    {lv.text && <p className="mt-0.5 whitespace-pre-line">{lv.text}</p>}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -709,7 +1300,7 @@ export default function ExpandableDetails({
                 className="flex items-center gap-1.5 group"
               >
                 {combatIcons['target'] ? (
-                  <img src={combatIcons['target']} alt="" className="w-4 h-4" style={{ filter: 'brightness(0.3) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                  <img src={combatIcons['target']} alt="" className="w-4 h-4 svg-type-enemy" />
                 ) : (
                   <i className="ph-bold ph-crosshair text-[#7a1c1c] text-sm"></i>
                 )}
@@ -915,29 +1506,85 @@ export default function ExpandableDetails({
           )}
 
           {weaponPickerIdx !== null && (
-            <WeaponPickerModal
-              onSelect={w => {
-                if (weaponPickerIdx === -1) {
-                  onAddWeapon(creature.id, {
-                    kind: 'weapon',
-                    name: w.name,
-                    hit: '',
-                    dmg: w.dmg,
-                    range: w.range || '',
-                    description: '',
-                    hitStat: '',
-                    hitProficient: creature.type === 'player',
-                  });
-                } else {
-                  onUpdateWeapon(creature.id, weaponPickerIdx, 'kind', 'weapon');
-                  onUpdateWeapon(creature.id, weaponPickerIdx, 'name', w.name);
-                  onUpdateWeapon(creature.id, weaponPickerIdx, 'dmg', w.dmg);
-                  onUpdateWeapon(creature.id, weaponPickerIdx, 'range', w.range || '');
-                }
-                setWeaponPickerIdx(null);
-              }}
-              onClose={() => setWeaponPickerIdx(null)}
-            />
+            <Suspense fallback={null}>
+              <WeaponPickerModal
+                onSelect={w => {
+                  const cardExtras = {
+                    itemKind: w.itemKind || 'weapon',
+                    subtitle: w.subtitle || '',
+                    rarity: w.rarity || '',
+                    requiresAttunement: Boolean(w.requiresAttunement),
+                    attunementNote: w.attunementNote || '',
+                    cardImage: w.cardImage || '',
+                    imageAspect: w.imageAspect || '16/7',
+                    imageFrame: w.imageFrame || 'soft',
+                    imagePosY: typeof w.imagePosY === 'number' ? w.imagePosY : 50,
+                    lore: w.lore || '',
+                    quote: w.quote || '',
+                    showCombatStats: w.showCombatStats !== false,
+                    currentLevel: Number(w.currentLevel) || 0,
+                    printUnlockedOnly: Boolean(w.printUnlockedOnly),
+                    levels: Array.isArray(w.levels) ? w.levels : [],
+                    charges: w.charges || null,
+                    traits: Array.isArray(w.traits) ? w.traits : [],
+                  };
+                  if (weaponPickerIdx === -1) {
+                    onAddWeapon(creature.id, {
+                      kind: 'weapon',
+                      name: w.name,
+                      hit: w.hit || '',
+                      magicBonus: parseInt(w.magicBonus, 10) || 0,
+                      hitStat: w.hitStat || '',
+                      addModToDmg: w.addModToDmg !== false,
+                      dmg: w.dmg,
+                      range: w.range || '',
+                      description: w.description || '',
+                      category: w.category || 'melee',
+                      proficiency: w.proficiency || 'martial',
+                      mastery: w.mastery || null,
+                      ...cardExtras,
+                    });
+                  } else {
+                    const updatedWeapons = (creature.weapons || []).map((cur, i) =>
+                      i === weaponPickerIdx
+                        ? {
+                            ...cur,
+                            kind: 'weapon',
+                            name: w.name,
+                            dmg: w.dmg,
+                            range: w.range || '',
+                            hit: w.hit !== undefined ? (w.hit || '') : cur.hit,
+                            magicBonus: parseInt(w.magicBonus, 10) || 0,
+                            hitStat: w.hitStat || '',
+                            addModToDmg: w.addModToDmg !== false,
+                            description: w.description !== undefined ? (w.description || '') : cur.description,
+                            category: w.category || cur.category || 'melee',
+                            proficiency: w.proficiency || cur.proficiency || 'martial',
+                            mastery: w.mastery !== undefined ? (w.mastery || null) : cur.mastery,
+                            ...cardExtras,
+                          }
+                        : cur
+                    );
+                    onUpdate(creature.id, { weapons: updatedWeapons });
+                  }
+                  setWeaponPickerIdx(null);
+                }}
+                onClose={() => setWeaponPickerIdx(null)}
+              />
+            </Suspense>
+          )}
+          {savingWeapon && (
+            <Suspense fallback={null}>
+              <SaveWeaponModal
+                weapon={savingWeapon.weapon}
+                defaultCategory={savingWeapon.category}
+                onSaved={msg => {
+                  setWeaponSaveMsg(msg);
+                  setTimeout(() => setWeaponSaveMsg(null), 3500);
+                }}
+                onClose={() => setSavingWeapon(null)}
+              />
+            </Suspense>
           )}
           {/* ── ANY CASTER (PC, Enemy, NPC, Boss): Inline Magic section right inside Combate tab ── */}
           {(() => {
@@ -950,8 +1597,7 @@ export default function ExpandableDetails({
               .flatMap(([, names]) => names);
 
             const totalSpells = new Set([...(creature.spells || []), ...activeSubclassSpells]).size;
-            const hasPreparedBook = creature.type === 'player'
-              && isPreparedCasterClass(cls)
+            const hasPreparedBook = isPreparedCasterClass(cls)
               && getMaxCastableSpellLevel(cls, lv) > 0;
             if (totalSpells === 0 && !creature.spellcastingAbility && !hasPreparedBook) return null;
 
@@ -993,17 +1639,19 @@ export default function ExpandableDetails({
                 </div>
 
                 {!collapsed.combatSpells && (
-                  <SpellPanelInline
-                    creature={creature}
-                    subclassSpells={activeSubclassSpells}
-                    onUpdate={onUpdate}
-                    onAddSpells={onAddSpells}
-                    onRemoveSpell={onRemoveSpell}
-                    onUpdateClassResource={onUpdateClassResource}
-                    onAddWeapon={onAddWeapon}
-                    pickerOpen={spellPickerOpen}
-                    onPickerClose={() => setSpellPickerOpen(false)}
-                  />
+                  <Suspense fallback={<div className="py-3 text-center text-[11px] text-[#8b6914]">Cargando grimorio…</div>}>
+                    <SpellPanelInline
+                      creature={creature}
+                      subclassSpells={activeSubclassSpells}
+                      onUpdate={onUpdate}
+                      onAddSpells={onAddSpells}
+                      onRemoveSpell={onRemoveSpell}
+                      onUpdateClassResource={onUpdateClassResource}
+                      onAddWeapon={onAddWeapon}
+                      pickerOpen={spellPickerOpen}
+                      onPickerClose={() => setSpellPickerOpen(false)}
+                    />
+                  </Suspense>
                 )}
               </div>
             );
@@ -1172,17 +1820,19 @@ export default function ExpandableDetails({
                 .filter(([charLv]) => parseInt(charLv) <= lv)
                 .flatMap(([, names]) => names);
               return (
-                <SpellPanelInline
-                  creature={creature}
-                  subclassSpells={activeSubclassSpells}
-                  onUpdate={onUpdate}
-                  onAddSpells={onAddSpells}
-                  onRemoveSpell={onRemoveSpell}
-                  onUpdateClassResource={onUpdateClassResource}
-                  onAddWeapon={onAddWeapon}
-                  pickerOpen={spellPickerOpen}
-                  onPickerClose={() => setSpellPickerOpen(false)}
-                />
+                <Suspense fallback={<div className="py-4 text-center text-xs text-[#8b6914]">Cargando hechizos…</div>}>
+                  <SpellPanelInline
+                    creature={creature}
+                    subclassSpells={activeSubclassSpells}
+                    onUpdate={onUpdate}
+                    onAddSpells={onAddSpells}
+                    onRemoveSpell={onRemoveSpell}
+                    onUpdateClassResource={onUpdateClassResource}
+                    onAddWeapon={onAddWeapon}
+                    pickerOpen={spellPickerOpen}
+                    onPickerClose={() => setSpellPickerOpen(false)}
+                  />
+                </Suspense>
               );
             })()}
           </div>
@@ -1190,13 +1840,9 @@ export default function ExpandableDetails({
         </div>
       )}
 
-      {/* ── CLASE TAB ── */}
+      {/* ── CLASE TAB (disponible para PJ, PNJ, Enemigos y Jefes) ── */}
       {activeTab === 'clase' && (
         <div className="flex flex-col gap-4">
-          {creature.type !== 'player' ? (
-            <p className="text-xs text-[#a08060] italic">Solo disponible para personajes jugadores.</p>
-          ) : (
-            <>
               {/* Class + Level selectors + Rest buttons */}
               <div className="flex gap-2 items-end flex-wrap">
                 <div>
@@ -1205,7 +1851,7 @@ export default function ExpandableDetails({
                     {(() => {
                       const iconUrl = getClassIconUrl(creature.characterClass);
                       return iconUrl ? (
-                        <img src={iconUrl} alt={creature.characterClass} className="w-6 h-6 flex-shrink-0" style={{ filter: 'brightness(0.25) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                        <img src={iconUrl} alt={creature.characterClass} className="w-6 h-6 flex-shrink-0 svg-ink" />
                       ) : null;
                     })()}
                     <select
@@ -1272,6 +1918,95 @@ export default function ExpandableDetails({
                 )}
               </div>
 
+              {/* Fighting Styles (native for Fighter, Paladin, Ranger, Swords Bard, or opt-in via feat) */}
+              {(() => {
+                const activeStyles = Array.isArray(creature.fightingStyles) ? creature.fightingStyles : [];
+                const isNative = classHasNativeFightingStyle(creature.characterClass, creature.characterSubclass);
+                const showSection = isNative || activeStyles.length > 0 || showFightingStylesOverride;
+                const toggleStyle = (styleId) => {
+                  if (lockClassProfile) return;
+                  const next = activeStyles.includes(styleId)
+                    ? activeStyles.filter(s => s !== styleId)
+                    : [...activeStyles, styleId];
+                  onUpdate(creature.id, { fightingStyles: next });
+                };
+
+                if (!showSection) {
+                  if (lockClassProfile) return null;
+                  return (
+                    <div className="flex">
+                      <button
+                        type="button"
+                        onClick={() => setShowFightingStylesOverride(true)}
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-[#6b4c2a] hover:text-[#1a5c2a] transition-colors"
+                      >
+                        <i className="ph-bold ph-medal text-xs"></i>
+                        + Estilo de combate (dote / multiclase)
+                      </button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="p-2.5 rounded-lg bg-[#faf4e8]/80 border border-[#8b6914]/30 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-[#5c3317] flex items-center gap-1.5">
+                        <i className="ph-bold ph-medal text-sm text-[#8b6914]"></i>
+                        Estilo de Combate
+                        {activeStyles.length > 0 && (
+                          <span className="text-[9px] px-1.5 py-0 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35">
+                            {activeStyles.length} activo{activeStyles.length !== 1 ? 's' : ''}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-[9px] text-[#8a6d50] hidden sm:inline">
+                        Arquería, Duelista, Arrojadizas y Desarmado se suman automáticamente a tus armas
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {FIGHTING_STYLES.map(st => {
+                        const selected = activeStyles.includes(st.id);
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            disabled={lockClassProfile}
+                            onClick={() => toggleStyle(st.id)}
+                            title={st.desc}
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full border transition-colors ${
+                              selected
+                                ? 'bg-[#1a5c2a] text-[#f2e0b6] border-[#1a5c2a] shadow-sm'
+                                : 'bg-[#e8d4a8]/65 text-[#5c3317] border-[#8b6914]/35 hover:bg-[#d8c290]'
+                            } ${lockClassProfile ? 'cursor-default opacity-80' : ''}`}
+                          >
+                            {selected && <i className="ph-bold ph-check text-[10px]"></i>}
+                            <span>{st.label}</span>
+                            <span className={`text-[9px] font-mono ${selected ? 'text-[#c8f0b0]' : 'text-[#8b6914]'}`}>
+                              {st.shortBonus}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeStyles.length > 0 && (
+                      <div className="space-y-1 pt-1 border-t border-[#8b6914]/20">
+                        {activeStyles.map(id => {
+                          const st = FIGHTING_STYLES.find(x => x.id === id);
+                          if (!st) return null;
+                          return (
+                            <p key={id} className="text-[10.5px] text-[#5c3317] leading-snug">
+                              <strong className="text-[#2c1a0e]">{st.label}:</strong> {st.desc}
+                            </p>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Class feature progression */}
               {creature.characterClass && (
                 <ClassProgression cls={creature.characterClass} currentLevel={creature.characterLevel || 1} subclass={creature.characterSubclass || ''} />
@@ -1283,7 +2018,7 @@ export default function ExpandableDetails({
                   {(() => {
                     const raceIconUrl = getRaceIconUrl(creature.race);
                     return raceIconUrl ? (
-                      <img src={raceIconUrl} alt="" className="w-6 h-6 mb-1.5 flex-shrink-0" style={{ filter: 'brightness(0.25) sepia(1) hue-rotate(-10deg) saturate(3)' }} />
+                      <img src={raceIconUrl} alt="" className="w-6 h-6 mb-1.5 flex-shrink-0 svg-ink" />
                     ) : null;
                   })()}
                   <SelectWithPortalTooltip
@@ -1476,9 +2211,6 @@ export default function ExpandableDetails({
                   </>
                 );
               })()}
-
-            </>
-          )}
         </div>
       )}
 
@@ -1707,7 +2439,38 @@ export default function ExpandableDetails({
                       <div className="flex items-center gap-1 px-1.5 pt-1.5 pb-0.5">
                         {isPlayerView ? (
                           <>
+                            {item.cardImage && (
+                              <button
+                                type="button"
+                                onClick={() => setQuickViewCardState({
+                                  card: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                  onEdit: null,
+                                })}
+                                className="w-6 h-6 rounded overflow-hidden border border-[#8b6914]/55 flex-shrink-0 hover:scale-105 transition-transform bg-[#1b120b]"
+                                title="Ver carta del objeto"
+                              >
+                                <img
+                                  src={item.cardImage}
+                                  alt={item.name || 'Objeto'}
+                                  className="w-full h-full object-cover block"
+                                  style={{ objectPosition: `50% ${typeof item.imagePosY === 'number' ? item.imagePosY : 50}%` }}
+                                />
+                              </button>
+                            )}
                             <span className="flex-1 min-w-0 text-xs font-semibold text-[#2c1a0e] truncate">{item.name || <span className="text-[#a08060] italic">Sin nombre</span>}</span>
+                            {hasRichCardData(item) && (
+                              <button
+                                type="button"
+                                onClick={() => setQuickViewCardState({
+                                  card: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                  onEdit: null,
+                                })}
+                                className="flex-shrink-0 text-[#4a1c6b] hover:bg-[#4a1c6b]/15 p-0.5 rounded transition-colors"
+                                title="Ver carta del objeto"
+                              >
+                                <i className="ph-fill ph-cards text-xs"></i>
+                              </button>
+                            )}
                             {discardConfirm === item.id ? (
                               <div className="flex items-center gap-1 flex-shrink-0">
                                 <span className="text-[8px] text-[#7a1c1c] font-bold">¿Descartar?</span>
@@ -1730,12 +2493,75 @@ export default function ExpandableDetails({
                           </>
                         ) : (
                           <>
+                            {item.cardImage && (
+                              <button
+                                type="button"
+                                onClick={() => setQuickViewCardState({
+                                  card: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                  onEdit: () => {
+                                    setQuickViewCardState(null);
+                                    setCardForgeState({
+                                      initialCard: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                      defaultKind: item.itemKind || 'wondrous',
+                                      initialMode: 'edit',
+                                      readOnly: false,
+                                      target: { kind: 'item', itemId: item.id },
+                                    });
+                                  },
+                                })}
+                                className="w-6 h-6 rounded overflow-hidden border border-[#8b6914]/55 flex-shrink-0 hover:scale-105 transition-transform bg-[#1b120b]"
+                                title="Ver carta del objeto"
+                              >
+                                <img
+                                  src={item.cardImage}
+                                  alt={item.name || 'Objeto'}
+                                  className="w-full h-full object-cover block"
+                                  style={{ objectPosition: `50% ${typeof item.imagePosY === 'number' ? item.imagePosY : 50}%` }}
+                                />
+                              </button>
+                            )}
                             <input
                               value={item.name}
                               onChange={e => onUpdateItem(creature.id, item.id, 'name', e.target.value)}
                               placeholder="Nombre..."
                               className="flex-1 min-w-0 bg-transparent border-b border-transparent hover:border-[#8b6914]/40 focus:border-[#1a3a6b] focus:outline-none text-xs font-semibold text-[#2c1a0e] placeholder-[#a08060] transition-colors truncate"
                             />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (hasRichCardData(item)) {
+                                  setQuickViewCardState({
+                                    card: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                    onEdit: () => {
+                                      setQuickViewCardState(null);
+                                      setCardForgeState({
+                                        initialCard: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                        defaultKind: item.itemKind || 'wondrous',
+                                        initialMode: 'edit',
+                                        readOnly: false,
+                                        target: { kind: 'item', itemId: item.id },
+                                      });
+                                    },
+                                  });
+                                } else {
+                                  setCardForgeState({
+                                    initialCard: { ...item, itemKind: item.itemKind || 'wondrous' },
+                                    defaultKind: item.itemKind || 'wondrous',
+                                    initialMode: 'edit',
+                                    readOnly: false,
+                                    target: { kind: 'item', itemId: item.id },
+                                  });
+                                }
+                              }}
+                              className={`flex-shrink-0 p-0.5 rounded transition-colors ${
+                                hasRichCardData(item)
+                                  ? 'text-[#4a1c6b] bg-[#4a1c6b]/12 hover:bg-[#4a1c6b]/22'
+                                  : 'text-[#8a6d50] hover:text-[#4a1c6b]'
+                              }`}
+                              title={hasRichCardData(item) ? 'Ver carta de este objeto' : 'Crear carta imprimible para este objeto'}
+                            >
+                              <i className={`ph-${hasRichCardData(item) ? 'fill' : 'bold'} ph-cards text-xs`}></i>
+                            </button>
                             <button
                               onClick={() => onRemoveItem(creature.id, item.id)}
                               className="flex-shrink-0 text-[#c0a87a]/60 hover:text-[#7a1c1c] text-[10px] leading-none transition-colors"
@@ -1844,6 +2670,20 @@ export default function ExpandableDetails({
                     >
                       <i className="ph-bold ph-download-simple text-sm"></i> Importar objeto
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setCardForgeState({
+                        initialCard: null,
+                        defaultKind: 'wondrous',
+                        initialMode: 'edit',
+                        readOnly: false,
+                        target: { kind: 'newItem' },
+                      })}
+                      className="text-[10px] font-bold text-[#4a1c6b] hover:text-[#7a1c1c] uppercase tracking-wider flex items-center gap-1 transition-colors"
+                      title="Forjar una carta de objeto mágico imprimible o cargar una guardada"
+                    >
+                      <i className="ph-bold ph-cards text-sm"></i> Forjar / Cargar carta
+                    </button>
                   </div>
                 )}
               </div>
@@ -1910,22 +2750,95 @@ export default function ExpandableDetails({
 
       {/* ── ESPECIAL TAB (Mecánicas de campaña y lore a medida) ── */}
       {activeTab === 'especial' && (
-        <CustomMechanicsPanel creature={creature} onUpdate={onUpdate} onApplyRest={onApplyRest} />
+        <CustomMechanicsPanel
+          creature={creature}
+          onUpdate={onUpdate}
+          onApplyRest={onApplyRest}
+          readOnly={readOnly}
+          isPlayerView={isPlayerView}
+        />
       )}
 
       {open5ePickerOpen && (
-        <Open5eItemPickerModal
-          onSelect={item => {
-            const id = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
-            onUpdate(creature.id, {
-              items: [
-                ...(creature.items || []),
-                { id, name: item.name, description: item.description, quantity: 1, value: item.value, weight: item.weight },
-              ],
-            });
-          }}
-          onClose={() => setOpen5ePickerOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <Open5eItemPickerModal
+            onSelect={item => {
+              const id = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+              onUpdate(creature.id, {
+                items: [
+                  ...(creature.items || []),
+                  { id, name: item.name, description: item.description, quantity: 1, value: item.value, weight: item.weight },
+                ],
+              });
+            }}
+            onClose={() => setOpen5ePickerOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {quickViewCardState && (
+        <Suspense fallback={null}>
+          <ItemCardQuickViewModal
+            card={quickViewCardState.card}
+            onEdit={quickViewCardState.onEdit}
+            onClose={() => setQuickViewCardState(null)}
+          />
+        </Suspense>
+      )}
+
+      {cardForgeState && (
+        <Suspense fallback={null}>
+          <ItemCardForgeModal
+            initialCard={cardForgeState.initialCard}
+            defaultKind={cardForgeState.defaultKind}
+            initialMode={cardForgeState.initialMode}
+            readOnly={cardForgeState.readOnly}
+            applyLabel={
+              cardForgeState.target?.kind === 'newWeapon'
+                ? 'Equipar arma en ficha'
+                : cardForgeState.target?.kind === 'newItem'
+                  ? 'Añadir objeto a ficha'
+                  : 'Aplicar cambios a ficha'
+            }
+            onApply={cardForgeState.readOnly ? null : (cardData) => {
+              const tgt = cardForgeState.target;
+              if (!tgt) return;
+              if (tgt.kind === 'weapon') {
+                const updatedWeapons = (creature.weapons || []).map((cur, i) =>
+                  i === tgt.idx ? { ...cur, ...cardData, kind: 'weapon' } : cur
+                );
+                onUpdate(creature.id, { weapons: updatedWeapons });
+              } else if (tgt.kind === 'newWeapon') {
+                onAddWeapon(creature.id, {
+                  kind: 'weapon',
+                  hitStat: '',
+                  hitProficient: creature.type === 'player',
+                  ...cardData,
+                });
+              } else if (tgt.kind === 'item') {
+                const updatedItems = (creature.items || []).map(it =>
+                  it.id === tgt.itemId ? { ...it, ...cardData, id: it.id } : it
+                );
+                onUpdate(creature.id, { items: updatedItems });
+              } else if (tgt.kind === 'newItem') {
+                const id = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+                onUpdate(creature.id, {
+                  items: [
+                    ...(creature.items || []),
+                    {
+                      quantity: 1,
+                      value: 0,
+                      weight: 0,
+                      ...cardData,
+                      id,
+                    },
+                  ],
+                });
+              }
+            }}
+            onClose={() => setCardForgeState(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

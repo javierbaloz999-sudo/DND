@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import CreatureCard from './CreatureCard.jsx';
 import CreatureGroupCard from './CreatureGroupCard.jsx';
 
@@ -43,6 +43,10 @@ export default function CombatList({
   onUpdateGroupInitiative,
   onUpdateGroupName,
   onToggleGroupInCombat,
+  onReorderPrepItems,
+  onLinkCreatures,
+  onUnlinkGroup,
+  onUnlinkCreatureFromGroup,
   onRestoreAllHp,
   onPartyRest,
   skipDefeated,
@@ -61,10 +65,37 @@ export default function CombatList({
   onTransferPlayerToParty,
 }) {
   const activeCreatureRef = useRef(null);
+  const [dragKeys, setDragKeys] = useState([]);
+  const [dropTarget, setDropTarget] = useState(null); // { key, position: 'before' | 'after' }
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
+  const [anchorKey, setAnchorKey] = useState(null);
+  const [linkNameDraft, setLinkNameDraft] = useState('');
 
   useEffect(() => {
     activeCreatureRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [turnIndex]);
+
+  useEffect(() => {
+    if (viewMode !== 'module') {
+      setDragKeys([]);
+      setDropTarget(null);
+      setSelectedKeys(new Set());
+      setAnchorKey(null);
+      setLinkNameDraft('');
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (viewMode !== 'module' || selectedKeys.size === 0) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) {
+        setSelectedKeys(new Set());
+        setLinkNameDraft('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [viewMode, selectedKeys.size]);
 
   const visibleEntries = creatures
     .map((creature, index) => ({ creature, index }))
@@ -97,6 +128,82 @@ export default function CombatList({
   const anyHurt = creatures.some(c => c.maxHp > 0 && c.currentHp < c.maxHp);
   const isPrepMode = viewMode === 'module';
 
+  // Compute valid multi-selected items in Prep mode
+  const renderKeys = renderItems.map(it => (it.kind === 'group' ? `group:${it.groupId}` : `single:${it.creature.id}`));
+  const activeSelectedKeys = isPrepMode ? renderKeys.filter(k => selectedKeys.has(k)) : [];
+  const selectedCreatureTotal = activeSelectedKeys.reduce((acc, key) => {
+    const it = renderItems.find(r => (r.kind === 'group' ? `group:${r.groupId}` : `single:${r.creature.id}`) === key);
+    if (!it) return acc;
+    return acc + (it.kind === 'group' ? it.entries.length : 1);
+  }, 0);
+  const selectedGroupIds = activeSelectedKeys
+    .filter(k => k.startsWith('group:'))
+    .map(k => k.slice('group:'.length));
+  const canLinkSelected = activeSelectedKeys.length >= 2 && selectedCreatureTotal >= 2;
+
+  // Key of the currently open creature/group in the Inspector (for natural Ctrl+click seeding)
+  const inspectedKey = (() => {
+    if (!selectedCreatureId) return null;
+    const found = creatures.find(c => c.id === selectedCreatureId);
+    if (!found) return null;
+    return found.groupId ? `group:${found.groupId}` : `single:${found.id}`;
+  })();
+
+  const handleMultiClick = (e, itemKey) => {
+    if (!isPrepMode) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedKeys(prev => {
+        const next = new Set(prev);
+        // If starting a Ctrl+click multi-selection while a creature is already focused
+        // in the Inspector, include that first creature automatically (standard OS behavior)
+        if (next.size === 0 && inspectedKey && inspectedKey !== itemKey && renderKeys.includes(inspectedKey)) {
+          next.add(inspectedKey);
+          next.add(itemKey);
+          return next;
+        }
+        if (next.has(itemKey)) next.delete(itemKey);
+        else next.add(itemKey);
+        return next;
+      });
+      setAnchorKey(itemKey);
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const baseAnchor = anchorKey || inspectedKey || itemKey;
+      const startIdx = renderKeys.indexOf(baseAnchor);
+      const endIdx = renderKeys.indexOf(itemKey);
+      if (startIdx >= 0 && endIdx >= 0) {
+        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        setSelectedKeys(new Set(renderKeys.slice(lo, hi + 1)));
+      }
+      return;
+    }
+    if (selectedKeys.size > 0) {
+      setSelectedKeys(new Set());
+      setLinkNameDraft('');
+    }
+    setAnchorKey(itemKey);
+  };
+
+  const handleConfirmLink = (e) => {
+    e?.preventDefault?.();
+    if (!canLinkSelected || !onLinkCreatures) return;
+    onLinkCreatures(activeSelectedKeys, linkNameDraft);
+    setSelectedKeys(new Set());
+    setLinkNameDraft('');
+  };
+
+  const handleUnlinkSelectedGroups = () => {
+    if (!onUnlinkGroup || selectedGroupIds.length === 0) return;
+    selectedGroupIds.forEach(gid => onUnlinkGroup(gid));
+    setSelectedKeys(new Set());
+    setLinkNameDraft('');
+  };
+
   return (
     <section className="flex-1 min-w-0 flex flex-col overflow-hidden combat-list-section rounded-xl shadow-2xl relative">
       {/* Mode-aware Combat / Preparation List Header */}
@@ -120,9 +227,14 @@ export default function CombatList({
           </span>
           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#faf4e8] border border-[#8b6914]/30 text-[#5c3317] truncate">
             {isPrepMode
-              ? `${creatures.length} entidades${inCombatCount > 0 ? ` · ${inCombatCount} marcadas` : ''}`
+              ? `${creatures.length} ${creatures.length === 1 ? 'entidad' : 'entidades'}`
               : `${visibleEntries.length} en combate`}
           </span>
+          {isPrepMode && renderItems.length > 1 && activeSelectedKeys.length === 0 && (
+            <span className="hidden xl:inline text-[10px] text-[#6b4c2a]/85 truncate" title="Usa Ctrl+clic para seleccionar varias unidades, vincular su iniciativa o moverlas juntas">
+              Ctrl+clic: vincular / mover juntas
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap justify-end">
@@ -199,6 +311,72 @@ export default function CombatList({
         </div>
       </div>
 
+      {/* Contextual Multi-Select Action Bar (Prep mode, Ctrl+click / Shift+click) */}
+      {isPrepMode && activeSelectedKeys.length > 0 && (
+        <form
+          onSubmit={handleConfirmLink}
+          className="px-3 py-2 bg-[#1a3a6b]/12 border-b border-[#1a3a6b]/30 flex flex-wrap items-center gap-2 flex-shrink-0"
+        >
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1a3a6b] text-[#f2e0b6] flex-shrink-0">
+            <i className="ph-bold ph-check-square text-xs"></i>
+            {activeSelectedKeys.length} {activeSelectedKeys.length === 1 ? 'seleccionada' : 'seleccionadas'}
+            {selectedCreatureTotal > activeSelectedKeys.length ? ` (${selectedCreatureTotal})` : ''}
+          </span>
+
+          {canLinkSelected ? (
+            <>
+              <input
+                type="text"
+                value={linkNameDraft}
+                onChange={e => setLinkNameDraft(e.target.value)}
+                placeholder="Nombre del grupo (opcional)…"
+                className="flex-1 min-w-[9rem] max-w-[14rem] bg-white border border-[#1a3a6b]/40 rounded-lg px-2 py-1 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b]"
+              />
+              <button
+                type="submit"
+                title="Unir en un grupo visual con iniciativa compartida"
+                className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors flex-shrink-0"
+              >
+                <i className="ph-bold ph-link text-xs"></i>
+                Vincular iniciativa
+              </button>
+            </>
+          ) : (
+            <span className="text-[11px] text-[#1a3a6b] font-medium">
+              Ctrl+clic en otra ficha para vincular o arrastrar juntas
+            </span>
+          )}
+
+          {selectedGroupIds.length > 0 && onUnlinkGroup && (
+            <button
+              type="button"
+              onClick={handleUnlinkSelectedGroups}
+              title="Desvincular los grupos seleccionados en fichas individuales"
+              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#5c3317] border border-[#8b6914]/40 transition-colors flex-shrink-0"
+            >
+              <i className="ph-bold ph-link-break text-xs"></i>
+              Separar
+            </button>
+          )}
+
+          {activeSelectedKeys.length >= 2 && (
+            <span className="hidden 2xl:inline text-[10px] text-[#1a3a6b]/80">
+              · Arrastra cualquiera para mover juntas
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => { setSelectedKeys(new Set()); setLinkNameDraft(''); }}
+            title="Limpiar selección (Esc)"
+            className="ml-auto inline-flex items-center gap-0.5 text-[11px] font-bold px-2 py-1 rounded-lg text-[#5c3317] hover:bg-[#e8d4a8]/70 transition-colors flex-shrink-0"
+          >
+            <i className="ph-bold ph-x text-xs"></i>
+            Limpiar
+          </button>
+        </form>
+      )}
+
       {/* Scrollable Compact Rows */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 pb-20 custom-scrollbar">
         {creatures.length === 0 ? (
@@ -224,13 +402,18 @@ export default function CombatList({
           </div>
         ) : (
           renderItems.map(item => {
-            if (item.kind === 'group') {
+            const itemKey = item.kind === 'group' ? `group:${item.groupId}` : `single:${item.creature.id}`;
+            const isMultiSelected = isPrepMode && selectedKeys.has(itemKey);
+            const isDragging = isPrepMode && dragKeys.includes(itemKey);
+            const showDropBefore = isPrepMode && dropTarget?.key === itemKey && dropTarget.position === 'before' && !dragKeys.includes(itemKey);
+            const showDropAfter  = isPrepMode && dropTarget?.key === itemKey && dropTarget.position === 'after'  && !dragKeys.includes(itemKey);
+
+            const cardEl = item.kind === 'group' ? (() => {
               const members = item.entries.map(e => e.creature);
               const isTurn = item.entries.some(e => e.index === turnIndex);
               const isNext = !isTurn && item.entries.some(e => e.index === nextCreatureIndex);
               return (
                 <CreatureGroupCard
-                  key={`group-${item.groupId}`}
                   groupId={item.groupId}
                   groupName={item.groupName}
                   members={members}
@@ -247,48 +430,124 @@ export default function CombatList({
                   onToggleGroupInCombat={onToggleGroupInCombat}
                   onAddMemberToGroup={onAddMemberToGroup}
                   onRemoveGroup={onRemoveGroup}
+                  onUnlinkGroup={onUnlinkGroup}
+                  onUnlinkMember={onUnlinkCreatureFromGroup}
                   onApplyHpChange={onApplyHpChange}
                   onToggleCondition={onToggleCondition}
                   onToggleResistance={onToggleResistance}
                   onToggleImmunity={onToggleImmunity}
                   onToggleVulnerability={onToggleVulnerability}
                   onRemove={onRemove}
+                  partyTreasury={partyTreasury}
+                  onTransferPartyToPlayer={onTransferPartyToPlayer}
+                  onTransferPlayerToParty={onTransferPlayerToParty}
                 />
               );
+            })() : (() => {
+              const { creature, index } = item;
+              const isTurn = index === turnIndex;
+              const isNext = index === nextCreatureIndex && !isTurn;
+              const flashCls = hpFlash[creature.id] === 'damage' ? 'flash-damage'
+                             : hpFlash[creature.id] === 'heal'   ? 'flash-heal'
+                             : '';
+              return (
+                <CreatureCard
+                  creature={creature}
+                  isTurn={isTurn}
+                  isNext={isNext}
+                  isSelected={selectedCreatureId === creature.id}
+                  flashCls={flashCls}
+                  cardRef={isTurn ? activeCreatureRef : null}
+                  viewMode={viewMode}
+                  onSelect={onSelectCreature}
+                  onToggleInCombat={onToggleInCombat}
+                  onUpdate={onUpdate}
+                  onRemove={onRemove}
+                  onDuplicate={onDuplicate}
+                  onApplyHpChange={onApplyHpChange}
+                  onToggleCondition={onToggleCondition}
+                  onToggleResistance={onToggleResistance}
+                  onToggleImmunity={onToggleImmunity}
+                  onToggleVulnerability={onToggleVulnerability}
+                  onToggleDeathSave={onToggleDeathSave}
+                  onToggleBossStat={onToggleBossStat}
+                  partyTreasury={partyTreasury}
+                  onTransferPartyToPlayer={onTransferPartyToPlayer}
+                  onTransferPlayerToParty={onTransferPlayerToParty}
+                />
+              );
+            })();
+
+            if (!isPrepMode) {
+              return <div key={itemKey}>{cardEl}</div>;
             }
 
-            const { creature, index } = item;
-            const isTurn = index === turnIndex;
-            const isNext = index === nextCreatureIndex && !isTurn;
-            const flashCls = hpFlash[creature.id] === 'damage' ? 'flash-damage'
-                           : hpFlash[creature.id] === 'heal'   ? 'flash-heal'
-                           : '';
             return (
-              <CreatureCard
-                key={creature.id}
-                creature={creature}
-                isTurn={isTurn}
-                isNext={isNext}
-                isSelected={selectedCreatureId === creature.id}
-                flashCls={flashCls}
-                cardRef={isTurn ? activeCreatureRef : null}
-                viewMode={viewMode}
-                onSelect={onSelectCreature}
-                onToggleInCombat={onToggleInCombat}
-                onUpdate={onUpdate}
-                onRemove={onRemove}
-                onDuplicate={onDuplicate}
-                onApplyHpChange={onApplyHpChange}
-                onToggleCondition={onToggleCondition}
-                onToggleResistance={onToggleResistance}
-                onToggleImmunity={onToggleImmunity}
-                onToggleVulnerability={onToggleVulnerability}
-                onToggleDeathSave={onToggleDeathSave}
-                onToggleBossStat={onToggleBossStat}
-                partyTreasury={partyTreasury}
-                onTransferPartyToPlayer={onTransferPartyToPlayer}
-                onTransferPlayerToParty={onTransferPlayerToParty}
-              />
+              <div
+                key={itemKey}
+                draggable
+                onClickCapture={e => handleMultiClick(e, itemKey)}
+                onDragStart={e => {
+                  if (e.target.closest('input, textarea, select')) {
+                    e.preventDefault();
+                    return;
+                  }
+                  const keysToMove = selectedKeys.has(itemKey) && activeSelectedKeys.length > 1
+                    ? activeSelectedKeys
+                    : [itemKey];
+                  setDragKeys(keysToMove);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', JSON.stringify(keysToMove));
+                }}
+                onDragOver={e => {
+                  if (dragKeys.length === 0 || dragKeys.includes(itemKey)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  if (dropTarget?.key !== itemKey || dropTarget?.position !== position) {
+                    setDropTarget({ key: itemKey, position });
+                  }
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  let sourceKeys = dragKeys;
+                  if (sourceKeys.length === 0) {
+                    try { sourceKeys = JSON.parse(e.dataTransfer.getData('text/plain') || '[]'); }
+                    catch { sourceKeys = []; }
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  if (sourceKeys.length > 0 && !sourceKeys.includes(itemKey) && onReorderPrepItems) {
+                    onReorderPrepItems(sourceKeys, itemKey, position);
+                  }
+                  setDragKeys([]);
+                  setDropTarget(null);
+                }}
+                onDragEnd={() => {
+                  setDragKeys([]);
+                  setDropTarget(null);
+                }}
+                className={`relative transition-all rounded-lg ${isDragging ? 'opacity-40' : ''} ${
+                  isMultiSelected ? 'ring-2 ring-[#1a3a6b] shadow-md' : ''
+                }`}
+              >
+                {isMultiSelected && (
+                  <span
+                    className="absolute -top-1.5 -left-1.5 z-20 w-4 h-4 rounded-full bg-[#1a3a6b] text-[#f2e0b6] border border-[#faf4e8] flex items-center justify-center shadow pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    <i className="ph-bold ph-check text-[9px]"></i>
+                  </span>
+                )}
+                {showDropBefore && (
+                  <div className="absolute -top-1 left-1 right-1 h-[3px] rounded-full bg-[#8b6914] shadow-sm pointer-events-none z-20" />
+                )}
+                {cardEl}
+                {showDropAfter && (
+                  <div className="absolute -bottom-1 left-1 right-1 h-[3px] rounded-full bg-[#8b6914] shadow-sm pointer-events-none z-20" />
+                )}
+              </div>
             );
           })
         )}

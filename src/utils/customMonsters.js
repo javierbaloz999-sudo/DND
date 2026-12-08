@@ -60,6 +60,11 @@ export function creatureToMonsterEntry(creature) {
     weapons: nonEmptyWeapons,
     spells: [...(creature.spells || [])],
     spellcastingAbility: creature.spellcastingAbility || '',
+    characterClass: creature.characterClass || '',
+    characterSubclass: creature.characterSubclass || '',
+    characterLevel: creature.characterLevel || 1,
+    race: creature.race || '',
+    background: creature.background || '',
     classResources: creature.classResources ? JSON.parse(JSON.stringify(creature.classResources)) : {},
     actionDescription: creature.actionDescription || '',
     legendaryActionsText: creature.legendaryActionsText || '',
@@ -72,6 +77,12 @@ export function creatureToMonsterEntry(creature) {
     customMechanics: Array.isArray(creature.customMechanics)
       ? JSON.parse(JSON.stringify(creature.customMechanics))
       : [],
+    ...(Array.isArray(creature.specialFacets)
+      ? { specialFacets: JSON.parse(JSON.stringify(creature.specialFacets)) }
+      : {}),
+    ...(creature.specialFacet && typeof creature.specialFacet === 'object'
+      ? { specialFacet: { ...creature.specialFacet } }
+      : {}),
   };
 }
 
@@ -107,6 +118,8 @@ export function loadModuleCompendiums() {
   return parsed.filter(m => m && m.id && m.name).map(m => ({
     ...m,
     monsters: Array.isArray(m.monsters) ? m.monsters : [],
+    weapons: Array.isArray(m.weapons) ? m.weapons : [],
+    items: Array.isArray(m.items) ? m.items : [],
   }));
 }
 
@@ -130,6 +143,8 @@ export function createModuleCompendium(name) {
     id: `mod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name: clean,
     monsters: [],
+    weapons: [],
+    items: [],
   };
   safeWrite(MODULES_KEY, [created, ...existing]);
   return created;
@@ -203,6 +218,8 @@ export function exportModuleCompendium(mod) {
     name: mod.name,
     exportedAt: new Date().toISOString(),
     monsters: mod.monsters || [],
+    ...(Array.isArray(mod.weapons) && mod.weapons.length > 0 ? { weapons: mod.weapons } : {}),
+    ...(Array.isArray(mod.items) && mod.items.length > 0 ? { items: mod.items } : {}),
   };
   const safeFile = mod.name
     .normalize('NFD')

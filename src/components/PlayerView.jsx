@@ -7,10 +7,11 @@ import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
 
 const DETAIL_TABS = [
-  { id: 'combate', label: 'Combate', icon: 'ph-sword'          },
-  { id: 'magia',   label: 'Magia',   icon: 'ph-magic-wand'     },
-  { id: 'clase',   label: 'Clase',   icon: 'ph-graduation-cap' },
-  { id: 'perfil',  label: 'Perfil',  icon: 'ph-user'           },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
 ];
 
 function LoadingScreen() {
@@ -49,7 +50,7 @@ function EndedScreen() {
   );
 }
 
-export default function PlayerView({ sessionId, shareToken }) {
+export default function PlayerView({ sessionId, shareToken, isDark = false, onToggleTheme = null }) {
   const {
     loading, error, ended,
     myCreature, canEdit,
@@ -132,7 +133,13 @@ export default function PlayerView({ sessionId, shareToken }) {
 
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
-      <PlayerHeader characterName={myCreature.name} combatInfo={combatInfo} onPopOut={handlePopOut} />
+      <PlayerHeader
+        characterName={myCreature.name}
+        combatInfo={combatInfo}
+        onPopOut={handlePopOut}
+        isDark={isDark}
+        onToggleTheme={onToggleTheme}
+      />
 
       {/* Coin received toast */}
       {coinToast && (
@@ -150,6 +157,7 @@ export default function PlayerView({ sessionId, shareToken }) {
             creature={myCreature}
             canEdit={canEdit}
             onUpdate={updateMyCreature}
+            onOpenSpecial={() => setActiveTab('especial')}
           />
           <PlayerCombatPanel
             combatInfo={combatInfo}

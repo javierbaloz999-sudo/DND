@@ -1,12 +1,13 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { CHARACTER_CLASSES, RACES, BACKGROUNDS, SUBCLASSES, SUBCLASS_SOURCES } from '../constants/index.js';
-import MonsterPickerModal from './MonsterPickerModal.jsx';
-import SpellPickerModal from './SpellPickerModal.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
-import TokenEditorModal from './TokenEditorModal.jsx';
 import { getEntryKind } from '../utils/combatActions.js';
 import { getClassIconUrl } from '../icons/index.js';
+
+const MonsterPickerModal = lazy(() => import('./MonsterPickerModal.jsx'));
+const SpellPickerModal   = lazy(() => import('./SpellPickerModal.jsx'));
+const TokenEditorModal   = lazy(() => import('./TokenEditorModal.jsx'));
 const DndBeyondIcon = ({ className = '' }) => (
   <svg viewBox="0 0 100 100" className={`fill-current inline-block flex-shrink-0 ${className}`} aria-hidden="true">
     <path d="m94.742 55.955c-3.5408-3.4335-8.2618-6.0086-14.378-7.7253 2.4678-0.64378 4.721-1.6094 6.7597-2.897 2.1459-1.2876 3.7554-2.5751 5.1502-4.1846 1.3948-1.6094 2.5751-3.2189 3.2189-5.0429 0.85837-1.6094 1.1803-3.2189 1.1803-4.8283v-3.1116c0-3.7554-0.85837-7.2962-2.5751-10.3-1.824-3.1116-4.1846-5.794-7.4034-7.9399-3.2189-2.2532-7.7253-3.8627-12.232-5.1502-4.5064-1.1803-9.5494-1.824-15.021-1.824h-56.438l8.3691 8.691v29.614h-11.373l11.481 14.7v32.404l-8.3691 8.691h59.335c11.159 0 20.815-1.9313 27.575-6.0086 6.7597-4.0773 9.9785-9.8713 9.9785-17.704v-5.3648c-0.10729-4.5065-1.9313-8.5837-5.2575-12.017zm-56.009-35.408h15.129c4.3991 0 7.9399 0.64378 10.622 1.9313 2.7897 1.2876 4.0773 3.7554 4.0773 7.2962v3.1116c0 2.7897-0.96566 4.8283-3.1116 6.4378-2.1459 1.6094-4.8283 2.4678-8.3691 2.4678h-18.348zm33.047 50.322c0 1.9313-0.32189 3.5408-1.1803 4.721-0.85837 1.1803-1.824 2.1459-3.1116 2.897-1.2876 0.64378-2.7897 1.1803-4.5064 1.5022-1.824 0.21459-3.5408 0.32189-5.3648 0.32189h-18.884v-22.747h19.206c3.5408 0 6.6524 0.85837 9.5494 2.4678 2.7897 1.6094 4.1846 3.7554 4.1846 6.4378v4.5065h0.1073z"/>
@@ -191,6 +192,7 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
   const [ddbLoading, setDdbLoading] = useState(false);
   const [ddbStatus, setDdbStatus] = useState(null); // { type: 'ok'|'err', msg }
   const [ddbImported, setDdbImported] = useState(false);
+  const [npcClassOpen, setNpcClassOpen] = useState(false);
 
   const isPlayer = form.type === 'player';
 
@@ -351,6 +353,14 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                         actionDescription: f.actionDescription,
                         legendaryActionsText: f.legendaryActionsText,
                         lairActionsText: f.lairActionsText,
+                        characterClass: f.characterClass,
+                        subclass: f.subclass,
+                        level: f.level,
+                        race: f.race,
+                        background: f.background,
+                        token: f.token,
+                        tokenFrame: f.tokenFrame,
+                        tokenMode: f.tokenMode,
                         template: t.id === 'player' ? null : f.template,
                       }));
                     }}
@@ -902,7 +912,31 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                 </div>
 
                 <hr className="border-[#8b6914]/20" />
+              </>
+            )}
 
+            {/* ── Class / Subclass / Level / Race / Background (for ALL types: PJ, Enemigo, PNJ, Jefe) ── */}
+            {!isPlayer && (
+              <button
+                type="button"
+                onClick={() => setNpcClassOpen(o => !o)}
+                className="flex items-center justify-between w-full px-3 py-1.5 rounded-lg border border-[#8b6914]/35 bg-[#e8d4a8]/45 hover:bg-[#e8d4a8]/75 text-[11px] font-bold text-[#5c3317] transition-colors"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="ph-bold ph-graduation-cap text-xs text-[#8b6914]"></i>
+                  Clase, subclase y nivel (opcional)
+                  {form.characterClass && (
+                    <span className="text-[10px] px-1.5 py-0 rounded-full bg-[#1a3a6b]/15 text-[#1a3a6b]">
+                      {form.characterClass}{form.subclass ? ` · ${form.subclass}` : ''} Nv. {form.level || 1}
+                    </span>
+                  )}
+                </span>
+                <i className={`ph-bold ${npcClassOpen || form.characterClass ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#8b6914]`}></i>
+              </button>
+            )}
+
+            {(isPlayer || npcClassOpen || Boolean(form.characterClass)) && (
+              <>
                 {/* Class + Level */}
                 <div className="flex flex-col gap-1.5">
                   <p className="form-field-label">
@@ -942,10 +976,8 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                             <img
                               src={iconUrl}
                               alt={cls}
-                              className="w-5 h-5"
-                              style={{ filter: isActive
-                                ? 'brightness(10) saturate(0)'
-                                : 'brightness(0.25) sepia(1) hue-rotate(-10deg) saturate(3)' }}
+                              className={`w-5 h-5 ${isActive ? '' : 'svg-ink'}`}
+                              style={isActive ? { filter: 'brightness(10) saturate(0)' } : undefined}
                             />
                           ) : (
                             <i className="ph-bold ph-shield-star text-sm"></i>
@@ -1038,7 +1070,12 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
                     emptyLabel="— Trasfondo —"
                   />
                 </div>
+              </>
+            )}
 
+            {/* ── Player-only base stats & initial spells ── */}
+            {isPlayer && (
+              <>
                 {/* Stats grid */}
                 <div>
                   <p className="form-field-label mb-1.5">
@@ -1153,81 +1190,87 @@ export default function AddCreatureModal({ onAddCreature, onClose }) {
         </div>
 
         {showMonsterPicker && (
-          <MonsterPickerModal
-            onSelect={m => {
-              const loadedStats = m.stats
-                ? {
-                    str: String(m.stats.str ?? ''),
-                    dex: String(m.stats.dex ?? ''),
-                    con: String(m.stats.con ?? ''),
-                    int: String(m.stats.int ?? ''),
-                    wis: String(m.stats.wis ?? ''),
-                    cha: String(m.stats.cha ?? ''),
-                  }
-                : { ...EMPTY_STATS };
-              const loadedWeapons = Array.isArray(m.weapons)
-                ? m.weapons.map(w => ({ ...w }))
-                : [];
-              setForm(f => ({
-                ...f,
-                name:                 m.name || '',
-                type:                 m.type || 'enemy',
-                hp:                   String(m.hp ?? ''),
-                ac:                   String(m.ac ?? ''),
-                speed:                String(m.speed ?? 30),
-                cr:                   m.cr ? String(m.cr) : '',
-                monsterType:          m.monsterType || '',
-                stats:                loadedStats,
-                weapons:              loadedWeapons,
-                spells:               Array.isArray(m.spells) ? [...m.spells] : [],
-                spellcastingAbility:  m.spellcastingAbility || '',
-                actionDescription:    m.actionDescription || '',
-                legendaryActionsText: m.legendaryActionsText || '',
-                lairActionsText:      m.lairActionsText || '',
-                legActCount:          String(m.legActCount || 3),
-                legResCount:          String(m.legResCount || 3),
-                token:                m.token || '',
-                tokenFrame:           m.tokenFrame || 'auto',
-                tokenMode:            m.tokenMode || 'circle',
-                customMechanics:      Array.isArray(m.customMechanics) ? m.customMechanics.map(x => ({ ...x })) : [],
-                template:             m,
-              }));
-              setShowAdvancedMonster(true);
-              setShowMonsterPicker(false);
-            }}
-            onClose={() => setShowMonsterPicker(false)}
-          />
+          <Suspense fallback={null}>
+            <MonsterPickerModal
+              onSelect={m => {
+                const loadedStats = m.stats
+                  ? {
+                      str: String(m.stats.str ?? ''),
+                      dex: String(m.stats.dex ?? ''),
+                      con: String(m.stats.con ?? ''),
+                      int: String(m.stats.int ?? ''),
+                      wis: String(m.stats.wis ?? ''),
+                      cha: String(m.stats.cha ?? ''),
+                    }
+                  : { ...EMPTY_STATS };
+                const loadedWeapons = Array.isArray(m.weapons)
+                  ? m.weapons.map(w => ({ ...w }))
+                  : [];
+                setForm(f => ({
+                  ...f,
+                  name:                 m.name || '',
+                  type:                 m.type || 'enemy',
+                  hp:                   String(m.hp ?? ''),
+                  ac:                   String(m.ac ?? ''),
+                  speed:                String(m.speed ?? 30),
+                  cr:                   m.cr ? String(m.cr) : '',
+                  monsterType:          m.monsterType || '',
+                  stats:                loadedStats,
+                  weapons:              loadedWeapons,
+                  spells:               Array.isArray(m.spells) ? [...m.spells] : [],
+                  spellcastingAbility:  m.spellcastingAbility || '',
+                  actionDescription:    m.actionDescription || '',
+                  legendaryActionsText: m.legendaryActionsText || '',
+                  lairActionsText:      m.lairActionsText || '',
+                  legActCount:          String(m.legActCount || 3),
+                  legResCount:          String(m.legResCount || 3),
+                  token:                m.token || '',
+                  tokenFrame:           m.tokenFrame || 'auto',
+                  tokenMode:            m.tokenMode || 'circle',
+                  customMechanics:      Array.isArray(m.customMechanics) ? m.customMechanics.map(x => ({ ...x })) : [],
+                  template:             m,
+                }));
+                setShowAdvancedMonster(true);
+                setShowMonsterPicker(false);
+              }}
+              onClose={() => setShowMonsterPicker(false)}
+            />
+          </Suspense>
         )}
         {showSpellPicker && (
-          <SpellPickerModal
-            addedSpells={form.spells || []}
-            defaultClass={form.characterClass || ''}
-            onAddMany={names => {
-              setForm(f => {
-                const cur = f.spells || [];
-                const toAdd = names.filter(n => !cur.includes(n));
-                return { ...f, spells: [...cur, ...toAdd] };
-              });
-              setShowSpellPicker(false);
-            }}
-            onClose={() => setShowSpellPicker(false)}
-          />
+          <Suspense fallback={null}>
+            <SpellPickerModal
+              addedSpells={form.spells || []}
+              defaultClass={form.characterClass || ''}
+              onAddMany={names => {
+                setForm(f => {
+                  const cur = f.spells || [];
+                  const toAdd = names.filter(n => !cur.includes(n));
+                  return { ...f, spells: [...cur, ...toAdd] };
+                });
+                setShowSpellPicker(false);
+              }}
+              onClose={() => setShowSpellPicker(false)}
+            />
+          </Suspense>
         )}
         {showTokenEditor && (
-          <TokenEditorModal
-            creatureName={form.name}
-            creatureType={form.type}
-            initialToken={form.token || ''}
-            initialFrame={form.tokenFrame || 'auto'}
-            initialMode={form.tokenMode || 'circle'}
-            onSave={({ token, tokenFrame, tokenMode }) =>
-              setForm(f => ({ ...f, token, tokenFrame, tokenMode }))
-            }
-            onRemove={() =>
-              setForm(f => ({ ...f, token: '', tokenFrame: 'auto', tokenMode: 'circle' }))
-            }
-            onClose={() => setShowTokenEditor(false)}
-          />
+          <Suspense fallback={null}>
+            <TokenEditorModal
+              creatureName={form.name}
+              creatureType={form.type}
+              initialToken={form.token || ''}
+              initialFrame={form.tokenFrame || 'auto'}
+              initialMode={form.tokenMode || 'circle'}
+              onSave={({ token, tokenFrame, tokenMode }) =>
+                setForm(f => ({ ...f, token, tokenFrame, tokenMode }))
+              }
+              onRemove={() =>
+                setForm(f => ({ ...f, token: '', tokenFrame: 'auto', tokenMode: 'circle' }))
+              }
+              onClose={() => setShowTokenEditor(false)}
+            />
+          </Suspense>
         )}
       </div>
     </div>

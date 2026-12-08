@@ -11,6 +11,7 @@ import { getTypeIcon } from '../utils/index.jsx';
 import HealthOrb from './HealthOrb.jsx';
 import PlayerGoldBadge from './PlayerGoldBadge.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
+import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 
 export function ConditionIconBadge({ cond, onRemove }) {
   const [tooltipPos, setTooltipPos] = useState(null);
@@ -218,71 +219,80 @@ export default function CreatureCard({
     ...(creature.immunities      || []).map(v => ({ key: `i-${v}`, kind: 'inm',  val: v, toggle: onToggleImmunity })),
     ...(creature.vulnerabilities || []).map(v => ({ key: `v-${v}`, kind: 'vuln', val: v, toggle: onToggleVulnerability })),
   ];
+  const specialBadges = getSpecialFacetBadges(creature);
 
   return (
     <div
       className={cardCls}
       style={isTurn ? { '--glow-color': ts.glow } : {}}
       ref={cardRef}
-      onClick={() => onSelect(creature.id)}
+      onClick={e => {
+        if (isPrepMode && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
+        onSelect(creature.id);
+      }}
     >
       {/* ── Main single-row content ── */}
       <div className="px-2 pt-1.5 pb-1.5 flex items-center gap-2 group/card">
-        {/* Col 1: Initiative (combat) OR Include-in-combat toggle (prep) */}
-        <div
-          className={`${isPrepMode ? 'w-7' : 'w-10'} flex flex-col items-center justify-center flex-shrink-0 leading-none`}
-          onClick={e => e.stopPropagation()}
-        >
-          {isPrepMode ? (
-            <button
-              type="button"
-              onClick={() => onToggleInCombat && onToggleInCombat(creature.id)}
-              title={creature.inCombat ? 'Marcada para entrar en combate (clic para desmarcar)' : 'Marcar para el próximo combate'}
-              className={`w-6 h-6 flex items-center justify-center rounded-md border transition-colors ${
-                creature.inCombat
-                  ? 'bg-[#1a5c2a] text-[#f2e0b6] border-[#1a5c2a] shadow-sm'
-                  : 'bg-[#faf4e8]/80 text-[#8a6d50] border-[#8b6914]/35 hover:border-[#8b6914]'
-              }`}
-            >
-              <i className={`ph-bold ${creature.inCombat ? 'ph-check' : 'ph-plus'} text-xs`}></i>
-            </button>
-          ) : (
-            <>
-              <input
-                type="number"
-                value={creature.initiative === '' ? '' : creature.initiative}
-                onChange={e => {
-                  const v = e.target.value;
-                  if (v === '') { onUpdate(creature.id, { initiative: '' }); return; }
-                  const parsed = parseInt(v, 10);
-                  if (!Number.isNaN(parsed)) onUpdate(creature.id, { initiative: parsed });
-                }}
-                className={`w-10 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-lg font-black font-mono leading-none py-0.5 focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
-                title="Editar Iniciativa"
-              />
-              {isTurn && <span className={`text-[8px] font-black ${ts.text} uppercase tracking-wider mt-0.5`}>Turno</span>}
-              {isNext && <span className="text-[8px] font-bold text-[#6b4c2a] uppercase tracking-wider mt-0.5">Sig.</span>}
-            </>
-          )}
-        </div>
+        {/* Col 1: Initiative (combat mode only; participant selection happens in Start Combat dialog) */}
+        {!isPrepMode && (
+          <div
+            className="w-10 flex flex-col items-center justify-center flex-shrink-0 leading-none"
+            onClick={e => e.stopPropagation()}
+          >
+            <input
+              type="number"
+              value={creature.initiative === '' ? '' : creature.initiative}
+              onChange={e => {
+                const v = e.target.value;
+                if (v === '') { onUpdate(creature.id, { initiative: '' }); return; }
+                const parsed = parseInt(v, 10);
+                if (!Number.isNaN(parsed)) onUpdate(creature.id, { initiative: parsed });
+              }}
+              className={`w-10 text-center bg-transparent hover:bg-[#e0ccaa]/60 focus:bg-[#faf4e8] transition-colors rounded text-lg font-black font-mono leading-none py-0.5 focus:outline-none focus:ring-1 ${ts.ring} ${isTurn ? ts.text : 'text-[#8b6914]'}`}
+              title="Editar Iniciativa"
+            />
+            {isTurn && <span className={`text-[8px] font-black ${ts.text} uppercase tracking-wider mt-0.5`}>Turno</span>}
+            {isNext && <span className="text-[8px] font-bold text-[#6b4c2a] uppercase tracking-wider mt-0.5">Sig.</span>}
+          </div>
+        )}
 
         {/* Col 2: Single-row Identity + AC + Gold + CR + Condition/RIV icon badges */}
         {isPrepMode ? (
           <div className="flex-1 min-w-0 flex items-center gap-1.5">
-            {creature.token ? (
-              <TokenAvatar
-                token={creature.token}
-                tokenFrame={creature.tokenFrame || 'auto'}
-                tokenMode={creature.tokenMode || 'circle'}
-                creatureType={creature.type}
-                name={creature.name}
-                size="sm"
-              />
-            ) : (
-              <span className="flex-shrink-0 scale-90">
-                {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
-              </span>
-            )}
+            <span
+              className="text-[#8b6914]/40 group-hover/card:text-[#8b6914] transition-colors cursor-grab active:cursor-grabbing flex-shrink-0 -ml-1 select-none"
+              title="Arrastra para reordenar"
+              aria-hidden="true"
+            >
+              <i className="ph-bold ph-dots-six-vertical text-xs"></i>
+            </span>
+            <div className="flex items-center gap-1 flex-shrink-0">
+              {creature.token ? (
+                <TokenAvatar
+                  token={creature.token}
+                  tokenFrame={creature.tokenFrame || 'auto'}
+                  tokenMode={creature.tokenMode || 'circle'}
+                  creatureType={creature.type}
+                  name={creature.name}
+                  size="sm"
+                />
+              ) : (
+                <span className="flex-shrink-0 scale-90">
+                  {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
+                </span>
+              )}
+              {specialBadges.map(badge => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  onClick={e => { e.stopPropagation(); onSelect(creature.id, 'especial'); }}
+                  title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label} — clic para abrir Especial`}
+                  className="flex-shrink-0 self-end hover:scale-110 transition-transform focus:outline-none rounded-full"
+                >
+                  <SpecialEmblem badge={badge} size="xs" />
+                </button>
+              ))}
+            </div>
 
             {editingName ? (
               <input
@@ -375,22 +385,35 @@ export default function CreatureCard({
           </div>
         ) : (
           <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
-            {creature.token ? (
-              <TokenAvatar
-                token={creature.token}
-                tokenFrame={creature.tokenFrame || 'auto'}
-                tokenMode={creature.tokenMode || 'circle'}
-                creatureType={creature.type}
-                name={creature.name}
-                size="sm"
-                isTurn={isTurn}
-                isDead={isDead}
-              />
-            ) : (
-              <span className="flex-shrink-0 scale-90">
-                {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
-              </span>
-            )}
+            <div className="flex items-center gap-1 flex-shrink-0">
+              {creature.token ? (
+                <TokenAvatar
+                  token={creature.token}
+                  tokenFrame={creature.tokenFrame || 'auto'}
+                  tokenMode={creature.tokenMode || 'circle'}
+                  creatureType={creature.type}
+                  name={creature.name}
+                  size="sm"
+                  isTurn={isTurn}
+                  isDead={isDead}
+                />
+              ) : (
+                <span className="flex-shrink-0 scale-90">
+                  {getTypeIcon(creature.type, creature.characterClass, creature.monsterType)}
+                </span>
+              )}
+              {specialBadges.map(badge => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  onClick={e => { e.stopPropagation(); onSelect(creature.id, 'especial'); }}
+                  title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label} — clic para abrir Especial`}
+                  className="flex-shrink-0 self-end hover:scale-110 transition-transform focus:outline-none rounded-full"
+                >
+                  <SpecialEmblem badge={badge} size="xs" />
+                </button>
+              ))}
+            </div>
 
             <h3 className={`font-cinzel font-bold text-sm leading-snug break-words ${isDead ? 'line-through text-[#8a6d50]' : 'text-[#2c1a0e]'}`}>
               {creature.name}
@@ -500,11 +523,35 @@ export default function CreatureCard({
           onClick={e => e.stopPropagation()}
         >
           {isPrepMode ? (
-            <div className="flex items-center justify-end gap-1.5 w-[150px] flex-shrink-0">
-              <div className="flex items-center gap-1 bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded-full px-2 py-0.5" title="Puntos de Golpe Máximos">
-                <i className="ph-bold ph-heart text-xs text-[#1a5c2a]"></i>
+            <div className="flex items-center justify-end flex-shrink-0">
+              <div
+                className={`flex items-center gap-1 bg-[#faf4e8]/85 border rounded-full px-2 py-0.5 transition-colors ${
+                  isHurt ? 'border-[#c2410c]/45' : 'border-[#8b6914]/30'
+                }`}
+                title="Puntos de Golpe Máximos"
+              >
+                {isHurt ? (
+                  <button
+                    type="button"
+                    onClick={() => onUpdate(creature.id, {
+                      currentHp: creature.maxHp,
+                      tempHp: 0,
+                      deathSaves: { successes: 0, failures: 0 },
+                      conditions: (creature.conditions || []).filter(c => c !== 'Inconsciente'),
+                    })}
+                    title="Clic para curar al máximo"
+                    aria-label={`Curar al máximo a ${creature.name}`}
+                    className="w-4 h-4 -ml-0.5 flex items-center justify-center rounded-full bg-[#1a5c2a]/15 hover:bg-[#1a5c2a] text-[#1a5c2a] hover:text-[#f2e0b6] transition-colors flex-shrink-0"
+                  >
+                    <i className="ph-fill ph-heart text-[11px]"></i>
+                  </button>
+                ) : (
+                  <i className="ph-bold ph-heart text-xs text-[#1a5c2a] flex-shrink-0"></i>
+                )}
                 {isHurt && (
-                  <span className="font-cinzel font-black text-xs text-[#c2410c]">{creature.currentHp} /</span>
+                  <span className="font-cinzel font-black text-xs text-[#c2410c] whitespace-nowrap">
+                    {creature.currentHp} /
+                  </span>
                 )}
                 <input
                   type="number"
@@ -526,26 +573,6 @@ export default function CreatureCard({
                 />
                 <span className="text-[9px] font-bold text-[#6b4c2a]">PV</span>
               </div>
-
-              <button
-                type="button"
-                disabled={!isHurt}
-                onClick={() => isHurt && onUpdate(creature.id, {
-                  currentHp: creature.maxHp,
-                  tempHp: 0,
-                  deathSaves: { successes: 0, failures: 0 },
-                  conditions: (creature.conditions || []).filter(c => c !== 'Inconsciente'),
-                })}
-                title={isHurt ? 'Curar al máximo' : undefined}
-                aria-hidden={!isHurt}
-                tabIndex={isHurt ? 0 : -1}
-                className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a]/15 hover:bg-[#1a5c2a]/25 text-[#1a5c2a] border border-[#1a5c2a]/35 transition-colors flex-shrink-0 ${
-                  isHurt ? '' : 'invisible pointer-events-none'
-                }`}
-              >
-                <i className="ph-bold ph-heart text-[10px]"></i>
-                Máx
-              </button>
             </div>
           ) : (
             <>

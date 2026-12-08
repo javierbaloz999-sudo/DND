@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import DiceBox from '@3d-dice/dice-box';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -78,35 +77,36 @@ export default function DiceTray() {
   useEffect(() => { modRef.current = modifier; }, [modifier]);
   useEffect(() => { secretRef.current = secretRoll; }, [secretRoll]);
 
-  // ── Lazy init: runs once the first time the panel opens ─────────────────────
+  // ── Lazy init: dynamically loads @3d-dice/dice-box the first time the panel opens ──
   useEffect(() => {
     if (!panelOpen || hasInitedRef.current) return;
     hasInitedRef.current = true;
 
-    let box;
-    try {
-      box = new DiceBox('#dice-box-canvas', {
-        assetPath: '/assets/dice-box/',
-        theme: 'default',
-        offscreen: true,
-        gravity: 1,
-        mass: 1,
-        friction: 0.8,
-        restitution: 0.15,
-        angularDamping: 0.55,
-        linearDamping: 0.65,
-        spinForce: 4,
-        throwForce: 3,
-        startingHeight: 10,
-        settleTimeout: 6000,
-        delay: 10,
-        lightIntensity: 1,
-        scale: 9,
-        enableShadows: true,
-      });
-      boxRef.current = box;
+    (async () => {
+      try {
+        const { default: DiceBox } = await import('@3d-dice/dice-box');
+        const box = new DiceBox('#dice-box-canvas', {
+          assetPath: '/assets/dice-box/',
+          theme: 'default',
+          offscreen: true,
+          gravity: 1,
+          mass: 1,
+          friction: 0.8,
+          restitution: 0.15,
+          angularDamping: 0.55,
+          linearDamping: 0.65,
+          spinForce: 4,
+          throwForce: 3,
+          startingHeight: 10,
+          settleTimeout: 6000,
+          delay: 10,
+          lightIntensity: 1,
+          scale: 9,
+          enableShadows: true,
+        });
+        boxRef.current = box;
 
-      box.init().then(() => {
+        await box.init();
         initDoneRef.current = true;
         box.onRollComplete = onRollComplete;
         if (pendingRef.current) {
@@ -114,14 +114,11 @@ export default function DiceTray() {
           pendingRef.current = null;
           box.roll(arr);
         }
-      }).catch(err => {
+      } catch (err) {
         console.error('[DiceTray] init failed:', err);
         setInitFailed(true);
-      });
-    } catch (err) {
-      console.error('[DiceTray] construction failed:', err);
-      setInitFailed(true);
-    }
+      }
+    })();
   }, [panelOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Roll-complete handler ─────────────────────────────────────────────────

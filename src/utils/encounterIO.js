@@ -333,6 +333,8 @@ function normalizeImportedCreature(raw) {
     backgroundLore: raw.backgroundLore || '',
     photoUrl: raw.photoUrl || '',
     customMechanics: Array.isArray(raw.customMechanics) ? raw.customMechanics : [],
+    ...(Array.isArray(raw.specialFacets) ? { specialFacets: raw.specialFacets } : {}),
+    ...(raw.specialFacet && typeof raw.specialFacet === 'object' ? { specialFacet: raw.specialFacet } : {}),
     ...(raw.groupId ? { groupId: raw.groupId, groupName: raw.groupName || '' } : {}),
     ...(typeof raw.inCombat === 'boolean' ? { inCombat: raw.inCombat } : {}),
     ...(raw.deathSaves && typeof raw.deathSaves === 'object' ? { deathSaves: raw.deathSaves } : {}),
