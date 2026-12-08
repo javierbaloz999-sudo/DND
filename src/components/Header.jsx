@@ -43,9 +43,9 @@ export default function Header({ round, viewMode, activeView, sidebarOpen, onTog
           {onViewChange && (
             <div className="flex items-center gap-0.5 bg-[#3d2512]/30 rounded-lg p-0.5">
               {[
-                { id: 'combat',  label: 'Combate', icon: 'ph-swords'    },
-                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users'     },
-                { id: 'session', label: 'Sesión',  icon: 'ph-book-open' },
+                { id: 'combat',  label: 'Combate', icon: 'ph-swords' },
+                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users'  },
+                { id: 'modules', label: 'Módulos', icon: 'ph-books'  },
               ].map(v => (
                 <button
                   key={v.id}

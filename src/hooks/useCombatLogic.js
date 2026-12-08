@@ -107,6 +107,7 @@ export function useCombatLogic() {
       const updated = [...prev, ...newCreatures];
       return turnIndex === -1 ? updated.sort((a, b) => (Number(b.initiative) || 0) - (Number(a.initiative) || 0)) : updated;
     });
+    return newCreatures;
   };
 
   const removeCreature = (id) => {

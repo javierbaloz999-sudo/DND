@@ -3,14 +3,16 @@ import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import PlayerHeader from './PlayerHeader.jsx';
 import PlayerCharacterPanel from './PlayerCharacterPanel.jsx';
 import PlayerCombatPanel from './PlayerCombatPanel.jsx';
+import PlayerSharedResourcesPanel, { SharedResourceModal } from './PlayerSharedResourcesPanel.jsx';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
 
 const DETAIL_TABS = [
-  { id: 'combate', label: 'Combate', icon: 'ph-sword'          },
-  { id: 'magia',   label: 'Magia',   icon: 'ph-magic-wand'     },
-  { id: 'clase',   label: 'Clase',   icon: 'ph-graduation-cap' },
-  { id: 'perfil',  label: 'Perfil',  icon: 'ph-user'           },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
+  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
 ];
 
 function LoadingScreen() {
@@ -53,7 +55,7 @@ export default function PlayerView({ sessionId, shareToken }) {
   const {
     loading, error, ended,
     myCreature, canEdit,
-    combatInfo, partyInfo, enemies,
+    combatInfo, partyInfo, enemies, sharedResources,
     updateMyCreature,
     appendRoll,
   } = usePlayerSession(sessionId, shareToken);
@@ -61,6 +63,11 @@ export default function PlayerView({ sessionId, shareToken }) {
   const [activeTab,   setActiveTab]   = useState(null);
   const [coinToast,   setCoinToast]   = useState(null);
   const [popOutDone,  setPopOutDone]  = useState(false);
+  const [openResource, setOpenResource] = useState(null);
+  const [resourceToast, setResourceToast] = useState(null);
+  const [hasUnreadResources, setHasUnreadResources] = useState(false);
+  const seenResourceIdsRef = useRef(null);
+  const resourceToastTimerRef = useRef(null);
 
   const handlePopOut = () => {
     const url = new URL(window.location.href);
@@ -90,6 +97,25 @@ export default function PlayerView({ sessionId, shareToken }) {
 
   const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
   const COIN_KEYS = ['gold', 'electrum', 'silver', 'copper'];
+
+  // Detect when the DM shares a new resource — show toast + unread badge
+  useEffect(() => {
+    const currentIds = new Set((sharedResources || []).map(r => `${r.id}:${r.sharedAt || 0}`));
+    if (seenResourceIdsRef.current === null) {
+      seenResourceIdsRef.current = currentIds;
+      return;
+    }
+    const newest = (sharedResources || []).find(
+      r => !seenResourceIdsRef.current.has(`${r.id}:${r.sharedAt || 0}`)
+    );
+    seenResourceIdsRef.current = currentIds;
+    if (newest) {
+      clearTimeout(resourceToastTimerRef.current);
+      setResourceToast(newest);
+      if (activeTab !== 'recursos') setHasUnreadResources(true);
+      resourceToastTimerRef.current = setTimeout(() => setResourceToast(null), 6500);
+    }
+  }, [sharedResources, activeTab]);
 
   // Detect when the DM adds coins — show a toast notification
   useEffect(() => {
@@ -141,6 +167,37 @@ export default function PlayerView({ sessionId, shareToken }) {
         </div>
       )}
 
+      {/* New DM shared resource toast */}
+      {resourceToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-[#1a3a6b] text-[#f2e0b6] border border-[#d4a84b]/60 px-4 py-3 rounded-xl shadow-2xl text-xs sm:text-sm font-bold max-w-[92vw]">
+          <i className="ph-bold ph-scroll text-base text-[#d4a84b] flex-shrink-0"></i>
+          <span className="truncate">El DM compartió: {resourceToast.title || 'Nuevo recurso'}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenResource(resourceToast);
+              setResourceToast(null);
+              setHasUnreadResources(false);
+            }}
+            className="bg-[#d4a84b] text-[#1a0e05] px-2.5 py-1 rounded-lg text-xs font-bold flex-shrink-0 hover:bg-[#e5bd62] transition-colors"
+          >
+            Ver
+          </button>
+          <button
+            type="button"
+            onClick={() => setResourceToast(null)}
+            className="opacity-70 hover:opacity-100 flex-shrink-0"
+          >
+            <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        </div>
+      )}
+
+      <SharedResourceModal
+        resource={openResource}
+        onClose={() => setOpenResource(null)}
+      />
+
       <main className="flex-1 flex flex-col gap-4 p-4 max-w-3xl mx-auto w-full">
 
         {/* Top row: character card + combat sidebar */}
@@ -159,11 +216,14 @@ export default function PlayerView({ sessionId, shareToken }) {
 
         {/* Bottom: detail tabs — full width */}
         <div className="sidebar-panel rounded-xl overflow-hidden">
-          <div className="sidebar-panel-header px-2 py-2 flex items-center gap-1">
+          <div className="sidebar-panel-header px-2 py-2 flex items-center gap-1 flex-wrap">
             {DETAIL_TABS.map(tab => (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(prev => prev === tab.id ? null : tab.id)}
+                onClick={() => {
+                  setActiveTab(prev => prev === tab.id ? null : tab.id);
+                  if (tab.id === 'recursos') setHasUnreadResources(false);
+                }}
                 className={`flex items-center gap-1 px-3 py-1.5 rounded text-xs font-cinzel font-bold transition-colors ${
                   activeTab === tab.id
                     ? 'bg-[#3d2512] text-[#f2e0b6]'
@@ -172,6 +232,19 @@ export default function PlayerView({ sessionId, shareToken }) {
               >
                 <i className={`ph-bold ${tab.icon} text-xs`}></i>
                 <span>{tab.label}</span>
+                {tab.id === 'recursos' && (sharedResources || []).length > 0 && (
+                  <span
+                    className={`ml-0.5 text-[10px] px-1.5 rounded-full ${
+                      hasUnreadResources
+                        ? 'bg-[#7a1c1c] text-white animate-pulse'
+                        : activeTab === tab.id
+                        ? 'bg-[#d4a84b]/30 text-[#f2e0b6]'
+                        : 'bg-[#8b6914]/20 text-[#6b4c2a]'
+                    }`}
+                  >
+                    {sharedResources.length}
+                  </span>
+                )}
               </button>
             ))}
             {!canEdit && (
@@ -194,10 +267,16 @@ export default function PlayerView({ sessionId, shareToken }) {
           </div>
           {activeTab && (
             <div className="px-4 pb-4">
-              <ExpandableDetails
-                creature={myCreature}
-                activeTab={activeTab}
-                readOnly={!canEdit}
+              {activeTab === 'recursos' ? (
+                <PlayerSharedResourcesPanel
+                  resources={sharedResources}
+                  onOpenResource={setOpenResource}
+                />
+              ) : (
+                <ExpandableDetails
+                  creature={myCreature}
+                  activeTab={activeTab}
+                  readOnly={!canEdit}
                 isPlayerView={true}
                 lockClassProfile={true}
                 onUpdate={(id, fields) => upd(fields)}
@@ -263,7 +342,8 @@ export default function PlayerView({ sessionId, shareToken }) {
                 }}
                 onRemoveItem={(id, itemId) => upd({ items: (myCreature.items || []).filter(i => i.id !== itemId) })}
                 onUpdateItem={(id, itemId, field, value) => upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, [field]: value } : i) })}
-              />
+                />
+              )}
             </div>
           )}
         </div>

@@ -7,7 +7,7 @@ import Header from './components/Header.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import CombatList from './components/CombatList.jsx';
 import NPCTracker from './components/NPCTracker.jsx';
-import SessionTracker from './components/SessionTracker.jsx';
+import ModulesManager from './components/modules/ModulesManager.jsx';
 import PlayerView from './components/PlayerView.jsx';
 import PlayerViewPopup from './components/PlayerViewPopup.jsx';
 import RollLog from './components/RollLog.jsx';
@@ -242,7 +242,15 @@ function DMApp() {
           </>
         )}
         {activeView === 'npcs' && <NPCTracker />}
-        {activeView === 'session' && <SessionTracker />}
+        {activeView === 'modules' && (
+          <ModulesManager
+            combatPlayers={combat.creatures.filter(c => c.type === 'player')}
+            onCreateCombatPlayer={combat.handleAddCreature}
+            sessionActive={sync.active}
+            sessionId={sync.sessionId}
+            sessionPlayerUrls={sync.playerUrls}
+          />
+        )}
       </main>
     </div>
   );

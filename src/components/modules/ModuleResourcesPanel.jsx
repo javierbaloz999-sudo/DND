@@ -1,0 +1,855 @@
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { generateId } from '../../utils/index.jsx';
+import { getLocalImage, formatBytes } from '../../utils/moduleImageStore.js';
+import ResourceShareBar from './ResourceShareBar.jsx';
+import {
+  RESOURCE_TYPES,
+  DESCRIPTION_SUBTYPES,
+  CHARACTER_ATTITUDES,
+  ENCOUNTER_DIFFICULTIES,
+} from '../../hooks/useModules.js';
+
+const TYPE_META = Object.fromEntries(RESOURCE_TYPES.map(t => [t.id, t]));
+const TYPE_ORDER = Object.fromEntries(RESOURCE_TYPES.map((t, idx) => [t.id, idx]));
+const SUBTYPE_META = Object.fromEntries(DESCRIPTION_SUBTYPES.map(s => [s.id, s]));
+const ATTITUDE_META = Object.fromEntries(CHARACTER_ATTITUDES.map(a => [a.id, a]));
+const DIFFICULTY_META = Object.fromEntries(ENCOUNTER_DIFFICULTIES.map(d => [d.id, d]));
+
+const LIST_SIDE_KEY = 'dndTracker_ResourcesListSide';
+
+export default function ModuleResourcesPanel({
+  module,
+  sessionActive = false,
+  sessionId = null,
+  sessionPlayerUrls = {},
+  onAddResource,
+  onImportNpc,
+  onUpdateResource,
+  onRemoveResource,
+  onSetLocalImage,
+  onClearLocalImage,
+}) {
+  const [filterType, setFilterType] = useState('all');
+  const [sortBy, setSortBy] = useState('type'); // 'type' | 'recent' | 'alpha'
+  const [listSide, setListSide] = useState(() => {
+    try {
+      return localStorage.getItem(LIST_SIDE_KEY) === 'right' ? 'right' : 'left';
+    } catch {
+      return 'left';
+    }
+  });
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const [zoomImageUrl, setZoomImageUrl] = useState(null);
+  const [imgError, setImgError] = useState(false);
+  const [npcPickerOpen, setNpcPickerOpen] = useState(false);
+  const [savedNpcs, setSavedNpcs] = useState([]);
+  const [localImgData, setLocalImgData] = useState(null);
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const fileInputRef = useRef(null);
+
+  const openNpcPicker = () => {
+    if (!npcPickerOpen) {
+      try {
+        setSavedNpcs(JSON.parse(localStorage.getItem('dndTracker_NPCs') || '[]'));
+      } catch {
+        setSavedNpcs([]);
+      }
+    }
+    setNpcPickerOpen(o => !o);
+  };
+
+  const handleImportNpc = (npc) => {
+    if (!onImportNpc) return;
+    const newId = onImportNpc(module.id, npc);
+    setSelectedId(newId);
+    setImgError(false);
+    setNpcPickerOpen(false);
+    if (filterType !== 'all' && filterType !== 'character') {
+      setFilterType('all');
+    }
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LIST_SIDE_KEY, listSide);
+    } catch {
+      // ignore storage errors
+    }
+  }, [listSide]);
+
+  const resources = module.resources || [];
+
+  const sortedAndFiltered = useMemo(() => {
+    const filtered = resources.filter(r => {
+      if (filterType !== 'all' && r.type !== filterType) return false;
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        (r.title || '').toLowerCase().includes(q) ||
+        (r.content || '').toLowerCase().includes(q) ||
+        (r.role || '').toLowerCase().includes(q) ||
+        (r.dialogue || '').toLowerCase().includes(q) ||
+        (r.tags || '').toLowerCase().includes(q)
+      );
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'type') {
+        const typeDiff = (TYPE_ORDER[a.type] ?? 99) - (TYPE_ORDER[b.type] ?? 99);
+        if (typeDiff !== 0) return typeDiff;
+        return (a.title || '').localeCompare(b.title || '', 'es');
+      }
+      if (sortBy === 'alpha') {
+        return (a.title || '').localeCompare(b.title || '', 'es');
+      }
+      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    });
+  }, [resources, filterType, search, sortBy]);
+
+  const selected = resources.find(r => r.id === selectedId) || null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setUploadError('');
+    if (!selected?.localImageId) {
+      setLocalImgData(null);
+      return;
+    }
+    getLocalImage(selected.localImageId)
+      .then(data => {
+        if (!cancelled) setLocalImgData(data);
+      })
+      .catch(() => {
+        if (!cancelled) setLocalImgData(null);
+      });
+    return () => { cancelled = true; };
+  }, [selected?.id, selected?.localImageId]);
+
+  const handleLocalFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selected || !onSetLocalImage) return;
+    setUploadingImg(true);
+    setUploadError('');
+    setImgError(false);
+    try {
+      const saved = await onSetLocalImage(module.id, selected.id, file);
+      setLocalImgData(saved);
+    } catch (err) {
+      setUploadError(err?.message || 'No se pudo procesar la imagen.');
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleClearLocalImage = () => {
+    if (!selected || !onClearLocalImage) return;
+    onClearLocalImage(module.id, selected.id);
+    setLocalImgData(null);
+  };
+
+  const activeImageSrc = localImgData?.dataUrl || selected?.imageUrl || '';
+
+  const handleCreate = (type) => {
+    const newId = onAddResource(module.id, type);
+    setSelectedId(newId);
+    setImgError(false);
+    if (filterType !== 'all' && filterType !== type) {
+      setFilterType('all');
+    }
+  };
+
+  const handleDelete = (id) => {
+    onRemoveResource(module.id, id);
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const toggleListSide = () => {
+    setListSide(prev => (prev === 'left' ? 'right' : 'left'));
+  };
+
+  // Encounter enemies helpers
+  const addEnemyRow = () => {
+    if (!selected) return;
+    const next = [
+      ...(selected.enemies || []),
+      { id: generateId(), name: '', count: 1, hp: '', ac: '' },
+    ];
+    onUpdateResource(module.id, selected.id, { enemies: next });
+  };
+
+  const updateEnemyRow = (enemyId, fields) => {
+    if (!selected) return;
+    const next = (selected.enemies || []).map(e =>
+      e.id !== enemyId ? e : { ...e, ...fields }
+    );
+    onUpdateResource(module.id, selected.id, { enemies: next });
+  };
+
+  const removeEnemyRow = (enemyId) => {
+    if (!selected) return;
+    const next = (selected.enemies || []).filter(e => e.id !== enemyId);
+    onUpdateResource(module.id, selected.id, { enemies: next });
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Top toolbar: quick create + filter + sort + layout side toggle */}
+      <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl p-3 flex flex-col gap-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] uppercase font-bold text-[#6b4c2a] mr-1">Crear:</span>
+            {RESOURCE_TYPES.map(t => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => handleCreate(t.id)}
+                className="text-[11px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5"
+              >
+                <i className={`ph-bold ${t.icon} text-xs`}></i>
+                <span>+ {t.label}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={openNpcPicker}
+              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5 border ${
+                npcPickerOpen
+                  ? 'bg-[#4a1c6b] text-[#f2e0b6] border-[#4a1c6b]'
+                  : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#4a1c6b] border-[#4a1c6b]/35'
+              }`}
+              title="Importar un personaje desde la pestaña PNJs"
+            >
+              <i className="ph-bold ph-download-simple text-xs"></i>
+              <span>Importar PNJ</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleListSide}
+            className="text-[10px] font-bold bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/35 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5"
+            title="Cambiar lado de la columna de recursos"
+          >
+            <i className={`ph-bold ${listSide === 'left' ? 'ph-sidebar-simple' : 'ph-sidebar-simple-fill'} text-xs text-[#8b6914]`}></i>
+            <span>Lista: {listSide === 'left' ? 'Izquierda' : 'Derecha'}</span>
+          </button>
+        </div>
+
+        {/* Inline NPC import picker */}
+        {npcPickerOpen && (
+          <div className="bg-[#faf4e8] border border-[#4a1c6b]/30 rounded-lg p-3">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] uppercase font-bold text-[#4a1c6b] flex items-center gap-1.5">
+                <i className="ph-bold ph-users"></i>
+                Importar desde la pestaña PNJs
+              </span>
+              <button
+                type="button"
+                onClick={() => setNpcPickerOpen(false)}
+                className="text-[#6b4c2a] hover:text-[#2c1a0e]"
+              >
+                <i className="ph-bold ph-x text-xs"></i>
+              </button>
+            </div>
+            {savedNpcs.length === 0 ? (
+              <p className="text-[11px] text-[#8b6914] italic">
+                No hay personajes creados en la pestaña PNJs todavía.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {savedNpcs.map(npc => {
+                  const alreadyImported = resources.some(
+                    r => r.type === 'character' && r.sourceNpcId && r.sourceNpcId === npc.id
+                  );
+                  return (
+                    <button
+                      key={npc.id}
+                      type="button"
+                      onClick={() => handleImportNpc(npc)}
+                      className={`text-xs px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1.5 ${
+                        alreadyImported
+                          ? 'bg-[#4a1c6b]/10 text-[#4a1c6b] border-[#4a1c6b]/30 hover:bg-[#4a1c6b]/20'
+                          : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                      }`}
+                    >
+                      <i className={`ph-bold ${alreadyImported ? 'ph-check' : 'ph-plus'} text-[10px] text-[#4a1c6b]`}></i>
+                      <span className="font-semibold">{npc.name || 'PNJ sin nombre'}</span>
+                      {alreadyImported && (
+                        <span className="text-[9px] opacity-75">(ya importado)</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2 items-center justify-between pt-2 border-t border-[#8b6914]/20">
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => setFilterType('all')}
+              className={`text-[10px] font-bold px-2.5 py-1 rounded transition-colors ${
+                filterType === 'all'
+                  ? 'bg-[#8b6914] text-[#faf4e8]'
+                  : 'bg-[#faf4e8] text-[#6b4c2a] hover:bg-[#e8d4a8]'
+              }`}
+            >
+              Todos ({resources.length})
+            </button>
+            {RESOURCE_TYPES.map(t => {
+              const count = resources.filter(r => r.type === t.id).length;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setFilterType(t.id)}
+                  className={`text-[10px] font-bold px-2.5 py-1 rounded transition-colors flex items-center gap-1 ${
+                    filterType === t.id
+                      ? 'bg-[#8b6914] text-[#faf4e8]'
+                      : 'bg-[#faf4e8] text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                  }`}
+                >
+                  <i className={`ph-bold ${t.icon} text-[10px]`}></i>
+                  <span>{t.label} ({count})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[10px] font-bold text-[#6b4c2a]">
+              <span>Ordenar:</span>
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value)}
+                className="text-[11px] font-semibold bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] cursor-pointer"
+              >
+                <option value="type">Por tipo</option>
+                <option value="recent">Más recientes</option>
+                <option value="alpha">Alfabético (A-Z)</option>
+              </select>
+            </label>
+
+            <div className="relative w-44">
+              <i className="ph-bold ph-magnifying-glass text-[#8b6914] text-xs absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+              <input
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Buscar recurso..."
+                className="w-full text-xs bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg pl-7 pr-2.5 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b]"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Side-by-side workspace: scrollable resource column (left or right) + central editor */}
+      <div
+        className={`flex flex-col sm:flex-row gap-4 items-start ${
+          listSide === 'right' ? 'sm:flex-row-reverse' : ''
+        }`}
+      >
+        {/* Resource column */}
+        <div className="w-full sm:w-56 md:w-64 lg:w-72 flex-shrink-0 bg-[#f0e6cc]/70 border border-[#8b6914]/25 rounded-xl p-2 flex flex-col gap-1.5 max-h-[65vh] overflow-y-auto custom-scrollbar">
+          {sortedAndFiltered.length === 0 ? (
+            <div className="p-5 text-center">
+              <i className="ph-bold ph-books text-2xl text-[#8b6914]/50 mb-1 block"></i>
+              <p className="text-xs text-[#6b4c2a]">
+                {resources.length === 0
+                  ? 'Tu biblioteca está vacía.'
+                  : 'Sin resultados para este filtro.'}
+              </p>
+              <p className="text-[10px] text-[#8b6914] mt-1">
+                Crea mapas, descripciones, personajes o encuentros arriba.
+              </p>
+            </div>
+          ) : (
+            sortedAndFiltered.map((r, idx) => {
+              const meta = TYPE_META[r.type] || TYPE_META.description;
+              const isSelected = r.id === selectedId;
+              const prevType = idx > 0 ? sortedAndFiltered[idx - 1].type : null;
+              const showGroupHeader = sortBy === 'type' && filterType === 'all' && r.type !== prevType;
+
+              return (
+                <div key={r.id} className="flex flex-col gap-1">
+                  {showGroupHeader && (
+                    <div className="flex items-center gap-1.5 px-1.5 pt-1.5 pb-0.5 text-[9px] uppercase font-bold tracking-wider text-[#6b4c2a] border-b border-[#8b6914]/20">
+                      <i className={`ph-bold ${meta.icon} text-[#8b6914] text-[10px]`}></i>
+                      <span>{meta.label}</span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedId(r.id); setImgError(false); }}
+                    className={`w-full text-left p-2.5 rounded-lg border transition-colors ${
+                      isSelected
+                        ? 'bg-[#e8d4a8] border-[#8b6914] shadow-sm'
+                        : 'bg-[#faf4e8] border-[#8b6914]/20 hover:bg-[#f0e6cc]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1 flex-wrap">
+                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${meta.badgeCls}`}>
+                          <i className={`ph-bold ${meta.icon} text-[9px]`}></i>
+                          {meta.label}
+                        </span>
+                        {r.type === 'description' && SUBTYPE_META[r.subtype] && (
+                          <span className="text-[8px] font-semibold px-1.5 py-0.5 rounded bg-[#8b6914]/10 text-[#6b4c2a]">
+                            {SUBTYPE_META[r.subtype].label}
+                          </span>
+                        )}
+                        {r.type === 'encounter' && DIFFICULTY_META[r.difficulty] && (
+                          <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border ${DIFFICULTY_META[r.difficulty].cls}`}>
+                            {DIFFICULTY_META[r.difficulty].label}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        {(r.sharedWith || []).length > 0 && (
+                          <i
+                            className="ph-bold ph-device-mobile text-[#1a3a6b] text-xs"
+                            title={`Compartido con ${(r.sharedWith || []).length} ${(r.sharedWith || []).length === 1 ? 'jugador' : 'jugadores'}`}
+                          ></i>
+                        )}
+                        {(r.localImageId || r.imageUrl) && (
+                          <i className="ph-bold ph-image text-[#1a5c2a] text-xs" title={r.localImageId ? 'Imagen guardada localmente' : 'Incluye enlace de imagen'}></i>
+                        )}
+                      </div>
+                    </div>
+                    <div className="font-cinzel font-bold text-xs text-[#2c1a0e] mt-1 truncate">
+                      {r.title || 'Sin título'}
+                    </div>
+                    {r.type === 'character' && r.role && (
+                      <div className="text-[10px] text-[#4a1c6b] font-semibold mt-0.5 truncate">
+                        {r.role}
+                      </div>
+                    )}
+                    {r.type === 'encounter' && (r.enemies || []).length > 0 && (
+                      <div className="text-[10px] text-[#7a1c1c] mt-0.5 truncate">
+                        {(r.enemies || []).map(e => `${e.count || 1}x ${e.name || 'Enemigo'}`).join(', ')}
+                      </div>
+                    )}
+                    {r.content && (
+                      <p className="text-[10px] text-[#6b4c2a] mt-0.5 line-clamp-2">
+                        {r.content}
+                      </p>
+                    )}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Central editor */}
+        <div className="flex-1 min-w-0 w-full">
+          {selected ? (
+            <div className="bg-[#faf4e8] border border-[#8b6914]/35 rounded-xl p-4 shadow-sm flex flex-col gap-3.5">
+              {/* Header row */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <select
+                      value={selected.type}
+                      onChange={e => onUpdateResource(module.id, selected.id, { type: e.target.value })}
+                      className="text-[10px] font-bold bg-[#f0e6cc] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none cursor-pointer"
+                    >
+                      {RESOURCE_TYPES.map(t => (
+                        <option key={t.id} value={t.id}>{t.label}</option>
+                      ))}
+                    </select>
+
+                    {/* Subtype selector for Descriptions */}
+                    {selected.type === 'description' && (
+                      <select
+                        value={selected.subtype || 'place'}
+                        onChange={e => onUpdateResource(module.id, selected.id, { subtype: e.target.value })}
+                        className="text-[10px] font-bold bg-white/80 border border-[#1a3a6b]/35 rounded px-2 py-1 text-[#1a3a6b] focus:outline-none cursor-pointer"
+                      >
+                        {DESCRIPTION_SUBTYPES.map(s => (
+                          <option key={s.id} value={s.id}>{s.label}</option>
+                        ))}
+                      </select>
+                    )}
+
+                    {/* Attitude selector for Characters */}
+                    {selected.type === 'character' && (
+                      <select
+                        value={selected.attitude || 'neutral'}
+                        onChange={e => onUpdateResource(module.id, selected.id, { attitude: e.target.value })}
+                        className="text-[10px] font-bold bg-white/80 border border-[#4a1c6b]/35 rounded px-2 py-1 text-[#4a1c6b] focus:outline-none cursor-pointer"
+                      >
+                        {CHARACTER_ATTITUDES.map(a => (
+                          <option key={a.id} value={a.id}>Actitud: {a.label}</option>
+                        ))}
+                      </select>
+                    )}
+
+                    {/* Difficulty selector for Encounters */}
+                    {selected.type === 'encounter' && (
+                      <select
+                        value={selected.difficulty || 'medium'}
+                        onChange={e => onUpdateResource(module.id, selected.id, { difficulty: e.target.value })}
+                        className="text-[10px] font-bold bg-white/80 border border-[#7a1c1c]/35 rounded px-2 py-1 text-[#7a1c1c] focus:outline-none cursor-pointer"
+                      >
+                        {ENCOUNTER_DIFFICULTIES.map(d => (
+                          <option key={d.id} value={d.id}>Dificultad: {d.label}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={selected.title}
+                    onChange={e => onUpdateResource(module.id, selected.id, { title: e.target.value })}
+                    placeholder={
+                      selected.type === 'map'
+                        ? 'Nombre del mapa o plano (ej. Cueva de Cragmaw)...'
+                        : selected.type === 'character'
+                        ? 'Nombre del PNJ (ej. Gundren Rockseeker)...'
+                        : selected.type === 'encounter'
+                        ? 'Nombre del encuentro (ej. Emboscada Goblin)...'
+                        : 'Título de la descripción (ej. Cofre con trampa, Espada rúnica)...'
+                    }
+                    className="font-cinzel font-bold text-base bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] w-full pb-1"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(selected.id)}
+                  className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1"
+                  title="Eliminar recurso"
+                >
+                  <i className="ph-bold ph-trash text-base"></i>
+                </button>
+              </div>
+
+              {/* Share to players' phones */}
+              <ResourceShareBar
+                module={module}
+                resource={selected}
+                sessionActive={sessionActive}
+                sessionId={sessionId}
+                sessionPlayerUrls={sessionPlayerUrls}
+                onUpdateResource={onUpdateResource}
+              />
+
+              {/* Character role / faction */}
+              {selected.type === 'character' && (
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#4a1c6b] block mb-1 tracking-wider">
+                    Rol, ocupación o facción
+                  </label>
+                  <input
+                    type="text"
+                    value={selected.role || ''}
+                    onChange={e => onUpdateResource(module.id, selected.id, { role: e.target.value })}
+                    placeholder="Ej. Posadero de Phandalin, Líder de los Capas Rojas..."
+                    className="w-full text-xs bg-white/70 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#4a1c6b]"
+                  />
+                </div>
+              )}
+
+              {/* Encounter enemies list */}
+              {selected.type === 'encounter' && (
+                <div className="bg-[#f0e6cc]/70 border border-[#7a1c1c]/25 rounded-xl p-3">
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-[9px] uppercase font-bold text-[#7a1c1c] tracking-wider flex items-center gap-1">
+                      <i className="ph-bold ph-skull"></i>
+                      Enemigos / Criaturas del encuentro
+                    </label>
+                    <button
+                      type="button"
+                      onClick={addEnemyRow}
+                      className="text-[10px] font-bold bg-[#7a1c1c] hover:bg-[#5e1414] text-[#faf4e8] px-2 py-0.5 rounded flex items-center gap-1 transition-colors"
+                    >
+                      <i className="ph-bold ph-plus text-[9px]"></i> Añadir enemigo
+                    </button>
+                  </div>
+
+                  {(selected.enemies || []).length === 0 ? (
+                    <p className="text-[11px] text-[#8b6914] italic">
+                      Añade las criaturas que aparecerán en este encuentro (cantidad, nombre, PV y CA de referencia).
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {(selected.enemies || []).map(enemy => (
+                        <div key={enemy.id} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-[#faf4e8] border border-[#8b6914]/25 rounded-lg p-1.5">
+                          <input
+                            type="number"
+                            min="1"
+                            max="99"
+                            value={enemy.count ?? 1}
+                            onChange={e => updateEnemyRow(enemy.id, { count: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+                            title="Cantidad"
+                            className="w-12 text-center text-xs font-bold bg-white/80 border border-[#8b6914]/30 rounded py-1 text-[#2c1a0e] focus:outline-none"
+                          />
+                          <span className="text-[10px] text-[#8b6914] font-bold">x</span>
+                          <input
+                            type="text"
+                            value={enemy.name || ''}
+                            onChange={e => updateEnemyRow(enemy.id, { name: e.target.value })}
+                            placeholder="Ej. Goblin arquero"
+                            className="flex-1 min-w-[120px] text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c]"
+                          />
+                          <input
+                            type="text"
+                            value={enemy.hp || ''}
+                            onChange={e => updateEnemyRow(enemy.id, { hp: e.target.value })}
+                            placeholder="PV"
+                            className="w-14 text-center text-xs bg-white/80 border border-[#8b6914]/30 rounded px-1.5 py-1 text-[#2c1a0e] focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={enemy.ac || ''}
+                            onChange={e => updateEnemyRow(enemy.id, { ac: e.target.value })}
+                            placeholder="CA"
+                            className="w-14 text-center text-xs bg-white/80 border border-[#8b6914]/30 rounded px-1.5 py-1 text-[#2c1a0e] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeEnemyRow(enemy.id)}
+                            className="text-[#a08060] hover:text-[#7a1c1c] p-1"
+                            title="Quitar enemigo"
+                          >
+                            <i className="ph-bold ph-x text-xs"></i>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Image: local upload (IndexedDB + auto-compress) or external URL */}
+              <div className="bg-[#f0e6cc]/55 border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                    {selected.type === 'map'
+                      ? 'Imagen del mapa / plano / dibujo'
+                      : selected.type === 'character'
+                      ? 'Retrato del personaje (opcional)'
+                      : selected.type === 'encounter'
+                      ? 'Mapa táctico o referencia visual (opcional)'
+                      : 'Imagen del recurso (opcional)'}
+                  </label>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleLocalFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingImg}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-[10px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] disabled:opacity-50 text-[#f2e0b6] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                    >
+                      <i className={`ph-bold ${uploadingImg ? 'ph-spinner animate-spin' : 'ph-upload-simple'}`}></i>
+                      <span>{uploadingImg ? 'Compactando...' : 'Subir desde PC'}</span>
+                    </button>
+
+                    {selected.localImageId && (
+                      <button
+                        type="button"
+                        onClick={handleClearLocalImage}
+                        className="text-[10px] font-bold bg-[#faf4e8] hover:bg-[#7a1c1c]/10 text-[#7a1c1c] border border-[#7a1c1c]/30 px-2 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                        title="Quitar imagen local"
+                      >
+                        <i className="ph-bold ph-trash text-[10px]"></i>
+                        Quitar local
+                      </button>
+                    )}
+
+                    {activeImageSrc && (
+                      <button
+                        type="button"
+                        onClick={() => setZoomImageUrl(activeImageSrc)}
+                        className="text-[10px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                        title="Ver en grande"
+                      >
+                        <i className="ph-bold ph-magnifying-glass-plus"></i>
+                        Ampliar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {localImgData && (
+                  <div className="text-[10px] text-[#1a5c2a] flex items-center gap-1.5">
+                    <i className="ph-bold ph-hard-drive"></i>
+                    <span>
+                      Guardada en tu PC ({formatBytes(localImgData.sizeBytes)}
+                      {localImgData.width && localImgData.height ? `, ${localImgData.width}×${localImgData.height}` : ''})
+                    </span>
+                  </div>
+                )}
+
+                {uploadError && (
+                  <div className="text-[11px] text-[#7a1c1c] flex items-center gap-1">
+                    <i className="ph-bold ph-warning-circle"></i>
+                    <span>{uploadError}</span>
+                  </div>
+                )}
+
+                <input
+                  type="url"
+                  value={selected.imageUrl || ''}
+                  onChange={e => {
+                    setImgError(false);
+                    onUpdateResource(module.id, selected.id, { imageUrl: e.target.value });
+                  }}
+                  placeholder="O pega un enlace URL de imagen (https://ejemplo.com/imagen.jpg)"
+                  className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b]"
+                />
+
+                {activeImageSrc && (
+                  <div className="mt-1 rounded-lg overflow-hidden border border-[#8b6914]/30 bg-[#2c1a0e]/5">
+                    {imgError ? (
+                      <div className="p-4 text-center text-xs text-[#7a1c1c]">
+                        <i className="ph-bold ph-warning-circle text-base block mb-1"></i>
+                        No se pudo cargar la vista previa de ese enlace. Verifica que sea una URL directa a una imagen.
+                      </div>
+                    ) : (
+                      <img
+                        src={activeImageSrc}
+                        alt={selected.title || 'Vista previa del recurso'}
+                        onError={() => setImgError(true)}
+                        onClick={() => setZoomImageUrl(activeImageSrc)}
+                        className="w-full max-h-64 object-contain cursor-zoom-in bg-[#1a120b]/10"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Main content */}
+              <div>
+                <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                  {selected.type === 'description'
+                    ? 'Descripción visible / Texto para los jugadores'
+                    : selected.type === 'character'
+                    ? 'Apariencia, personalidad y voz'
+                    : selected.type === 'encounter'
+                    ? 'Terreno, tácticas y desarrollo del encuentro'
+                    : 'Descripción o leyenda del mapa'}
+                </label>
+                <textarea
+                  value={selected.content || ''}
+                  onChange={e => onUpdateResource(module.id, selected.id, { content: e.target.value })}
+                  placeholder={
+                    selected.type === 'description'
+                      ? 'Escribe lo que ven, escuchan o descubren los jugadores...'
+                      : selected.type === 'character'
+                      ? 'Rasgos físicos, forma de hablar, gestos característicos...'
+                      : selected.type === 'encounter'
+                      ? 'Cómo empieza el encuentro, cobertura, terreno difícil, estrategia de los enemigos...'
+                      : 'Detalles o leyenda de este mapa...'
+                  }
+                  rows={selected.type === 'map' ? 3 : 5}
+                  className={`w-full rounded p-2.5 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] custom-scrollbar ${
+                    selected.type === 'description'
+                      ? 'bg-[#f5ead4] border-l-4 border border-[#8b6914]/40 border-l-[#8b6914] italic'
+                      : 'bg-white/70 border border-[#8b6914]/30'
+                  }`}
+                />
+              </div>
+
+              {/* Character key dialogue */}
+              {selected.type === 'character' && (
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#4a1c6b] block mb-1 tracking-wider">
+                    Diálogos o frases clave (opcional)
+                  </label>
+                  <textarea
+                    value={selected.dialogue || ''}
+                    onChange={e => onUpdateResource(module.id, selected.id, { dialogue: e.target.value })}
+                    placeholder='"Si cruzan el puente al anochecer, no miren hacia el barranco..."'
+                    rows={3}
+                    className="w-full bg-[#f5ead4]/70 border border-[#4a1c6b]/25 rounded p-2 text-xs text-[#2c1a0e] italic focus:outline-none focus:border-[#4a1c6b] custom-scrollbar"
+                  />
+                </div>
+              )}
+
+              {/* Private DM notes */}
+              <div>
+                <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-1 tracking-wider">
+                  <i className="ph-bold ph-lock-simple mr-1"></i>
+                  {selected.type === 'encounter'
+                    ? 'Notas privadas del DM (botín, consecuencias, refuerzos)'
+                    : selected.type === 'character'
+                    ? 'Secretos y motivaciones (solo DM)'
+                    : 'Notas secretas del DM (CDs, trampas, propiedades ocultas)'}
+                </label>
+                <textarea
+                  value={selected.dmNotes || ''}
+                  onChange={e => onUpdateResource(module.id, selected.id, { dmNotes: e.target.value })}
+                  placeholder="Información que solo tú ves..."
+                  rows={3}
+                  className="w-full bg-[#7a1c1c]/5 border border-[#7a1c1c]/25 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c] custom-scrollbar"
+                />
+              </div>
+
+              {/* Tags */}
+              <div>
+                <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                  Etiquetas (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={selected.tags || ''}
+                  onChange={e => onUpdateResource(module.id, selected.id, { tags: e.target.value })}
+                  placeholder="Ej. bosque, mazmorra, pista, jefe"
+                  className="w-full text-xs bg-white/70 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="bg-[#faf4e8]/60 border border-dashed border-[#8b6914]/30 rounded-xl p-10 text-center">
+              <i className="ph-bold ph-cursor-click text-2xl text-[#8b6914]/50 mb-2 block"></i>
+              <p className="text-xs text-[#6b4c2a]">
+                Selecciona un recurso de la columna lateral para editarlo aquí, o crea uno nuevo arriba.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Image Lightbox */}
+      {zoomImageUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setZoomImageUrl(null)}
+        >
+          <div
+            className="relative max-w-5xl max-h-[90vh] flex flex-col items-end"
+            onClick={e => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomImageUrl(null)}
+              className="mb-2 text-xs font-bold bg-[#faf4e8] text-[#2c1a0e] px-3 py-1.5 rounded-lg hover:bg-[#e8d4a8] flex items-center gap-1"
+            >
+              <i className="ph-bold ph-x"></i> Cerrar
+            </button>
+            <img
+              src={zoomImageUrl}
+              alt="Vista ampliada"
+              className="max-w-full max-h-[82vh] rounded-lg shadow-2xl object-contain bg-[#1a120b]"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
