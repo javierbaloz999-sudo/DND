@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
-import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, SUBCLASS_UNLOCK_LEVEL, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { CLASS_FEATURES } from '../data/classFeatures.js';
 import { SUBCLASS_FEATURES } from '../data/subclassFeatures.js';
 import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
@@ -2409,24 +2409,33 @@ export default function ExpandableDetails({
                     ))}
                   </select>
                 </div>
-                {creature.characterClass && (
-                  <div>
-                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1">Subclase</label>
-                    <select
-                      value={creature.characterSubclass || ''}
-                      onChange={e => onUpdate(creature.id, { characterSubclass: e.target.value })}
-                      disabled={lockClassProfile}
-                      className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#6b1a8b] focus:outline-none ${lockClassProfile ? 'opacity-60 cursor-default pointer-events-none' : ''}`}
-                    >
-                      <option value="">— Sin subclase —</option>
-                      {(SUBCLASSES[creature.characterClass] || []).map(sc => {
-                        const src = SUBCLASS_SOURCES[creature.characterClass]?.[sc];
-                        const label = src && src !== 'PHB' ? `${sc} [${src}]` : sc;
-                        return <option key={sc} value={sc}>{label}</option>;
-                      })}
-                    </select>
-                  </div>
-                )}
+                {creature.characterClass && (() => {
+                  const subLockedByLevel = (creature.characterLevel || 1) < SUBCLASS_UNLOCK_LEVEL;
+                  const subDisabled = lockClassProfile || subLockedByLevel;
+                  return (
+                    <div>
+                      <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1">
+                        Subclase{subLockedByLevel ? ` (Nv. ${SUBCLASS_UNLOCK_LEVEL})` : ''}
+                      </label>
+                      <select
+                        value={subLockedByLevel ? '' : (creature.characterSubclass || '')}
+                        onChange={e => onUpdate(creature.id, { characterSubclass: e.target.value })}
+                        disabled={subDisabled}
+                        title={subLockedByLevel ? `En D&D 2024 todas las clases eligen subclase al Nivel ${SUBCLASS_UNLOCK_LEVEL}` : 'Elegir subclase'}
+                        className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#6b1a8b] focus:outline-none ${subDisabled ? 'opacity-55 cursor-not-allowed' : ''}`}
+                      >
+                        <option value="">
+                          {subLockedByLevel ? `— Disponible en Nv. ${SUBCLASS_UNLOCK_LEVEL} —` : '— Sin subclase —'}
+                        </option>
+                        {(SUBCLASSES[creature.characterClass] || []).map(sc => {
+                          const src = SUBCLASS_SOURCES[creature.characterClass]?.[sc];
+                          const label = src && src !== 'PHB' ? `${sc} [${src}]` : sc;
+                          return <option key={sc} value={sc}>{label}</option>;
+                        })}
+                      </select>
+                    </div>
+                  );
+                })()}
                 {creature.characterClass && (
                   <div className="flex gap-1 self-end mb-0.5">
                     <button

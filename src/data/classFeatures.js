@@ -1,18 +1,20 @@
-// Características de clase por nivel para todas las clases de D&D 5e
+// Características de clase por nivel para D&D 5e (reglas PHB 2024: todas las subclases inician a Nivel 3)
 // Estructura: CLASS_FEATURES[className][level] = [{name, desc}]
 
 export const CLASS_FEATURES = {
   'Bárbaro': {
     1:  [
-      { name: 'Rabia', desc: 'Bonus de daño CaC, resistencia a daño contundente/perforante/cortante, ventaja en FUE. Usos: 2 (nv.1), escala hasta ilimitado (nv.20).' },
-      { name: 'Defensa sin Armadura', desc: 'Sin armadura: CA = 10 + mod DES + mod CON.' },
+      { name: 'Furia', desc: 'Acción bonus: bono de daño CaC con FUE, resistencia a contundente/perforante/cortante y ventaja en pruebas/salvaciones de FUE. Se mantiene hasta 10 min atacando, forzando salvación o usando acción bonus.' },
+      { name: 'Defensa sin Armadura', desc: 'Sin armadura: CA = 10 + mod DES + mod CON (puedes usar escudo).' },
+      { name: 'Maestría con Armas', desc: 'Domina las propiedades de maestría de 2 armas cuerpo a cuerpo (aumenta con el nivel).' },
     ],
     2:  [
-      { name: 'Ataque Temerario', desc: '1 vez por turno, ventaja en el primer ataque de FUE, pero enemigos tienen ventaja contra ti hasta tu próximo turno.' },
-      { name: 'Sentido del Peligro', desc: 'Ventaja en salvaciones de DES contra efectos que puedas ver (trampas, conjuros).' },
+      { name: 'Ataque Temerario', desc: 'Al hacer tu primer ataque del turno con FUE, gana ventaja en ataques de FUE hasta tu próximo turno, pero los ataques contra ti también tienen ventaja.' },
+      { name: 'Sentido del Peligro', desc: 'Ventaja en salvaciones de DES salvo que estés incapacitado.' },
     ],
     3:  [
-      { name: 'Senda del Bárbaro Primitivo', desc: 'Elige subclase: Berserker, Guerrero Totem, etc. Otorga capacidades adicionales.' },
+      { name: 'Subclase de Bárbaro', desc: 'Elige tu Senda Primitiva (Berserker, Corazón Salvaje, Árbol del Mundo, Fanático, etc.).' },
+      { name: 'Conocimiento Primitivo', desc: 'Competencia en una habilidad adicional; en Furia puedes usar FUE para Acrobacias, Intimidación, Percepción, Sigilo y Supervivencia.' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote (máx 20).' },
@@ -67,16 +69,15 @@ export const CLASS_FEATURES = {
 
   'Bardo': {
     1:  [
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Bardo usando CAR. Concentración disponible desde nv.1.' },
-      { name: 'Inspiración de Bardo', desc: 'Bonus action: da a otra criatura un dado de inspiración (d6→d12 según nivel) para añadir a tirada. Usos = mod CAR/descanso largo.' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Bardo usando CAR (tabla 2024).' },
+      { name: 'Inspiración de Bardo', desc: 'Acción bonus: da a un aliado a 60 ft un dado de inspiración (d6→d12, dura 1 hora) que puede usar tras fallar una prueba d20.' },
     ],
     2:  [
-      { name: 'Todoterreno', desc: 'Competencia en la mitad de habilidades en las que no eres competente.' },
-      { name: 'Canción de Descanso', desc: 'Durante el descanso corto, los aliados que usen Dados de Golpe recuperan PG adicional.' },
+      { name: 'Pericia', desc: 'Dobla el bono de competencia en 2 habilidades.' },
+      { name: 'Aprendiz de Todo', desc: 'Añade la mitad de tu bono de competencia (redondeado abajo) a pruebas de habilidad sin competencia.' },
     ],
     3:  [
-      { name: 'Colegio de Bardo', desc: 'Elige subclase: Valor, Conocimiento, etc.' },
-      { name: 'Conocimientos de Experto', desc: 'Dobla el bono de competencia en 2 habilidades o herramientas.' },
+      { name: 'Subclase de Bardo', desc: 'Elige tu Colegio de Bardo (Conocimiento, Valor, Danza, Glamour, etc.).' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -123,14 +124,14 @@ export const CLASS_FEATURES = {
 
   'Clérigo': {
     1:  [
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Clérigo usando SAB. Prepara SAB + nivel de clérigo conjuros.' },
-      { name: 'Dominio Divino', desc: 'Elige dominio: Vida, Luz, Trickery, War, etc. Otorga conjuros de dominio y rasgos.' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Clérigo usando SAB (tabla 2024).' },
+      { name: 'Orden Divina', desc: 'Elige Protector (armadura pesada y armas marciales) o Taumaturgo (+1 truco y +SAB a Arcanos/Religión).' },
     ],
     2:  [
-      { name: 'Canalizar Divinidad', desc: '1 uso/descanso corto. Efectos dependen del dominio. Todos: Expulsar Muertos.' },
+      { name: 'Canalizar Divinidad', desc: '2 usos (recupera 1 en descanso corto, todos en largo). Incluye Chispa Divina (curar/dañar) y Expulsar Muertos.' },
     ],
     3:  [
-      { name: 'Canalizar Divinidad ×2', desc: '2 usos de Canalizar Divinidad por descanso corto.' },
+      { name: 'Subclase de Clérigo', desc: 'Elige tu Dominio Divino (Vida, Luz, Engaño, Guerra, etc.) y desbloquea sus conjuros y rasgos.' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -179,12 +180,16 @@ export const CLASS_FEATURES = {
 
   'Druida': {
     1:  [
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Druida usando SAB. Prepara SAB + nivel de druida conjuros.' },
-      { name: 'Drúidico', desc: 'Conoces el idioma secreto druídico y puedes dejar mensajes en naturaleza.' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Druida usando SAB (tabla 2024).' },
+      { name: 'Drúidico', desc: 'Conoces el idioma secreto druídico y tienes Hablar con los Animales siempre preparado.' },
+      { name: 'Orden Primigenia', desc: 'Elige Mago (+1 truco y +SAB a Arcanos/Naturaleza) o Guardián (armadura media y armas marciales).' },
     ],
     2:  [
-      { name: 'Forma Salvaje', desc: '2/descanso corto: transfórmate en bestia con ND ≤ 1/4 (sin movimiento volador ni nadador). Escala con nivel.' },
-      { name: 'Círculo Druídico', desc: 'Elige subclase: Luna, Tierra, Sueños, etc.' },
+      { name: 'Forma Salvaje', desc: '2 usos (recupera 1 en descanso corto, todos en largo): acción bonus para transformarte en bestia (ND ≤ 1/4, escala con nivel) ganando PG temporales.' },
+      { name: 'Compañero Salvaje', desc: 'Gasta un espacio o uso de Forma Salvaje para lanzar Encontrar Familiar (feérico).' },
+    ],
+    3:  [
+      { name: 'Subclase de Druida', desc: 'Elige tu Círculo Druídico (Tierra, Luna, Mar, Estrellas, etc.).' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -226,14 +231,16 @@ export const CLASS_FEATURES = {
 
   'Guerrero': {
     1:  [
-      { name: 'Estilo de Combate', desc: 'Elige un estilo: Arquería (+2 ataques a distancia), Defensa (+1 CA con armadura), Duelo (+2 daño CaC 1 mano), Armas en Dos Manos (repite 1/2 en daño), etc.' },
-      { name: 'Segundo Aliento', desc: '1/descanso corto: acción bonus, recupera 1d10 + nivel de guerrero PG.' },
+      { name: 'Estilo de Combate', desc: 'Ganas una dote de Estilo de Combate (Arquería, Defensa, Duelo, Combate con Dos Armas, etc.).' },
+      { name: 'Segundo Aliento', desc: '2 usos (escala hasta 4; recupera 1 en descanso corto): acción bonus para recuperar 1d10 + nivel PG.' },
+      { name: 'Maestría con Armas', desc: 'Domina las propiedades de maestría de 3 armas (escala hasta 6).' },
     ],
     2:  [
-      { name: 'Oleada de Acción', desc: '1/descanso corto (2 en nv.17): en tu turno puedes tomar una acción adicional.' },
+      { name: 'Oleada de Acción', desc: '1/descanso corto (2 en nv.17): gana una acción adicional en tu turno (no puede usarse para la acción Magia).' },
+      { name: 'Mente Táctica', desc: 'Al fallar una prueba de característica, gasta 1 uso de Segundo Aliento y suma 1d10.' },
     ],
     3:  [
-      { name: 'Arquetipo Marcial', desc: 'Elige subclase: Campeón, Maestro de Batalla, Caballero Mágico, etc.' },
+      { name: 'Subclase de Guerrero', desc: 'Elige tu subclase (Maestro de Batalla, Campeón, Caballero Arcano, Guerrero Psi, etc.).' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -291,11 +298,15 @@ export const CLASS_FEATURES = {
 
   'Mago': {
     1:  [
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Mago usando INT. Libro de conjuros con 6 conjuros de nv.1 iniciales.' },
-      { name: 'Recuperación Arcana', desc: '1/descanso largo: recupera casillas de conjuro de valor total ≤ nivel/2 (redondeado arriba).' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Mago usando INT (tabla 2024). Libro de conjuros con 6 conjuros de nv.1 iniciales.' },
+      { name: 'Lanzamiento Ritual', desc: 'Puedes lanzar como ritual cualquier conjuro con etiqueta [R] de tu libro sin tenerlo preparado.' },
+      { name: 'Recuperación Arcana', desc: '1/descanso largo (en descanso corto): recupera espacios de conjuro de suma ≤ nivel/2 (redondeado arriba).' },
     ],
     2:  [
-      { name: 'Tradición Arcana', desc: 'Elige subclase: Evocación, Abjuración, Ilusión, Transmutación, Nigromancia, Adivinación, etc.' },
+      { name: 'Erudito', desc: 'Ganas Pericia (doble competencia) en una habilidad académica en la que seas competente (Arcanos, Historia, Investigación, Medicina, Naturaleza o Religión).' },
+    ],
+    3:  [
+      { name: 'Subclase de Mago', desc: 'Elige tu Escuela/Tradición Arcana (Abjuración, Adivinación, Evocación, Ilusión, etc.).' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -332,15 +343,16 @@ export const CLASS_FEATURES = {
   'Monje': {
     1:  [
       { name: 'Defensa sin Armadura', desc: 'Sin armadura ni escudo: CA = 10 + mod DES + mod SAB.' },
-      { name: 'Artes Marciales', desc: 'Los ataques CaC sin arma usan DES o FUE. Daño de golpe sin arma = dado de artes marciales (d4 nv.1-4, d6 nv.5-10, d8 nv.11-16, d10 nv.17+).' },
+      { name: 'Artes Marciales', desc: 'Ataques sin arma y armas de monje usan DES o FUE; dado de daño empieza en d6 (d6 nv.1-4, d8 nv.5-10, d10 nv.11-16, d12 nv.17+). Acción bonus: 1 golpe sin arma.' },
     ],
     2:  [
-      { name: 'Ki', desc: 'Puntos de ki = nivel de monje. Usos: Ofensiva de Ráfaga, Paso del Viento, Paciencia del Paciente.' },
-      { name: 'Movimiento sin Armadura', desc: '+10 pies de velocidad sin armadura (+5 más cada 4 niveles).' },
+      { name: 'Enfoque del Monje', desc: 'Puntos de Enfoque = nivel (recuperan en descanso corto). Ráfaga de Golpes, Defensa Paciente y Paso del Viento.' },
+      { name: 'Movimiento sin Armadura', desc: '+10 ft de velocidad sin armadura (escala con nivel).' },
+      { name: 'Metabolismo Sobrenatural', desc: '1/descanso largo al tirar iniciativa: recupera todos tus Puntos de Enfoque y tira tu dado de Artes Marciales + nivel para recuperar PG.' },
     ],
     3:  [
-      { name: 'Tradición Monástica', desc: 'Elige subclase: Cuatro Elementos, Puño Abierto, Sombra, etc.' },
-      { name: 'Desviar Proyectiles', desc: 'Reacción: reduce daño de ataque a distancia con proyectil. Si reduces a 0, devuelves el proyectil.' },
+      { name: 'Subclase de Monje', desc: 'Elige tu Tradición Monástica (Mano Abierta, Sombra, Elementos, Misericordia, etc.).' },
+      { name: 'Desviar Ataques', desc: 'Reacción: reduce el daño de cualquier ataque contundente/perforante/cortante en 1d10 + DES + nivel. Si llega a 0, puedes gastar 1 Enfoque para redirigirlo.' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -399,17 +411,17 @@ export const CLASS_FEATURES = {
 
   'Paladín': {
     1:  [
-      { name: 'Sentido Divino', desc: '1 + mod CAR veces/descanso largo: detectas celestiales, infernales y no muertos en 60 pies.' },
-      { name: 'Imponer Manos', desc: 'Reserva de curación = 5 × nivel de paladín. Gasta puntos para curar o neutralizar enfermedad/veneno.' },
+      { name: 'Imponer Manos', desc: 'Acción bonus: reserva de curación = 5 × nivel de paladín. Gasta puntos para curar o 5 puntos para quitar Envenenado.' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Paladín usando CAR desde Nivel 1 (tabla 2024).' },
+      { name: 'Maestría con Armas', desc: 'Domina las propiedades de maestría de 2 armas con las que seas competente.' },
     ],
     2:  [
-      { name: 'Estilo de Combate', desc: 'Elige un estilo: Defensa, Duelo, Gran Arma, Protección.' },
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Paladín usando CAR. Preparas CAR + nivel de paladín conjuros.' },
-      { name: 'Golpe Divino', desc: 'Gasta casilla de conjuro cuando impactas: añade 2d8 por nivel de la casilla de daño radiante (o de la criatura elegida).' },
+      { name: 'Estilo de Combate', desc: 'Ganas una dote de Estilo de Combate (o Guerrero Bendito).' },
+      { name: 'Golpe del Paladín', desc: 'Tienes Golpe Divino siempre preparado y puedes lanzarlo 1 vez/descanso largo sin gastar espacio.' },
     ],
     3:  [
-      { name: 'Juramento Sagrado', desc: 'Elige subclase: Devoción, Antiguos, Venganza, Corona, Redención, etc.' },
-      { name: 'Salud Divina', desc: 'Inmune a las enfermedades.' },
+      { name: 'Subclase de Paladín', desc: 'Elige tu Juramento Sagrado (Devoción, Gloria, Antiguos, Venganza, etc.).' },
+      { name: 'Canalizar Divinidad', desc: '2 usos (recupera 1 en descanso corto, todos en largo). Incluye Sentido Divino y opciones de tu Juramento.' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -463,15 +475,17 @@ export const CLASS_FEATURES = {
 
   'Pícaro': {
     1:  [
-      { name: 'Conocimientos de Experto', desc: 'Dobla el bono de competencia en 2 habilidades o herramientas.' },
-      { name: 'Ataque Furtivo', desc: '1d6 de daño extra (escala 1d6 por 2 niveles) si tienes ventaja o un aliado adyacente al objetivo. Una vez por turno.' },
-      { name: 'Jerga Ladrona', desc: 'Idioma secreto de ladrones para comunicarte en código.' },
+      { name: 'Pericia', desc: 'Dobla el bono de competencia en 2 habilidades.' },
+      { name: 'Ataque Furtivo', desc: '1d6 de daño extra (escala +1d6 cada 2 niveles) 1/turno con arma sutil o a distancia si tienes ventaja o un aliado adyacente al objetivo.' },
+      { name: 'Jerga Ladrona', desc: 'Idioma secreto de ladrones y un idioma adicional.' },
+      { name: 'Maestría con Armas', desc: 'Domina las propiedades de maestría de 2 armas con las que seas competente.' },
     ],
     2:  [
-      { name: 'Acción Astuta', desc: 'Bonus action: Esconderse, Desengancharse o Correr.' },
+      { name: 'Acción Astuta', desc: 'Acción bonus: Esconderse, Destrabarse o Correr.' },
     ],
     3:  [
-      { name: 'Arquetipo de Pícaro', desc: 'Elige subclase: Ladrón, Asesino, Embaucador Arcano, Espía, etc.' },
+      { name: 'Subclase de Pícaro', desc: 'Elige tu subclase (Embaucador Arcano, Asesino, Cuchillo del Alma, Ladrón, etc.).' },
+      { name: 'Apuntar con Firmeza', desc: 'Acción bonus (si no te moviste): ventaja en tu siguiente ataque del turno y tu velocidad pasa a 0.' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -528,14 +542,15 @@ export const CLASS_FEATURES = {
 
   'Hechicero': {
     1:  [
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Hechicero usando CAR. Número limitado de conjuros conocidos.' },
-      { name: 'Origen de Hechicero', desc: 'Elige subclase: Linaje Dracónico, Magia Salvaje, Alma de Tormenta, etc.' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Hechicero usando CAR (tabla 2024).' },
+      { name: 'Hechicería Innata', desc: '2/descanso largo (acción bonus, 1 min): +1 a la CD de tus conjuros de Hechicero y ventaja en tiradas de ataque de conjuro.' },
     ],
     2:  [
-      { name: 'Fuente de Magia', desc: 'Puntos de hechicería = nivel de hechicero. Convierte casillas en puntos o puntos en casillas. Metamagia a partir de nv.3.' },
+      { name: 'Fuente de Magia', desc: 'Puntos de hechicería = nivel. Convierte espacios en puntos o crea espacios nuevos.' },
+      { name: 'Metamagia', desc: 'Elige 2 opciones de Metamagia para modificar tus conjuros (2 más en nv.10 y nv.17).' },
     ],
     3:  [
-      { name: 'Metamagia', desc: 'Elige 2 opciones de Metamagia (elige 2 más en nv.10): Hechizo Cuidadoso, Distante, Empoderado, Extendido, Elevado, Sutil, Gemelar, Transmutado.' },
+      { name: 'Subclase de Hechicero', desc: 'Elige tu Origen de Hechicero (Hechicería Aberrante, Alma Mecánica, Linaje Dracónico, Magia Salvaje, etc.).' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -574,14 +589,14 @@ export const CLASS_FEATURES = {
 
   'Brujo': {
     1:  [
-      { name: 'Patrón Sobrenatural', desc: 'Elige subclase: el Archifey, el Gran Antiguo, el Demonio, el Genio, etc.' },
-      { name: 'Magia de Pacto', desc: 'Conjuros de Brujo usando CAR. Casillas de conjuro se recuperan en descanso corto.' },
+      { name: 'Invocaciones Místicas', desc: 'Aprende 1 invocación en Nv. 1 (incluye Pacto de la Hoja, Cadena o Tomo); aumenta a 3 en Nv. 2 y escala hasta 10.' },
+      { name: 'Magia de Pacto', desc: 'Conjuros preparados de Brujo usando CAR (tabla 2024). Espacios se recuperan en descanso corto.' },
     ],
     2:  [
-      { name: 'Dones Místicos', desc: 'Elige 1 invocación eldritch (2 más por nivel hasta nv.15 en total). Amplían tus poderes del pacto.' },
+      { name: 'Astucia Mágica', desc: '1/descanso largo (1 minuto de rito): recupera hasta la mitad de tus espacios de Magia de Pacto.' },
     ],
     3:  [
-      { name: 'Boon del Pacto', desc: 'Elige: Boon of the Blade (arma mágica), Boon of the Chain (familiar superior), Boon of the Tome (grimorios con cantrips).' },
+      { name: 'Subclase de Brujo', desc: 'Elige tu Patrón Sobrenatural (Archifey, Celestial, Demonio, Gran Antiguo, etc.) y recibe sus conjuros siempre preparados.' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },
@@ -635,16 +650,16 @@ export const CLASS_FEATURES = {
 
   'Explorador': {
     1:  [
-      { name: 'Enemigo Favorito', desc: 'Elige un tipo de enemigo: ventaja en Supervivencia para rastrearlos, INT para recordar su información, y aprende un idioma.' },
-      { name: 'Explorador Natural', desc: 'Elige un tipo de terreno: ventaja en INT/SAB relacionadas, doble velocidad, no te pierdes, alerta extra vs emboscadas.' },
+      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros preparados de Explorador usando SAB desde Nivel 1 (tabla 2024).' },
+      { name: 'Enemigo Predilecto', desc: 'Tienes Marca del Cazador siempre preparada y puedes lanzarla sin espacio 2 veces/descanso largo (escala hasta 6).' },
+      { name: 'Maestría con Armas', desc: 'Domina las propiedades de maestría de 2 armas con las que seas competente.' },
     ],
     2:  [
-      { name: 'Estilo de Combate', desc: 'Elige un estilo: Arquería, Defensa, Duelo, Mano y Arma.' },
-      { name: 'Lanzamiento de Conjuros', desc: 'Conjuros de Explorador usando SAB.' },
+      { name: 'Explorador Hábil', desc: 'Ganas Pericia en 1 habilidad y conoces 2 idiomas adicionales.' },
+      { name: 'Estilo de Combate', desc: 'Ganas una dote de Estilo de Combate (Arquería, Defensa, Duelo, Combate con Dos Armas, o Guerrero Druídico).' },
     ],
     3:  [
-      { name: 'Conciencia Primaria', desc: 'Gasta casilla: percibe dónde hay celestiales, infernales, etc. en 1 milla × nivel.' },
-      { name: 'Arquetipo de Explorador', desc: 'Elige subclase: Cazador, Maestro de Bestias, Acechador del Horizonte, etc.' },
+      { name: 'Subclase de Explorador', desc: 'Elige tu subclase (Maestro de Bestias, Errante Feérico, Acechador Sombrío, Cazador, etc.).' },
     ],
     4:  [
       { name: 'Mejora de Característica', desc: '+2 a una característica, o +1 a dos, o un dote.' },

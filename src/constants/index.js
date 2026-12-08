@@ -1,25 +1,28 @@
+export const SUBCLASS_UNLOCK_LEVEL = 3;
+
 export const CONDITIONS = [
   'Cegado', 'Hechizado', 'Sordo', 'Asustado', 'Agarrado',
   'Incapacitado', 'Invisible', 'Paralizado', 'Petrificado',
-  'Envenenado', 'Tumbado', 'Apresado', 'Aturdido', 'Inconsciente', 'Concentración',
+  'Envenenado', 'Tumbado', 'Apresado', 'Aturdido', 'Inconsciente', 'Agotado', 'Concentración',
 ];
 
 export const CONDITION_DESCRIPTIONS = {
   'Cegado':        'No puedes ver. Tus tiradas de ataque tienen desventaja y las tiradas de ataque contra ti tienen ventaja.',
-  'Hechizado':     'No puedes atacar al hechizador ni afectarlo con efectos dañinos. El hechizador tiene ventaja en las tiradas de características para interactuar socialmente contigo.',
-  'Sordo':         'No puedes oír y automáticamente fallas cualquier tirada de característica que requiera oído.',
-  'Asustado':      'Tienes desventaja en tiradas de ataque y de características mientras puedas ver la fuente de tu miedo. No puedes moverte voluntariamente hacia ella.',
-  'Agarrado':      'Tu velocidad se convierte en 0 y no puede aumentar. La condición termina si el agarrador queda incapacitado o si un efecto te separa de él.',
-  'Incapacitado':  'No puedes realizar acciones ni reacciones.',
-  'Invisible':     'No puedes ser visto sin magia especial. Tus tiradas de ataque tienen ventaja y las tiradas de ataque contra ti tienen desventaja.',
+  'Hechizado':     'No puedes atacar al hechizador ni afectarlo con efectos dañinos. El hechizador tiene ventaja en las tiradas de característica para interactuar socialmente contigo.',
+  'Sordo':         'No puedes oír y fallas automáticamente cualquier tirada de característica que requiera oído.',
+  'Asustado':      'Tienes desventaja en tiradas de ataque y de característica mientras puedas ver la fuente de tu miedo. No puedes acercarte voluntariamente a ella.',
+  'Agarrado':      'Tu velocidad es 0 y no puede aumentar. Tienes desventaja en tiradas de ataque contra cualquier objetivo distinto de quien te agarra. Termina si el agarrador queda incapacitado o te separan de su alcance.',
+  'Incapacitado':  'No puedes realizar acciones, acciones adicionales ni reacciones, pierdes concentración y tienes desventaja en Iniciativa.',
+  'Invisible':     'No puedes ser visto sin magia especial. Tienes ventaja en Iniciativa. Tus tiradas de ataque tienen ventaja y los ataques contra ti tienen desventaja si el atacante no puede verte.',
   'Paralizado':    'Estás incapacitado y no puedes moverte ni hablar. Fallas automáticamente las salvaciones de FUE y DES. Las tiradas de ataque contra ti tienen ventaja. Cualquier ataque que te impacte a 5 pies es un golpe crítico.',
-  'Petrificado':   'Estás transformado en sustancia inerte, incapacitado y no puedes moverte ni hablar. Tienes resistencia a todo el daño. Eres inmune al veneno y la enfermedad. Fallas automáticamente las salvaciones de FUE y DES. Las tiradas de ataque contra ti tienen ventaja.',
-  'Envenenado':    'Tienes desventaja en tiradas de ataque y de características.',
-  'Tumbado':       'Solo puedes moverte arrastrándote (cuesta el doble). Tienes desventaja en tiradas de ataque. Las tiradas de ataque contra ti tienen ventaja si el atacante está a 5 pies; de lo contrario tienen desventaja.',
-  'Apresado':      'Tu velocidad se convierte en 0 y no puede aumentar. La condición termina si el apresador queda incapacitado, o si un efecto te saca fuera de su alcance.',
-  'Aturdido':      'Estás incapacitado, no puedes moverte y solo puedes hablar con dificultad. Fallas automáticamente las salvaciones de FUE y DES. Las tiradas de ataque contra ti tienen ventaja.',
-  'Inconsciente':  'Estás incapacitado, no puedes moverte ni hablar, ni eres consciente de tu entorno. Caes tumbado. Fallas automáticamente las salvaciones de FUE y DES. Las tiradas de ataque contra ti tienen ventaja. Todo ataque a 5 pies es un crítico automático.',
-  'Concentración': 'Mantienes concentración en un conjuro. La pierdes si: recibes daño (CD 10 o la mitad del daño), lanzas otro conjuro que requiera concentración, quedas incapacitado o mueres.',
+  'Petrificado':   'Estás transformado en sustancia inerte, incapacitado y no puedes moverte ni hablar. Tienes resistencia a todo el daño. Eres inmune al veneno. Fallas automáticamente las salvaciones de FUE y DES. Los ataques contra ti tienen ventaja.',
+  'Envenenado':    'Tienes desventaja en tiradas de ataque y de característica.',
+  'Tumbado':       'Solo puedes moverte arrastrándote (cuesta el doble). Tienes desventaja en tiradas de ataque. Los ataques contra ti tienen ventaja si el atacante está a 5 pies; de lo contrario tienen desventaja.',
+  'Apresado':      'Tu velocidad es 0 y no puede aumentar. Tienes desventaja en tiradas de ataque y salvaciones de DES, y las tiradas de ataque contra ti tienen ventaja.',
+  'Aturdido':      'Estás incapacitado y no puedes moverte. Fallas automáticamente las salvaciones de FUE y DES. Las tiradas de ataque contra ti tienen ventaja.',
+  'Inconsciente':  'Estás incapacitado, no puedes moverte ni hablar, y caes tumbado. Fallas automáticamente las salvaciones de FUE y DES. Los ataques contra ti tienen ventaja y todo ataque a 5 pies es un crítico automático.',
+  'Agotado':       'Regla 2024: cada nivel de Agotamiento aplica -2 a todas las pruebas d20 y -5 pies a tu velocidad. Si llegas a nivel 6, mueres. Un descanso largo reduce 1 nivel.',
+  'Concentración': 'Mantienes concentración en un conjuro. La pierdes si recibes daño y fallas la salvación de CON (CD 10 o la mitad del daño), lanzas otro conjuro de concentración, quedas incapacitado o mueres.',
 };
 
 export const CONDITION_ICONS = {
@@ -37,6 +40,7 @@ export const CONDITION_ICONS = {
   'Apresado':      'ph-link',
   'Aturdido':      'ph-spiral',
   'Inconsciente':  'ph-moon',
+  'Agotado':       'ph-battery-low',
   'Concentración': 'ph-brain',
 };
 
@@ -199,8 +203,9 @@ export const FULL_CASTER_SLOTS = [
   [4,3,3,3,2,1,1,1,1],[4,3,3,3,3,1,1,1,1],[4,3,3,3,3,2,1,1,1],[4,3,3,3,3,2,2,1,1],
 ];
 
+// D&D 2024 PHB: Paladin & Ranger gain 2 Level-1 spell slots starting at Level 1
 export const HALF_CASTER_SLOTS = [
-  [0,0,0,0,0],[2,0,0,0,0],[3,0,0,0,0],[3,0,0,0,0],[4,2,0,0,0],
+  [2,0,0,0,0],[2,0,0,0,0],[3,0,0,0,0],[3,0,0,0,0],[4,2,0,0,0],
   [4,2,0,0,0],[4,3,0,0,0],[4,3,0,0,0],[4,3,2,0,0],[4,3,2,0,0],
   [4,3,3,0,0],[4,3,3,0,0],[4,3,3,1,0],[4,3,3,1,0],[4,3,3,2,0],
   [4,3,3,2,0],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2],
@@ -237,42 +242,57 @@ export function getClassResources(cls, level) {
   const cantrips = (n) => ({ cantrips: { label: 'Trucos', current: n, max: n, restType: 'cantrip' } });
 
   switch (cls) {
-    case 'Artificiero': return { ...cantrips(2), ...buildSpellSlots(ARTIFICER_SLOTS, 5) };
+    case 'Artificiero': return {
+      ...cantrips(lv >= 14 ? 4 : lv >= 10 ? 3 : 2),
+      ...buildSpellSlots(ARTIFICER_SLOTS, 5),
+    };
     case 'Bárbaro': {
-      const rageCounts = [2,2,3,3,4,4,4,4,4,4,4,4,4,4,4,4,4,6,6,99];
-      return { rages: { label: 'Rabia', current: rageCounts[idx], max: rageCounts[idx], restType: 'long' } };
+      const rageCounts = [2,2,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6];
+      return { rages: { label: 'Furia', current: rageCounts[idx], max: rageCounts[idx], restType: 'long' } };
     }
     case 'Bardo': return {
-      ...cantrips(2),
-      bardicInspiration: { label: 'Insp. Bárdica', current: prof, max: prof, restType: 'short' },
+      ...cantrips(lv >= 10 ? 4 : lv >= 4 ? 3 : 2),
+      bardicInspiration: { label: 'Insp. Bárdica', current: prof, max: prof, restType: lv >= 5 ? 'short' : 'long' },
       ...buildSpellSlots(FULL_CASTER_SLOTS, 9),
     };
     case 'Brujo': {
       const [ps, pl] = WARLOCK_SLOTS[idx];
-      return { ...cantrips(2), pactSlots: { label: `Pacto Nv.${pl}`, current: ps, max: ps, restType: 'short' } };
+      return {
+        ...cantrips(lv >= 10 ? 4 : lv >= 4 ? 3 : 2),
+        pactSlots: { label: `Pacto Nv.${pl}`, current: ps, max: ps, restType: 'short' },
+      };
     }
     case 'Clérigo': return {
-      ...cantrips(3),
-      channelDivinity: { label: 'Canal. Divinidad', current: lv >= 6 ? 3 : 2, max: lv >= 6 ? 3 : 2, restType: 'short' },
+      ...cantrips(lv >= 10 ? 5 : lv >= 4 ? 4 : 3),
+      ...(lv >= 2 ? { channelDivinity: { label: 'Canal. Divinidad', current: lv >= 18 ? 4 : lv >= 6 ? 3 : 2, max: lv >= 18 ? 4 : lv >= 6 ? 3 : 2, restType: 'short' } } : {}),
       ...buildSpellSlots(FULL_CASTER_SLOTS, 9),
     };
     case 'Druida': return {
-      ...cantrips(2),
-      wildShape: { label: 'F. Salvaje', current: lv >= 20 ? 3 : 2, max: lv >= 20 ? 3 : 2, restType: 'short' },
+      ...cantrips(lv >= 10 ? 4 : lv >= 4 ? 3 : 2),
+      ...(lv >= 2 ? { wildShape: { label: 'F. Salvaje', current: lv >= 17 ? 4 : lv >= 6 ? 3 : 2, max: lv >= 17 ? 4 : lv >= 6 ? 3 : 2, restType: 'short' } } : {}),
       ...buildSpellSlots(FULL_CASTER_SLOTS, 9),
     };
-    case 'Explorador': return { ...buildSpellSlots(HALF_CASTER_SLOTS, 5) };
+    case 'Explorador': {
+      const hunterMarks = lv >= 17 ? 6 : lv >= 13 ? 5 : lv >= 9 ? 4 : lv >= 5 ? 3 : 2;
+      return {
+        favoredEnemy: { label: 'Marca Cazador', current: hunterMarks, max: hunterMarks, restType: 'long' },
+        ...buildSpellSlots(HALF_CASTER_SLOTS, 5),
+      };
+    }
     case 'Guerrero': {
+      const sw = lv >= 10 ? 4 : lv >= 4 ? 3 : 2;
+      const as = lv >= 17 ? 2 : 1;
       const indomable = lv >= 17 ? 3 : lv >= 13 ? 2 : lv >= 9 ? 1 : 0;
       return {
-        secondWind:  { label: 'Seg. Aliento',  current: 1, max: 1, restType: 'short' },
-        actionSurge: { label: 'Oleada',        current: 1, max: 1, restType: 'short' },
+        secondWind:  { label: 'Seg. Aliento',  current: sw, max: sw, restType: 'short' },
+        ...(lv >= 2 ? { actionSurge: { label: 'Oleada', current: as, max: as, restType: 'short' } } : {}),
         ...(indomable > 0 ? { indomable: { label: 'Indomable', current: indomable, max: indomable, restType: 'long' } } : {}),
       };
     }
     case 'Hechicero': return {
       ...cantrips(lv >= 10 ? 6 : lv >= 4 ? 5 : 4),
-      sorceryPoints: { label: 'Hechicería', current: lv, max: lv, restType: 'long' },
+      innateSorcery: { label: 'Hech. Innata', current: 2, max: 2, restType: 'long' },
+      ...(lv >= 2 ? { sorceryPoints: { label: 'Hechicería', current: lv, max: lv, restType: 'long' } } : {}),
       ...buildSpellSlots(FULL_CASTER_SLOTS, 9),
     };
     case 'Mago': return {
@@ -281,11 +301,11 @@ export function getClassResources(cls, level) {
       ...buildSpellSlots(FULL_CASTER_SLOTS, 9),
     };
     case 'Monje': return {
-      disciplinePoints: { label: 'Disciplina', current: lv, max: lv, restType: 'short' },
+      ...(lv >= 2 ? { disciplinePoints: { label: 'Enfoque', current: lv, max: lv, restType: 'short' } } : {}),
     };
     case 'Paladín': return {
       layOnHands: { label: 'Imp. de Manos', current: lv * 5, max: lv * 5, restType: 'long' },
-      divSense:   { label: 'Sent. Divino',  current: prof, max: prof,    restType: 'long' },
+      ...(lv >= 3 ? { channelDivinity: { label: 'Canal. Divinidad', current: lv >= 11 ? 3 : 2, max: lv >= 11 ? 3 : 2, restType: 'short' } } : {}),
       ...buildSpellSlots(HALF_CASTER_SLOTS, 5),
     };
     case 'Pícaro': return {

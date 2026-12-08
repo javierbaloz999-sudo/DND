@@ -6,10 +6,8 @@ import {
   CLASS_SPELL_ABILITY,
 } from '../constants/index.js';
 
-export const PREPARED_SPELL_CLASSES = ['Clérigo', 'Druida', 'Paladín', 'Artificiero'];
-
-// Full list of classes that prepare spells (Wizard prepares from spellbook; others from full class list)
-export const ALL_PREPARED_CLASSES = ['Clérigo', 'Druida', 'Mago', 'Paladín', 'Artificiero'];
+// D&D 2024: Clérigo, Druida, Paladín, Explorador y Artificiero preparan desde la lista completa de su clase
+export const PREPARED_SPELL_CLASSES = ['Clérigo', 'Druida', 'Paladín', 'Explorador', 'Artificiero'];
 
 export const CANTRIPS_BY_CLASS = {
   Mago:        [3,3,3,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5,5,5],
@@ -21,11 +19,19 @@ export const CANTRIPS_BY_CLASS = {
   Artificiero: [2,2,2,2,2,2,2,2,2,3,3,3,3,4,4,4,4,4,4,4],
 };
 
-export const KNOWN_SPELLS_BY_CLASS = {
-  Bardo:      [4,5,6,7,8,9,10,11,12,14,15,15,16,18,19,19,20,22,22,22],
-  Hechicero:  [2,3,4,5,6,7,8,9,10,11,12,12,13,13,14,14,15,15,15,15],
+// Official D&D 2024 PHB Prepared Spells tables (levels 1–20)
+const FULL_PREPARED_2024 = [4,5,6,7,9,10,11,12,14,15,16,16,17,17,18,18,19,20,21,22];
+const HALF_PREPARED_2024 = [2,3,4,5,6,6,7,7,9,9,10,10,11,11,12,12,14,14,15,15];
+
+export const PREPARED_SPELLS_2024 = {
+  Clérigo:    FULL_PREPARED_2024,
+  Druida:     FULL_PREPARED_2024,
+  Mago:       FULL_PREPARED_2024,
+  Bardo:      FULL_PREPARED_2024,
+  Hechicero:  [2,4,6,7,9,10,11,12,14,15,16,16,17,17,18,18,19,20,21,22],
   Brujo:      [2,3,4,5,6,7,8,9,10,10,11,11,12,12,13,13,14,14,15,15],
-  Explorador: [0,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11],
+  Paladín:    HALF_PREPARED_2024,
+  Explorador: HALF_PREPARED_2024,
 };
 
 const ABILITY_ES = { str: 'FUE', dex: 'DES', con: 'CON', int: 'INT', wis: 'SAB', cha: 'CAR' };
@@ -58,24 +64,28 @@ export function getMaxCastableSpellLevel(cls, level) {
 }
 
 /**
- * Standard 5e prepared spell count guideline:
- * - Full prepared casters (Clérigo, Druida): max(1, abilityMod + level)
- * - Half prepared casters (Paladín, Artificiero): max(1, abilityMod + floor(level / 2))
+ * D&D 2024 prepared spell cap:
+ * - All 2024 core casters use their official fixed level table (`PREPARED_SPELLS_2024`).
+ * - Artificer retains `max(1, INT mod + floor(level / 2))`.
  */
 export function getPreparedSpellLimit(creature) {
   const cls = creature?.characterClass;
-  if (!isPreparedCasterClass(cls)) return null;
+  if (!cls) return null;
   const lv = Math.max(1, Math.min(20, parseInt(creature?.characterLevel, 10) || 1));
-  const ability = creature?.spellcastingAbility || CLASS_SPELL_ABILITY[cls] || '';
-  const score = ability ? parseInt(creature?.stats?.[ability], 10) : NaN;
-  const mod = Number.isNaN(score) ? 0 : Math.floor((score - 10) / 2);
-  const halfCaster = cls === 'Paladín' || cls === 'Artificiero';
-  const base = halfCaster ? Math.floor(lv / 2) : lv;
-  return Math.max(1, mod + base);
+  if (PREPARED_SPELLS_2024[cls]) {
+    return PREPARED_SPELLS_2024[cls][lv - 1];
+  }
+  if (cls === 'Artificiero') {
+    const ability = creature?.spellcastingAbility || CLASS_SPELL_ABILITY[cls] || 'int';
+    const score = parseInt(creature?.stats?.[ability], 10);
+    const mod = Number.isNaN(score) ? 0 : Math.floor((score - 10) / 2);
+    return Math.max(1, mod + Math.floor(lv / 2));
+  }
+  return null;
 }
 
 /**
- * Returns full D&D 5e class-dependent spell limits (cantrips, prepared/known cap,
+ * Returns full D&D 2024 class-dependent spell limits (cantrips, prepared cap,
  * formula explanation, and active spell slot resources).
  */
 export function getClassSpellLimits(creature) {
@@ -93,30 +103,21 @@ export function getClassSpellLimits(creature) {
   let limitLabel = '';
   let limitFormula = '';
 
-  if (ALL_PREPARED_CLASSES.includes(cls)) {
-    const ability = creature?.spellcastingAbility || CLASS_SPELL_ABILITY[cls] || '';
-    const score = ability ? parseInt(creature?.stats?.[ability], 10) : NaN;
+  if (PREPARED_SPELLS_2024[cls]) {
+    mode = 'prepared';
+    spellsLimit = PREPARED_SPELLS_2024[cls][idx];
+    limitLabel = 'Preparados';
+    limitFormula = `Tabla 2024 de ${cls} (Nv.${lv})`;
+  } else if (cls === 'Artificiero') {
+    const ability = creature?.spellcastingAbility || CLASS_SPELL_ABILITY[cls] || 'int';
+    const score = parseInt(creature?.stats?.[ability], 10);
     const mod = Number.isNaN(score) ? 0 : Math.floor((score - 10) / 2);
-    const halfCaster = cls === 'Paladín' || cls === 'Artificiero';
-    const maxSlotLv = getMaxCastableSpellLevel(cls, lv);
-    if (maxSlotLv > 0) {
-      const base = halfCaster ? Math.floor(lv / 2) : lv;
-      mode = 'prepared';
-      spellsLimit = Math.max(1, mod + base);
-      limitLabel = 'Preparados';
-      const abLabel = ABILITY_ES[ability] || 'MOD';
-      limitFormula = halfCaster
-        ? `⌊Nv.${lv}/2⌋ (${base}) + ${abLabel} (${mod >= 0 ? `+${mod}` : mod})`
-        : `Nv.${lv} (${base}) + ${abLabel} (${mod >= 0 ? `+${mod}` : mod})`;
-    }
-  } else if (KNOWN_SPELLS_BY_CLASS[cls]) {
-    const cap = KNOWN_SPELLS_BY_CLASS[cls][idx];
-    if (cap > 0) {
-      mode = 'known';
-      spellsLimit = cap;
-      limitLabel = 'Conocidos';
-      limitFormula = `Tabla de ${cls} (Nv.${lv})`;
-    }
+    const base = Math.floor(lv / 2);
+    mode = 'prepared';
+    spellsLimit = Math.max(1, mod + base);
+    limitLabel = 'Preparados';
+    const abLabel = ABILITY_ES[ability] || 'INT';
+    limitFormula = `⌊Nv.${lv}/2⌋ (${base}) + ${abLabel} (${mod >= 0 ? `+${mod}` : mod})`;
   }
 
   // Collect spell slots (slot1..slot9 + Warlock pactSlots) from classResources
