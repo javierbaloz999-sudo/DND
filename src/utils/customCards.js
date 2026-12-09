@@ -68,7 +68,16 @@ export function hasRichCardData(entry) {
 
 export function buildCardSubtitle(card) {
   const kindObj = CARD_ITEM_KINDS.find(k => k.id === card?.itemKind) || CARD_ITEM_KINDS[1];
-  const baseType = (card?.subtitle || '').trim() || kindObj.defaultSubtitle;
+  let baseType = (card?.subtitle || '').trim();
+  if (!baseType) {
+    if (card?.itemKind === 'weapon' && (card?.proficiency || card?.category)) {
+      const profLabel = card.proficiency === 'simple' ? 'simple' : (card.proficiency === 'martial' ? 'marcial' : '');
+      const catLabel = card.category === 'ranged' ? 'a distancia' : (card.category === 'melee' ? 'cuerpo a cuerpo' : '');
+      baseType = ['Arma', profLabel, catLabel].filter(Boolean).join(' ');
+    } else {
+      baseType = kindObj.defaultSubtitle;
+    }
+  }
   const parts = [baseType];
   if (card?.rarity) parts.push(card.rarity);
   let line = parts.join(', ');

@@ -1,7 +1,10 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { generateId } from '../../utils/index.jsx';
 import { getLocalImage, formatBytes } from '../../utils/moduleImageStore.js';
+import { GRID_TYPES, hasCustomMapConfig, formatScaleLabel } from '../../utils/mapGrid.js';
 import ResourceShareBar from './ResourceShareBar.jsx';
+import MapCanvasView from './MapCanvasView.jsx';
+import MapEditorModal from './MapEditorModal.jsx';
 import {
   RESOURCE_TYPES,
   DESCRIPTION_SUBTYPES,
@@ -28,6 +31,7 @@ export default function ModuleResourcesPanel({
   onRemoveResource,
   onSetLocalImage,
   onClearLocalImage,
+  onOpenTacticalMap = null,
 }) {
   const [filterType, setFilterType] = useState('all');
   const [sortBy, setSortBy] = useState('type'); // 'type' | 'recent' | 'alpha'
@@ -41,11 +45,13 @@ export default function ModuleResourcesPanel({
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [zoomImageUrl, setZoomImageUrl] = useState(null);
+  const [mapEditorOpen, setMapEditorOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [npcPickerOpen, setNpcPickerOpen] = useState(false);
   const [savedNpcs, setSavedNpcs] = useState([]);
   const [localImgData, setLocalImgData] = useState(null);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [compressOnUpload, setCompressOnUpload] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const fileInputRef = useRef(null);
 
@@ -135,7 +141,7 @@ export default function ModuleResourcesPanel({
     setUploadError('');
     setImgError(false);
     try {
-      const saved = await onSetLocalImage(module.id, selected.id, file);
+      const saved = await onSetLocalImage(module.id, selected.id, file, { compress: compressOnUpload });
       setLocalImgData(saved);
     } catch (err) {
       setUploadError(err?.message || 'No se pudo procesar la imagen.');
@@ -649,6 +655,18 @@ export default function ModuleResourcesPanel({
                       onChange={handleLocalFileChange}
                       className="hidden"
                     />
+                    <label
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#6b4c2a] bg-[#faf4e8] border border-[#8b6914]/30 px-2 py-1 rounded-lg cursor-pointer select-none hover:bg-[#e8d4a8]/60 transition-colors"
+                      title="Si está desactivado, guarda el archivo en calidad original sin comprimir (ideal para imprimir en grande)"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={compressOnUpload}
+                        onChange={e => setCompressOnUpload(e.target.checked)}
+                        className="accent-[#1a3a6b] w-3 h-3 cursor-pointer"
+                      />
+                      <span>Comprimir al subir</span>
+                    </label>
                     <button
                       type="button"
                       disabled={uploadingImg}
@@ -656,7 +674,7 @@ export default function ModuleResourcesPanel({
                       className="text-[10px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] disabled:opacity-50 text-[#f2e0b6] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
                     >
                       <i className={`ph-bold ${uploadingImg ? 'ph-spinner animate-spin' : 'ph-upload-simple'}`}></i>
-                      <span>{uploadingImg ? 'Compactando...' : 'Subir desde PC'}</span>
+                      <span>{uploadingImg ? (compressOnUpload ? 'Compactando...' : 'Guardando...') : 'Subir desde PC'}</span>
                     </button>
 
                     {selected.localImageId && (
@@ -672,25 +690,60 @@ export default function ModuleResourcesPanel({
                     )}
 
                     {activeImageSrc && (
-                      <button
-                        type="button"
-                        onClick={() => setZoomImageUrl(activeImageSrc)}
-                        className="text-[10px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
-                        title="Ver en grande"
-                      >
-                        <i className="ph-bold ph-magnifying-glass-plus"></i>
-                        Ampliar
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setMapEditorOpen(true)}
+                          className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors border ${
+                            hasCustomMapConfig(selected.mapConfig)
+                              ? 'bg-[#8b6914] hover:bg-[#6b4c2a] text-[#faf4e8] border-[#8b6914]'
+                              : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/45'
+                          }`}
+                          title="Ajustar encuadre, recorte, rotación y cuadrícula (cuadrados o hexágonos)"
+                        >
+                          <i className="ph-bold ph-hexagon"></i>
+                          <span>Encuadre y Grid</span>
+                        </button>
+                        {onOpenTacticalMap && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTacticalMap({ ...selected, moduleId: module?.id, moduleName: module?.name })}
+                            className="text-[10px] font-bold bg-[#7a3c10] hover:bg-[#5c2c0a] text-[#faf4e8] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                            title="Abrir este mapa en el Tablero Táctico con las peanas del encuentro"
+                          >
+                            <i className="ph-bold ph-users-three"></i>
+                            <span>Peanas</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setZoomImageUrl(activeImageSrc)}
+                          className="text-[10px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                          title="Abrir visor interactivo (zoom, arrastre y regla)"
+                        >
+                          <i className="ph-bold ph-magnifying-glass-plus"></i>
+                          Ampliar
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
 
                 {localImgData && (
-                  <div className="text-[10px] text-[#1a5c2a] flex items-center gap-1.5">
+                  <div className="text-[10px] text-[#1a5c2a] flex flex-wrap items-center gap-1.5">
                     <i className="ph-bold ph-hard-drive"></i>
                     <span>
                       Guardada en tu PC ({formatBytes(localImgData.sizeBytes)}
-                      {localImgData.width && localImgData.height ? `, ${localImgData.width}×${localImgData.height}` : ''})
+                      {localImgData.width && localImgData.height ? `, ${localImgData.width}×${localImgData.height} px` : ''})
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-bold text-[9px] border ${
+                        localImgData.compressed
+                          ? 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/30'
+                          : 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35'
+                      }`}
+                    >
+                      {localImgData.compressed ? 'Comprimida' : 'Calidad original (impresión)'}
                     </span>
                   </div>
                 )}
@@ -721,13 +774,34 @@ export default function ModuleResourcesPanel({
                         No se pudo cargar la vista previa de ese enlace. Verifica que sea una URL directa a una imagen.
                       </div>
                     ) : (
-                      <img
-                        src={activeImageSrc}
-                        alt={selected.title || 'Vista previa del recurso'}
-                        onError={() => setImgError(true)}
-                        onClick={() => setZoomImageUrl(activeImageSrc)}
-                        className="w-full max-h-64 object-contain cursor-zoom-in bg-[#1a120b]/10"
-                      />
+                      <>
+                        <MapCanvasView
+                          src={activeImageSrc}
+                          mapConfig={selected.mapConfig || null}
+                          alt={selected.title || 'Vista previa del recurso'}
+                          title={selected.title || 'mapa'}
+                          maxHeightClass="max-h-72"
+                          onError={() => setImgError(true)}
+                          onClick={() => setZoomImageUrl(activeImageSrc)}
+                        />
+                        {hasCustomMapConfig(selected.mapConfig) && (
+                          <div className="px-2.5 py-1 bg-[#e8d4a8]/70 border-t border-[#8b6914]/25 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#6b4c2a]">
+                            <span className="flex items-center gap-1.5 font-semibold">
+                              <i className="ph-bold ph-sliders text-[#8b6914]"></i>
+                              {selected.mapConfig?.grid?.type && selected.mapConfig.grid.type !== 'none'
+                                ? `${GRID_TYPES.find(g => g.id === selected.mapConfig.grid.type)?.label || 'Grid'} · ${selected.mapConfig.grid.columns} cols · ${formatScaleLabel(selected.mapConfig.grid)}`
+                                : 'Encuadre personalizado activo'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setMapEditorOpen(true)}
+                              className="font-bold text-[#1a3a6b] hover:underline"
+                            >
+                              Editar
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -825,30 +899,41 @@ export default function ModuleResourcesPanel({
         </div>
       </div>
 
-      {/* Image Lightbox */}
+      {/* Interactive Map / Image Lightbox (Zoom, Pan, Ruler, Live Grid, PNG Export) */}
       {zoomImageUrl && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
           onClick={() => setZoomImageUrl(null)}
         >
           <div
-            className="relative max-w-5xl max-h-[90vh] flex flex-col items-end"
+            className="relative w-full max-w-6xl h-[88vh] flex flex-col"
             onClick={e => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setZoomImageUrl(null)}
-              className="mb-2 text-xs font-bold bg-[#faf4e8] text-[#2c1a0e] px-3 py-1.5 rounded-lg hover:bg-[#e8d4a8] flex items-center gap-1"
-            >
-              <i className="ph-bold ph-x"></i> Cerrar
-            </button>
-            <img
+            <MapCanvasView
               src={zoomImageUrl}
-              alt="Vista ampliada"
-              className="max-w-full max-h-[82vh] rounded-lg shadow-2xl object-contain bg-[#1a120b]"
+              mapConfig={selected?.mapConfig || null}
+              alt={selected?.title || 'Vista ampliada'}
+              title={selected?.title || 'mapa'}
+              interactive={true}
+              showDownload={true}
+              onClose={() => setZoomImageUrl(null)}
             />
           </div>
         </div>
+      )}
+
+      {/* Map Studio Modal: Non-destructive Crop, Rotation & Square/Hex Grid */}
+      {mapEditorOpen && selected && activeImageSrc && (
+        <MapEditorModal
+          imageSrc={activeImageSrc}
+          initialConfig={selected.mapConfig || null}
+          title={selected.title || 'Mapa'}
+          onSave={nextConfig => {
+            onUpdateResource(module.id, selected.id, { mapConfig: nextConfig });
+            setMapEditorOpen(false);
+          }}
+          onClose={() => setMapEditorOpen(false)}
+        />
       )}
     </div>
   );

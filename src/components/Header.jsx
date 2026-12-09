@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { diceIcons, combatIcons } from '../icons/index.js';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
 import { useDistanceUnit } from '../utils/distanceUnits.js';
+import { useAutoDice } from '../utils/dice.js';
 
 export default function Header({
   round,
@@ -16,9 +17,12 @@ export default function Header({
   partyTreasury,
   onOpenTreasury,
   onOpenShop,
+  onOpenTacticalMap = null,
   sessionActive = false,
   sessionSyncing = false,
   onStopSession = null,
+  pendingRequestsCount = 0,
+  onOpenRequests = null,
   isDark = false,
   onToggleTheme = null,
   canUndo = false,
@@ -30,6 +34,7 @@ export default function Header({
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
   const [distanceUnit, , toggleDistanceUnit] = useDistanceUnit();
+  const [autoDice, , toggleAutoDice] = useAutoDice();
 
   useEffect(() => {
     if (!sessionActive) setConfirmEndSession(false);
@@ -260,6 +265,60 @@ export default function Header({
               </button>
             </>
           )}
+
+          {/* Tactical Battleboard button */}
+          {onOpenTacticalMap && (
+            <button
+              type="button"
+              onClick={onOpenTacticalMap}
+              title="Abrir Tablero Táctico con mapas de tus Módulos y peanas del encuentro"
+              className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-[#1a5c2a]/70 hover:bg-[#1a5c2a] border-[#4ade80]/35 text-[#f2e0b6] text-[11px] font-bold transition-colors shadow-sm"
+            >
+              <i className="ph-bold ph-map-trifold text-sm text-[#a7f3d0]"></i>
+              <span className="hidden xl:inline">Mapa táctico</span>
+            </button>
+          )}
+
+          {/* Player Permission Requests inbox button (visible when online session is active) */}
+          {sessionActive && onOpenRequests && (
+            <button
+              type="button"
+              onClick={onOpenRequests}
+              title={
+                pendingRequestsCount > 0
+                  ? `${pendingRequestsCount} solicitud(es) pendiente(s) de jugadores — clic para revisar`
+                  : 'Solicitudes de jugadores'
+              }
+              className={`relative flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors shadow-sm ${
+                pendingRequestsCount > 0
+                  ? 'bg-[#7a1c1c] hover:bg-[#991b1b] border-[#f2d08b]/70 text-[#f2e0b6] animate-pulse'
+                  : 'bg-[#5c3317]/40 hover:bg-[#5c3317] border-[#d4a84b]/35 text-[#f2d08b]'
+              }`}
+            >
+              <i className="ph-bold ph-bell-ringing text-sm"></i>
+              {pendingRequestsCount > 0 && (
+                <span className="font-mono text-[10px] font-black">{pendingRequestsCount}</span>
+              )}
+            </button>
+          )}
+
+          {/* Global Auto-Dice toggle (ON / OFF) */}
+          <button
+            type="button"
+            onClick={toggleAutoDice}
+            title={autoDice
+              ? 'Tirada automática de dados: ACTIVADA — clic para desactivar en toda la app (modo dados físicos / manual)'
+              : 'Tirada automática de dados: DESACTIVADA — clic para activar en toda la app'}
+            aria-label={autoDice ? 'Desactivar tirada automática de dados' : 'Activar tirada automática de dados'}
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors shadow-sm ${
+              autoDice
+                ? 'bg-[#5c3317]/45 hover:bg-[#5c3317] border-[#d4a84b]/45 text-[#f2d08b]'
+                : 'bg-[#2c1a0e]/70 hover:bg-[#3d2512] border-[#8b6914]/30 text-[#a08060]'
+            }`}
+          >
+            <i className="ph-bold ph-dice-five text-sm"></i>
+            <span className="font-mono text-[10px] font-black">{autoDice ? 'ON' : 'OFF'}</span>
+          </button>
 
           {/* Distance unit toggle (ft / m) */}
           <button

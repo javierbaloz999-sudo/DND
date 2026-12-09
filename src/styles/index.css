@@ -1484,7 +1484,7 @@ html[data-theme="dark"] :is(
   .bg-\[\#e8d4a8\], .bg-\[\#e8d4a8\]\/85, .bg-\[\#e8d4a8\]\/80, .bg-\[\#e8d4a8\]\/75,
   .bg-\[\#e8d4a8\]\/70, .bg-\[\#e8d4a8\]\/65, .bg-\[\#e8d4a8\]\/60, .bg-\[\#e8d4a8\]\/55,
   .bg-\[\#e8d4a8\]\/50, .bg-\[\#e8d4a8\]\/45, .bg-\[\#e8d4a8\]\/40, .bg-\[\#e8d4a8\]\/35,
-  .bg-\[\#e8d4a8\]\/30, .bg-\[\#e8dcc8\]\/60
+  .bg-\[\#e8d4a8\]\/30, .bg-\[\#e8dcc8\]\/60, .bg-\[\#e8d8b9\]
 ) { background-color: #302317 !important; }
 
 html[data-theme="dark"] :is(.bg-\[\#f0f7ee\]\/80) { background-color: rgba(26, 92, 42, 0.22) !important; }
@@ -1728,5 +1728,10 @@ html[data-theme="dark"] .svg-type-neutral {
 }
 .action-toast {
   animation: toast-pop 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Global Auto-Dice OFF mode: hide quick auto-roll triggers cleanly */
+html[data-auto-dice="off"] .dice-roll-btn {
+  display: none !important;
 }
 

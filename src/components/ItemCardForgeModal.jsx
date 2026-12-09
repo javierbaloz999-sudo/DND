@@ -931,7 +931,7 @@ export default function ItemCardForgeModal({
                       <label className="block text-[9px] font-bold text-[#6b4c2a] mb-0.5">Prof.</label>
                       <select
                         value={card.proficiency}
-                        onChange={e => setCard(c => ({ ...c, proficiency: e.target.value }))}
+                        onChange={e => setCard(c => ({ ...c, proficiency: e.target.value, hitProficient: undefined }))}
                         className="w-full bg-white border border-[#8b6914]/35 rounded px-1.5 py-1 text-[11px] text-[#2c1a0e]"
                       >
                         <option value="simple">Simple</option>

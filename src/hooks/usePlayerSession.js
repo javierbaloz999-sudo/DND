@@ -3,6 +3,11 @@ import {
   resolvePlayerCreature,
   subscribeToSession,
   subscribeToSharedResources,
+  subscribeToPlayerRequests,
+  subscribeToTacticalBoard,
+  createPlayerRequest,
+  deletePlayerRequest,
+  updateTacticalBoardSingleToken,
   updateSingleCreature,
   appendRollEntry,
 } from '../firebase/sessionService.js';
@@ -36,11 +41,16 @@ export function usePlayerSession(sessionId, shareToken) {
   const [partyInfo,  setPartyInfo]  = useState([]);
   const [enemies,    setEnemies]    = useState([]);
   const [sharedResources, setSharedResources] = useState([]);
+  const [myRequests, setMyRequests] = useState([]);
+  const [tacticalBoard, setTacticalBoard] = useState(null);
 
   const creatureIdRef  = useRef(null);
+  const creatureNameRef = useRef('');
   const canEditRef     = useRef(false);
   const unsubscribeRef = useRef(null);
   const unsubscribeResourcesRef = useRef(null);
+  const unsubscribeRequestsRef = useRef(null);
+  const unsubscribeBoardRef = useRef(null);
 
   // ── Resolve shareToken → creatureId on mount ────────────────────────────
   useEffect(() => {
@@ -72,6 +82,17 @@ export function usePlayerSession(sessionId, shareToken) {
         setSharedResources(mine);
       });
 
+      // Subscribe to this player's permission requests to the DM
+      unsubscribeRequestsRef.current = subscribeToPlayerRequests(sessionId, items => {
+        const mine = (items || []).filter(r => r.creatureId === result.creatureId);
+        setMyRequests(mine);
+      });
+
+      // Subscribe to live DM-projected tactical battleboard
+      unsubscribeBoardRef.current = subscribeToTacticalBoard(sessionId, board => {
+        setTacticalBoard(board && board.active ? board : null);
+      });
+
       // Subscribe to the live session
       unsubscribeRef.current = subscribeToSession(sessionId, data => {
         if (!data) return;
@@ -98,6 +119,7 @@ export function usePlayerSession(sessionId, shareToken) {
         const mine = Array.isArray(rawMine.customMechanics)
           ? { ...rawMine, customMechanics: rawMine.customMechanics.filter(m => !m?.dmOnly) }
           : rawMine;
+        creatureNameRef.current = mine?.name || '';
         setMyCreature(mine);
 
         // Combat order: preserve exact DM creatureOrder when present, fallback to initiative desc
@@ -156,11 +178,12 @@ export function usePlayerSession(sessionId, shareToken) {
             token:      c.token || '',
             tokenFrame: c.tokenFrame || 'auto',
             tokenMode:  c.tokenMode || 'circle',
+            groupId:    c.groupId || null,
             isSelf:     c.id === result.creatureId,
           }));
         setPartyInfo(party);
 
-        // Enemies: public Fog-of-War fields only
+        // Enemies: public Fog-of-War fields only (include token artwork for tactical map)
         const enemyList = allCreatures
           .filter(c => c.type === 'enemy' || c.type === 'boss' || c.type === 'neutral')
           .map(c => ({
@@ -168,6 +191,10 @@ export function usePlayerSession(sessionId, shareToken) {
             name:       c.name,
             type:       c.type,
             conditions: c.conditions || [],
+            token:      c.token || '',
+            tokenFrame: c.tokenFrame || 'auto',
+            tokenMode:  c.tokenMode || 'circle',
+            groupId:    c.groupId || null,
             isDefeated: Boolean(c.isDefeated),
           }));
         setEnemies(enemyList);
@@ -186,6 +213,8 @@ export function usePlayerSession(sessionId, shareToken) {
       cancelled = true;
       if (unsubscribeRef.current) unsubscribeRef.current();
       if (unsubscribeResourcesRef.current) unsubscribeResourcesRef.current();
+      if (unsubscribeRequestsRef.current) unsubscribeRequestsRef.current();
+      if (unsubscribeBoardRef.current) unsubscribeBoardRef.current();
     };
   }, [sessionId, shareToken]);
 
@@ -207,6 +236,38 @@ export function usePlayerSession(sessionId, shareToken) {
     catch (e) { console.error('[player] appendRoll error', e); }
   }, [sessionId]);
 
+  const submitRequest = useCallback(async ({ kind, title, payload = {}, note = '' }) => {
+    if (!creatureIdRef.current) return null;
+    try {
+      return await createPlayerRequest(sessionId, {
+        creatureId: creatureIdRef.current,
+        creatureName: creatureNameRef.current || 'Jugador',
+        kind,
+        title,
+        payload,
+        note,
+      });
+    } catch (e) {
+      console.error('[player] submitRequest error', e);
+      return null;
+    }
+  }, [sessionId]);
+
+  const cancelRequest = useCallback(async (requestId) => {
+    try { await deletePlayerRequest(sessionId, requestId); }
+    catch (e) { console.error('[player] cancelRequest error', e); }
+  }, [sessionId]);
+
+  const moveMyToken = useCallback(async (pos, targetCreatureId = null) => {
+    const idToMove = targetCreatureId || creatureIdRef.current;
+    if (!idToMove || !pos) return;
+    try {
+      await updateTacticalBoardSingleToken(sessionId, idToMove, pos);
+    } catch (e) {
+      console.error('[player] moveMyToken error', e);
+    }
+  }, [sessionId]);
+
   return {
     loading,
     error,
@@ -217,7 +278,12 @@ export function usePlayerSession(sessionId, shareToken) {
     partyInfo,
     enemies,
     sharedResources,
+    myRequests,
+    tacticalBoard,
     updateMyCreature,
     appendRoll,
+    submitRequest,
+    cancelRequest,
+    moveMyToken,
   };
 }

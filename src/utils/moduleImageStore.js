@@ -28,6 +28,79 @@ export function formatBytes(bytes) {
 }
 
 /**
+ * Stores an uploaded image File at FULL original quality (no resize, no re-compression)
+ * so battle/world maps stay crisp for large-format printing.
+ */
+export function storeOriginalImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      const img = new Image();
+      img.onerror = () => reject(new Error('El archivo no es una imagen válida.'));
+      img.onload = () => {
+        resolve({
+          dataUrl,
+          mimeType: file.type || 'image/png',
+          sizeBytes: file.size || estimateDataUrlBytes(dataUrl),
+          width: img.naturalWidth || img.width,
+          height: img.naturalHeight || img.height,
+          originalName: file.name || '',
+          compressed: false,
+          createdAt: Date.now(),
+        });
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Optimizes a dataUrl ONLY for live Firebase sharing (Firestore 1 MB doc limit)
+ * without touching the full-resolution original stored locally in IndexedDB.
+ */
+export function compressDataUrlForShare(dataUrl, { maxDimension = 1600, maxBytes = 480 * 1024 } = {}) {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return Promise.resolve(dataUrl);
+  if (estimateDataUrlBytes(dataUrl) <= maxBytes) return Promise.resolve(dataUrl);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(dataUrl);
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxDimension || height > maxDimension) {
+        if (width >= height) {
+          height = Math.round((height * maxDimension) / width);
+          width = maxDimension;
+        } else {
+          width = Math.round((width * maxDimension) / height);
+          height = maxDimension;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, width, height);
+
+      let mimeType = 'image/webp';
+      let out = canvas.toDataURL(mimeType, 0.8);
+      if (!out.startsWith('data:image/webp')) {
+        mimeType = 'image/jpeg';
+        out = canvas.toDataURL(mimeType, 0.8);
+      }
+      if (estimateDataUrlBytes(out) > maxBytes) {
+        out = canvas.toDataURL(mimeType, 0.65);
+      }
+      resolve(out);
+    };
+    img.src = dataUrl;
+  });
+}
+
+/**
  * Compresses an uploaded image File using an offscreen canvas.
  * Targets WebP (fallback JPEG), max 1600px on longest side, aiming for <= 450 KB.
  */
@@ -78,6 +151,7 @@ export function compressImageFile(file, { maxDimension = 1600, quality = 0.82 } 
           width,
           height,
           originalName: file.name || '',
+          compressed: true,
           createdAt: Date.now(),
         });
       };

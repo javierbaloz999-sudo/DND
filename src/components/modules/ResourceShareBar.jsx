@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { getLocalImage } from '../../utils/moduleImageStore.js';
+import { getLocalImage, compressDataUrlForShare } from '../../utils/moduleImageStore.js';
 import {
   shareResourceToSession,
   unshareResourceFromSession,
@@ -22,7 +22,8 @@ export async function buildSharedResourcePayload(module, resource, sharedPlayerI
   if (resource.localImageId) {
     const localImg = await getLocalImage(resource.localImageId);
     if (localImg?.dataUrl) {
-      imageSrc = localImg.dataUrl;
+      // Optimize ONLY the copy sent to Firestore so full-res originals stay intact locally
+      imageSrc = await compressDataUrlForShare(localImg.dataUrl);
     }
   }
 
@@ -37,6 +38,7 @@ export async function buildSharedResourcePayload(module, resource, sharedPlayerI
     role: resource.role || '',
     dialogue: resource.dialogue || '',
     imageSrc,
+    mapConfig: resource.mapConfig || null,
     targetCreatureIds,
     sharedAt: Date.now(),
   };

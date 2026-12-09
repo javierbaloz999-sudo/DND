@@ -1,0 +1,2620 @@
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import {
+  normalizeMapConfig,
+  buildGridGeometry,
+  measureMapDistance,
+  measureMovementWithTerrain,
+  formatScaleLabel,
+  fitRectToBounds,
+  TOKEN_SIZES,
+  getTokenDiameterPx,
+  snapPointToGrid,
+  cellKey,
+  getAllVisibleCellKeys,
+} from '../utils/mapGrid.js';
+import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
+import { getLocalImage, compressDataUrlForShare } from '../utils/moduleImageStore.js';
+import ExpandableDetails from './ExpandableDetails.jsx';
+import HealthOrb from './HealthOrb.jsx';
+import TokenAvatar from './TokenAvatar.jsx';
+import {
+  AREA_TOOLS,
+  DM_BRUSH_TOOLS,
+  TacticalCellLayersSvg,
+  SpellAreaOverlaySvg,
+} from './TacticalOverlaysSvg.jsx';
+import { CONDITIONS, CONDITION_ICONS, PROF_BONUS } from '../constants/index.js';
+import { rollDice } from '../utils/dice.js';
+import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
+
+const DRAWER_TABS = [
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword' },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand' },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user' },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle' },
+];
+
+const SAVE_STATS = [
+  { key: 'str', label: 'FUE' },
+  { key: 'dex', label: 'DES' },
+  { key: 'con', label: 'CON' },
+  { key: 'int', label: 'INT' },
+  { key: 'wis', label: 'SAB' },
+  { key: 'cha', label: 'CAR' },
+];
+
+const MODULES_STORAGE_KEY = 'dndTracker_Modules';
+const BOARDS_STORAGE_KEY  = 'dndTracker_TacticalBoards';
+const LAYERS_STORAGE_KEY  = 'dndTracker_TacticalCellLayers';
+const VIEWS_STORAGE_KEY   = 'dndTracker_TacticalBoardViews';
+const LAST_MAP_KEY        = 'dndTracker_LastTacticalMap';
+
+function loadCellLayersStore() {
+  try {
+    const raw = localStorage.getItem(LAYERS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCellLayersStore(store) {
+  try {
+    localStorage.setItem(LAYERS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadBoardViewsStore() {
+  try {
+    const raw = localStorage.getItem(VIEWS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBoardViewsStore(store) {
+  try {
+    localStorage.setItem(VIEWS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const TYPE_RING = {
+  player:  { border: '#38bdf8', bg: '#0c4a6e', text: '#e0f2fe', label: 'PJ' },
+  enemy:   { border: '#ef4444', bg: '#7f1d1d', text: '#fee2e2', label: 'Enemigo' },
+  boss:    { border: '#c084fc', bg: '#4c1d95', text: '#f3e8ff', label: 'Jefe' },
+  neutral: { border: '#d4a84b', bg: '#5c3317', text: '#fef3c7', label: 'Neutral' },
+};
+
+function loadAllModuleMaps() {
+  try {
+    const raw = localStorage.getItem(MODULES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : (parsed?.modules || []);
+    const maps = [];
+    for (const mod of list) {
+      for (const res of (mod?.resources || [])) {
+        if (res?.type === 'map' && (res.localImageId || res.imageId || res.imageUrl)) {
+          maps.push({
+            id: res.id,
+            moduleId: mod.id,
+            moduleName: mod.name || 'Módulo',
+            title: res.title || 'Mapa sin título',
+            imageId: res.localImageId || res.imageId || null,
+            imageUrl: res.imageUrl || '',
+            mapConfig: res.mapConfig || null,
+          });
+        }
+      }
+    }
+    return maps;
+  } catch {
+    return [];
+  }
+}
+
+function loadBoardsStore() {
+  try {
+    const raw = localStorage.getItem(BOARDS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBoardsStore(store) {
+  try {
+    localStorage.setItem(BOARDS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function getInitials(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function buildPublicTokens(placementsMap, creaturesList = []) {
+  const byId = new Map((creaturesList || []).map(c => [c.id, c]));
+  const out = {};
+  Object.entries(placementsMap || {}).forEach(([id, entry]) => {
+    if (!entry || entry.hidden) return;
+    const c = byId.get(id);
+    out[id] = {
+      x: entry.x,
+      y: entry.y,
+      size: entry.size || 1,
+      speed: Number(c?.speed ?? 30),
+      groupId: c?.groupId || null,
+      controlledBy: c?.controlledBy || null,
+    };
+  });
+  return out;
+}
+
+function groupCreaturesForSidebar(list) {
+  const items = [];
+  const groupBuckets = new Map();
+  for (const c of list) {
+    if (c.groupId) {
+      let bucket = groupBuckets.get(c.groupId);
+      if (!bucket) {
+        bucket = {
+          kind: 'group',
+          groupId: c.groupId,
+          groupName: c.groupName || c.name,
+          leadType: c.type || 'enemy',
+          members: [],
+        };
+        groupBuckets.set(c.groupId, bucket);
+        items.push(bucket);
+      }
+      bucket.members.push(c);
+    } else {
+      items.push({ kind: 'single', creature: c });
+    }
+  }
+  return items;
+}
+
+/**
+ * Fullscreen Interactive Tactical Battleboard Modal (DM)
+ * - Loads any map from Modules (preserving crop, rotation & square/hex grid)
+ * - Places, drags, resizes (1×1..4×4), snaps and hides/reveals creature tokens
+ * - Measures movement distance live in ft/m while dragging a token
+ * - Highlights active combat turn and marks defeated (0 HP) creatures
+ */
+export default function TacticalMapModal({
+  creatures = [],
+  round = 1,
+  turnIndex = -1,
+  onNextTurn = null,
+  onPrevTurn = null,
+  initialMapId = null,
+  initialResource = null, // optional direct resource object when opened from Modules
+  sessionActive = false,
+  tacticalBoard = null,
+  onPublishBoard = null,
+  onSyncBoardTokens = null,
+  onSyncBoardLayers = null,
+  onSetBoardSettings = null,
+  onStopBoard = null,
+  onSelectCreature = null,
+  combatActions = null, // { onApplyHpChange, onToggleCondition, onUpdate, onUpdateWeapon, ... }
+  onClose,
+}) {
+  const allMaps = useMemo(() => {
+    const list = loadAllModuleMaps();
+    if (initialResource && !list.some(m => m.id === initialResource.id)) {
+      list.unshift({
+        id: initialResource.id,
+        moduleId: initialResource.moduleId || '',
+        moduleName: initialResource.moduleName || 'Módulo',
+        title: initialResource.title || 'Mapa',
+        imageId: initialResource.localImageId || initialResource.imageId || null,
+        imageUrl: initialResource.imageUrl || '',
+        mapConfig: initialResource.mapConfig || null,
+      });
+    }
+    return list;
+  }, [initialResource]);
+
+  const [selectedMapId, setSelectedMapId] = useState(() => {
+    if (initialMapId && allMaps.some(m => m.id === initialMapId)) return initialMapId;
+    if (initialResource?.id) return initialResource.id;
+    const saved = localStorage.getItem(LAST_MAP_KEY);
+    if (saved && allMaps.some(m => m.id === saved)) return saved;
+    return allMaps[0]?.id || '';
+  });
+
+  const activeMap = useMemo(
+    () => allMaps.find(m => m.id === selectedMapId) || allMaps[0] || null,
+    [allMaps, selectedMapId]
+  );
+
+  // Load full-res image from IndexedDB (or fallback to imageUrl)
+  const [imageSrc, setImageSrc] = useState('');
+  const [loadingImg, setLoadingImg] = useState(false);
+
+  useEffect(() => {
+    if (!activeMap) {
+      setImageSrc('');
+      return;
+    }
+    try { localStorage.setItem(LAST_MAP_KEY, activeMap.id); } catch { /* ignore */ }
+    let cancelled = false;
+    if (activeMap.imageId) {
+      setLoadingImg(true);
+      getLocalImage(activeMap.imageId)
+        .then(rec => {
+          if (!cancelled) setImageSrc(rec?.dataUrl || activeMap.imageUrl || '');
+        })
+        .catch(() => {
+          if (!cancelled) setImageSrc(activeMap.imageUrl || '');
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingImg(false);
+        });
+    } else {
+      setImageSrc(activeMap.imageUrl || '');
+      setLoadingImg(false);
+    }
+    return () => { cancelled = true; };
+  }, [activeMap]);
+
+  // Persistent token positions per map: { [creatureId]: { x, y, size, hidden } }
+  const [boardsStore, setBoardsStore] = useState(() => loadBoardsStore());
+  const [layersStore, setLayersStore] = useState(() => loadCellLayersStore());
+  const [publishing, setPublishing] = useState(false);
+  const placements = useMemo(
+    () => (activeMap?.id ? (boardsStore[activeMap.id] || {}) : {}),
+    [boardsStore, activeMap?.id]
+  );
+  const cellLayers = useMemo(
+    () => (activeMap?.id ? (layersStore[activeMap.id] || {}) : {}),
+    [layersStore, activeMap?.id]
+  );
+  const cellLayersRef = useRef(cellLayers);
+  cellLayersRef.current = cellLayers;
+
+  const isThisMapLive = Boolean(
+    sessionActive && tacticalBoard?.active && activeMap?.id && tacticalBoard?.mapId === activeMap.id
+  );
+  const allowPlayerMove = Boolean(tacticalBoard?.allowPlayerMove);
+
+  const updateCellLayers = useCallback((updater, { syncNow = true } = {}) => {
+    if (!activeMap?.id) return;
+    setLayersStore(prev => {
+      const cur = prev[activeMap.id] || {};
+      const nextMapLayers = typeof updater === 'function' ? updater(cur) : updater;
+      const nextStore = { ...prev, [activeMap.id]: nextMapLayers };
+      saveCellLayersStore(nextStore);
+      if (syncNow && isThisMapLive && onSyncBoardLayers) {
+        onSyncBoardLayers(nextMapLayers);
+      }
+      return nextStore;
+    });
+  }, [activeMap?.id, isThisMapLive, onSyncBoardLayers]);
+
+  const updatePlacements = useCallback((updater, { skipCloudSync = false } = {}) => {
+    if (!activeMap?.id) return;
+    setBoardsStore(prev => {
+      const cur = prev[activeMap.id] || {};
+      const nextMapBoard = typeof updater === 'function' ? updater(cur) : updater;
+      const nextStore = { ...prev, [activeMap.id]: nextMapBoard };
+      saveBoardsStore(nextStore);
+      if (!skipCloudSync && isThisMapLive && onSyncBoardTokens) {
+        onSyncBoardTokens(buildPublicTokens(nextMapBoard, creatures));
+      }
+      return nextStore;
+    });
+  }, [activeMap?.id, isThisMapLive, onSyncBoardTokens, creatures]);
+
+  // Receive player self-moves from Firestore when this map is live
+  useEffect(() => {
+    if (!isThisMapLive || !tacticalBoard?.tokens || !activeMap?.id) return;
+    setBoardsStore(prev => {
+      const cur = prev[activeMap.id] || {};
+      let changed = false;
+      const next = { ...cur };
+      Object.entries(tacticalBoard.tokens).forEach(([cid, remotePos]) => {
+        const local = cur[cid];
+        if (!local || local.hidden) return;
+        const dx = Math.abs((local.x ?? 0) - (remotePos.x ?? 0));
+        const dy = Math.abs((local.y ?? 0) - (remotePos.y ?? 0));
+        if (dx > 0.001 || dy > 0.001) {
+          next[cid] = { ...local, x: remotePos.x, y: remotePos.y };
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      const nextStore = { ...prev, [activeMap.id]: next };
+      saveBoardsStore(nextStore);
+      return nextStore;
+    });
+  }, [isThisMapLive, tacticalBoard?.tokens, activeMap?.id]);
+
+  const handleProjectToPlayers = async () => {
+    if (!activeMap || !imageSrc || !onPublishBoard || publishing) return;
+    setPublishing(true);
+    try {
+      const cloudImageUrl = imageSrc.startsWith('data:image/')
+        ? await compressDataUrlForShare(imageSrc, { maxDimension: 1600, maxBytes: 550 * 1024 })
+        : imageSrc;
+      await onPublishBoard({
+        mapId: activeMap.id,
+        title: activeMap.title,
+        imageUrl: cloudImageUrl,
+        mapConfig: activeMap.mapConfig || null,
+        allowPlayerMove: Boolean(tacticalBoard?.allowPlayerMove),
+        tokens: buildPublicTokens(placements, creatures),
+        cellLayers,
+      });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  // Map & viewport geometry
+  const cfg = useMemo(() => normalizeMapConfig(activeMap?.mapConfig), [activeMap?.mapConfig]);
+  const [natSize, setNatSize] = useState({ w: 0, h: 0 });
+  const [availSize, setAvailSize] = useState({ w: 0, h: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [mapLocked, setMapLocked] = useState(true);
+  const [showGrid, setShowGrid] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const savedFlashTimerRef = useRef(null);
+  const [tool, setTool] = useState('move'); // 'move' | 'ruler'|'circle'|'cone'|'cube'|'ray' | 'fog'|'difficult'|'cover-half'|'cover-three'|'elevation'|'eraser'
+  const [elevationValue, setElevationValue] = useState(10);
+  const [openMenu, setOpenMenu] = useState(null); // null | 'measure' | 'terrain' | 'view' | 'live'
+  const menuBarRef = useRef(null);
+  const [ruler, setRuler] = useState(null); // { kind, p1, p2 }
+  const [selectedCreatureId, setSelectedCreatureId] = useState(null);
+  const [combatDrawerId, setCombatDrawerId] = useState(null);
+  const [drawerTab, setDrawerTab] = useState('combate');
+  const [drawerHpInput, setDrawerHpInput] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [linkMode, setLinkMode] = useState(false);
+  const [linkSelectedIds, setLinkSelectedIds] = useState([]);
+  const [linkAnchorId, setLinkAnchorId] = useState(null);
+  const [linkGroupName, setLinkGroupName] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState({});
+  const [distanceUnit] = useDistanceUnit();
+
+  // Active drag state for a token: { creatureId, startX, startY, curX, curY, size }
+  const [draggingToken, setDraggingToken] = useState(null);
+  const panDragRef = useRef(null);
+  const viewportRef = useRef(null);
+  const mapBoxRef = useRef(null);
+
+  // Restore saved view config (zoom, pan, snap, lock, grid, labels) whenever map changes
+  useEffect(() => {
+    setNatSize({ w: 0, h: 0 });
+    setRuler(null);
+    setDraggingToken(null);
+    const savedView = activeMap?.id ? loadBoardViewsStore()[activeMap.id] : null;
+    if (savedView) {
+      setZoom(Number(savedView.zoom) || 1);
+      setPan(savedView.pan && typeof savedView.pan.x === 'number' ? savedView.pan : { x: 0, y: 0 });
+      if (typeof savedView.snapEnabled === 'boolean') setSnapEnabled(savedView.snapEnabled);
+      if (typeof savedView.mapLocked === 'boolean') setMapLocked(savedView.mapLocked);
+      if (typeof savedView.showGrid === 'boolean') setShowGrid(savedView.showGrid);
+      if (typeof savedView.showLabels === 'boolean') setShowLabels(savedView.showLabels);
+    } else {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [imageSrc, activeMap?.id]);
+
+  const handleSaveBoardConfig = () => {
+    if (!activeMap?.id) return;
+    // Persist token positions & sizes
+    saveBoardsStore(boardsStore);
+    saveCellLayersStore(layersStore);
+    // Persist view settings for this map
+    const views = loadBoardViewsStore();
+    views[activeMap.id] = {
+      zoom,
+      pan,
+      snapEnabled,
+      mapLocked,
+      showGrid,
+      showLabels,
+      savedAt: Date.now(),
+    };
+    saveBoardViewsStore(views);
+    if (isThisMapLive && onSyncBoardTokens) {
+      onSyncBoardTokens(buildPublicTokens(placements, creatures));
+    }
+    if (isThisMapLive && onSyncBoardLayers) {
+      onSyncBoardLayers(cellLayers);
+    }
+    clearTimeout(savedFlashTimerRef.current);
+    setSavedFlash(true);
+    savedFlashTimerRef.current = setTimeout(() => setSavedFlash(false), 2000);
+  };
+
+  useEffect(() => {
+    if (!openMenu) return undefined;
+    const onDown = (e) => {
+      if (menuBarRef.current && !menuBarRef.current.contains(e.target)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setAvailSize({ w: rect.width, h: rect.height });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sidebarOpen, combatDrawerId]);
+
+  // Keyboard Escape: clear multi-selection -> close combat drawer -> close modal
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (linkSelectedIds.length > 0 || linkMode) {
+          setLinkMode(false);
+          setLinkSelectedIds([]);
+          setLinkGroupName('');
+        } else if (combatDrawerId) {
+          setCombatDrawerId(null);
+        } else {
+          onClose?.();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, combatDrawerId, linkSelectedIds.length, linkMode]);
+
+  const metrics = useMemo(
+    () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
+    [natSize.w, natSize.h, cfg]
+  );
+
+  const refW = 1000;
+  const refH = useMemo(() => {
+    const h = refW / (metrics.aspect || 1);
+    return Number.isFinite(h) && h > 10 ? h : 562.5;
+  }, [metrics.aspect]);
+
+  const fittedBox = useMemo(() => {
+    const maxW = Math.max(240, (availSize.w || 900) - 24);
+    const maxH = Math.max(200, (availSize.h || 600) - 24);
+    return fitRectToBounds(maxW, maxH, metrics.aspect);
+  }, [availSize.w, availSize.h, metrics.aspect]);
+
+  const effectiveGrid = showGrid && cfg.grid.type !== 'none' ? cfg.grid : null;
+  const gridGeom = useMemo(
+    () => (effectiveGrid ? buildGridGeometry(effectiveGrid, refW, refH) : null),
+    [effectiveGrid, refW, refH]
+  );
+
+  const activeCreature = turnIndex >= 0 ? (creatures[turnIndex] || null) : null;
+  const activeCreatureId = activeCreature?.id || null;
+
+  const clientToNorm = useCallback((clientX, clientY) => {
+    const el = mapBoxRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: Math.max(0.005, Math.min(0.995, (clientX - rect.left) / rect.width)),
+      y: Math.max(0.005, Math.min(0.995, (clientY - rect.top) / rect.height)),
+    };
+  }, []);
+
+  // Place a single creature on the board (snapped near center or slight offset so tokens don't stack identically)
+  const placeCreature = useCallback((creatureId, preferredNorm = null) => {
+    const existingCount = Object.keys(placements).length;
+    const baseX = preferredNorm ? preferredNorm.x : Math.min(0.85, Math.max(0.15, 0.42 + (existingCount % 5) * 0.045));
+    const baseY = preferredNorm ? preferredNorm.y : Math.min(0.85, Math.max(0.15, 0.42 + Math.floor(existingCount / 5) * 0.06));
+    const size = 1;
+    const pos = snapEnabled && cfg.grid.type !== 'none'
+      ? snapPointToGrid(baseX, baseY, cfg.grid, refW, refH, size)
+      : { x: baseX, y: baseY };
+    updatePlacements(cur => ({
+      ...cur,
+      [creatureId]: { x: pos.x, y: pos.y, size, hidden: false },
+    }));
+    setSelectedCreatureId(creatureId);
+  }, [placements, snapEnabled, cfg.grid, refW, refH, updatePlacements]);
+
+  // Place all creatures currently in the encounter in a clean formation
+  const placeAllEncounter = () => {
+    const inCombat = creatures.filter(c => c.inCombat !== false);
+    const list = inCombat.length > 0 ? inCombat : creatures;
+    updatePlacements(cur => {
+      const next = { ...cur };
+      let idx = 0;
+      for (const c of list) {
+        if (next[c.id]) continue;
+        const colOffset = (idx % 6) * 0.06;
+        const rowOffset = Math.floor(idx / 6) * 0.08;
+        const rawX = Math.min(0.88, (c.type === 'player' ? 0.25 : 0.62) + colOffset);
+        const rawY = Math.min(0.88, 0.30 + rowOffset);
+        const pos = snapEnabled && cfg.grid.type !== 'none'
+          ? snapPointToGrid(rawX, rawY, cfg.grid, refW, refH, 1)
+          : { x: rawX, y: rawY };
+        next[c.id] = { x: pos.x, y: pos.y, size: 1, hidden: false };
+        idx += 1;
+      }
+      return next;
+    });
+  };
+
+  const removeFromBoard = (creatureId) => {
+    updatePlacements(cur => {
+      const next = { ...cur };
+      delete next[creatureId];
+      return next;
+    });
+    if (selectedCreatureId === creatureId) setSelectedCreatureId(null);
+  };
+
+  const setTokenSize = (creatureId, sizeSquares) => {
+    updatePlacements(cur => {
+      const entry = cur[creatureId];
+      if (!entry) return cur;
+      const pos = snapEnabled && cfg.grid.type !== 'none'
+        ? snapPointToGrid(entry.x, entry.y, cfg.grid, refW, refH, sizeSquares)
+        : { x: entry.x, y: entry.y };
+      return {
+        ...cur,
+        [creatureId]: { ...entry, size: sizeSquares, x: pos.x, y: pos.y },
+      };
+    });
+  };
+
+  const toggleTokenHidden = (creatureId) => {
+    updatePlacements(cur => {
+      const entry = cur[creatureId];
+      if (!entry) return cur;
+      return {
+        ...cur,
+        [creatureId]: { ...entry, hidden: !entry.hidden },
+      };
+    });
+  };
+
+  const isAreaTool = AREA_TOOLS.some(t => t.id === tool);
+  const isBrushTool = DM_BRUSH_TOOLS.some(t => t.id === tool);
+
+  const applyBrushAtNorm = useCallback((p, paintMode, syncNow = false) => {
+    if (!p || cfg.grid.type === 'none') return;
+    const snap = snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1);
+    const k = cellKey(snap.col, snap.row);
+    updateCellLayers(cur => {
+      const existing = cur[k] || {};
+      const nextCell = { ...existing };
+
+      if (tool === 'eraser') {
+        if (!cur[k]) return cur;
+        const copy = { ...cur };
+        delete copy[k];
+        return copy;
+      }
+
+      if (tool === 'fog') {
+        if (paintMode === 'add') nextCell.fog = true;
+        else delete nextCell.fog;
+      } else if (tool === 'difficult') {
+        if (paintMode === 'add') nextCell.difficult = true;
+        else delete nextCell.difficult;
+      } else if (tool === 'cover-half') {
+        if (paintMode === 'add') nextCell.cover = 'half';
+        else if (nextCell.cover === 'half') delete nextCell.cover;
+      } else if (tool === 'cover-three') {
+        if (paintMode === 'add') nextCell.cover = 'three-quarters';
+        else if (nextCell.cover === 'three-quarters') delete nextCell.cover;
+      } else if (tool === 'elevation') {
+        if (paintMode === 'add' && elevationValue !== 0) nextCell.elevation = elevationValue;
+        else delete nextCell.elevation;
+      }
+
+      const copy = { ...cur };
+      if (!nextCell.fog && !nextCell.difficult && !nextCell.cover && !nextCell.elevation) {
+        delete copy[k];
+      } else {
+        copy[k] = nextCell;
+      }
+      return copy;
+    }, { syncNow });
+  }, [cfg.grid, refW, refH, tool, elevationValue, updateCellLayers]);
+
+  const handleCoverAllFog = () => {
+    if (cfg.grid.type === 'none') return;
+    const keys = getAllVisibleCellKeys(cfg.grid, refW, refH);
+    updateCellLayers(cur => {
+      const next = { ...cur };
+      keys.forEach(k => { next[k] = { ...(next[k] || {}), fog: true }; });
+      return next;
+    }, { syncNow: true });
+  };
+
+  const handleRevealAllFog = () => {
+    updateCellLayers(cur => {
+      const next = {};
+      Object.entries(cur).forEach(([k, val]) => {
+        if (!val) return;
+        const copy = { ...val };
+        delete copy.fog;
+        if (copy.difficult || copy.cover || copy.elevation) next[k] = copy;
+      });
+      return next;
+    }, { syncNow: true });
+  };
+
+  // Pointer handlers for viewport (pan / area template / DM brush / token dragging)
+  const handleWheel = (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+    setZoom(z => Math.max(0.6, Math.min(4.5, +(z * factor).toFixed(3))));
+  };
+
+  const handleViewportPointerDown = (e) => {
+    // Allow middle-button pan even when locked
+    if (e.button === 1) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
+      return;
+    }
+    if (e.button !== 0) return;
+    if (isAreaTool) {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p) return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      setRuler({ kind: tool, p1: p, p2: p });
+      panDragRef.current = { kind: 'area' };
+    } else if (isBrushTool) {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p || cfg.grid.type === 'none') return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const snap = snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1);
+      const curCell = cellLayersRef.current[cellKey(snap.col, snap.row)] || {};
+      let alreadyHas = false;
+      if (tool === 'fog') alreadyHas = Boolean(curCell.fog);
+      else if (tool === 'difficult') alreadyHas = Boolean(curCell.difficult);
+      else if (tool === 'cover-half') alreadyHas = curCell.cover === 'half';
+      else if (tool === 'cover-three') alreadyHas = curCell.cover === 'three-quarters';
+      else if (tool === 'elevation') alreadyHas = curCell.elevation === elevationValue;
+      const paintMode = alreadyHas ? 'remove' : 'add';
+      panDragRef.current = { kind: 'brush', paintMode };
+      applyBrushAtNorm(p, paintMode, false);
+    } else if (!mapLocked) {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
+      setSelectedCreatureId(null);
+    } else {
+      setSelectedCreatureId(null);
+    }
+  };
+
+  const handleViewportPointerMove = (e) => {
+    if (draggingToken) {
+      const distPx = Math.hypot(e.clientX - draggingToken.startClientX, e.clientY - draggingToken.startClientY);
+      if (!draggingToken.moved && distPx < 5) return;
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p) return;
+      const snapped = snapEnabled && cfg.grid.type !== 'none'
+        ? snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, draggingToken.size)
+        : { x: p.x, y: p.y };
+      setDraggingToken(prev => prev ? {
+        ...prev,
+        moved: true,
+        rawX: p.x,
+        rawY: p.y,
+        curX: snapped.x,
+        curY: snapped.y,
+      } : null);
+      return;
+    }
+    const d = panDragRef.current;
+    if (!d) return;
+    if (d.kind === 'pan') {
+      setPan({
+        x: d.origPan.x + (e.clientX - d.startX),
+        y: d.origPan.y + (e.clientY - d.startY),
+      });
+    } else if (d.kind === 'area') {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (p) setRuler(prev => (prev ? { ...prev, p2: p } : null));
+    } else if (d.kind === 'brush') {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (p) applyBrushAtNorm(p, d.paintMode, false);
+    }
+  };
+
+  const handleViewportPointerUp = () => {
+    if (draggingToken) {
+      const { creatureId, curX, curY, moved } = draggingToken;
+      if (moved) {
+        updatePlacements(cur => {
+          const entry = cur[creatureId];
+          if (!entry) return cur;
+          return { ...cur, [creatureId]: { ...entry, x: curX, y: curY } };
+        });
+      } else {
+        // Clean single-click (no drag): open/switch Combat drawer to this creature
+        openCombatDrawer(creatureId);
+      }
+      setDraggingToken(null);
+    }
+    if (panDragRef.current?.kind === 'brush' && isThisMapLive && onSyncBoardLayers) {
+      onSyncBoardLayers(cellLayersRef.current);
+    }
+    panDragRef.current = null;
+  };
+
+  const handleTokenPointerDown = (e, creatureId) => {
+    if (isAreaTool || isBrushTool) return;
+    e.stopPropagation();
+    const entry = placements[creatureId];
+    if (!entry) return;
+    setSelectedCreatureId(creatureId);
+    viewportRef.current?.setPointerCapture?.(e.pointerId);
+    setDraggingToken({
+      creatureId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+      startX: entry.x,
+      startY: entry.y,
+      rawX: entry.x,
+      rawY: entry.y,
+      curX: entry.x,
+      curY: entry.y,
+      size: entry.size || 1,
+    });
+  };
+
+  // Distance calculation for active drag (includes ×2 Difficult Terrain!)
+  const dragMeasure = useMemo(() => {
+    if (!draggingToken) return null;
+    const dist = Math.hypot(draggingToken.curX - draggingToken.startX, draggingToken.curY - draggingToken.startY);
+    if (dist < 0.004) return null;
+    return measureMovementWithTerrain(
+      { x: draggingToken.startX, y: draggingToken.startY },
+      { x: draggingToken.curX, y: draggingToken.curY },
+      cfg.grid,
+      refW,
+      refH,
+      cellLayers
+    );
+  }, [draggingToken, cfg.grid, refW, refH, cellLayers]);
+
+  // Split creatures into placed vs unplaced
+  const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
+  const placedCreatures = useMemo(
+    () => creatures.filter(c => Boolean(placements[c.id])),
+    [creatures, placements]
+  );
+  const unplacedCreatures = useMemo(
+    () => creatures.filter(c => !placements[c.id]),
+    [creatures, placements]
+  );
+
+  const selectedCreature = selectedCreatureId ? creatureMap.get(selectedCreatureId) : null;
+  const selectedPlacement = selectedCreatureId ? placements[selectedCreatureId] : null;
+  const drawerCreature = combatDrawerId ? creatureMap.get(combatDrawerId) : null;
+  const playerCreatures = useMemo(() => creatures.filter(c => c.type === 'player'), [creatures]);
+  const scaleText = formatScaleLabel(cfg.grid);
+
+  const handleAssignControl = (creatureId, playerId, applyToGroup = false) => {
+    if (!combatActions?.onUpdate) return;
+    const nextVal = playerId || null;
+    const target = creatureMap.get(creatureId);
+    const idsToUpdate = (applyToGroup && target?.groupId)
+      ? creatures.filter(c => c.groupId === target.groupId && c.type !== 'player').map(c => c.id)
+      : [creatureId];
+    idsToUpdate.forEach(id => combatActions.onUpdate(id, { controlledBy: nextVal }));
+    if (isThisMapLive && onSyncBoardTokens) {
+      const updatedList = creatures.map(c => idsToUpdate.includes(c.id) ? { ...c, controlledBy: nextVal } : c);
+      onSyncBoardTokens(buildPublicTokens(placements, updatedList));
+    }
+  };
+
+  const orderedSidebarIds = useMemo(
+    () => [...placedCreatures, ...unplacedCreatures].map(c => c.id),
+    [placedCreatures, unplacedCreatures]
+  );
+
+  const toggleLinkSelect = (id) => {
+    setLinkSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+    setLinkAnchorId(id);
+  };
+
+  const handleSidebarCreatureClick = (e, creatureId, isPlaced) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setLinkSelectedIds(prev => {
+        const next = new Set(prev);
+        const anchor = linkAnchorId || selectedCreatureId;
+        if (next.size === 0 && anchor && anchor !== creatureId && orderedSidebarIds.includes(anchor)) {
+          next.add(anchor);
+        }
+        if (next.has(creatureId)) next.delete(creatureId);
+        else next.add(creatureId);
+        return [...next];
+      });
+      setLinkAnchorId(creatureId);
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      const baseAnchor = linkAnchorId || selectedCreatureId || creatureId;
+      const startIdx = orderedSidebarIds.indexOf(baseAnchor);
+      const endIdx = orderedSidebarIds.indexOf(creatureId);
+      if (startIdx >= 0 && endIdx >= 0) {
+        const [lo, hi] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        setLinkSelectedIds(orderedSidebarIds.slice(lo, hi + 1));
+      } else {
+        setLinkSelectedIds([creatureId]);
+      }
+      return;
+    }
+    if (linkMode) {
+      toggleLinkSelect(creatureId);
+      return;
+    }
+    // Normal click: clear multi-selection, update anchor and open Combat drawer
+    if (linkSelectedIds.length > 0) setLinkSelectedIds([]);
+    setLinkAnchorId(creatureId);
+    if (isPlaced) openCombatDrawer(creatureId);
+    else setSelectedCreatureId(creatureId);
+  };
+
+  const handleCommitLinkGroup = () => {
+    if (linkSelectedIds.length < 2 || !combatActions?.onLinkGroup) return;
+    const keys = [...new Set(linkSelectedIds.map(id => {
+      const c = creatureMap.get(id);
+      return c?.groupId ? `group:${c.groupId}` : `single:${id}`;
+    }))];
+    combatActions.onLinkGroup(keys, linkGroupName);
+    setLinkMode(false);
+    setLinkSelectedIds([]);
+    setLinkGroupName('');
+  };
+
+  const openCombatDrawer = (creatureId, tab = null) => {
+    setSelectedCreatureId(creatureId);
+    setCombatDrawerId(creatureId);
+    if (tab) setDrawerTab(tab);
+    else if (!combatDrawerId) setDrawerTab('combate');
+    setDrawerHpInput('');
+    onSelectCreature?.(creatureId);
+  };
+
+  const applyDrawerHp = (isDamage) => {
+    if (!drawerCreature || !combatActions?.onApplyHpChange) return;
+    const amt = parseInt(drawerHpInput, 10);
+    if (!amt || amt <= 0) return;
+    combatActions.onApplyHpChange(drawerCreature.id, isDamage, amt);
+    setDrawerHpInput('');
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#0d0906] text-[#f2e0b6] flex flex-col select-none">
+      {/* ── Top Command Bar ── */}
+      <div className="px-3 py-2 bg-[#1c120a] border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="flex items-center gap-1.5 text-[#d4a84b]">
+            <i className="ph-bold ph-map-trifold text-base"></i>
+            <span className="font-cinzel font-bold text-xs sm:text-sm whitespace-nowrap">Tablero Táctico</span>
+          </div>
+
+          {/* Map switcher */}
+          {allMaps.length > 0 && (
+            <select
+              value={activeMap?.id || ''}
+              onChange={e => setSelectedMapId(e.target.value)}
+              className="bg-[#2c1a0e] border border-[#8b6914]/55 rounded-lg px-2.5 py-1 text-xs font-bold text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b] max-w-[230px] truncate"
+            >
+              {allMaps.map(m => (
+                <option key={m.id} value={m.id} className="bg-[#2c1a0e] text-[#f2e0b6]">
+                  {m.moduleName} · {m.title}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {scaleText && (
+            <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#8b6914]/20 text-[#f2d08b] border border-[#8b6914]/40">
+              <i className="ph-bold ph-ruler text-[10px]"></i>
+              {scaleText}
+            </span>
+          )}
+        </div>
+
+        {/* Center: live turn bar */}
+        <div className="flex items-center gap-1.5 bg-[#2c1a0e]/90 border border-[#8b6914]/45 rounded-lg px-2 py-1 text-xs">
+          <span className="font-cinzel font-bold text-[#d4a84b] text-[11px]">R{round}</span>
+          {activeCreature && (
+            <span className="text-[#f2e0b6] font-bold truncate max-w-[140px]">
+              · {activeCreature.name}
+            </span>
+          )}
+          {onPrevTurn && (
+            <button
+              type="button"
+              onClick={onPrevTurn}
+              title="Turno anterior"
+              className="p-1 rounded hover:bg-[#5c3317] text-[#d4a84b]"
+            >
+              <i className="ph-bold ph-caret-left text-xs"></i>
+            </button>
+          )}
+          {onNextTurn && (
+            <button
+              type="button"
+              onClick={onNextTurn}
+              title="Siguiente turno"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] font-bold text-[11px] transition-colors"
+            >
+              <span>Turno</span>
+              <i className="ph-bold ph-caret-right text-xs"></i>
+            </button>
+          )}
+        </div>
+
+        {/* Right: organized dropdown menus & key 1-click actions */}
+        <div ref={menuBarRef} className="flex items-center gap-1.5 flex-wrap relative">
+          {/* 1. Live Projection Menu / Button */}
+          {sessionActive && activeMap && imageSrc && (
+            <div className="relative">
+              {isThisMapLive ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu(m => (m === 'live' ? null : 'live'))}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#4ade80]/60 bg-[#1a5c2a] hover:bg-[#1f6e33] text-white text-[11px] font-bold transition-colors"
+                    title="Opciones de proyección en vivo"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-[#4ade80] animate-pulse"></span>
+                    <span className="hidden sm:inline">En vivo</span>
+                    <i className="ph-bold ph-caret-down text-[10px] opacity-80"></i>
+                  </button>
+                  {openMenu === 'live' && (
+                    <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-[#1c120a] border border-[#8b6914]/65 shadow-2xl p-1.5 z-50 text-xs">
+                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                        Proyección a Jugadores
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onSetBoardSettings?.({ allowPlayerMove: !allowPlayerMove })}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[#2c1a0e] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-[#f2e0b6] font-bold">
+                          <i className="ph-bold ph-hand-grabbing text-sm text-[#38bdf8]"></i>
+                          <span>PJ pueden mover peanas</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          allowPlayerMove ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                        }`}>
+                          {allowPlayerMove ? 'SÍ' : 'NO'}
+                        </span>
+                      </button>
+                      <div className="my-1 border-t border-[#8b6914]/30" />
+                      <button
+                        type="button"
+                        onClick={() => { setOpenMenu(null); onStopBoard?.(); }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold transition-colors"
+                      >
+                        <i className="ph-bold ph-stop-circle text-sm"></i>
+                        <span>Detener proyección</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={handleProjectToPlayers}
+                  title="Proyectar este mapa en vivo a la Vista de Jugador (oculta enemigos escondidos)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#38bdf8]/50 bg-[#1a3a6b] hover:bg-[#1e4b8a] text-[#e0f2fe] text-[11px] font-bold transition-colors disabled:opacity-50"
+                >
+                  <i className={`ph-bold ${publishing ? 'ph-circle-notch animate-spin' : 'ph-broadcast'} text-xs`}></i>
+                  <span className="hidden sm:inline">{publishing ? 'Enviando…' : 'Proyectar'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 2. Measure & Spell Areas Dropdown Menu */}
+          {activeMap && (() => {
+            const activeArea = AREA_TOOLS.find(a => a.id === tool);
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(m => (m === 'measure' ? null : 'measure'))}
+                  title="Regla y plantillas de áreas de conjuro"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                    activeArea
+                      ? 'bg-[#1a3a6b] border-[#38bdf8]/75 text-[#e0f2fe]'
+                      : openMenu === 'measure'
+                        ? 'bg-[#3d2512] border-[#d4a84b]/65 text-[#f2d08b]'
+                        : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#f2e0b6] hover:bg-[#3d2512]'
+                  }`}
+                >
+                  <i className={`ph-bold ${activeArea ? activeArea.icon : 'ph-ruler'} text-xs`} style={activeArea ? { color: '#7dd3fc' } : undefined}></i>
+                  <span className="hidden sm:inline">{activeArea ? activeArea.label : 'Medir'}</span>
+                  <i className="ph-bold ph-caret-down text-[10px] opacity-75"></i>
+                </button>
+                {openMenu === 'measure' && (
+                  <div className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[#1c120a] border border-[#8b6914]/65 shadow-2xl p-1.5 z-50 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => { setTool('move'); setOpenMenu(null); }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                        tool === 'move'
+                          ? 'bg-[#d4a84b] text-[#1a0e05]'
+                          : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <i className="ph-bold ph-cursor text-sm"></i>
+                        <span>Peanas (Mover)</span>
+                      </span>
+                      {tool === 'move' && <i className="ph-bold ph-check text-xs"></i>}
+                    </button>
+                    <div className="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                      Regla y Áreas de Conjuro
+                    </div>
+                    {AREA_TOOLS.map(at => (
+                      <button
+                        key={at.id}
+                        type="button"
+                        onClick={() => { setTool(at.id); setOpenMenu(null); }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                          tool === at.id
+                            ? 'bg-[#1a3a6b] text-[#e0f2fe]'
+                            : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <i className={`ph-bold ${at.icon} text-sm`} style={{ color: tool === at.id ? '#7dd3fc' : at.color }}></i>
+                          <span>{at.label}</span>
+                        </span>
+                        {tool === at.id && <i className="ph-bold ph-check text-xs"></i>}
+                      </button>
+                    ))}
+                    {ruler && (
+                      <>
+                        <div className="my-1 border-t border-[#8b6914]/30" />
+                        <button
+                          type="button"
+                          onClick={() => { setRuler(null); setOpenMenu(null); }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold transition-colors"
+                        >
+                          <i className="ph-bold ph-trash text-sm"></i>
+                          <span>Quitar área del mapa</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* 3. DM Terrain & Fog of War Dropdown Menu */}
+          {activeMap && cfg.grid.type !== 'none' && (() => {
+            const activeBrush = DM_BRUSH_TOOLS.find(b => b.id === tool);
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu(m => (m === 'terrain' ? null : 'terrain'))}
+                  title="Herramientas DM: Niebla de Guerra, Terreno difícil, Cobertura y Altura"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                    activeBrush
+                      ? 'bg-[#4a1c6b] border-[#c084fc]/75 text-[#f3e8ff]'
+                      : openMenu === 'terrain'
+                        ? 'bg-[#3d2512] border-[#d4a84b]/65 text-[#f2d08b]'
+                        : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#f2e0b6] hover:bg-[#3d2512]'
+                  }`}
+                >
+                  <i className={`ph-bold ${activeBrush ? activeBrush.icon : 'ph-paint-brush-broad'} text-xs`}></i>
+                  <span className="hidden sm:inline">{activeBrush ? activeBrush.label : 'Terreno DM'}</span>
+                  <i className="ph-bold ph-caret-down text-[10px] opacity-75"></i>
+                </button>
+                {openMenu === 'terrain' && (
+                  <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[#1c120a] border border-[#8b6914]/65 shadow-2xl p-1.5 z-50 text-xs">
+                    {/* Sub-section: Fog of War */}
+                    <div className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                      Niebla de Guerra
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setTool('fog'); setOpenMenu(null); }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                        tool === 'fog' ? 'bg-[#4a1c6b] text-[#f3e8ff]' : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <i className="ph-bold ph-cloud-fog text-sm text-[#c084fc]"></i>
+                        <span>Pincel de Niebla</span>
+                      </span>
+                      {tool === 'fog' && <i className="ph-bold ph-check text-xs"></i>}
+                    </button>
+                    <div className="grid grid-cols-2 gap-1 px-1.5 py-1">
+                      <button
+                        type="button"
+                        onClick={() => { handleCoverAllFog(); setOpenMenu(null); }}
+                        className="px-2 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#f2d08b] font-bold text-[10.5px] transition-colors"
+                      >
+                        Cubrir todo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleRevealAllFog(); setOpenMenu(null); }}
+                        className="px-2 py-1 rounded-md bg-[#1a5c2a]/75 hover:bg-[#1a5c2a] border border-[#4ade80]/40 text-white font-bold text-[10.5px] transition-colors"
+                      >
+                        Revelar todo
+                      </button>
+                    </div>
+
+                    {/* Sub-section: Terrain, Cover & Elevation */}
+                    <div className="my-1 border-t border-[#8b6914]/30" />
+                    <div className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                      Casillas Tácticas
+                    </div>
+                    {DM_BRUSH_TOOLS.filter(b => b.id !== 'fog').map(bt => (
+                      <div key={bt.id} className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => { setTool(bt.id); setOpenMenu(null); }}
+                          title={bt.desc}
+                          className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                            tool === bt.id ? 'bg-[#4a1c6b] text-[#f3e8ff]' : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <i className={`ph-bold ${bt.icon} text-sm`}></i>
+                            <span>{bt.label}</span>
+                          </span>
+                          {tool === bt.id && <i className="ph-bold ph-check text-xs"></i>}
+                        </button>
+                        {bt.id === 'elevation' && (
+                          <select
+                            value={elevationValue}
+                            onClick={e => e.stopPropagation()}
+                            onChange={e => {
+                              setElevationValue(parseInt(e.target.value, 10) || 0);
+                              setTool('elevation');
+                            }}
+                            className="bg-[#2c1a0e] border border-[#34d399]/50 rounded-md px-1.5 py-1 text-[10.5px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
+                          >
+                            {[5, 10, 15, 20, 30, -5, -10, -20].map(v => (
+                              <option key={v} value={v} className="bg-[#2c1a0e] text-[#f2e0b6]">
+                                {v > 0 ? `+${v}ft` : `${v}ft`}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    ))}
+                    <div className="px-2 pt-1.5 pb-0.5 text-[10px] text-[#a08060] leading-snug">
+                      Clic izq. pinta · Clic der. quita la capa
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* 4. View Options Dropdown Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(m => (m === 'view' ? null : 'view'))}
+              title="Opciones de vista, zoom, cuadrícula y bloqueo del mapa"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                openMenu === 'view'
+                  ? 'bg-[#3d2512] border-[#d4a84b]/65 text-[#f2d08b]'
+                  : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#f2e0b6] hover:bg-[#3d2512]'
+              }`}
+            >
+              <i className="ph-bold ph-sliders-horizontal text-xs"></i>
+              <span className="hidden md:inline">Vista</span>
+              <i className="ph-bold ph-caret-down text-[10px] opacity-75"></i>
+            </button>
+            {openMenu === 'view' && (
+              <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[#1c120a] border border-[#8b6914]/65 shadow-2xl p-2 z-50 text-xs space-y-1">
+                <div className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                  Opciones del Tablero
+                </div>
+
+                {cfg.grid.type !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => setSnapEnabled(v => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                  >
+                    <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                      <i className="ph-bold ph-magnet text-sm text-[#4ade80]"></i>
+                      <span>Encajar a casilla (Snap)</span>
+                    </span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      snapEnabled ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                    }`}>{snapEnabled ? 'ON' : 'OFF'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setMapLocked(v => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                >
+                  <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                    <i className={`ph-bold ${mapLocked ? 'ph-lock-simple text-[#d4a84b]' : 'ph-lock-simple-open text-[#a08060]'} text-sm`}></i>
+                    <span>Fijar mapa (sin paneo)</span>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    mapLocked ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                  }`}>{mapLocked ? 'Fijo' : 'Libre'}</span>
+                </button>
+
+                {cfg.grid.type !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGrid(v => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                  >
+                    <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                      <i className="ph-bold ph-grid-four text-sm text-[#d4a84b]"></i>
+                      <span>Mostrar cuadrícula</span>
+                    </span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      showGrid ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                    }`}>{showGrid ? 'SÍ' : 'NO'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowLabels(v => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                >
+                  <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                    <i className="ph-bold ph-tag text-sm text-[#d4a84b]"></i>
+                    <span>Nombres en peanas</span>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    showLabels ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                  }`}>{showLabels ? 'SÍ' : 'NO'}</span>
+                </button>
+
+                <div className="my-1 border-t border-[#8b6914]/30" />
+                <div className="flex items-center justify-between gap-2 px-2 py-1">
+                  <span className="font-bold text-[#c9a96e] text-[11px]">Zoom</span>
+                  <div className="inline-flex items-center bg-[#2c1a0e] border border-[#8b6914]/45 rounded-lg overflow-hidden text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setZoom(z => Math.max(0.6, +(z / 1.2).toFixed(2)))}
+                      className="px-2 py-1 hover:bg-[#3d2512] font-bold"
+                      title="Alejar"
+                    >−</button>
+                    <button
+                      type="button"
+                      onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}
+                      className="px-2 py-1 font-mono text-[10.5px] hover:bg-[#3d2512]"
+                      title="Restablecer vista"
+                    >{Math.round(zoom * 100)}%</button>
+                    <button
+                      type="button"
+                      onClick={() => setZoom(z => Math.min(4.5, +(z * 1.2).toFixed(2)))}
+                      className="px-2 py-1 hover:bg-[#3d2512] font-bold"
+                      title="Acercar"
+                    >+</button>
+                  </div>
+                </div>
+                {scaleText && (
+                  <div className="px-2 pt-0.5 text-[10px] text-[#a08060] flex items-center gap-1">
+                    <i className="ph-bold ph-ruler text-[10px]"></i>
+                    <span>Escala: {scaleText}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 5. Direct 1-click actions: Save, Sidebar, Close */}
+          {activeMap && (
+            <button
+              type="button"
+              onClick={handleSaveBoardConfig}
+              title="Guardar configuración del mapa, capas y posición de las peanas"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                savedFlash
+                  ? 'bg-[#1a5c2a] border-[#4ade80]/60 text-white'
+                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#d4a84b]/45 text-[#f2d08b]'
+              }`}
+            >
+              <i className={`ph-bold ${savedFlash ? 'ph-check' : 'ph-floppy-disk'} text-xs`}></i>
+              {savedFlash && <span className="hidden sm:inline">Guardado</span>}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(v => !v)}
+            title="Mostrar / ocultar panel de peanas"
+            className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+              sidebarOpen
+                ? 'bg-[#5c3317]/60 border-[#d4a84b]/45 text-[#f2d08b]'
+                : 'bg-[#2c1a0e] border-[#8b6914]/35 text-[#a08060]'
+            }`}
+          >
+            <i className="ph-bold ph-users-three text-xs"></i>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7a1c1c] hover:bg-[#991b1b] text-white text-xs font-bold transition-colors ml-0.5"
+          >
+            <i className="ph-bold ph-x text-xs"></i>
+            <span className="hidden sm:inline">Cerrar</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ── Main Workspace: Left Combat Drawer + Canvas + Right Token Drawer ── */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Slide-in Combat Drawer (matches CreatureInspector visual richness) */}
+        {drawerCreature && combatActions && (() => {
+          const isDrawerTurn = drawerCreature.id === activeCreatureId;
+          const isDrawerDead = (drawerCreature.currentHp ?? 1) <= 0;
+          const cardClass = isDrawerTurn
+            ? `card-active-${drawerCreature.type || 'neutral'}`
+            : `card-${drawerCreature.type || 'neutral'}`;
+          const drawerPb = drawerCreature.profBonus !== undefined && drawerCreature.profBonus !== ''
+            ? (parseInt(drawerCreature.profBonus, 10) || 2)
+            : (PROF_BONUS[Math.max(1, Math.min(20, parseInt(drawerCreature.characterLevel, 10) || 1)) - 1] ?? 2);
+          const wisScore = parseInt(drawerCreature.stats?.wis, 10);
+          const wisMod = Number.isNaN(wisScore) ? null : Math.floor((wisScore - 10) / 2);
+          const percProf = drawerCreature.skillProfs?.perception;
+          const passivePerc = wisMod === null
+            ? null
+            : 10 + wisMod + (percProf === 'expertise' ? drawerPb * 2 : percProf ? drawerPb : 0);
+          const speedText = formatDistances(`${drawerCreature.speed ?? 30} ft`, distanceUnit);
+          const hpPct = Math.max(0, Math.min(100, ((drawerCreature.currentHp || 0) / Math.max(drawerCreature.maxHp || 1, 1)) * 100));
+          const hpBarCls = hpPct > 60 ? 'hp-high' : hpPct > 30 ? 'hp-mid' : hpPct > 10 ? 'hp-low' : 'hp-crit';
+
+          return (
+          <aside
+            onPointerDown={e => e.stopPropagation()}
+            className="w-[390px] max-w-[94vw] flex-shrink-0 bg-[#f2e8d5] text-[#2c1a0e] border-r-2 border-[#8b6914]/60 flex flex-col overflow-hidden shadow-2xl z-30 select-text"
+          >
+            {/* Rich Drawer Header with card-{type} gradient, HealthOrb, chips, saves & conditions */}
+            <div className={`${cardClass} p-3 border-b border-[#8b6914]/45 space-y-2.5`}>
+              {/* Row 1: TokenAvatar + Name/Class + HealthOrb + Close */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {drawerCreature.token ? (
+                    <TokenAvatar
+                      token={drawerCreature.token}
+                      tokenFrame={drawerCreature.tokenFrame || 'auto'}
+                      tokenMode={drawerCreature.tokenMode || 'circle'}
+                      creatureType={drawerCreature.type}
+                      name={drawerCreature.name}
+                      size="sm"
+                      isDead={isDrawerDead}
+                    />
+                  ) : (() => {
+                    const st = TYPE_RING[drawerCreature.type] || TYPE_RING.neutral;
+                    return (
+                      <div
+                        className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center flex-shrink-0 shadow"
+                        style={{ border: `2px solid ${st.border}`, backgroundColor: st.bg }}
+                      >
+                        <span className="text-[10px] font-cinzel font-black" style={{ color: st.text }}>
+                          {getInitials(drawerCreature.name)}
+                        </span>
+                      </div>
+                    );
+                  })()}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-cinzel font-bold text-sm text-[#2c1a0e] truncate leading-tight">
+                        {drawerCreature.name}
+                      </span>
+                      {isDrawerTurn && (
+                        <span className="text-[8.5px] font-black px-1.5 py-px rounded bg-[#d4a84b] text-[#1a0e05] flex-shrink-0">
+                          TURNO
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-[#6b4c2a] truncate">
+                      {drawerCreature.characterClass
+                        ? `${drawerCreature.characterClass}${drawerCreature.characterLevel ? ` Nv.${drawerCreature.characterLevel}` : ''}`
+                        : (TYPE_RING[drawerCreature.type]?.label || 'Criatura')}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <HealthOrb
+                      currentHp={drawerCreature.currentHp ?? 0}
+                      maxHp={drawerCreature.maxHp ?? 0}
+                      tempHp={drawerCreature.tempHp || 0}
+                      size="md"
+                      isTurn={isDrawerTurn}
+                    />
+                    <div className="leading-none">
+                      <div className="font-mono font-black text-xs text-[#2c1a0e]">
+                        {drawerCreature.currentHp ?? 0}
+                        <span className="text-[10px] font-bold text-[#8a6d50]">/{drawerCreature.maxHp ?? 0}</span>
+                      </div>
+                      {(drawerCreature.tempHp || 0) > 0 && (
+                        <div className="font-mono text-[9.5px] font-bold text-[#1a3a6b]">
+                          +{drawerCreature.tempHp} temp
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCombatDrawerId(null)}
+                    title="Cerrar panel de combate (Esc)"
+                    className="p-1 rounded-lg text-[#5c3317] hover:bg-[#d8c290] transition-colors"
+                  >
+                    <i className="ph-bold ph-x text-sm"></i>
+                  </button>
+                </div>
+              </div>
+
+              {/* Slim HP Bar */}
+              <div className="h-1.5 w-full rounded-full bg-[#2c1a0e]/20 overflow-hidden">
+                <div className={`hp-bar-fill ${hpBarCls} h-full rounded-full transition-all duration-300`} style={{ width: `${hpPct}%` }} />
+              </div>
+
+              {/* Row 2: Tactical chips (CA, Speed, Temp HP, PP) + Quick Damage / Heal */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#faf4e8]/90 text-[#2c1a0e] px-2 py-0.5 rounded-lg border border-[#8b6914]/35" title="Clase de Armadura">
+                  <i className="ph-bold ph-shield text-xs text-[#6b4c2a]"></i>
+                  <span className="font-mono">{drawerCreature.ac || '—'}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#faf4e8]/90 text-[#2c1a0e] px-2 py-0.5 rounded-lg border border-[#8b6914]/35" title="Velocidad de movimiento">
+                  <i className="ph-bold ph-person-simple-run text-xs text-[#6b4c2a]"></i>
+                  <span className="font-mono">{speedText}</span>
+                </span>
+                {passivePerc !== null && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#faf4e8]/90 text-[#5c3317] px-2 py-0.5 rounded-lg border border-[#8b6914]/35" title="Percepción Pasiva">
+                    <i className="ph-bold ph-eye text-xs text-[#8b6914]"></i>
+                    <span className="font-mono">{passivePerc}</span>
+                  </span>
+                )}
+                <div className="flex items-center gap-1 ml-auto">
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="PG"
+                    value={drawerHpInput}
+                    onChange={e => setDrawerHpInput(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') applyDrawerHp(true); }}
+                    className="w-14 text-center bg-white border border-[#8b6914]/45 rounded-lg px-1.5 py-0.5 text-xs font-mono font-bold text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => applyDrawerHp(true)}
+                    disabled={!drawerHpInput}
+                    title="Aplicar daño"
+                    className="inline-flex items-center gap-0.5 py-0.5 px-2 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1010] text-white text-[10.5px] font-bold disabled:opacity-35 transition-colors"
+                  >
+                    <i className="ph-bold ph-sword text-[11px]"></i>
+                    <span>−</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyDrawerHp(false)}
+                    disabled={!drawerHpInput}
+                    title="Aplicar curación"
+                    className="inline-flex items-center gap-0.5 py-0.5 px-2 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-white text-[10.5px] font-bold disabled:opacity-35 transition-colors"
+                  >
+                    <i className="ph-bold ph-heart text-[11px]"></i>
+                    <span>+</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 3: Ultra-compact 1-line Saving Throws strip (1-click d20 save roll!) */}
+              <div className="grid grid-cols-6 gap-1">
+                {SAVE_STATS.map(({ key, label }) => {
+                  const score = parseInt(drawerCreature.stats?.[key], 10);
+                  const hasScore = !Number.isNaN(score);
+                  const mod = hasScore ? Math.floor((score - 10) / 2) : null;
+                  const isProf = Boolean(drawerCreature.savingThrowProfs?.[key]);
+                  const saveVal = mod !== null ? (isProf ? mod + drawerPb : mod) : null;
+                  const saveStr = saveVal === null ? '—' : (saveVal >= 0 ? `+${saveVal}` : `${saveVal}`);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={saveVal === null}
+                      onClick={() => {
+                        if (saveVal === null) return;
+                        const notation = saveVal >= 0 ? `1d20+${saveVal}` : `1d20${saveVal}`;
+                        rollDice(notation, `Salvación ${label} — ${drawerCreature.name}`);
+                      }}
+                      title={
+                        hasScore
+                          ? `Tirar Salvación de ${label} (${saveStr}) · ${label} ${score}${isProf ? ` · Competente (+${drawerPb})` : ''}`
+                          : `${label} sin puntuar`
+                      }
+                      className={`py-0.5 px-1 rounded border text-center leading-tight transition-colors active:scale-95 disabled:opacity-45 ${
+                        isProf
+                          ? 'bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 border-[#1a3a6b]/45 text-[#1a3a6b]'
+                          : 'bg-[#faf4e8]/80 hover:bg-[#e8d4a8] border-[#8b6914]/30 text-[#5c3317]'
+                      }`}
+                    >
+                      <div className="text-[8px] font-bold uppercase tracking-tight opacity-80">{label}</div>
+                      <div className="text-[10.5px] font-mono font-black">{saveStr}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Row 4: Full Conditions strip (with timers, Exhaustion level & Concentration spell) */}
+              <div className="flex items-center gap-1 flex-wrap">
+                {(drawerCreature.conditions || []).filter(c => c !== 'Concentración').map(cond => {
+                  const dur = drawerCreature.conditionDurations?.[cond] || 0;
+                  const isExh = cond === 'Agotado';
+                  const exhLv = Math.max(1, Math.min(6, Number(drawerCreature.exhaustionLevel) || 1));
+                  return (
+                    <div
+                      key={cond}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a3c10]/12 text-[#7a3c10] border border-[#7a3c10]/35"
+                    >
+                      <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[10px]`}></i>
+                      <span>{cond}</span>
+                      {isExh && (
+                        <button
+                          type="button"
+                          onClick={() => combatActions.onUpdate?.(drawerCreature.id, { exhaustionLevel: exhLv >= 6 ? 1 : exhLv + 1 })}
+                          title={`Agotado Nivel ${exhLv} — clic para subir nivel`}
+                          className="px-1 rounded bg-[#7a1c1c]/15 hover:bg-[#7a1c1c]/30 text-[#7a1c1c] font-mono text-[9.5px]"
+                        >
+                          Nv.{exhLv}
+                        </button>
+                      )}
+                      {combatActions.onSetConditionDuration && (
+                        <button
+                          type="button"
+                          onClick={() => combatActions.onSetConditionDuration(drawerCreature.id, cond, dur >= 10 ? 0 : dur + 1)}
+                          onContextMenu={e => { e.preventDefault(); combatActions.onSetConditionDuration(drawerCreature.id, cond, 0); }}
+                          title={dur > 0 ? `Expira en ${dur} turno(s) (clic: +1 · clic der.: quitar)` : 'Añadir duración en turnos'}
+                          className={`px-1 rounded font-mono text-[9.5px] transition-colors ${
+                            dur > 0 ? 'bg-[#3d2512] text-[#f2e0b6]' : 'text-[#8b6914] hover:bg-[#8b6914]/20'
+                          }`}
+                        >
+                          {dur > 0 ? `${dur}t` : <i className="ph-bold ph-timer text-[9.5px]"></i>}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => combatActions.onToggleCondition?.(drawerCreature.id, cond)}
+                        title={`Quitar ${cond}`}
+                        className="opacity-65 hover:opacity-100 hover:text-[#7a1c1c]"
+                      >
+                        <i className="ph-bold ph-x text-[9px]"></i>
+                      </button>
+                    </div>
+                  );
+                })}
+                {(drawerCreature.conditions || []).includes('Concentración') && (
+                  <button
+                    type="button"
+                    onClick={() => combatActions.onUpdate?.(drawerCreature.id, {
+                      conditions: (drawerCreature.conditions || []).filter(c => c !== 'Concentración'),
+                      concentrationSpell: '',
+                    })}
+                    title="Clic para terminar Concentración"
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] border border-[#4a1c6b]/40 max-w-[180px]"
+                  >
+                    <i className="ph-bold ph-brain text-[10px] flex-shrink-0"></i>
+                    <span className="truncate">
+                      {drawerCreature.concentrationSpell ? `Conc.: ${drawerCreature.concentrationSpell}` : 'Concentración'}
+                    </span>
+                    <i className="ph-bold ph-x text-[8px] opacity-60 flex-shrink-0"></i>
+                  </button>
+                )}
+                <select
+                  value=""
+                  onChange={e => {
+                    if (e.target.value) combatActions.onToggleCondition?.(drawerCreature.id, e.target.value);
+                  }}
+                  className="bg-[#faf4e8] text-[#6b4c2a] text-[10px] font-bold uppercase rounded border border-[#8b6914]/40 px-1.5 py-0.5 cursor-pointer focus:outline-none"
+                >
+                  <option value="">+ Estado</option>
+                  {CONDITIONS.filter(c => !(drawerCreature.conditions || []).includes(c)).map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Row 5: Drawer tabs (Combate / Magia / Clase / Perfil / Especial) */}
+              <div className="grid grid-cols-5 gap-1 pt-0.5">
+                {DRAWER_TABS.map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setDrawerTab(t.id)}
+                    title={t.label}
+                    className={`inline-flex items-center justify-center gap-0.5 py-1 px-1 rounded-lg text-[10px] font-cinzel font-bold transition-colors ${
+                      drawerTab === t.id
+                        ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
+                        : 'bg-[#faf4e8]/75 text-[#5c3317] hover:bg-[#faf4e8]'
+                    }`}
+                  >
+                    <i className={`ph-bold ${t.icon} text-[11px]`}></i>
+                    <span className="truncate">{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Drawer Body: Full ExpandableDetails */}
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
+              <ExpandableDetails
+                inInspector
+                narrow
+                creature={drawerCreature}
+                activeTab={drawerTab}
+                onUpdate={combatActions.onUpdate}
+                onToggleResistance={combatActions.onToggleResistance}
+                onToggleImmunity={combatActions.onToggleImmunity}
+                onToggleVulnerability={combatActions.onToggleVulnerability}
+                onToggleArmorProf={combatActions.onToggleArmorProf}
+                onToggleWeaponProf={combatActions.onToggleWeaponProf}
+                onUpdateWeapon={combatActions.onUpdateWeapon}
+                onAddWeapon={combatActions.onAddWeapon}
+                onRemoveWeapon={combatActions.onRemoveWeapon}
+                onAddSpell={combatActions.onAddSpell}
+                onAddSpells={combatActions.onAddSpells}
+                onRemoveSpell={combatActions.onRemoveSpell}
+                onSetCharacterClass={combatActions.onSetCharacterClass}
+                onSetCreatureLevel={combatActions.onSetCreatureLevel}
+                onUpdateClassResource={combatActions.onUpdateClassResource}
+                onUpdateClassResourceMax={combatActions.onUpdateClassResourceMax}
+                onSyncClassResources={combatActions.onSyncClassResources}
+                onCleanEmptyWeapons={combatActions.onCleanEmptyWeapons}
+                onApplyRest={combatActions.onApplyRest}
+                onAddItem={combatActions.onAddItem}
+                onRemoveItem={combatActions.onRemoveItem}
+                onUpdateItem={combatActions.onUpdateItem}
+                onAddNote={combatActions.onAddNote}
+                onRemoveNote={combatActions.onRemoveNote}
+                onUpdateNote={combatActions.onUpdateNote}
+              />
+            </div>
+          </aside>
+          );
+        })()}
+
+        {/* Interactive Map Viewport */}
+        <div
+          ref={viewportRef}
+          onWheel={handleWheel}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerUp}
+          onPointerCancel={handleViewportPointerUp}
+          className={`flex-1 min-w-0 relative overflow-hidden flex items-center justify-center bg-[#090604] ${
+            isAreaTool || isBrushTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          }`}
+          style={{ touchAction: 'none' }}
+        >
+          {/* Floating contextual pill when a measurement or DM brush tool is active */}
+          {(tool !== 'move' || ruler) && activeMap && (() => {
+            const activeArea = AREA_TOOLS.find(a => a.id === tool);
+            const activeBrush = DM_BRUSH_TOOLS.find(b => b.id === tool);
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-[11px] backdrop-blur-sm"
+              >
+                {activeArea && (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#e0f2fe]">
+                    <i className={`ph-bold ${activeArea.icon} text-xs`} style={{ color: activeArea.color }}></i>
+                    <span>{activeArea.label}</span>
+                  </span>
+                )}
+                {activeBrush && (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#f3e8ff]">
+                    <i className={`ph-bold ${activeBrush.icon} text-xs text-[#c084fc]`}></i>
+                    <span>{activeBrush.label}</span>
+                  </span>
+                )}
+                {tool === 'fog' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCoverAllFog}
+                      className="px-2 py-0.5 rounded-full bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f2d08b] font-bold text-[10px]"
+                    >
+                      Cubrir todo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRevealAllFog}
+                      className="px-2 py-0.5 rounded-full bg-[#1a5c2a]/80 hover:bg-[#1a5c2a] border border-[#4ade80]/40 text-white font-bold text-[10px]"
+                    >
+                      Revelar todo
+                    </button>
+                  </>
+                )}
+                {tool === 'elevation' && (
+                  <select
+                    value={elevationValue}
+                    onChange={e => setElevationValue(parseInt(e.target.value, 10) || 0)}
+                    className="bg-[#2c1a0e] border border-[#34d399]/50 rounded-full px-2 py-0.5 text-[10px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
+                  >
+                    {[5, 10, 15, 20, 30, -5, -10, -20].map(v => (
+                      <option key={v} value={v} className="bg-[#2c1a0e] text-[#f2e0b6]">
+                        {v > 0 ? `+${v} ft` : `${v} ft`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {ruler && (
+                  <button
+                    type="button"
+                    onClick={() => setRuler(null)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#7a1c1c]/85 hover:bg-[#991b1b] text-white font-bold text-[10px]"
+                  >
+                    <i className="ph-bold ph-trash text-[10px]"></i>
+                    <span>Quitar área</span>
+                  </button>
+                )}
+                {tool !== 'move' && (
+                  <button
+                    type="button"
+                    onClick={() => setTool('move')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] font-bold text-[10px]"
+                  >
+                    <i className="ph-bold ph-check text-[10px]"></i>
+                    <span>Listo</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+          {!activeMap ? (
+            <div className="text-center max-w-sm px-6 space-y-2 text-[#c9a96e]">
+              <i className="ph-bold ph-map-trifold text-4xl opacity-60"></i>
+              <h4 className="font-cinzel font-bold text-base text-[#f2e0b6]">Sin mapas en tus Módulos</h4>
+              <p className="text-xs opacity-80 leading-relaxed">
+                Sube primero un mapa en la pestaña <strong>Módulos → Recursos</strong> (puedes configurarle cuadrícula de cuadrados o hexágonos) y luego ábrelo aquí para colocar las peanas del encuentro.
+              </p>
+            </div>
+          ) : loadingImg ? (
+            <div className="flex items-center gap-2 text-xs text-[#d4a84b]">
+              <i className="ph-bold ph-circle-notch animate-spin text-base"></i>
+              <span>Cargando mapa…</span>
+            </div>
+          ) : (
+            <div
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transformOrigin: 'center center',
+              }}
+            >
+              <div
+                ref={mapBoxRef}
+                className="relative overflow-hidden shadow-2xl border border-[#8b6914]/40 bg-[#120c07]"
+                style={{
+                  width: `${fittedBox.width}px`,
+                  height: `${fittedBox.height}px`,
+                }}
+              >
+                {/* Cropped & rotated map image */}
+                {imageSrc && (
+                  <div style={metrics.stageStyle} className="pointer-events-none">
+                    <img
+                      src={imageSrc}
+                      alt={activeMap.title}
+                      draggable={false}
+                      onLoad={e => {
+                        const nw = e.currentTarget.naturalWidth;
+                        const nh = e.currentTarget.naturalHeight;
+                        if (nw > 0 && nh > 0) setNatSize({ w: nw, h: nh });
+                      }}
+                      style={metrics.imgStyle}
+                    />
+                  </div>
+                )}
+
+                {/* SVG Grid overlay */}
+                {gridGeom && (
+                  <svg
+                    viewBox={`0 0 ${refW} ${refH}`}
+                    preserveAspectRatio="xMidYMid meet"
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  >
+                    <path
+                      d={gridGeom.pathD}
+                      fill="none"
+                      stroke={cfg.grid.color}
+                      strokeOpacity={cfg.grid.opacity}
+                      strokeWidth={cfg.grid.lineWidth}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    {gridGeom.labels.map((lbl, i) => (
+                      <text
+                        key={i}
+                        x={lbl.x}
+                        y={lbl.y}
+                        fill={cfg.grid.color}
+                        fillOpacity={Math.min(1, cfg.grid.opacity + 0.3)}
+                        fontSize={gridGeom.fontSize}
+                        fontWeight="700"
+                        textAnchor={lbl.anchor}
+                        style={{ textShadow: '0 1px 2px rgba(0,0,0,0.85)' }}
+                      >
+                        {lbl.text}
+                      </text>
+                    ))}
+                  </svg>
+                )}
+
+                {/* Terrain, Cover & Elevation cell layers (below tokens) */}
+                <TacticalCellLayersSvg
+                  cellLayers={cellLayers}
+                  grid={cfg.grid}
+                  vw={refW}
+                  vh={refH}
+                  isPlayerView={false}
+                  mode="terrain"
+                />
+
+                {/* Fog of War cell layer (translucent for DM) */}
+                <TacticalCellLayersSvg
+                  cellLayers={cellLayers}
+                  grid={cfg.grid}
+                  vw={refW}
+                  vh={refH}
+                  isPlayerView={false}
+                  mode="fog"
+                />
+
+                {/* Spell Area / Ruler Measurement Template */}
+                <SpellAreaOverlaySvg
+                  template={ruler}
+                  grid={cfg.grid}
+                  vw={refW}
+                  vh={refH}
+                />
+
+                {/* Live Movement Overlay SVG */}
+                {draggingToken && dragMeasure ? (
+                  <svg
+                    viewBox={`0 0 ${refW} ${refH}`}
+                    preserveAspectRatio="xMidYMid meet"
+                    className="absolute inset-0 w-full h-full pointer-events-none z-25"
+                  >
+                    {(() => {
+                      const x1 = draggingToken.startX * refW;
+                      const y1 = draggingToken.startY * refH;
+                      const x2 = draggingToken.curX * refW;
+                      const y2 = draggingToken.curY * refH;
+                      const mx = (x1 + x2) / 2;
+                      const my = (y1 + y2) / 2;
+                      const boxW = Math.max(118, dragMeasure.label.length * 7.2 + 18);
+                      return (
+                        <g>
+                          <line
+                            x1={x1} y1={y1} x2={x2} y2={y2}
+                            stroke={dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15'}
+                            strokeWidth="3"
+                            strokeDasharray="8 5"
+                          />
+                          <circle cx={x1} cy={y1} r="5" fill="#facc15" opacity="0.8" />
+                          <rect
+                            x={mx - boxW / 2}
+                            y={my - 26}
+                            width={boxW}
+                            height="22"
+                            rx="6"
+                            fill="rgba(26,14,5,0.92)"
+                            stroke={dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15'}
+                            strokeWidth="1.2"
+                          />
+                          <text
+                            x={mx}
+                            y={my - 11}
+                            textAnchor="middle"
+                            fill="#fef08a"
+                            fontSize="11.5"
+                            fontWeight="800"
+                          >
+                            {dragMeasure.label}
+                          </text>
+                        </g>
+                      );
+                    })()}
+                  </svg>
+                ) : null}
+
+                {/* Snap destination ghost ring while dragging a token */}
+                {draggingToken && draggingToken.moved && snapEnabled && cfg.grid.type !== 'none' && (() => {
+                  const ghostDiameter = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, draggingToken.size || 1));
+                  return (
+                    <div
+                      className="pointer-events-none rounded-full"
+                      style={{
+                        position: 'absolute',
+                        left: `${draggingToken.curX * 100}%`,
+                        top: `${draggingToken.curY * 100}%`,
+                        width: `${ghostDiameter}px`,
+                        height: `${ghostDiameter}px`,
+                        transform: 'translate(-50%, -50%)',
+                        zIndex: 18,
+                        border: '2px dashed rgba(250, 204, 21, 0.85)',
+                        backgroundColor: 'rgba(250, 204, 21, 0.14)',
+                        boxShadow: '0 0 12px rgba(250, 204, 21, 0.3)',
+                        transition: 'left 110ms cubic-bezier(0.22, 1, 0.36, 1), top 110ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
+                    />
+                  );
+                })()}
+
+                {/* Placed Creature Tokens Layer */}
+                {placedCreatures.map(c => {
+                  const entry = placements[c.id];
+                  if (!entry) return null;
+                  const isDragging = draggingToken?.creatureId === c.id && draggingToken?.moved;
+                  const posX = isDragging ? draggingToken.rawX : entry.x;
+                  const posY = isDragging ? draggingToken.rawY : entry.y;
+                  const sizeSquares = entry.size || 1;
+                  const diameter = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, sizeSquares));
+                  const isActiveTurn = c.id === activeCreatureId;
+                  const isSelected = c.id === selectedCreatureId;
+                  const isDead = (c.currentHp ?? 1) <= 0;
+                  const hpPct = Math.max(0, Math.min(100, ((c.currentHp || 0) / Math.max(c.maxHp || 1, 1)) * 100));
+                  const style = TYPE_RING[c.type] || TYPE_RING.neutral;
+
+                  return (
+                    <div
+                      key={c.id}
+                      onPointerDown={e => handleTokenPointerDown(e, c.id)}
+                      onDoubleClick={e => { e.stopPropagation(); openCombatDrawer(c.id, 'combate'); }}
+                      style={{
+                        position: 'absolute',
+                        left: `${posX * 100}%`,
+                        top: `${posY * 100}%`,
+                        width: `${diameter}px`,
+                        height: `${diameter}px`,
+                        transform: `translate(-50%, -50%) scale(${isDragging ? 1.09 : 1})`,
+                        zIndex: isDragging ? 40 : isActiveTurn ? 30 : isSelected ? 25 : 15,
+                        opacity: entry.hidden ? 0.48 : 1,
+                        transition: isDragging
+                          ? 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), filter 140ms ease'
+                          : 'left 210ms cubic-bezier(0.22, 1, 0.36, 1), top 210ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms ease, height 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease',
+                        filter: isDragging ? 'drop-shadow(0 12px 14px rgba(0,0,0,0.65))' : undefined,
+                        willChange: isDragging ? 'left, top, transform' : undefined,
+                      }}
+                      title={`${c.name} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`}
+                      className="group cursor-grab active:cursor-grabbing"
+                    >
+                      {/* Active turn pulsing halo */}
+                      {isActiveTurn && (
+                        <div
+                          className="absolute -inset-1.5 rounded-full animate-pulse pointer-events-none"
+                          style={{
+                            boxShadow: '0 0 0 3px #facc15, 0 0 18px 4px rgba(250,204,21,0.75)',
+                          }}
+                        />
+                      )}
+
+                      {/* Circular token body */}
+                      <div
+                        className="w-full h-full rounded-full overflow-hidden flex items-center justify-center relative shadow-lg"
+                        style={{
+                          border: `${isSelected ? 3 : 2.5}px ${entry.hidden ? 'dashed' : 'solid'} ${isSelected ? '#facc15' : style.border}`,
+                          backgroundColor: style.bg,
+                          filter: isDead ? 'grayscale(0.95) brightness(0.65)' : undefined,
+                        }}
+                      >
+                        {c.token ? (
+                          <img
+                            src={c.token}
+                            alt={c.name}
+                            draggable={false}
+                            className="w-full h-full object-cover pointer-events-none"
+                          />
+                        ) : (
+                          <span
+                            className="font-cinzel font-black leading-none select-none"
+                            style={{
+                              color: style.text,
+                              fontSize: `${Math.max(9, Math.round(diameter * 0.36))}px`,
+                            }}
+                          >
+                            {getInitials(c.name)}
+                          </span>
+                        )}
+
+                        {isDead && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                            <i
+                              className="ph-fill ph-skull text-white/90"
+                              style={{ fontSize: `${Math.max(12, Math.round(diameter * 0.48))}px` }}
+                            ></i>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Hidden eye-slash badge */}
+                      {entry.hidden && (
+                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#1a120b] border border-[#d4a84b] flex items-center justify-center text-[#f2d08b] shadow">
+                          <i className="ph-bold ph-eye-slash text-[9px]"></i>
+                        </span>
+                      )}
+
+                      {/* Compact HP bar below token */}
+                      <div className="absolute left-1/2 -translate-x-1/2 -bottom-1.5 w-[88%] h-1.5 rounded-full bg-black/80 border border-black/90 overflow-hidden pointer-events-none">
+                        <div
+                          className={`h-full transition-all ${
+                            hpPct > 60 ? 'bg-emerald-400' : hpPct > 30 ? 'bg-amber-400' : 'bg-red-500'
+                          }`}
+                          style={{ width: `${hpPct}%` }}
+                        />
+                      </div>
+
+                      {/* Name pill */}
+                      {showLabels && (
+                        <div
+                          className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-1.5 py-px rounded bg-black/80 text-[#f2e0b6] font-bold whitespace-nowrap pointer-events-none border border-[#8b6914]/40"
+                          style={{ fontSize: '9.5px', lineHeight: 1.25 }}
+                        >
+                          {c.name}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Selected Token Floating Inspector Bar */}
+          {selectedCreature && selectedPlacement && (() => {
+            const curCell = cfg.grid.type !== 'none'
+              ? (() => {
+                  const s = snapPointToGrid(selectedPlacement.x, selectedPlacement.y, cfg.grid, refW, refH, 1);
+                  return cellLayers[cellKey(s.col, s.row)] || null;
+                })()
+              : null;
+            return (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 flex-wrap px-3 py-2 rounded-xl bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-xs max-w-[94%]"
+            >
+              <span className="font-cinzel font-bold text-[#f2e0b6]">{selectedCreature.name}</span>
+              <span className="text-[11px] font-mono text-[#c9a96e]">
+                PG {selectedCreature.currentHp ?? 0}/{selectedCreature.maxHp ?? 0} · CA {selectedCreature.ac || '—'}
+              </span>
+              {curCell?.difficult && (
+                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-200 border border-amber-500/50">
+                  Terreno difícil ×2
+                </span>
+              )}
+              {curCell?.cover === 'half' && (
+                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-200 border border-sky-400/50">
+                  ½ Cobertura (+2 CA/DES)
+                </span>
+              )}
+              {curCell?.cover === 'three-quarters' && (
+                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-blue-900/70 text-blue-100 border border-blue-400/60">
+                  ¾ Cobertura (+5 CA/DES)
+                </span>
+              )}
+              {typeof curCell?.elevation === 'number' && curCell.elevation !== 0 && (
+                <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-200 border border-emerald-400/50">
+                  {curCell.elevation > 0 ? `Altura +${curCell.elevation}ft (Ventaja dist.)` : `Hondonada ${curCell.elevation}ft`}
+                </span>
+              )}
+
+              {/* Size buttons 1×1..4×4 */}
+              <div className="inline-flex items-center rounded-lg overflow-hidden border border-[#8b6914]/45 bg-[#2c1a0e]">
+                {TOKEN_SIZES.map(sz => (
+                  <button
+                    key={sz.squares}
+                    type="button"
+                    onClick={() => setTokenSize(selectedCreature.id, sz.squares)}
+                    title={sz.label}
+                    className={`px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                      (selectedPlacement.size || 1) === sz.squares
+                        ? 'bg-[#d4a84b] text-[#1a0e05]'
+                        : 'text-[#c9a96e] hover:bg-[#3d2512]'
+                    }`}
+                  >
+                    {sz.short}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openCombatDrawer(selectedCreature.id, 'combate')}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] text-[10.5px] font-bold transition-colors"
+                title="Abrir panel de Combate y acciones"
+              >
+                <i className="ph-bold ph-sword text-xs"></i>
+                Combate
+              </button>
+
+              {/* Assign NPC / Summon / Group control to a Player */}
+              {selectedCreature.type !== 'player' && playerCreatures.length > 0 && combatActions?.onUpdate && (
+                <div className="inline-flex items-center gap-1">
+                  <select
+                    value={selectedCreature.controlledBy || ''}
+                    onChange={e => handleAssignControl(selectedCreature.id, e.target.value, false)}
+                    title="Asignar el movimiento de esta peana a un Jugador"
+                    className="bg-[#2c1a0e] border border-[#38bdf8]/50 rounded-lg px-2 py-0.5 text-[10.5px] font-bold text-[#e0f2fe] focus:outline-none cursor-pointer"
+                  >
+                    <option value="" className="bg-[#2c1a0e] text-[#f2e0b6]">Control: DM</option>
+                    {playerCreatures.map(p => (
+                      <option key={p.id} value={p.id} className="bg-[#2c1a0e] text-[#e0f2fe]">
+                        Control: {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedCreature.groupId && selectedCreature.controlledBy && (
+                    <button
+                      type="button"
+                      onClick={() => handleAssignControl(selectedCreature.id, selectedCreature.controlledBy, true)}
+                      title="Asignar todo el grupo al mismo jugador"
+                      className="px-1.5 py-0.5 rounded-lg bg-[#1a3a6b] hover:bg-[#1e4b8a] text-[#e0f2fe] border border-[#38bdf8]/50 text-[10px] font-bold transition-colors"
+                    >
+                      + Grupo
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => toggleTokenHidden(selectedCreature.id)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10.5px] font-bold transition-colors ${
+                  selectedPlacement.hidden
+                    ? 'bg-[#4a1c6b] border-[#c084fc]/50 text-[#f3e8ff]'
+                    : 'bg-[#2c1a0e] border-[#8b6914]/45 text-[#c9a96e] hover:bg-[#3d2512]'
+                }`}
+              >
+                <i className={`ph-bold ${selectedPlacement.hidden ? 'ph-eye-slash' : 'ph-eye'} text-xs`}></i>
+                {selectedPlacement.hidden ? 'Oculto' : 'Visible'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => removeFromBoard(selectedCreature.id)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#7a1c1c]/80 hover:bg-[#991b1b] text-white text-[10.5px] font-bold transition-colors"
+                title="Quitar peana del mapa"
+              >
+                <i className="ph-bold ph-trash text-xs"></i>
+                Quitar
+              </button>
+            </div>
+            );
+          })()}
+        </div>
+
+        {/* ── Right Sidebar: Encounter Tokens ── */}
+        {sidebarOpen && (
+          <aside className="w-72 flex-shrink-0 bg-[#181009] border-l border-[#8b6914]/40 flex flex-col overflow-hidden">
+            <div className="p-3 border-b border-[#8b6914]/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-cinzel font-bold text-xs text-[#f2e0b6]">Peanas del Encuentro</div>
+                  <div className="text-[10px] text-[#a08060]">
+                    {placedCreatures.length} en el mapa · {unplacedCreatures.length} sin colocar
+                    {combatActions?.onLinkGroup && creatures.length >= 2 && (
+                      <span className="block text-[9px] opacity-80">Ctrl / Shift + clic para vincular</span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {combatActions?.onLinkGroup && creatures.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkMode(v => !v);
+                        setLinkSelectedIds([]);
+                        setLinkGroupName('');
+                      }}
+                      title="Vincular varias criaturas en un grupo de iniciativa"
+                      className={`px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
+                        linkMode
+                          ? 'bg-[#1a3a6b] border-[#38bdf8]/60 text-[#e0f2fe]'
+                          : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#f2d08b]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-link text-xs"></i>
+                    </button>
+                  )}
+                  {activeMap && unplacedCreatures.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={placeAllEncounter}
+                      className="px-2 py-1 rounded-lg bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] text-[10px] font-bold transition-colors whitespace-nowrap"
+                      title="Colocar todas las criaturas del encuentro en el mapa"
+                    >
+                      + Todos
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {(linkMode || linkSelectedIds.length > 0) && (
+                <div className="rounded-lg bg-[#22160c] border border-[#38bdf8]/40 p-2 space-y-1.5">
+                  <div className="text-[10px] font-bold text-[#e0f2fe]">
+                    {linkSelectedIds.length >= 2
+                      ? `${linkSelectedIds.length} criaturas seleccionadas para vincular`
+                      : `Ctrl / Shift + clic o marca 2+ criaturas (${linkSelectedIds.length} sel.)`}
+                  </div>
+                  <input
+                    type="text"
+                    value={linkGroupName}
+                    onChange={e => setLinkGroupName(e.target.value)}
+                    placeholder="Nombre del grupo (opcional)..."
+                    className="w-full bg-[#120c07] border border-[#8b6914]/45 rounded px-2 py-1 text-[11px] text-[#f2e0b6] focus:outline-none focus:border-[#38bdf8]"
+                  />
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => { setLinkMode(false); setLinkSelectedIds([]); setLinkGroupName(''); }}
+                      className="px-2 py-0.5 rounded text-[10px] font-bold text-[#a08060] hover:text-[#f2e0b6]"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={linkSelectedIds.length < 2}
+                      onClick={handleCommitLinkGroup}
+                      className="px-2.5 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#1e4b8a] text-[#e0f2fe] text-[10px] font-bold disabled:opacity-35 transition-colors"
+                    >
+                      Vincular ({linkSelectedIds.length})
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2.5 space-y-3">
+              {/* Placed tokens */}
+              {placedCreatures.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[9.5px] uppercase font-bold text-[#d4a84b] tracking-wider px-0.5">
+                    <span>En el mapa ({placedCreatures.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => updatePlacements({})}
+                      className="text-[9.5px] text-[#ef4444] hover:underline font-bold"
+                    >
+                      Vaciar mapa
+                    </button>
+                  </div>
+                  {(() => {
+                    const renderPlacedRow = (c, inGroup = false) => {
+                      const entry = placements[c.id];
+                      const style = TYPE_RING[c.type] || TYPE_RING.neutral;
+                      const isActive = c.id === activeCreatureId;
+                      const isSelected = c.id === selectedCreatureId;
+                      const isDead = (c.currentHp ?? 1) <= 0;
+                      const controller = c.controlledBy ? creatureMap.get(c.controlledBy) : null;
+                      const isLinkChecked = linkSelectedIds.includes(c.id);
+                      return (
+                        <div
+                          key={c.id}
+                          onClick={e => handleSidebarCreatureClick(e, c.id, true)}
+                          title="Clic: Combate · Ctrl/Shift + clic: seleccionar para vincular en grupo"
+                          className={`rounded-lg ${inGroup ? 'p-1.5' : 'p-2'} border transition-colors cursor-pointer ${
+                            isLinkChecked
+                              ? 'bg-[#1a3a6b]/40 border-[#38bdf8]/80'
+                              : isSelected
+                                ? 'bg-[#3d2512] border-[#facc15]/70'
+                                : isActive
+                                  ? 'bg-[#2c1d0f] border-[#d4a84b]/70'
+                                  : inGroup
+                                    ? 'bg-[#1a1109]/85 border-[#8b6914]/25 hover:border-[#8b6914]/55'
+                                    : 'bg-[#22160c] border-[#8b6914]/30 hover:border-[#8b6914]/60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            {(linkMode || linkSelectedIds.length > 0) && (
+                              <input
+                                type="checkbox"
+                                checked={isLinkChecked}
+                                onChange={() => toggleLinkSelect(c.id)}
+                                onClick={e => e.stopPropagation()}
+                                className="accent-[#38bdf8] flex-shrink-0"
+                              />
+                            )}
+                            <div
+                              className={`${inGroup ? 'w-6 h-6' : 'w-7 h-7'} rounded-full overflow-hidden flex items-center justify-center flex-shrink-0`}
+                              style={{
+                                border: `2px solid ${style.border}`,
+                                backgroundColor: style.bg,
+                                filter: isDead ? 'grayscale(0.95)' : undefined,
+                              }}
+                            >
+                              {c.token ? (
+                                <img src={c.token} alt={c.name} className="w-full h-full object-cover" />
+                              ) : (
+                                <span className="text-[9.5px] font-cinzel font-black" style={{ color: style.text }}>
+                                  {getInitials(c.name)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1">
+                                <span className={`text-xs font-bold truncate ${isDead ? 'line-through opacity-60' : 'text-[#f2e0b6]'}`}>
+                                  {c.name}
+                                </span>
+                                {isActive && !inGroup && (
+                                  <span className="text-[8.5px] font-black px-1 rounded bg-[#facc15] text-[#1a0e05]">
+                                    TURNO
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-[#a08060] font-mono flex items-center gap-1 flex-wrap">
+                                <span>PG {c.currentHp ?? 0}/{c.maxHp ?? 0} · {TOKEN_SIZES.find(s => s.squares === (entry?.size || 1))?.short}</span>
+                                {controller && (
+                                  <span className="text-[9px] font-sans font-bold px-1 rounded bg-[#1a3a6b]/70 text-[#e0f2fe]">
+                                    → {controller.name}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={e => { e.stopPropagation(); toggleTokenHidden(c.id); }}
+                              title={entry?.hidden ? 'Revelar en el mapa' : 'Ocultar en el mapa (emboscada)'}
+                              className={`p-1 rounded transition-colors ${
+                                entry?.hidden ? 'text-[#c084fc] bg-[#4a1c6b]/40' : 'text-[#a08060] hover:text-[#f2e0b6]'
+                              }`}
+                            >
+                              <i className={`ph-bold ${entry?.hidden ? 'ph-eye-slash' : 'ph-eye'} text-xs`}></i>
+                            </button>
+                            {inGroup && combatActions?.onUnlinkFromGroup && (
+                              <button
+                                type="button"
+                                onClick={e => { e.stopPropagation(); combatActions.onUnlinkFromGroup(c.id); }}
+                                title="Separar esta criatura del grupo"
+                                className="p-1 rounded text-[#a08060] hover:text-[#f2d08b]"
+                              >
+                                <i className="ph-bold ph-link-break text-xs"></i>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={e => { e.stopPropagation(); removeFromBoard(c.id); }}
+                              title="Quitar del mapa"
+                              className="p-1 rounded text-[#a08060] hover:text-[#ef4444]"
+                            >
+                              <i className="ph-bold ph-x text-xs"></i>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    };
+
+                    return groupCreaturesForSidebar(placedCreatures).map(item => {
+                      if (item.kind === 'single') return renderPlacedRow(item.creature, false);
+                      const isGroupTurn = Boolean(activeCreature?.groupId && activeCreature.groupId === item.groupId);
+                      const isCollapsed = Boolean(collapsedGroups[item.groupId]);
+                      const leadStyle = TYPE_RING[item.leadType] || TYPE_RING.neutral;
+                      return (
+                        <div
+                          key={`grp_${item.groupId}`}
+                          className={`rounded-xl border overflow-hidden transition-colors ${
+                            isGroupTurn
+                              ? 'bg-[#2c1d0f] border-[#facc15]/70 shadow-md'
+                              : 'bg-[#22160c]/90 border-[#8b6914]/45'
+                          }`}
+                        >
+                          {/* Group header */}
+                          <div
+                            onClick={() => setCollapsedGroups(prev => ({ ...prev, [item.groupId]: !prev[item.groupId] }))}
+                            className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[#3d2512]/50 transition-colors"
+                            style={{ borderLeft: `3px solid ${leadStyle.border}` }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <i className={`ph-bold ph-caret-down text-[10px] text-[#d4a84b] transition-transform ${isCollapsed ? '-rotate-90' : ''}`}></i>
+                              <i className="ph-bold ph-users-three text-xs text-[#d4a84b] flex-shrink-0"></i>
+                              <span className="text-xs font-cinzel font-bold text-[#f2e0b6] truncate">
+                                {item.groupName}
+                              </span>
+                              <span className="text-[9.5px] font-mono font-bold px-1 rounded bg-[#8b6914]/25 text-[#f2d08b]">
+                                ×{item.members.length}
+                              </span>
+                              {isGroupTurn && (
+                                <span className="text-[8.5px] font-black px-1 rounded bg-[#facc15] text-[#1a0e05]">
+                                  TURNO
+                                </span>
+                              )}
+                            </div>
+                            {combatActions?.onUnlinkGroup && (
+                              <button
+                                type="button"
+                                onClick={e => { e.stopPropagation(); combatActions.onUnlinkGroup(item.groupId); }}
+                                title="Desvincular todo el grupo"
+                                className="p-0.5 rounded text-[#a08060] hover:text-[#ef4444] transition-colors flex-shrink-0"
+                              >
+                                <i className="ph-bold ph-link-break text-xs"></i>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Indented subgroup members */}
+                          {!isCollapsed && (
+                            <div className="pl-3 pr-1.5 pb-1.5 pt-0.5 space-y-1 border-t border-[#8b6914]/20">
+                              <div className="pl-2 border-l-2 border-[#8b6914]/35 space-y-1">
+                                {item.members.map(m => renderPlacedRow(m, true))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
+
+              {/* Unplaced creatures */}
+              <div className="space-y-1.5">
+                <div className="text-[9.5px] uppercase font-bold text-[#a08060] tracking-wider px-0.5">
+                  Sin colocar ({unplacedCreatures.length})
+                </div>
+                {unplacedCreatures.length === 0 ? (
+                  <p className="text-[11px] text-[#8a6d50] italic px-1">
+                    Todas las criaturas del encuentro están en el mapa.
+                  </p>
+                ) : (
+                  (() => {
+                    const renderUnplacedRow = (c, inGroup = false) => {
+                      const style = TYPE_RING[c.type] || TYPE_RING.neutral;
+                      const isLinkChecked = linkSelectedIds.includes(c.id);
+                      return (
+                        <div
+                          key={c.id}
+                          onClick={e => handleSidebarCreatureClick(e, c.id, false)}
+                          title="Ctrl/Shift + clic para seleccionar y vincular en grupo"
+                          className={`flex items-center gap-2 rounded-lg p-1.5 border cursor-pointer transition-colors ${
+                            isLinkChecked
+                              ? 'bg-[#1a3a6b]/40 border-[#38bdf8]/80'
+                              : inGroup
+                                ? 'bg-[#160e08] border-[#8b6914]/20 hover:border-[#8b6914]/45'
+                                : 'bg-[#1e140b] border-[#8b6914]/25 hover:border-[#8b6914]/50'
+                          }`}
+                        >
+                          {(linkMode || linkSelectedIds.length > 0) && (
+                            <input
+                              type="checkbox"
+                              checked={isLinkChecked}
+                              onChange={() => toggleLinkSelect(c.id)}
+                              onClick={e => e.stopPropagation()}
+                              className="accent-[#38bdf8] flex-shrink-0"
+                            />
+                          )}
+                          <div
+                            className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center flex-shrink-0"
+                            style={{ border: `1.5px solid ${style.border}`, backgroundColor: style.bg }}
+                          >
+                            {c.token ? (
+                              <img src={c.token} alt={c.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <span className="text-[9px] font-cinzel font-black" style={{ color: style.text }}>
+                                {getInitials(c.name)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-semibold text-[#f2e0b6] truncate">{c.name}</div>
+                            <div className="text-[9.5px] text-[#8a6d50]">{style.label} · PG {c.currentHp ?? 0}/{c.maxHp ?? 0}</div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!activeMap}
+                            onClick={e => { e.stopPropagation(); placeCreature(c.id); }}
+                            className="px-2 py-1 rounded bg-[#2c1a0e] hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] border border-[#8b6914]/45 text-[10px] font-bold transition-colors disabled:opacity-30"
+                          >
+                            + Poner
+                          </button>
+                        </div>
+                      );
+                    };
+
+                    return groupCreaturesForSidebar(unplacedCreatures).map(item => {
+                      if (item.kind === 'single') return renderUnplacedRow(item.creature, false);
+                      const isCollapsed = Boolean(collapsedGroups[`u_${item.groupId}`]);
+                      const leadStyle = TYPE_RING[item.leadType] || TYPE_RING.neutral;
+                      return (
+                        <div
+                          key={`ugrp_${item.groupId}`}
+                          className="rounded-xl border border-[#8b6914]/40 bg-[#1e140b]/90 overflow-hidden"
+                        >
+                          <div
+                            onClick={() => setCollapsedGroups(prev => ({ ...prev, [`u_${item.groupId}`]: !prev[`u_${item.groupId}`] }))}
+                            className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[#3d2512]/40 transition-colors"
+                            style={{ borderLeft: `3px solid ${leadStyle.border}` }}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <i className={`ph-bold ph-caret-down text-[10px] text-[#d4a84b] transition-transform ${isCollapsed ? '-rotate-90' : ''}`}></i>
+                              <i className="ph-bold ph-users-three text-xs text-[#d4a84b] flex-shrink-0"></i>
+                              <span className="text-xs font-cinzel font-bold text-[#f2e0b6] truncate">{item.groupName}</span>
+                              <span className="text-[9.5px] font-mono font-bold px-1 rounded bg-[#8b6914]/25 text-[#f2d08b]">×{item.members.length}</span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!activeMap}
+                              onClick={e => {
+                                e.stopPropagation();
+                                item.members.forEach(m => placeCreature(m.id));
+                              }}
+                              title="Colocar todo el grupo en el mapa"
+                              className="px-1.5 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] text-[9.5px] font-bold transition-colors disabled:opacity-30 flex-shrink-0"
+                            >
+                              + Grupo
+                            </button>
+                          </div>
+                          {!isCollapsed && (
+                            <div className="pl-3 pr-1.5 pb-1.5 pt-0.5 border-t border-[#8b6914]/20">
+                              <div className="pl-2 border-l-2 border-[#8b6914]/35 space-y-1">
+                                {item.members.map(m => renderUnplacedRow(m, true))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()
+                )}
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

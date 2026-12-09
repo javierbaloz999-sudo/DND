@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
+import { PlayerRequestModal } from './PlayerRequestModal.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
@@ -34,8 +35,11 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
     loading, error, ended,
     myCreature, canEdit,
     combatInfo,
+    myRequests,
     updateMyCreature,
     appendRoll,
+    submitRequest,
+    cancelRequest,
   } = usePlayerSession(sessionId, shareToken);
 
   const [activeTab,      setActiveTab]      = useState(null);
@@ -43,6 +47,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
   const [hpInput,        setHpInput]        = useState('');
   const [flashCls,       setFlashCls]       = useState('');
   const [coinToast,      setCoinToast]      = useState(null);
+  const [requestModal,   setRequestModal]   = useState(null);
   const prevCoinsRef  = useRef(null);
   const toastTimerRef = useRef(null);
 
@@ -559,75 +564,69 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
                 readOnly={!canEdit}
                 isPlayerView={true}
                 lockClassProfile={true}
+                narrow={true}
                 onUpdate={(id, fields) => upd(fields)}
                 onUpdateWeapon={(id, idx, field, value) => {
+                  if (field !== 'selectedAmmoId' && field !== 'charges') return;
                   const w = [...(myCreature.weapons || [])];
                   w[idx] = { ...w[idx], [field]: value };
                   upd({ weapons: w });
                 }}
-                onAddWeapon={(id, weapon) => upd({ weapons: [...(myCreature.weapons || []), weapon] })}
-                onRemoveWeapon={(id, idx) => upd({ weapons: (myCreature.weapons || []).filter((_, i) => i !== idx) })}
-                onToggleResistance={(id, val) => {
-                  const cur = myCreature.resistances || [];
-                  upd({ resistances: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleImmunity={(id, val) => {
-                  const cur = myCreature.immunities || [];
-                  upd({ immunities: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleVulnerability={(id, val) => {
-                  const cur = myCreature.vulnerabilities || [];
-                  upd({ vulnerabilities: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleArmorProf={(id, val) => {
-                  const cur = myCreature.armorProf || [];
-                  upd({ armorProf: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleWeaponProf={(id, val) => {
-                  const cur = myCreature.weaponProf || [];
-                  upd({ weaponProf: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onAddSpell={(id, spell) => upd({ spells: [...(myCreature.spells || []), spell] })}
+                onAddWeapon={() => {}}
+                onRemoveWeapon={() => {}}
+                onToggleResistance={() => {}}
+                onToggleImmunity={() => {}}
+                onToggleVulnerability={() => {}}
+                onToggleArmorProf={() => {}}
+                onToggleWeaponProf={() => {}}
+                onAddSpell={() => {}}
                 onAddSpells={(id, spells) => {
                   const cur = new Set(myCreature.spells || []);
                   spells.forEach(s => cur.add(s));
                   upd({ spells: [...cur] });
                 }}
                 onRemoveSpell={(id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })}
-                onSetCharacterClass={(id, cls) => upd({ characterClass: cls })}
-                onSetCreatureLevel={(id, level) => upd({ characterLevel: level })}
+                onSetCharacterClass={() => {}}
+                onSetCreatureLevel={() => {}}
                 onUpdateClassResource={(id, name, current) =>
                   upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
                 }
-                onUpdateClassResourceMax={(id, name, max) =>
-                  upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], max } } })
-                }
-                onApplyRest={(id, type) => {
-                  if (!myCreature.classResources) return;
-                  const updated = { ...myCreature.classResources };
-                  Object.entries(updated).forEach(([name, res]) => {
-                    if (type === 'long' || res.restType === type) updated[name] = { ...res, current: res.max };
-                  });
-                  upd({ classResources: updated });
-                }}
+                onUpdateClassResourceMax={() => {}}
+                onApplyRest={() => {}}
                 onAddNote={(id) => {
                   const note = { id: crypto.randomUUID?.() ?? Date.now().toString(36), text: '' };
                   upd({ notes: [...(myCreature.notes || []), note] });
                 }}
                 onRemoveNote={(id, noteId) => upd({ notes: (myCreature.notes || []).filter(n => n.id !== noteId) })}
                 onUpdateNote={(id, noteId, text) => upd({ notes: (myCreature.notes || []).map(n => n.id === noteId ? { ...n, text } : n) })}
-                onAddItem={(id) => {
-                  const item = { id: crypto.randomUUID?.() ?? Date.now().toString(36), name: '', description: '', quantity: 1, value: 0, weight: 0 };
-                  upd({ items: [...(myCreature.items || []), item] });
-                }}
+                onAddItem={() => {}}
                 onRemoveItem={(id, itemId) => upd({ items: (myCreature.items || []).filter(i => i.id !== itemId) })}
-                onUpdateItem={(id, itemId, field, value) => upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, [field]: value } : i) })}
+                onUpdateItem={(id, itemId, field, value) => {
+                  if (field !== 'quantity') return;
+                  const target = (myCreature.items || []).find(i => i.id === itemId);
+                  if (!target) return;
+                  const curQty = Number(target.quantity) || 0;
+                  const nextQty = Math.max(0, Math.min(curQty, Number(value) || 0));
+                  upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, quantity: nextQty } : i) });
+                }}
+                onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
               />
             </div>
           )}
         </div>
 
       </main>
+
+      {requestModal && (
+        <PlayerRequestModal
+          initialKind={requestModal.kind}
+          initialData={requestModal.data || {}}
+          myRequests={myRequests}
+          onSubmit={submitRequest}
+          onCancelRequest={cancelRequest}
+          onClose={() => setRequestModal(null)}
+        />
+      )}
 
       <DiceTray />
     </div>

@@ -9,6 +9,7 @@ import DiceTray from './DiceTray.jsx';
 import Header from './Header.jsx';
 import Sidebar from './Sidebar.jsx';
 import CombatList from './CombatList.jsx';
+import { DMRequestsInboxModal } from './PlayerRequestModal.jsx';
 import RollLog from './RollLog.jsx';
 
 // Lazy-loaded tabs, inspector & heavy modals (loaded on demand)
@@ -17,6 +18,7 @@ const NPCTracker         = lazy(() => import('./NPCTracker.jsx'));
 const ModulesManager     = lazy(() => import('./modules/ModulesManager.jsx'));
 const PartyTreasuryModal = lazy(() => import('./PartyTreasuryModal.jsx'));
 const ShopModal          = lazy(() => import('./ShopModal.jsx'));
+const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -37,6 +39,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
     try { return JSON.parse(localStorage.getItem('dndTracker_FollowTurn') || 'true'); } catch { return true; }
   });
   const [treasuryOpen, setTreasuryOpen] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [tacticalMapState, setTacticalMapState] = useState(null); // null | { mapId?, resource? }
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
 
   const openShop = (attitude = 2, merchantName = '') => {
@@ -258,6 +262,34 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
   const players = combat.creatures.filter(c => c.type === 'player');
 
+  const pendingRequestsCount = (sync.playerRequests || []).filter(r => r.status === 'pending').length;
+
+  const handleApprovePlayerRequest = async (req) => {
+    if (!req) return;
+    if (req.kind === 'item' && req.payload?.name) {
+      queuePlayerSync(req.creatureId, ['items']);
+      combat.addItemToCreature(req.creatureId, {
+        name: req.payload.name,
+        quantity: Math.max(1, parseInt(req.payload.quantity, 10) || 1),
+        description: req.payload.description || '',
+        value: 0,
+        weight: 0,
+      });
+    } else if (req.kind === 'spell' && req.payload?.spellName) {
+      queuePlayerSync(req.creatureId, ['spells']);
+      combat.addSpell(req.creatureId, req.payload.spellName);
+    } else if (req.kind === 'rest') {
+      queuePlayerSync(req.creatureId, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
+      combat.applyRest(req.creatureId, req.payload?.restType || 'short');
+    }
+    await sync.resolveRequest(req.id, 'approved');
+  };
+
+  const handleRejectPlayerRequest = async (req) => {
+    if (!req) return;
+    await sync.resolveRequest(req.id, 'rejected');
+  };
+
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
 
@@ -317,6 +349,72 @@ export default function DMApp({ isDark, onToggleTheme }) {
         </Suspense>
       )}
 
+      {requestsOpen && (
+        <DMRequestsInboxModal
+          requests={sync.playerRequests || []}
+          onApprove={handleApprovePlayerRequest}
+          onReject={handleRejectPlayerRequest}
+          onDismiss={sync.dismissRequest}
+          onClose={() => setRequestsOpen(false)}
+        />
+      )}
+
+      {tacticalMapState && (
+        <Suspense fallback={null}>
+          <TacticalMapModal
+            creatures={combat.creatures}
+            round={combat.round}
+            turnIndex={combat.turnIndex}
+            onNextTurn={combat.nextTurn}
+            onPrevTurn={combat.prevTurn}
+            initialMapId={tacticalMapState.mapId || null}
+            initialResource={tacticalMapState.resource || null}
+            sessionActive={sync.active}
+            tacticalBoard={sync.tacticalBoard}
+            onPublishBoard={sync.publishBoard}
+            onSyncBoardTokens={sync.syncBoardTokens}
+            onSyncBoardLayers={sync.syncBoardLayers}
+            onSetBoardSettings={sync.setBoardSettings}
+            onStopBoard={sync.stopBoard}
+            onSelectCreature={(id) => { setSelectedCreatureId(id); setInspectorTab('combate'); }}
+            combatActions={{
+              onApplyHpChange: handleApplyHpChange,
+              onToggleCondition: handleToggleCondition,
+              onSetConditionDuration: (id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); },
+              onUpdate: handleCreatureUpdate,
+              onToggleResistance: combat.toggleResistance,
+              onToggleImmunity: combat.toggleImmunity,
+              onToggleVulnerability: combat.toggleVulnerability,
+              onToggleArmorProf: (id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); },
+              onToggleWeaponProf: (id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); },
+              onUpdateWeapon: (id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); },
+              onAddWeapon: (id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); },
+              onRemoveWeapon: (id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); },
+              onAddSpell: (id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); },
+              onAddSpells: (id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); },
+              onRemoveSpell: (id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); },
+              onSetCharacterClass: (id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); },
+              onSetCreatureLevel: (id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); },
+              onUpdateClassResource: (id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); },
+              onUpdateClassResourceMax: (id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); },
+              onSyncClassResources: (id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); },
+              onCleanEmptyWeapons: (id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); },
+              onApplyRest: (id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); },
+              onAddItem: (id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); },
+              onRemoveItem: (id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); },
+              onUpdateItem: (id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); },
+              onAddNote: (id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); },
+              onRemoveNote: (id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); },
+              onUpdateNote: (id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); },
+              onLinkGroup: combat.linkCreaturesIntoGroup,
+              onUnlinkGroup: combat.unlinkGroup,
+              onUnlinkFromGroup: combat.unlinkCreatureFromGroup,
+            }}
+            onClose={() => setTacticalMapState(null)}
+          />
+        </Suspense>
+      )}
+
       <Header
         round={combat.round}
         viewMode={combat.viewMode}
@@ -330,9 +428,12 @@ export default function DMApp({ isDark, onToggleTheme }) {
         partyTreasury={party.treasury}
         onOpenTreasury={() => setTreasuryOpen(true)}
         onOpenShop={() => openShop(2, '')}
+        onOpenTacticalMap={() => setTacticalMapState({})}
         sessionActive={sync.active}
         sessionSyncing={sync.syncing}
         onStopSession={sync.stopSession}
+        pendingRequestsCount={pendingRequestsCount}
+        onOpenRequests={() => setRequestsOpen(true)}
         isDark={isDark}
         onToggleTheme={onToggleTheme}
         canUndo={combat.canUndo}
@@ -451,6 +552,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
                   onSetCreatureLevel={(id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); }}
                   onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
                   onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
+                  onSyncClassResources={(id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); }}
+                  onCleanEmptyWeapons={(id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); }}
+                  onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
                   onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
                   onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
                   onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
@@ -481,6 +585,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               sessionActive={sync.active}
               sessionId={sync.sessionId}
               sessionPlayerUrls={sync.playerUrls}
+              onOpenTacticalMap={(resource) => setTacticalMapState({ mapId: resource?.id || null, resource: resource || null })}
             />
           </Suspense>
         )}

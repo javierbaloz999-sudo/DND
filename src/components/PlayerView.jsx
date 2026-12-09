@@ -6,6 +6,8 @@ import PlayerCombatPanel from './PlayerCombatPanel.jsx';
 import PlayerSharedResourcesPanel, { SharedResourceModal } from './PlayerSharedResourcesPanel.jsx';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
+import { PlayerRequestModal } from './PlayerRequestModal.jsx';
+import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
 
 const DETAIL_TABS = [
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
@@ -13,6 +15,7 @@ const DETAIL_TABS = [
   { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
   { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
   { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
+  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'    },
   { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
 ];
 
@@ -56,9 +59,12 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const {
     loading, error, ended,
     myCreature, canEdit,
-    combatInfo, partyInfo, enemies, sharedResources,
+    combatInfo, partyInfo, enemies, sharedResources, myRequests, tacticalBoard,
     updateMyCreature,
     appendRoll,
+    submitRequest,
+    cancelRequest,
+    moveMyToken,
   } = usePlayerSession(sessionId, shareToken);
 
   const [activeTab,   setActiveTab]   = useState(null);
@@ -67,8 +73,12 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [openResource, setOpenResource] = useState(null);
   const [resourceToast, setResourceToast] = useState(null);
   const [hasUnreadResources, setHasUnreadResources] = useState(false);
+  const [requestModal, setRequestModal] = useState(null); // null | { kind, data }
+  const [requestToast, setRequestToast] = useState(null); // { tone, text }
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
+  const prevRequestStatusRef = useRef(null);
+  const requestToastTimerRef = useRef(null);
 
   const handlePopOut = () => {
     const url = new URL(window.location.href);
@@ -118,6 +128,30 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       resourceToastTimerRef.current = setTimeout(() => setResourceToast(null), 6500);
     }
   }, [sharedResources, activeTab]);
+
+  // Notify player when DM approves or rejects one of their requests
+  useEffect(() => {
+    const map = new Map((myRequests || []).map(r => [r.id, r.status]));
+    if (prevRequestStatusRef.current === null) {
+      prevRequestStatusRef.current = map;
+      return;
+    }
+    const prev = prevRequestStatusRef.current;
+    const resolved = (myRequests || []).find(
+      r => r.status !== 'pending' && prev.get(r.id) === 'pending'
+    );
+    prevRequestStatusRef.current = map;
+    if (resolved) {
+      clearTimeout(requestToastTimerRef.current);
+      setRequestToast({
+        tone: resolved.status === 'approved' ? 'ok' : 'warn',
+        text: resolved.status === 'approved'
+          ? `DM aprobó: ${resolved.title}`
+          : `DM rechazó: ${resolved.title}`,
+      });
+      requestToastTimerRef.current = setTimeout(() => setRequestToast(null), 5000);
+    }
+  }, [myRequests]);
 
   // Detect when the DM adds coins — show a toast notification
   useEffect(() => {
@@ -206,6 +240,33 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
         onClose={() => setOpenResource(null)}
       />
 
+      {requestToast && (
+        <div className={`fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-xl text-xs sm:text-sm font-bold text-white ${
+          requestToast.tone === 'ok' ? 'bg-[#1a5c2a]' : 'bg-[#7a1c1c]'
+        }`}>
+          <i className={`ph-bold ${requestToast.tone === 'ok' ? 'ph-check-circle' : 'ph-x-circle'} text-base`}></i>
+          <span>{requestToast.text}</span>
+        </div>
+      )}
+
+      {requestModal && (
+        <PlayerRequestModal
+          initialKind={requestModal.kind}
+          initialData={requestModal.data || {}}
+          myRequests={myRequests}
+          onSubmit={async (req) => {
+            const res = await submitRequest(req);
+            if (res) {
+              clearTimeout(requestToastTimerRef.current);
+              setRequestToast({ tone: 'ok', text: `Solicitud enviada al DM: ${req.title}` });
+              requestToastTimerRef.current = setTimeout(() => setRequestToast(null), 4000);
+            }
+          }}
+          onCancelRequest={cancelRequest}
+          onClose={() => setRequestModal(null)}
+        />
+      )}
+
       <main className="flex-1 flex flex-col gap-4 p-4 max-w-3xl mx-auto w-full">
 
         {/* Top row: character card + combat sidebar */}
@@ -241,6 +302,9 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
               >
                 <i className={`ph-bold ${tab.icon} text-xs`}></i>
                 <span>{tab.label}</span>
+                {tab.id === 'mapa' && tacticalBoard?.active && (
+                  <span className="ml-0.5 w-2 h-2 rounded-full bg-[#4ade80] animate-pulse inline-block" title="Mapa en vivo" />
+                )}
                 {tab.id === 'recursos' && (sharedResources || []).length > 0 && (
                   <span
                     className={`ml-0.5 text-[10px] px-1.5 rounded-full ${
@@ -263,12 +327,26 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
               </span>
             )}
             <button
+              type="button"
+              onClick={() => setRequestModal({ kind: 'item', data: {} })}
+              className={`${canEdit ? 'ml-auto' : 'ml-1'} inline-flex items-center gap-1 px-2 py-1 rounded text-[10.5px] font-bold bg-[#8b6914]/15 hover:bg-[#8b6914]/25 text-[#5c3317] border border-[#8b6914]/35 transition-colors flex-shrink-0`}
+              title="Pedir un objeto, hechizo, descanso o cambio al DM"
+            >
+              <i className="ph-bold ph-hand-waving text-xs text-[#8b6914]"></i>
+              <span>Pedir al DM</span>
+              {(myRequests || []).filter(r => r.status === 'pending').length > 0 && (
+                <span className="px-1 rounded-full bg-[#7a1c1c] text-white text-[9px]">
+                  {(myRequests || []).filter(r => r.status === 'pending').length}
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => window.open(
                 window.location.href,
                 'dnd-tracker-popup',
                 'width=400,height=700,resizable=yes,scrollbars=yes'
               )}
-              className={`${canEdit ? 'ml-auto' : ''} p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa]/60 rounded transition-colors flex-shrink-0`}
+              className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa]/60 rounded transition-colors flex-shrink-0"
               title="Abrir en ventana flotante"
             >
               <i className="ph-bold ph-arrow-square-out text-xs"></i>
@@ -281,6 +359,21 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   resources={sharedResources}
                   onOpenResource={setOpenResource}
                 />
+              ) : activeTab === 'mapa' ? (
+                <PlayerTacticalMapPanel
+                  tacticalBoard={tacticalBoard}
+                  myCreatureId={myCreature.id}
+                  mySpeedFt={myCreature.speed ?? 30}
+                  myConditions={myCreature.conditions || []}
+                  myExhaustionLevel={myCreature.exhaustionLevel || 1}
+                  partyInfo={partyInfo}
+                  enemies={enemies}
+                  round={combatInfo?.round ?? 1}
+                  turnIndex={combatInfo?.turnIndex ?? -1}
+                  activeCreatureId={combatInfo?.activeCreatureId || null}
+                  activeGroupId={combatInfo?.activeGroupId || null}
+                  onMoveMyToken={moveMyToken}
+                />
               ) : (
               <ExpandableDetails
                 creature={myCreature}
@@ -290,67 +383,51 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                 lockClassProfile={true}
                 onUpdate={(id, fields) => upd(fields)}
                 onUpdateWeapon={(id, idx, field, value) => {
+                  // Players can only update active ammo selection or weapon charges
+                  if (field !== 'selectedAmmoId' && field !== 'charges') return;
                   const w = [...(myCreature.weapons || [])];
                   w[idx] = { ...w[idx], [field]: value };
                   upd({ weapons: w });
                 }}
-                onAddWeapon={(id, weapon) => upd({ weapons: [...(myCreature.weapons || []), weapon] })}
-                onRemoveWeapon={(id, idx) => upd({ weapons: (myCreature.weapons || []).filter((_, i) => i !== idx) })}
-                onToggleResistance={(id, val) => {
-                  const cur = myCreature.resistances || [];
-                  upd({ resistances: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleImmunity={(id, val) => {
-                  const cur = myCreature.immunities || [];
-                  upd({ immunities: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleVulnerability={(id, val) => {
-                  const cur = myCreature.vulnerabilities || [];
-                  upd({ vulnerabilities: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleArmorProf={(id, val) => {
-                  const cur = myCreature.armorProf || [];
-                  upd({ armorProf: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onToggleWeaponProf={(id, val) => {
-                  const cur = myCreature.weaponProf || [];
-                  upd({ weaponProf: cur.includes(val) ? cur.filter(v => v !== val) : [...cur, val] });
-                }}
-                onAddSpell={(id, spell) => upd({ spells: [...(myCreature.spells || []), spell] })}
+                onAddWeapon={() => {}}
+                onRemoveWeapon={() => {}}
+                onToggleResistance={() => {}}
+                onToggleImmunity={() => {}}
+                onToggleVulnerability={() => {}}
+                onToggleArmorProf={() => {}}
+                onToggleWeaponProf={() => {}}
+                onAddSpell={() => {}}
                 onAddSpells={(id, spells) => {
                   const cur = new Set(myCreature.spells || []);
                   spells.forEach(s => cur.add(s));
                   upd({ spells: [...cur] });
                 }}
                 onRemoveSpell={(id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })}
-                onSetCharacterClass={(id, cls) => upd({ characterClass: cls })}
-                onSetCreatureLevel={(id, level) => upd({ characterLevel: level })}
+                onSetCharacterClass={() => {}}
+                onSetCreatureLevel={() => {}}
                 onUpdateClassResource={(id, name, current) =>
                   upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
                 }
-                onUpdateClassResourceMax={(id, name, max) =>
-                  upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], max } } })
-                }
-                onApplyRest={(id, type) => {
-                  if (!myCreature.classResources) return;
-                  const updated = { ...myCreature.classResources };
-                  Object.entries(updated).forEach(([name, res]) => {
-                    if (type === 'long' || res.restType === type) updated[name] = { ...res, current: res.max };
-                  });
-                  upd({ classResources: updated });
-                }}
+                onUpdateClassResourceMax={() => {}}
+                onApplyRest={() => {}}
                 onAddNote={(id) => {
                   const note = { id: crypto.randomUUID?.() ?? Date.now().toString(36), text: '' };
                   upd({ notes: [...(myCreature.notes || []), note] });
                 }}
                 onRemoveNote={(id, noteId) => upd({ notes: (myCreature.notes || []).filter(n => n.id !== noteId) })}
                 onUpdateNote={(id, noteId, text) => upd({ notes: (myCreature.notes || []).map(n => n.id === noteId ? { ...n, text } : n) })}
-                onAddItem={(id) => {
-                  const item = { id: crypto.randomUUID?.() ?? Date.now().toString(36), name: '', description: '', quantity: 1, value: 0, weight: 0 };
-                  upd({ items: [...(myCreature.items || []), item] });
-                }}
+                onAddItem={() => {}}
                 onRemoveItem={(id, itemId) => upd({ items: (myCreature.items || []).filter(i => i.id !== itemId) })}
-                onUpdateItem={(id, itemId, field, value) => upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, [field]: value } : i) })}
+                onUpdateItem={(id, itemId, field, value) => {
+                  // Players can only consume (decrease) item quantity, never increase or edit item properties
+                  if (field !== 'quantity') return;
+                  const target = (myCreature.items || []).find(i => i.id === itemId);
+                  if (!target) return;
+                  const curQty = Number(target.quantity) || 0;
+                  const nextQty = Math.max(0, Math.min(curQty, Number(value) || 0));
+                  upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, quantity: nextQty } : i) });
+                }}
+                onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
               />
               )}
             </div>

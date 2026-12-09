@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { generateId } from '../utils/index.jsx';
 import {
   compressImageFile,
+  storeOriginalImageFile,
   saveLocalImage,
   deleteLocalImage,
   getLocalImagesMap,
@@ -294,10 +295,12 @@ export function useModules() {
     });
   }, [mutateModule]);
 
-  const setResourceLocalImage = useCallback(async (moduleId, resourceId, file) => {
-    const compressed = await compressImageFile(file);
+  const setResourceLocalImage = useCallback(async (moduleId, resourceId, file, { compress = false } = {}) => {
+    const processed = compress
+      ? await compressImageFile(file)
+      : await storeOriginalImageFile(file);
     const newImageId = `img_${generateId()}`;
-    await saveLocalImage(newImageId, compressed);
+    await saveLocalImage(newImageId, processed);
 
     mutateModule(moduleId, m => ({
       ...m,
@@ -314,7 +317,7 @@ export function useModules() {
       }),
     }));
 
-    return { id: newImageId, ...compressed };
+    return { id: newImageId, ...processed };
   }, [mutateModule]);
 
   const clearResourceLocalImage = useCallback((moduleId, resourceId) => {

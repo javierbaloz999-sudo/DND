@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { generateId } from '../utils/index.jsx';
 import { getClassResources, CLASS_PROF_DEFAULTS, CLASS_SAVE_PROFS, CLASS_SPELL_ABILITY, PROF_BONUS, BACKGROUND_SKILL_PROFS, RACE_SKILL_PROFS, RACES } from '../constants/index.js';
+import { findZeroHpPassiveTrait, computeSyncedClassResources, isWeaponEntryEmpty } from '../utils/combatHelpers.js';
 
 const load = (key, fallback) => {
   try {
@@ -590,7 +591,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     }));
 
   const addWeapon = (id, weapon = null) =>
-    setCreatures(prev => prev.map(c => c.id === id ? { ...c, weapons: [...(c.weapons || []), weapon ?? { name: '', hit: '', dmg: '', description: '', hitStat: '', hitProficient: false }] } : c));
+    setCreatures(prev => prev.map(c => c.id === id ? { ...c, weapons: [...(c.weapons || []), weapon ?? { name: '', hit: '', dmg: '', description: '', hitStat: '' }] } : c));
 
   const removeWeapon = (id, index) =>
     setCreatures(prev => prev.map(c => c.id === id ? { ...c, weapons: (c.weapons || []).filter((_, i) => i !== index) } : c));
@@ -694,13 +695,25 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
 
     if (isDamage) {
       const c = targetCreature;
-      if (c?.conditions.includes('Concentración')) {
+      if (c) {
         const tmp = c.tempHp || 0;
         const abs = Math.min(tmp, parsed);
         const remainingHp = Math.max(0, c.currentHp - (parsed - abs));
+        // Remind DM if a creature with a 0-HP passive trait (e.g. Implacable / Relentless) drops to 0 HP
+        if (c.currentHp > 0 && remainingHp === 0) {
+          const trait = findZeroHpPassiveTrait(c);
+          if (trait) {
+            setActionToast({
+              id: generateId(),
+              text: `⚠ ${c.name} cayó a 0 PG — recuerda su rasgo "${trait.name}"`,
+              kind: 'warn',
+              canUndo: true,
+            });
+          }
+        }
         // In 5e, damage absorbed by temp HP still triggers a concentration save on full damage,
         // unless the creature drops to 0 HP (unconscious automatically breaks concentration).
-        if (remainingHp > 0) {
+        if (c.conditions.includes('Concentración') && remainingHp > 0) {
           const conScore = parseInt(c.stats?.con, 10);
           const conBaseMod = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
           const pb = c.profBonus ?? 2;
@@ -772,8 +785,52 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       const removing = a.includes(v);
       const nextConditions = removing ? a.filter(x => x !== v) : [...a, v];
       const nextConcSpell = (v === 'Concentración' && removing) ? '' : (c.concentrationSpell || '');
-      return { ...c, conditions: nextConditions, concentrationSpell: nextConcSpell };
+      let nextDurations = c.conditionDurations;
+      if (removing && nextDurations && Object.prototype.hasOwnProperty.call(nextDurations, v)) {
+        nextDurations = { ...nextDurations };
+        delete nextDurations[v];
+      }
+      return { ...c, conditions: nextConditions, concentrationSpell: nextConcSpell, ...(nextDurations !== undefined ? { conditionDurations: nextDurations } : {}) };
     }));
+  };
+
+  const setConditionDuration = (id, condName, rounds) => {
+    const parsed = rounds === null || rounds === '' ? 0 : Math.max(0, parseInt(rounds, 10) || 0);
+    setCreatures(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      const nextDurations = { ...(c.conditionDurations || {}) };
+      if (parsed <= 0) {
+        delete nextDurations[condName];
+        return { ...c, conditionDurations: nextDurations };
+      }
+      nextDurations[condName] = parsed;
+      const nextConditions = (c.conditions || []).includes(condName)
+        ? c.conditions
+        : [...(c.conditions || []), condName];
+      return { ...c, conditions: nextConditions, conditionDurations: nextDurations };
+    }));
+  };
+
+  const syncClassResources = (id) => {
+    const target = creatures.find(c => c.id === id);
+    if (!target || !target.characterClass) return;
+    const { nextResources, needsSync } = computeSyncedClassResources(target);
+    if (!needsSync) {
+      setActionToast({ id: generateId(), text: `${target.name} ya tiene sus recursos 2024 al día`, kind: 'info', canUndo: false });
+      return;
+    }
+    pushHistory(`Sincronizar recursos 2024 de ${target.name}`, { toast: true, kind: 'ok' });
+    updateCreature(id, { classResources: nextResources });
+  };
+
+  const cleanEmptyWeapons = (id) => {
+    const target = creatures.find(c => c.id === id);
+    if (!target || !Array.isArray(target.weapons)) return;
+    const cleaned = target.weapons.filter(w => !isWeaponEntryEmpty(w));
+    if (cleaned.length === target.weapons.length) return;
+    const removed = target.weapons.length - cleaned.length;
+    pushHistory(`Limpiar ${removed} ${removed === 1 ? 'fila vacía' : 'filas vacías'} en ${target.name}`, { toast: true, kind: 'ok' });
+    updateCreature(id, { weapons: cleaned });
   };
   const toggleResistance    = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.resistances    || []; return { ...c, resistances:     a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
   const toggleImmunity      = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.immunities     || []; return { ...c, immunities:      a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
@@ -994,6 +1051,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     } while (skipDefeated && steps < turnUnits.length && isUnitDefeatedNonPlayer(turnUnits[nextPos]));
 
     const nextUnit = turnUnits[nextPos];
+    const expiredNotices = [];
     for (const member of nextUnit.members) {
       const updates = {};
       if (member?.type === 'boss') {
@@ -1009,9 +1067,47 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           );
         }
       }
+      if (member?.conditionDurations && Object.keys(member.conditionDurations).length > 0) {
+        const nextDurations = { ...member.conditionDurations };
+        let nextConditions = [...(member.conditions || [])];
+        const expiredHere = [];
+        let changed = false;
+        Object.entries(member.conditionDurations).forEach(([cond, rem]) => {
+          const n = parseInt(rem, 10) || 0;
+          if (n <= 1) {
+            delete nextDurations[cond];
+            if (nextConditions.includes(cond)) {
+              nextConditions = nextConditions.filter(x => x !== cond);
+              expiredHere.push(cond);
+            }
+            changed = true;
+          } else {
+            nextDurations[cond] = n - 1;
+            changed = true;
+          }
+        });
+        if (changed) {
+          updates.conditionDurations = nextDurations;
+          updates.conditions = nextConditions;
+          if (expiredHere.includes('Concentración')) {
+            updates.concentrationSpell = '';
+          }
+          if (expiredHere.length > 0) {
+            expiredNotices.push(`${expiredHere.join(', ')} en ${member.name}`);
+          }
+        }
+      }
       if (Object.keys(updates).length > 0) {
         updateCreature(member.id, updates);
       }
+    }
+    if (expiredNotices.length > 0) {
+      setActionToast({
+        id: generateId(),
+        text: `⏱ Expiró: ${expiredNotices.join(' · ')}`,
+        kind: 'info',
+        canUndo: true,
+      });
     }
     const ni = creatures.findIndex(c => c.id === nextUnit.first.id);
     setTurnIndex(ni >= 0 ? ni : 0);
@@ -1587,11 +1683,11 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     addNote, removeNote, updateNote,
     // HP & condition handlers
     applyHpChange,
-    toggleCondition, toggleResistance, toggleImmunity, toggleVulnerability,
+    toggleCondition, setConditionDuration, toggleResistance, toggleImmunity, toggleVulnerability,
     toggleArmorProf, toggleWeaponProf, toggleSavingThrowProf, toggleSkillProf,
     toggleDeathSave, toggleBossStat,
-    // Class resource handlers
-    setCharacterClass, setCreatureLevel, updateClassResource, updateClassResourceMax, applyRest, applyPartyRest,
+    // Class resource & cleanup handlers
+    setCharacterClass, setCreatureLevel, updateClassResource, updateClassResourceMax, syncClassResources, cleanEmptyWeapons, applyRest, applyPartyRest,
     // Turn handlers
     nextTurn, prevTurn,
     // View mode handlers

@@ -4,15 +4,16 @@ import {
 import { db } from './config.js';
 
 // Fields that are excluded from the DM's debounced full-creature sync for editable creatures,
-// to avoid overwriting player changes. When the DM edits any of these fields directly,
-// App.jsx pushes them via immediateHpSync (updateSingleCreature).
+// to avoid overwriting player changes. Restricted to gameplay state a player is allowed to update
+// (HP, conditions, death saves, resource/slot usage, spell preparation, ammo/item consumption,
+// coin spending, notes, and active ammo/weapon charges). Structural fields (stats, proficiencies,
+// class, level, actionDescription) remain strictly DM-controlled.
 export const PLAYER_EDITABLE_FIELDS = [
-  'currentHp', 'tempHp', 'conditions', 'deathSaves', 'classResources', 'notes', 'items',
+  'currentHp', 'tempHp', 'conditions', 'deathSaves',
+  'classResources', 'notes', 'items',
   'gold', 'silver', 'electrum', 'copper',
-  'weapons', 'spells', 'preparedSpells', 'spellSlotsUsed', 'actionDescription',
-  'legendaryActionsText', 'lairActionsText',
-  'stats', 'savingThrowProfs', 'skillProfs', 'profBonus',
-  'armorProf', 'weaponProf', 'spellcastingAbility',
+  'weapons', 'spells', 'preparedSpells', 'spellSlotsUsed',
+  'customMechanics',
   'backgroundLore',
 ];
 
@@ -308,6 +309,143 @@ export function subscribeToSharedResources(sessionId, callback) {
     },
     err => {
       console.error('[sharedResources] listener error', err);
+    }
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Player → DM Permission Requests
+// Stored in subcollection sessions/{sessionId}/requests/{requestId}
+// Kinds: 'item' | 'spell' | 'rest' | 'custom'
+// Status: 'pending' | 'approved' | 'rejected'
+// ─────────────────────────────────────────────────────────────────────────────
+export async function createPlayerRequest(sessionId, requestPayload) {
+  if (!sessionId || !requestPayload?.creatureId) return null;
+  const id = requestPayload.id || `req_${Date.now()}_${shortId()}`;
+  const docData = cleanUndefined({
+    id,
+    creatureId: requestPayload.creatureId,
+    creatureName: requestPayload.creatureName || 'Jugador',
+    kind: requestPayload.kind || 'custom',
+    title: requestPayload.title || 'Solicitud',
+    payload: requestPayload.payload || {},
+    note: requestPayload.note || '',
+    status: 'pending',
+    dmNote: '',
+    createdAt: Date.now(),
+    resolvedAt: null,
+  });
+  await setDoc(doc(db, 'sessions', sessionId, 'requests', id), docData);
+  return docData;
+}
+
+export async function resolvePlayerRequest(sessionId, requestId, status, dmNote = '') {
+  if (!sessionId || !requestId) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'requests', requestId), {
+    status,
+    dmNote: dmNote || '',
+    resolvedAt: Date.now(),
+  });
+}
+
+export async function deletePlayerRequest(sessionId, requestId) {
+  if (!sessionId || !requestId) return;
+  await deleteDoc(doc(db, 'sessions', sessionId, 'requests', requestId));
+}
+
+export function subscribeToPlayerRequests(sessionId, callback) {
+  if (!sessionId) return () => {};
+  return onSnapshot(
+    collection(db, 'sessions', sessionId, 'requests'),
+    snapshot => {
+      const items = snapshot.docs
+        .map(d => d.data())
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      callback(items);
+    },
+    err => {
+      console.error('[playerRequests] listener error', err);
+    }
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Live Tactical Battleboard (DM → Players, plus optional player self-move)
+// Stored at sessions/{sessionId}/tacticalBoard/current so the compressed map
+// image has its own 1 MB Firestore document budget separate from session doc.
+// ─────────────────────────────────────────────────────────────────────────────
+export async function publishTacticalBoard(sessionId, boardPayload) {
+  if (!sessionId || !boardPayload) return;
+  await setDoc(
+    doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'),
+    cleanUndefined({
+      active: true,
+      mapId: boardPayload.mapId || '',
+      title: boardPayload.title || 'Mapa táctico',
+      imageUrl: boardPayload.imageUrl || '',
+      mapConfig: boardPayload.mapConfig || null,
+      allowPlayerMove: Boolean(boardPayload.allowPlayerMove),
+      tokens: boardPayload.tokens || {},
+      cellLayers: boardPayload.cellLayers || {},
+      updatedAt: Date.now(),
+    })
+  );
+}
+
+export async function updateTacticalBoardTokens(sessionId, tokensMap) {
+  if (!sessionId) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    tokens: tokensMap || {},
+    updatedAt: Date.now(),
+  });
+}
+
+export async function updateTacticalBoardLayers(sessionId, cellLayers) {
+  if (!sessionId) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    cellLayers: cellLayers || {},
+    updatedAt: Date.now(),
+  });
+}
+
+export async function updateTacticalBoardSingleToken(sessionId, creatureId, pos) {
+  if (!sessionId || !creatureId || !pos) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    [`tokens.${creatureId}.x`]: pos.x,
+    [`tokens.${creatureId}.y`]: pos.y,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function updateTacticalBoardSettings(sessionId, fields) {
+  if (!sessionId || !fields) return;
+  await updateDoc(
+    doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'),
+    cleanUndefined({ ...fields, updatedAt: Date.now() })
+  );
+}
+
+export async function stopTacticalBoard(sessionId) {
+  if (!sessionId) return;
+  try {
+    await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+      active: false,
+      updatedAt: Date.now(),
+    });
+  } catch {
+    // Document may not exist yet — safe to ignore
+  }
+}
+
+export function subscribeToTacticalBoard(sessionId, callback) {
+  if (!sessionId) return () => {};
+  return onSnapshot(
+    doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'),
+    snapshot => {
+      callback(snapshot.exists() ? snapshot.data() : null);
+    },
+    err => {
+      console.error('[tacticalBoard] listener error', err);
     }
   );
 }

@@ -93,7 +93,7 @@ function SpellPill({
           <i className="ph-bold ph-plus text-[9px]"></i>
         </button>
       )}
-      {isPrepared && !fromSubclass && (
+      {isPrepared && !fromSubclass && onRemove && (
         <button
           type="button"
           onClick={e => {
@@ -113,6 +113,8 @@ function SpellPill({
 export default function SpellPanelInline({
   creature,
   subclassSpells = [],
+  isPlayerView = false,
+  readOnly = false,
   onUpdate = null,
   onAddSpells,
   onRemoveSpell,
@@ -456,8 +458,14 @@ export default function SpellPanelInline({
                   isPreparedClass={isPreparedClass}
                   isPrepared={isPrepared}
                   onToggle={toggle}
-                  onPrepare={handleRequestPrepare}
-                  onRemove={handleRemovePill}
+                  onPrepare={readOnly ? null : handleRequestPrepare}
+                  onRemove={
+                    readOnly
+                      ? null
+                      : (!isPlayerView || (isPreparedClass && (spellsMap[name]?.level ?? 0) >= 1 && !fromSubclass))
+                        ? handleRemovePill
+                        : null
+                  }
                 />
               ))}
             </div>
@@ -543,19 +551,23 @@ export default function SpellPanelInline({
             spellName={selected}
             spellData={spData}
             creature={creature}
-            onRemove={spells.includes(selected) ? () => { onRemoveSpell(creature.id, selected); setSelected(null); } : null}
+            onRemove={
+              !readOnly && spells.includes(selected) && (!isPlayerView || (isPreparedClass && selLevel >= 1 && !isSubclassSelected))
+                ? () => { onRemoveSpell(creature.id, selected); setSelected(null); }
+                : null
+            }
             defaultOpen={true}
             onCast={onCast}
             castLabel={castLabel}
             castOptions={castOptions}
             slotsAvailable={slotsAvailable}
             restType={restType}
-            onAddAsAttack={onAddAsAttack}
+            onAddAsAttack={isPlayerView ? null : onAddAsAttack}
             attackAlreadyAdded={alreadyAdded}
-            onEditCustom={(n, d) => setCustomModalState({ name: n, data: d })}
-            onCreateMissing={(missingName) => setCustomModalState({ name: missingName, data: null })}
+            onEditCustom={isPlayerView ? null : ((n, d) => setCustomModalState({ name: n, data: d }))}
+            onCreateMissing={isPlayerView ? null : ((missingName) => setCustomModalState({ name: missingName, data: null }))}
             isPrepared={isKnownOrPrepared}
-            onTogglePrepare={canTogglePrepareSelected ? (evt) => {
+            onTogglePrepare={!readOnly && canTogglePrepareSelected ? (evt) => {
               if (spells.includes(selected)) {
                 onRemoveSpell(creature.id, selected);
               } else {
@@ -663,16 +675,18 @@ export default function SpellPanelInline({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handlePrepareAllFiltered}
-                    title={bookLevel > 0 ? `Preparar todos los conjuros de Nv.${bookLevel}` : `Preparar todos los conjuros disponibles de ${cls}`}
-                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#4a1c6b]/15 hover:bg-[#4a1c6b] text-[#4a1c6b] hover:text-[#f2e0b6] border border-[#4a1c6b]/35 transition-colors"
-                  >
-                    <i className="ph-bold ph-checks text-xs"></i>
-                    {bookLevel > 0 ? `Preparar Nv.${bookLevel}` : 'Preparar todos'}
-                  </button>
-                  {swappablePreparedSpells.length > 0 && (
+                  {!isPlayerView && (
+                    <button
+                      type="button"
+                      onClick={handlePrepareAllFiltered}
+                      title={bookLevel > 0 ? `Preparar todos los conjuros de Nv.${bookLevel}` : `Preparar todos los conjuros disponibles de ${cls}`}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#4a1c6b]/15 hover:bg-[#4a1c6b] text-[#4a1c6b] hover:text-[#f2e0b6] border border-[#4a1c6b]/35 transition-colors"
+                    >
+                      <i className="ph-bold ph-checks text-xs"></i>
+                      {bookLevel > 0 ? `Preparar Nv.${bookLevel}` : 'Preparar todos'}
+                    </button>
+                  )}
+                  {!readOnly && swappablePreparedSpells.length > 0 && (
                     <button
                       type="button"
                       onClick={handleClearPreparedLeveled}
@@ -799,17 +813,21 @@ export default function SpellPanelInline({
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#8b6914]/25">
-              <button
-                type="button"
-                onClick={() => {
-                  onAddSpells(creature.id, [swapPrompt.spellName]);
-                  showToast(`${swapPrompt.spellName} preparado (${preparedCount + 1}/${preparedLimit})`, 'warn');
-                  setSwapPrompt(null);
-                }}
-                className="text-[10px] font-bold text-[#4a1c6b] hover:underline"
-              >
-                Preparar igual ({preparedCount + 1}/{preparedLimit})
-              </button>
+              {!isPlayerView ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddSpells(creature.id, [swapPrompt.spellName]);
+                    showToast(`${swapPrompt.spellName} preparado (${preparedCount + 1}/${preparedLimit})`, 'warn');
+                    setSwapPrompt(null);
+                  }}
+                  className="text-[10px] font-bold text-[#4a1c6b] hover:underline"
+                >
+                  Preparar igual ({preparedCount + 1}/{preparedLimit})
+                </button>
+              ) : (
+                <span className="text-[9.5px] text-[#6b4c2a] italic">Elige cuál reemplazar</span>
+              )}
               <button
                 type="button"
                 onClick={() => setSwapPrompt(null)}
@@ -823,7 +841,7 @@ export default function SpellPanelInline({
         document.body
       )}
 
-      {pickerOpen && (
+      {pickerOpen && !isPlayerView && (
         <SpellPickerModal
           addedSpells={spells}
           defaultClass={cls}
@@ -832,7 +850,7 @@ export default function SpellPanelInline({
         />
       )}
 
-      {customModalState && (
+      {customModalState && !isPlayerView && (
         <CustomSpellModal
           initialName={customModalState.name}
           initialData={customModalState.data}

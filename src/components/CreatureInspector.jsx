@@ -115,6 +115,9 @@ export default function CreatureInspector({
   onSetCreatureLevel,
   onUpdateClassResource,
   onUpdateClassResourceMax,
+  onSyncClassResources,
+  onCleanEmptyWeapons,
+  onSetConditionDuration,
   onApplyRest,
   onToggleSavingThrowProf,
   onToggleSkillProf,
@@ -784,6 +787,61 @@ export default function CreatureInspector({
             </span>
           )}
 
+          {/* Active conditions with optional round timer & Exhaustion level */}
+          {(creature.conditions || []).filter(c => c !== 'Concentración').map(cond => {
+            const dur = creature.conditionDurations?.[cond] || 0;
+            const isExh = cond === 'Agotado';
+            const exhLv = Math.max(1, Math.min(6, Number(creature.exhaustionLevel) || 1));
+            return (
+              <div
+                key={cond}
+                className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-[#7a3c10]/12 text-[#7a3c10] border border-[#7a3c10]/35"
+              >
+                <span>{cond}</span>
+                {isExh && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdate(creature.id, { exhaustionLevel: exhLv >= 6 ? 1 : exhLv + 1 })}
+                    title={`Agotado Nivel ${exhLv} (−${exhLv * 2} a d20, −${exhLv * 5} ft) — clic para cambiar nivel`}
+                    className="px-1 rounded bg-[#7a1c1c]/15 hover:bg-[#7a1c1c]/30 text-[#7a1c1c] font-mono text-[10px]"
+                  >
+                    Nv.{exhLv}
+                  </button>
+                )}
+                {onSetConditionDuration && (
+                  <button
+                    type="button"
+                    onClick={() => onSetConditionDuration(creature.id, cond, dur >= 10 ? 0 : dur + 1)}
+                    onContextMenu={e => { e.preventDefault(); onSetConditionDuration(creature.id, cond, 0); }}
+                    title={dur > 0 ? `Expira en ${dur} ${dur === 1 ? 'turno' : 'turnos'} (clic: +1 · clic der.: quitar)` : 'Fijar duración en turnos/rondas (clic para añadir 1 turno)'}
+                    className={`px-1 rounded font-mono text-[10px] transition-colors ${
+                      dur > 0
+                        ? 'bg-[#3d2512] text-[#f2e0b6]'
+                        : 'text-[#8b6914] hover:bg-[#8b6914]/20'
+                    }`}
+                  >
+                    {dur > 0 ? `${dur}t` : <i className="ph-bold ph-timer text-[10px]"></i>}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextDurations = { ...(creature.conditionDurations || {}) };
+                    delete nextDurations[cond];
+                    onUpdate(creature.id, {
+                      conditions: (creature.conditions || []).filter(c => c !== cond),
+                      conditionDurations: nextDurations,
+                    });
+                  }}
+                  title={`Quitar ${cond}`}
+                  className="opacity-65 hover:opacity-100 hover:text-[#7a1c1c]"
+                >
+                  <i className="ph-bold ph-x text-[10px]"></i>
+                </button>
+              </div>
+            );
+          })}
+
           {/* Active Concentration spell tag right in the character overview */}
           {(creature.conditions || []).includes('Concentración') && (
             <button
@@ -1095,6 +1153,8 @@ export default function CreatureInspector({
           onSetCreatureLevel={onSetCreatureLevel}
           onUpdateClassResource={onUpdateClassResource}
           onUpdateClassResourceMax={onUpdateClassResourceMax}
+          onSyncClassResources={onSyncClassResources}
+          onCleanEmptyWeapons={onCleanEmptyWeapons}
           onApplyRest={onApplyRest}
           onAddItem={onAddItem}
           onRemoveItem={onRemoveItem}
