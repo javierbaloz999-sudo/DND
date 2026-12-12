@@ -8,6 +8,7 @@ import {
   createPlayerRequest,
   deletePlayerRequest,
   updateTacticalBoardSingleToken,
+  sendTacticalBoardPing,
   updateSingleCreature,
   appendRollEntry,
 } from '../firebase/sessionService.js';
@@ -40,6 +41,7 @@ export function usePlayerSession(sessionId, shareToken) {
   });
   const [partyInfo,  setPartyInfo]  = useState([]);
   const [enemies,    setEnemies]    = useState([]);
+  const [controlledCreatures, setControlledCreatures] = useState([]);
   const [sharedResources, setSharedResources] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
   const [tacticalBoard, setTacticalBoard] = useState(null);
@@ -51,6 +53,8 @@ export function usePlayerSession(sessionId, shareToken) {
   const unsubscribeResourcesRef = useRef(null);
   const unsubscribeRequestsRef = useRef(null);
   const unsubscribeBoardRef = useRef(null);
+  const tacticalBoardRef = useRef(null);
+  tacticalBoardRef.current = tacticalBoard;
 
   // ── Resolve shareToken → creatureId on mount ────────────────────────────
   useEffect(() => {
@@ -199,6 +203,11 @@ export function usePlayerSession(sessionId, shareToken) {
           }));
         setEnemies(enemyList);
 
+        // Full sheets for non-player creatures explicitly assigned to this player (controlledBy)
+        const controlled = allCreatures
+          .filter(c => c.id !== result.creatureId && c.controlledBy === result.creatureId);
+        setControlledCreatures(controlled);
+
         setLoading(false);
       });
     }).catch(err => {
@@ -260,11 +269,27 @@ export function usePlayerSession(sessionId, shareToken) {
 
   const moveMyToken = useCallback(async (pos, targetCreatureId = null) => {
     const idToMove = targetCreatureId || creatureIdRef.current;
-    if (!idToMove || !pos) return;
+    const board = tacticalBoardRef.current;
+    if (!idToMove || !pos || !board?.active || !board?.allowPlayerMove || !board?.tokens?.[idToMove]) return;
     try {
       await updateTacticalBoardSingleToken(sessionId, idToMove, pos);
     } catch (e) {
       console.error('[player] moveMyToken error', e);
+    }
+  }, [sessionId]);
+
+  const sendBoardPing = useCallback(async (pos) => {
+    const board = tacticalBoardRef.current;
+    if (!pos || !board?.active) return;
+    try {
+      await sendTacticalBoardPing(sessionId, {
+        x: pos.x,
+        y: pos.y,
+        color: '#38bdf8',
+        name: creatureNameRef.current || 'Jugador',
+      });
+    } catch (e) {
+      console.error('[player] sendBoardPing error', e);
     }
   }, [sessionId]);
 
@@ -277,6 +302,7 @@ export function usePlayerSession(sessionId, shareToken) {
     combatInfo,
     partyInfo,
     enemies,
+    controlledCreatures,
     sharedResources,
     myRequests,
     tacticalBoard,
@@ -285,5 +311,6 @@ export function usePlayerSession(sessionId, shareToken) {
     submitRequest,
     cancelRequest,
     moveMyToken,
+    sendBoardPing,
   };
 }

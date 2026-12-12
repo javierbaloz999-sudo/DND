@@ -4,19 +4,27 @@ import {
   buildGridGeometry,
   measureMapDistance,
   measureMovementWithTerrain,
+  measureWaypointPathWithTerrain,
+  isPointInSpellArea,
   formatScaleLabel,
   fitRectToBounds,
   getTokenDiameterPx,
   snapPointToGrid,
   cellKey,
+  getOccupiedCellKeys,
 } from '../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import {
   AREA_TOOLS,
   TacticalCellLayersSvg,
+  TacticalTerrainLegend,
   SpellAreaOverlaySvg,
+  TokenAurasOverlaySvg,
+  PinnedAreasOverlaySvg,
+  MapPingOverlaySvg,
 } from './TacticalOverlaysSvg.jsx';
+import { CONDITION_ICONS } from '../constants/index.js';
 
 const ZERO_SPEED_CONDS = ['Apresado', 'Inmovilizado', 'Paralizado', 'Aturdido', 'Petrificado', 'Inconsciente'];
 
@@ -61,18 +69,26 @@ export default function PlayerTacticalMapPanel({
   myExhaustionLevel = 1,
   partyInfo = [],
   enemies = [],
+  controlledCreatures = [],
   round = 1,
   turnIndex = -1,
   activeCreatureId = null,
   activeGroupId = null,
   onMoveMyToken = null,
+  onSendPing = null,
+  fullViewportMode = false,
+  extraHeaderLeft = null,
+  extraHeaderRight = null,
+  onClickMyToken = null,
 }) {
   const [distanceUnit] = useDistanceUnit();
   const [fullscreen, setFullscreen] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const [showTerrainLayers, setShowTerrainLayers] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [mapLocked, setMapLocked] = useState(true);
+  const [spacePressed, setSpacePressed] = useState(false);
   const [tool, setTool] = useState('move'); // 'move' | 'ruler' | 'circle' | 'cone' | 'cube' | 'ray'
   const [openMenu, setOpenMenu] = useState(null); // null | 'measure' | 'view'
   const menuBarRef = useRef(null);
@@ -83,33 +99,156 @@ export default function PlayerTacticalMapPanel({
   const [optimisticPositions, setOptimisticPositions] = useState({}); // { [tokenId]: { x, y } }
   const [movedByToken, setMovedByToken] = useState({}); // { [tokenId]: ft }
   const [dashedByToken, setDashedByToken] = useState({}); // { [tokenId]: bool }
+  const [moveHistoryByToken, setMoveHistoryByToken] = useState({}); // { [tokenId]: [{ x, y, costFt }] }
+  const [remoteTrails, setRemoteTrails] = useState([]); // [{ id, fromX, fromY, toX, toY, color }]
+  const [activePing, setActivePing] = useState(null);
+  const pingTimerRef = useRef(null);
+  const lastRemotePingIdRef = useRef(null);
+  const prevRemoteTokensRef = useRef({});
+  const localMovedIdsRef = useRef(new Set());
+  const trailTimersRef = useRef(new Map());
 
   const [natSize, setNatSize] = useState({ w: 0, h: 0 });
   const [availSize, setAvailSize] = useState({ w: 0, h: 0 });
   const viewportRef = useRef(null);
   const mapBoxRef = useRef(null);
+  const imgRef = useRef(null);
   const panDragRef = useRef(null);
 
   const cfg = useMemo(() => normalizeMapConfig(tacticalBoard?.mapConfig), [tacticalBoard?.mapConfig]);
 
   useEffect(() => {
-    setNatSize({ w: 0, h: 0 });
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNatSize({ w: img.naturalWidth, h: img.naturalHeight });
+    } else {
+      setNatSize({ w: 0, h: 0 });
+    }
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setRuler(null);
     setDraggingSelf(null);
     setOptimisticPositions({});
+    setMoveHistoryByToken({});
+    setRemoteTrails([]);
+    prevRemoteTokensRef.current = {};
+    trailTimersRef.current.forEach(t => clearTimeout(t));
+    trailTimersRef.current.clear();
   }, [tacticalBoard?.mapId, tacticalBoard?.imageUrl]);
 
-  // Clear optimistic positions once Firestore echoes updated tokens
+  // Cleanup any active trail/ping timers on unmount
+  useEffect(() => () => {
+    trailTimersRef.current.forEach(t => clearTimeout(t));
+    trailTimersRef.current.clear();
+    clearTimeout(pingTimerRef.current);
+  }, []);
+
+  const showPingLocal = useCallback((ping) => {
+    if (!ping) return;
+    clearTimeout(pingTimerRef.current);
+    setActivePing(ping);
+    pingTimerRef.current = setTimeout(() => setActivePing(null), 2500);
+  }, []);
+
+  // Show incoming shared pings from DM or other players
   useEffect(() => {
-    setOptimisticPositions({});
-  }, [tacticalBoard?.updatedAt]);
+    const p = tacticalBoard?.lastPing;
+    if (!p || !p.id) return;
+    if (lastRemotePingIdRef.current === p.id) return;
+    lastRemotePingIdRef.current = p.id;
+    if (Date.now() - (p.ts || 0) < 6000) {
+      showPingLocal(p);
+    }
+  }, [tacticalBoard?.lastPing, showPingLocal]);
+
+  // Detect remote token movements (from DM or other players) to draw a brief trail
+  // and clear stale per-turn undo history if the DM relocated a controlled token mid-turn.
+  useEffect(() => {
+    const tokens = tacticalBoard?.tokens || {};
+    const prev = prevRemoteTokensRef.current || {};
+    const newTrails = [];
+    const remotelyRelocated = [];
+    Object.entries(tokens).forEach(([cid, pos]) => {
+      if (!pos) return;
+      const old = prev[cid];
+      if (old && !localMovedIdsRef.current.has(cid)) {
+        const dist = Math.hypot((pos.x ?? 0) - (old.x ?? 0), (pos.y ?? 0) - (old.y ?? 0));
+        if (dist > 0.008) {
+          remotelyRelocated.push(cid);
+          newTrails.push({
+            key: `${cid}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            id: cid,
+            fromX: old.x,
+            fromY: old.y,
+            toX: pos.x,
+            toY: pos.y,
+          });
+        }
+      }
+    });
+    localMovedIdsRef.current.clear();
+    const snapshot = {};
+    Object.entries(tokens).forEach(([cid, pos]) => {
+      if (pos) snapshot[cid] = { x: pos.x, y: pos.y };
+    });
+    prevRemoteTokensRef.current = snapshot;
+
+    if (remotelyRelocated.length > 0) {
+      setMoveHistoryByToken(cur => {
+        let dirty = false;
+        const next = { ...cur };
+        remotelyRelocated.forEach(cid => {
+          if (next[cid]?.length) {
+            delete next[cid];
+            dirty = true;
+          }
+        });
+        return dirty ? next : cur;
+      });
+    }
+
+    if (newTrails.length > 0) {
+      setRemoteTrails(cur => [...cur, ...newTrails]);
+      newTrails.forEach(tr => {
+        const timer = setTimeout(() => {
+          trailTimersRef.current.delete(tr.key);
+          setRemoteTrails(cur => cur.filter(item => item.key !== tr.key));
+        }, 2000);
+        trailTimersRef.current.set(tr.key, timer);
+      });
+    }
+  }, [tacticalBoard?.tokens]);
+
+  // Clear each optimistic position only once Firestore echoes the matching coords (or token vanishes)
+  useEffect(() => {
+    const tokens = tacticalBoard?.tokens || {};
+    setOptimisticPositions(prev => {
+      const entries = Object.entries(prev);
+      if (entries.length === 0) return prev;
+      let changed = false;
+      const next = {};
+      entries.forEach(([cid, opt]) => {
+        const remote = tokens[cid];
+        if (!remote) {
+          changed = true;
+          return;
+        }
+        const dist = Math.hypot((remote.x ?? 0) - (opt.x ?? 0), (remote.y ?? 0) - (opt.y ?? 0));
+        if (dist <= 0.005) {
+          changed = true;
+        } else {
+          next[cid] = opt;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [tacticalBoard?.tokens]);
 
   // Reset per-turn movement budgets whenever combat turn or round advances
   useEffect(() => {
     setMovedByToken({});
     setDashedByToken({});
+    setMoveHistoryByToken({});
   }, [round, turnIndex, activeCreatureId, activeGroupId]);
 
   useEffect(() => {
@@ -125,7 +264,7 @@ export default function PlayerTacticalMapPanel({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [fullscreen]);
+  }, [fullscreen, fullViewportMode, tacticalBoard?.active, tacticalBoard?.mapId]);
 
   useEffect(() => {
     if (!openMenu) return undefined;
@@ -145,10 +284,15 @@ export default function PlayerTacticalMapPanel({
 
   useEffect(() => {
     if (!fullscreen) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setFullscreen(false); };
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !openMenu) {
+        if (tool !== 'move') setTool('move');
+        else setFullscreen(false);
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fullscreen]);
+  }, [fullscreen, openMenu, tool]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -163,9 +307,9 @@ export default function PlayerTacticalMapPanel({
 
   const fittedBox = useMemo(() => {
     const maxW = Math.max(240, (availSize.w || 680) - 16);
-    const maxH = Math.max(200, (availSize.h || (fullscreen ? 620 : 420)) - 16);
+    const maxH = Math.max(200, (availSize.h || (fullscreen || fullViewportMode ? 620 : 420)) - 16);
     return fitRectToBounds(maxW, maxH, metrics.aspect);
-  }, [availSize.w, availSize.h, metrics.aspect, fullscreen]);
+  }, [availSize.w, availSize.h, metrics.aspect, fullscreen, fullViewportMode]);
 
   const effectiveGrid = showGrid && cfg.grid.type !== 'none' ? cfg.grid : null;
   const gridGeom = useMemo(
@@ -187,13 +331,23 @@ export default function PlayerTacticalMapPanel({
   const inCombat = typeof turnIndex === 'number' && turnIndex >= 0;
   const isTacticalScale = ['ft', 'm', 'casillas'].includes(cfg.grid?.scaleUnit || 'ft') && cfg.grid?.type !== 'none';
 
-  // Merge partyInfo + enemies into lookup map for rendering published tokens
+  // Merge partyInfo + enemies + controlledCreatures (full sheet) into lookup map
   const entityLookup = useMemo(() => {
     const map = new Map();
     partyInfo.forEach(p => map.set(p.id, { ...p, isParty: true, isDead: (p.currentHp ?? 1) <= 0 }));
     enemies.forEach(e => map.set(e.id, { ...e, isParty: false, isDead: Boolean(e.isDefeated) }));
+    (controlledCreatures || []).forEach(c => {
+      const existing = map.get(c.id) || {};
+      map.set(c.id, {
+        ...existing,
+        ...c,
+        isParty: Boolean(existing.isParty),
+        isControlledSheet: true,
+        isDead: (c.currentHp ?? 1) <= 0,
+      });
+    });
     return map;
-  }, [partyInfo, enemies]);
+  }, [partyInfo, enemies, controlledCreatures]);
 
   const cellLayers = useMemo(() => tacticalBoard?.cellLayers || {}, [tacticalBoard?.cellLayers]);
   const isAreaTool = AREA_TOOLS.some(t => t.id === tool);
@@ -204,11 +358,11 @@ export default function PlayerTacticalMapPanel({
       .map(([id, pos]) => {
         const entity = entityLookup.get(id);
         if (!entity || !pos) return null;
-        // Strict Fog-of-War: hide non-party/non-controlled tokens standing inside fog cells
+        // Strict Fog-of-War: hide non-party/non-controlled tokens only if ALL occupied cells are fogged
         const isOwned = id === myCreatureId || pos.controlledBy === myCreatureId || entity.isParty;
         if (!isOwned && cfg.grid.type !== 'none' && Object.keys(cellLayers).length > 0) {
-          const snap = snapPointToGrid(pos.x, pos.y, cfg.grid, refW, refH, 1);
-          if (cellLayers[cellKey(snap.col, snap.row)]?.fog) return null;
+          const occKeys = getOccupiedCellKeys(pos.x, pos.y, pos.size || 1, cfg.grid, refW, refH);
+          if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) return null;
         }
         return { id, pos, entity };
       })
@@ -227,10 +381,13 @@ export default function PlayerTacticalMapPanel({
 
     const conds = isSelf ? (myConditions || []) : (entity?.conditions || []);
     const immobilized = conds.some(c => ZERO_SPEED_CONDS.includes(c));
-    const exhPen = (isSelf && conds.includes('Agotado'))
-      ? Math.max(1, Math.min(6, Number(myExhaustionLevel) || 1)) * 5
+    const exhLv = isSelf ? myExhaustionLevel : (entity?.exhaustionLevel || 1);
+    const exhPen = conds.includes('Agotado')
+      ? Math.max(1, Math.min(6, Number(exhLv) || 1)) * 5
       : 0;
-    const rawSpeed = isSelf ? (Number(mySpeedFt) || 30) : (Number(pos?.speed) || 30);
+    const rawSpeed = isSelf
+      ? (Number(mySpeedFt) || 30)
+      : (Number(entity?.speed ?? pos?.speed) || 30);
     const baseFt = immobilized ? 0 : Math.max(0, rawSpeed - exhPen);
     const dashed = Boolean(dashedByToken[tokenId]);
     const maxFt = dashed ? baseFt * 2 : baseFt;
@@ -262,14 +419,69 @@ export default function PlayerTacticalMapPanel({
 
   const canMoveSelf = Boolean(tacticalBoard?.allowPlayerMove && onMoveMyToken && toolbarMoveInfo.isTurnActive);
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    setZoom(z => Math.max(0.6, Math.min(4, +(z * factor).toFixed(3))));
-  };
+  const handleCenterOnActive = useCallback(() => {
+    const target = visibleTokens.find(t => t.id === activeCreatureId)
+      || (activeGroupId ? visibleTokens.find(t => t.entity?.groupId === activeGroupId) : null)
+      || visibleTokens.find(t => t.id === myCreatureId);
+    if (!target) return;
+    const tx = (0.5 - target.pos.x) * fittedBox.width * zoom;
+    const ty = (0.5 - target.pos.y) * fittedBox.height * zoom;
+    setPan({ x: Math.round(tx), y: Math.round(ty) });
+  }, [visibleTokens, activeCreatureId, activeGroupId, myCreatureId, fittedBox.width, fittedBox.height, zoom]);
+
+  // Non-passive wheel zoom centered on cursor position
+  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
+  zoomPanRef.current = { zoom, pan };
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const cx = e.clientX - (rect.left + rect.width / 2);
+      const cy = e.clientY - (rect.top + rect.height / 2);
+      const { zoom: oldZoom, pan: oldPan } = zoomPanRef.current;
+      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+      const nextZoom = Math.max(0.6, Math.min(4, +(oldZoom * factor).toFixed(3)));
+      if (nextZoom === oldZoom) return;
+      const ratio = nextZoom / oldZoom;
+      setZoom(nextZoom);
+      setPan({
+        x: Math.round(cx - (cx - oldPan.x) * ratio),
+        y: Math.round(cy - (cy - oldPan.y) * ratio),
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [fullscreen, fullViewportMode, tacticalBoard?.active]);
 
   const handleViewportPointerDown = (e) => {
-    if (e.button === 1) {
+    // Alt + left-click sends a shared Ping visible to DM & party
+    if (e.button === 0 && e.altKey) {
+      e.preventDefault();
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p) return;
+      const myName = partyInfo.find(x => x.id === myCreatureId)?.name || 'Jugador';
+      const ping = { id: `ping_${Date.now()}`, x: p.x, y: p.y, color: '#38bdf8', name: myName, ts: Date.now() };
+      lastRemotePingIdRef.current = ping.id;
+      showPingLocal(ping);
+      onSendPing?.(p);
+      return;
+    }
+    // Right-click while dragging drops a Waypoint corner
+    if (e.button === 2 && draggingSelf) {
+      e.preventDefault();
+      setDraggingSelf(prev => {
+        if (!prev) return null;
+        const pt = { x: prev.curX, y: prev.curY };
+        const wps = prev.waypoints || [];
+        const last = wps.length > 0 ? wps[wps.length - 1] : { x: prev.startX, y: prev.startY };
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.004) return prev;
+        return { ...prev, waypoints: [...wps, pt] };
+      });
+      return;
+    }
+    if (e.button === 1 || (e.button === 0 && spacePressed)) {
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
@@ -310,16 +522,20 @@ export default function PlayerTacticalMapPanel({
 
   const dragMeasure = useMemo(() => {
     if (!draggingSelf) return null;
-    if (Math.hypot(draggingSelf.curX - draggingSelf.startX, draggingSelf.curY - draggingSelf.startY) < 0.004) return null;
-    return measureMovementWithTerrain(
+    const pts = [
       { x: draggingSelf.startX, y: draggingSelf.startY },
+      ...(draggingSelf.waypoints || []),
       { x: draggingSelf.curX, y: draggingSelf.curY },
-      cfg.grid,
-      refW,
-      refH,
-      cellLayers
-    );
+    ];
+    if (Math.hypot(draggingSelf.curX - draggingSelf.startX, draggingSelf.curY - draggingSelf.startY) < 0.004 && (!draggingSelf.waypoints || draggingSelf.waypoints.length === 0)) return null;
+    return measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingSelf.size || 1);
   }, [draggingSelf, cfg.grid, refW, refH, cellLayers]);
+
+  // Auto-detect visible creatures inside the player's active Spell AoE template
+  const aoeAffectedVisible = useMemo(() => {
+    if (!ruler || ruler.kind === 'ruler') return [];
+    return visibleTokens.filter(({ pos }) => isPointInSpellArea({ x: pos.x, y: pos.y }, ruler, cfg.grid, refW, refH));
+  }, [ruler, visibleTokens, cfg.grid, refW, refH]);
 
   const dragDistFt = useMemo(() => measureToFeet(dragMeasure, cfg.grid), [dragMeasure, cfg.grid]);
   const draggedTokenInfo = useMemo(() => {
@@ -336,28 +552,124 @@ export default function PlayerTacticalMapPanel({
     inCombat && isTacticalScale && dragDistFt !== null && dragDistFt > activeRemainingFt + 0.5
   );
 
-  const handleViewportPointerUp = () => {
+  const handleViewportPointerUp = (e) => {
     if (draggingSelf) {
-      if (!dragExceedsSpeed) {
+      const movedPx = Math.hypot(
+        (e?.clientX ?? draggingSelf.downClientX) - draggingSelf.downClientX,
+        (e?.clientY ?? draggingSelf.downClientY) - draggingSelf.downClientY
+      );
+      if (movedPx < 5 && onClickMyToken) {
+        onClickMyToken(draggingSelf.tokenId);
+      } else if (!dragExceedsSpeed && movedPx >= 5) {
         const dest = { x: draggingSelf.curX, y: draggingSelf.curY };
         const tid = draggingSelf.tokenId;
-        setOptimisticPositions(prev => ({ ...prev, [tid]: dest }));
-        if (inCombat && isTacticalScale && dragDistFt !== null && dragDistFt > 0.2) {
-          const step = (cfg.grid?.scaleUnit === 'ft' && Number(cfg.grid?.scaleValue) === 5)
-            ? Math.round(dragDistFt / 5) * 5
-            : Math.round(dragDistFt * 10) / 10;
-          setMovedByToken(prev => ({ ...prev, [tid]: (prev[tid] || 0) + Math.max(0, step) }));
+        const distNorm = Math.hypot(dest.x - draggingSelf.startX, dest.y - draggingSelf.startY);
+        if (distNorm > 0.002) {
+          let step = 0;
+          if (inCombat && isTacticalScale && dragDistFt !== null && dragDistFt > 0.2) {
+            step = (cfg.grid?.scaleUnit === 'ft' && Number(cfg.grid?.scaleValue) === 5)
+              ? Math.round(dragDistFt / 5) * 5
+              : Math.round(dragDistFt * 10) / 10;
+            setMovedByToken(prev => ({ ...prev, [tid]: (prev[tid] || 0) + Math.max(0, step) }));
+          }
+          setMoveHistoryByToken(prev => ({
+            ...prev,
+            [tid]: [...(prev[tid] || []), { x: draggingSelf.startX, y: draggingSelf.startY, costFt: Math.max(0, step) }],
+          }));
+          setOptimisticPositions(prev => ({ ...prev, [tid]: dest }));
+          localMovedIdsRef.current.add(tid);
+          onMoveMyToken?.(dest, tid);
         }
-        onMoveMyToken?.(dest, tid);
       }
       setDraggingSelf(null);
     }
     panDragRef.current = null;
   };
 
+  const handleUndoMove = useCallback((tokenId) => {
+    if (!tokenId || !onMoveMyToken) return;
+    const hist = moveHistoryByToken[tokenId];
+    if (!hist || hist.length === 0) return;
+    const last = hist[hist.length - 1];
+    const remaining = hist.slice(0, -1);
+    setMoveHistoryByToken(prev => ({ ...prev, [tokenId]: remaining }));
+    setMovedByToken(prev => ({
+      ...prev,
+      [tokenId]: Math.max(0, Math.round(((prev[tokenId] || 0) - (last.costFt || 0)) * 10) / 10),
+    }));
+    const dest = { x: last.x, y: last.y };
+    setOptimisticPositions(prev => ({ ...prev, [tokenId]: dest }));
+    localMovedIdsRef.current.add(tokenId);
+    onMoveMyToken(dest, tokenId);
+  }, [moveHistoryByToken, onMoveMyToken]);
+
+  // Keyboard shortcuts for player: Ctrl+Z to undo last movement, Space (hold) to pan
+  useEffect(() => {
+    const isTypingTarget = (el) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+    const onKeyDown = (e) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setSpacePressed(true);
+      } else if (e.key.toLowerCase() === 'w' && draggingSelf) {
+        e.preventDefault();
+        setDraggingSelf(prev => {
+          if (!prev) return null;
+          const pt = { x: prev.curX, y: prev.curY };
+          const wps = prev.waypoints || [];
+          const last = wps.length > 0 ? wps[wps.length - 1] : { x: prev.startX, y: prev.startY };
+          if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.004) return prev;
+          return { ...prev, waypoints: [...wps, pt] };
+        });
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const targetId = activeControlledToken?.id;
+        if (targetId && (moveHistoryByToken[targetId]?.length || 0) > 0) {
+          e.preventDefault();
+          handleUndoMove(targetId);
+        }
+      }
+    };
+    const onKeyUp = (e) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    const onBlur = () => setSpacePressed(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [activeControlledToken?.id, moveHistoryByToken, handleUndoMove, draggingSelf]);
+
+  const handleResetMoveToOrigin = (tokenId) => {
+    if (!tokenId || !onMoveMyToken) return;
+    const hist = moveHistoryByToken[tokenId];
+    if (!hist || hist.length === 0) return;
+    const origin = hist[0];
+    setMoveHistoryByToken(prev => ({ ...prev, [tokenId]: [] }));
+    setMovedByToken(prev => ({ ...prev, [tokenId]: 0 }));
+    const dest = { x: origin.x, y: origin.y };
+    setOptimisticPositions(prev => ({ ...prev, [tokenId]: dest }));
+    localMovedIdsRef.current.add(tokenId);
+    onMoveMyToken(dest, tokenId);
+  };
+
   const handleControlledTokenPointerDown = (e, tokenId, pos, entity) => {
     const info = getTokenMoveInfo(tokenId, pos, entity);
-    if (!info.canMove || isAreaTool) return;
+    if (isAreaTool) return;
+    if (!info.canMove) {
+      if (info.isControlled && onClickMyToken) {
+        e.stopPropagation();
+        onClickMyToken(tokenId);
+      }
+      return;
+    }
     e.stopPropagation();
     viewportRef.current?.setPointerCapture?.(e.pointerId);
     const opt = optimisticPositions[tokenId];
@@ -371,6 +683,8 @@ export default function PlayerTacticalMapPanel({
       rawY: startY,
       curX: startX,
       curY: startY,
+      downClientX: e.clientX,
+      downClientY: e.clientY,
       size: pos.size || 1,
     });
   };
@@ -395,10 +709,17 @@ export default function PlayerTacticalMapPanel({
   const scaleText = formatScaleLabel(cfg.grid);
 
   const content = (
-    <div className={`flex flex-col select-none ${fullscreen ? 'fixed inset-0 z-50 bg-[#0d0906] text-[#f2e0b6]' : 'rounded-xl overflow-hidden border border-[#8b6914]/45 bg-[#120c07] text-[#f2e0b6] mt-2'}`}>
+    <div className={`flex flex-col select-none ${
+      fullViewportMode
+        ? 'flex-1 min-w-0 min-h-0 bg-[#0d0906] text-[#f2e0b6]'
+        : fullscreen
+          ? 'fixed inset-0 z-50 bg-[#0d0906] text-[#f2e0b6]'
+          : 'rounded-xl overflow-hidden border border-[#8b6914]/45 bg-[#120c07] text-[#f2e0b6] mt-2'
+    }`}>
       {/* Toolbar */}
       <div className="px-3 py-2 bg-[#1c120a] border-b border-[#8b6914]/40 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          {extraHeaderLeft}
           <span className="inline-flex items-center gap-1.5 font-cinzel font-bold text-xs text-[#f2e0b6] truncate">
             <span className="w-2 h-2 rounded-full bg-[#4ade80] animate-pulse flex-shrink-0"></span>
             {tacticalBoard.title || 'Mapa Táctico'}
@@ -408,7 +729,12 @@ export default function PlayerTacticalMapPanel({
               {scaleText}
             </span>
           )}
-          {tacticalBoard?.allowPlayerMove && (
+          {!tacticalBoard?.allowPlayerMove ? (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/35">
+              <i className="ph-bold ph-lock-simple text-[10px]"></i>
+              Movimiento bloqueado por el DM
+            </span>
+          ) : (
             !toolbarMoveInfo.isTurnActive ? (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/35">
                 <i className="ph-bold ph-hourglass text-[10px]"></i>
@@ -444,6 +770,30 @@ export default function PlayerTacticalMapPanel({
                     <i className="ph-bold ph-lightning text-[10px]"></i>
                     Correr (+{formatDistances(`${toolbarMoveInfo.baseFt} ft`, distanceUnit)})
                   </button>
+                )}
+                {activeControlledToken && (moveHistoryByToken[activeControlledToken.id]?.length || 0) > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleUndoMove(activeControlledToken.id)}
+                      title="Deshacer último movimiento y recuperar los pies gastados (Ctrl+Z)"
+                      className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2c1a0e] hover:bg-[#5c3317] text-[#f2d08b] border border-[#d4a84b]/50 transition-colors"
+                    >
+                      <i className="ph-bold ph-arrow-u-up-left text-[10px]"></i>
+                      <span>Deshacer</span>
+                    </button>
+                    {(moveHistoryByToken[activeControlledToken.id]?.length || 0) > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleResetMoveToOrigin(activeControlledToken.id)}
+                        title="Volver a la casilla de origen de este turno y reiniciar todo el movimiento"
+                        className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#2c1a0e] hover:bg-[#5c3317] text-[#c9a96e] hover:text-[#f2e0b6] border border-[#8b6914]/45 transition-colors"
+                      >
+                        <i className="ph-bold ph-arrow-counter-clockwise text-[10px]"></i>
+                        <span>Origen</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )
@@ -602,6 +952,22 @@ export default function PlayerTacticalMapPanel({
                     showLabels ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
                   }`}>{showLabels ? 'SÍ' : 'NO'}</span>
                 </button>
+                {cfg.grid.type !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTerrainLayers(v => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                    title="Mostrar / ocultar marcas de terreno difícil, cobertura y altura (no afecta a la Niebla)"
+                  >
+                    <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                      <i className="ph-bold ph-mountains text-sm text-[#f59e0b]"></i>
+                      <span>Capas de terreno</span>
+                    </span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      showTerrainLayers ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                    }`}>{showTerrainLayers ? 'SÍ' : 'NO'}</span>
+                  </button>
+                )}
                 <div className="my-1 border-t border-[#8b6914]/30" />
                 <div className="flex items-center justify-between gap-2 px-2 py-1">
                   <span className="font-bold text-[#c9a96e] text-[11px]">Zoom</span>
@@ -627,31 +993,49 @@ export default function PlayerTacticalMapPanel({
             )}
           </div>
 
-          {/* 3. Fullscreen 1-click button */}
           <button
             type="button"
-            onClick={() => setFullscreen(v => !v)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#d4a84b]/45 bg-[#3d2512] hover:bg-[#5c3317] text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
-            title={fullscreen ? 'Salir de pantalla completa' : 'Ver a pantalla completa'}
+            onClick={handleCenterOnActive}
+            title="Centrar cámara en el turno activo (o en tu peana)"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#8b6914]/40 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] text-[10.5px] font-bold transition-colors"
           >
-            <i className={`ph-bold ${fullscreen ? 'ph-arrows-in' : 'ph-arrows-out'} text-xs`}></i>
+            <i className="ph-bold ph-crosshair text-xs"></i>
           </button>
+
+          {extraHeaderRight}
+
+          {/* 3. Fullscreen 1-click button (only when embedded in tab) */}
+          {!fullViewportMode && (
+            <button
+              type="button"
+              onClick={() => setFullscreen(v => !v)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#d4a84b]/45 bg-[#3d2512] hover:bg-[#5c3317] text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
+              title={fullscreen ? 'Salir de pantalla completa' : 'Ver a pantalla completa'}
+            >
+              <i className={`ph-bold ${fullscreen ? 'ph-arrows-in' : 'ph-arrows-out'} text-xs`}></i>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Viewport */}
       <div
         ref={viewportRef}
-        onWheel={handleWheel}
+        onContextMenu={e => { if (draggingSelf) e.preventDefault(); }}
         onPointerDown={handleViewportPointerDown}
         onPointerMove={handleViewportPointerMove}
         onPointerUp={handleViewportPointerUp}
         onPointerCancel={handleViewportPointerUp}
         className={`relative overflow-hidden flex items-center justify-center bg-[#090604] ${
-          fullscreen ? 'flex-1 min-h-0' : 'h-[430px] sm:h-[520px]'
-        } ${isAreaTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}`}
+          fullscreen || fullViewportMode ? 'flex-1 min-h-0' : 'h-[430px] sm:h-[520px]'
+        } ${spacePressed ? 'cursor-grab active:cursor-grabbing' : isAreaTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}`}
         style={{ touchAction: 'none' }}
       >
+        <TacticalTerrainLegend
+          cellLayers={cellLayers}
+          showTerrainLayers={showTerrainLayers}
+          onToggleTerrainLayers={() => setShowTerrainLayers(v => !v)}
+        />
         {(tool !== 'move' || ruler) && (() => {
           const activeArea = AREA_TOOLS.find(a => a.id === tool);
           return (
@@ -663,6 +1047,12 @@ export default function PlayerTacticalMapPanel({
                 <span className="inline-flex items-center gap-1.5 font-bold text-[#e0f2fe]">
                   <i className={`ph-bold ${activeArea.icon} text-xs`} style={{ color: activeArea.color }}></i>
                   <span>{activeArea.label}</span>
+                </span>
+              )}
+              {ruler && ruler.kind !== 'ruler' && aoeAffectedVisible.length > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#3d2512] border border-[#fb923c]/55 text-[#fed7aa] text-[10px] font-bold">
+                  <i className="ph-bold ph-crosshair text-[10px]"></i>
+                  {aoeAffectedVisible.length} en área: {aoeAffectedVisible.slice(0, 3).map(v => v.entity.name).join(', ')}{aoeAffectedVisible.length > 3 ? ` +${aoeAffectedVisible.length - 3}` : ''}
                 </span>
               )}
               {ruler && (
@@ -702,6 +1092,7 @@ export default function PlayerTacticalMapPanel({
             {tacticalBoard.imageUrl && (
               <div style={metrics.stageStyle} className="pointer-events-none">
                 <img
+                  ref={imgRef}
                   src={tacticalBoard.imageUrl}
                   alt={tacticalBoard.title || 'Mapa'}
                   draggable={false}
@@ -747,15 +1138,46 @@ export default function PlayerTacticalMapPanel({
               </svg>
             )}
 
-            {/* Terrain, Cover & Elevation cell layers (below tokens) */}
-            <TacticalCellLayersSvg
-              cellLayers={cellLayers}
+            {/* Terrain, Cover & Elevation cell layers (below tokens, toggleable) */}
+            {showTerrainLayers && (
+              <TacticalCellLayersSvg
+                cellLayers={cellLayers}
+                grid={cfg.grid}
+                vw={refW}
+                vh={refH}
+                isPlayerView={true}
+                mode="terrain"
+              />
+            )}
+
+            {/* Token Auras / Emanations */}
+            <TokenAurasOverlaySvg
+              items={visibleTokens.map(({ id, pos }) => {
+                const isDr = draggingSelf?.tokenId === id;
+                const opt = optimisticPositions[id];
+                return {
+                  id,
+                  x: isDr ? draggingSelf.rawX : (opt ? opt.x : pos.x),
+                  y: isDr ? draggingSelf.rawY : (opt ? opt.y : pos.y),
+                  size: pos.size || 1,
+                  aura: pos.aura || null,
+                };
+              })}
               grid={cfg.grid}
               vw={refW}
               vh={refH}
-              isPlayerView={true}
-              mode="terrain"
             />
+
+            {/* Persistent Pinned Spell Areas from DM */}
+            <PinnedAreasOverlaySvg
+              areas={tacticalBoard?.pinnedAreas || []}
+              grid={cfg.grid}
+              vw={refW}
+              vh={refH}
+            />
+
+            {/* Shared Animated Ping Beacon */}
+            <MapPingOverlaySvg ping={activePing} vw={refW} vh={refH} />
 
             {/* Opaque Fog of War (above tokens, hides unexplored areas completely) */}
             <TacticalCellLayersSvg
@@ -775,20 +1197,58 @@ export default function PlayerTacticalMapPanel({
               vh={refH}
             />
 
+            {/* Brief motion trails when DM or another player moves a visible token */}
+            {remoteTrails.length > 0 && (
+              <svg
+                viewBox={`0 0 ${refW} ${refH}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="absolute inset-0 w-full h-full pointer-events-none z-20"
+              >
+                {remoteTrails.map(tr => {
+                  const vis = visibleTokens.find(v => v.id === tr.id);
+                  if (!vis) return null;
+                  const st = TYPE_RING[vis.entity?.type] || TYPE_RING.neutral;
+                  const x1 = tr.fromX * refW;
+                  const y1 = tr.fromY * refH;
+                  const x2 = tr.toX * refW;
+                  const y2 = tr.toY * refH;
+                  return (
+                    <g key={tr.key} opacity="0.82">
+                      <line
+                        x1={x1}
+                        y1={y1}
+                        x2={x2}
+                        y2={y2}
+                        stroke={st.border}
+                        strokeWidth="3"
+                        strokeDasharray="6 5"
+                        strokeLinecap="round"
+                      />
+                      <circle cx={x1} cy={y1} r="5" fill={st.border} opacity="0.7" />
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+
             {/* Movement Overlay SVG */}
             {draggingSelf && dragMeasure ? (
               <svg
                 viewBox={`0 0 ${refW} ${refH}`}
                 preserveAspectRatio="xMidYMid meet"
-                className="absolute inset-0 w-full h-full pointer-events-none z-25"
+                className="absolute inset-0 w-full h-full pointer-events-none z-[25]"
               >
                 {(() => {
-                  const x1 = draggingSelf.startX * refW;
-                  const y1 = draggingSelf.startY * refH;
-                  const x2 = draggingSelf.curX * refW;
-                  const y2 = draggingSelf.curY * refH;
-                  const mx = (x1 + x2) / 2;
-                  const my = (y1 + y2) / 2;
+                  const pts = [
+                    { x: draggingSelf.startX * refW, y: draggingSelf.startY * refH },
+                    ...(draggingSelf.waypoints || []).map(w => ({ x: w.x * refW, y: w.y * refH })),
+                    { x: draggingSelf.curX * refW, y: draggingSelf.curY * refH },
+                  ];
+                  const polyStr = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+                  const lastA = pts[pts.length - 2];
+                  const lastB = pts[pts.length - 1];
+                  const mx = (lastA.x + lastB.x) / 2;
+                  const my = (lastA.y + lastB.y) / 2;
                   const strokeColor = dragExceedsSpeed ? '#ef4444' : (dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15');
                   const textFill = dragExceedsSpeed ? '#fecaca' : '#fef08a';
                   const boxLabel = dragExceedsSpeed
@@ -797,8 +1257,10 @@ export default function PlayerTacticalMapPanel({
                   const boxW = Math.max(122, boxLabel.length * 7.1 + 18);
                   return (
                     <g>
-                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={strokeColor} strokeWidth="3" strokeDasharray="8 5" />
-                      <circle cx={x1} cy={y1} r="5" fill={strokeColor} opacity="0.85" />
+                      <polyline points={polyStr} fill="none" stroke={strokeColor} strokeWidth="3" strokeDasharray="8 5" strokeLinejoin="round" />
+                      {pts.slice(0, -1).map((pt, i) => (
+                        <circle key={i} cx={pt.x} cy={pt.y} r={i === 0 ? 5 : 4} fill={i === 0 ? strokeColor : '#38bdf8'} opacity="0.9" />
+                      ))}
                       <rect x={mx - boxW / 2} y={my - 26} width={boxW} height="22" rx="6" fill="rgba(26,14,5,0.94)" stroke={strokeColor} strokeWidth="1.2" />
                       <text x={mx} y={my - 11} textAnchor="middle" fill={textFill} fontSize="11.5" fontWeight="800">
                         {boxLabel}
@@ -831,6 +1293,33 @@ export default function PlayerTacticalMapPanel({
               );
             })()}
 
+            {/* Subtle turn-origin marker for controlled tokens that have moved this turn */}
+            {visibleTokens.map(({ id, pos }) => {
+              const hist = moveHistoryByToken[id];
+              if (!hist || hist.length === 0) return null;
+              const origin = hist[0];
+              const originD = Math.max(20, getTokenDiameterPx(cfg.grid, fittedBox.width, pos.size || 1));
+              return (
+                <div
+                  key={`origin-${id}`}
+                  className="pointer-events-none rounded-full flex items-center justify-center"
+                  style={{
+                    position: 'absolute',
+                    left: `${origin.x * 100}%`,
+                    top: `${origin.y * 100}%`,
+                    width: `${originD}px`,
+                    height: `${originD}px`,
+                    transform: 'translate(-50%, -50%)',
+                    zIndex: 12,
+                    border: '2px dashed rgba(56, 189, 248, 0.55)',
+                    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+                  }}
+                >
+                  <div className="w-1.5 h-1.5 rounded-full bg-[#38bdf8]/75" />
+                </div>
+              );
+            })}
+
             {/* Visible tokens */}
             {visibleTokens.map(({ id, pos, entity }) => {
               const info = getTokenMoveInfo(id, pos, entity);
@@ -843,14 +1332,14 @@ export default function PlayerTacticalMapPanel({
               const diameter = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, pos.size || 1));
               const isActiveTurn = id === activeCreatureId || (Boolean(activeGroupId) && entity.groupId === activeGroupId);
               const style = TYPE_RING[entity.type] || TYPE_RING.neutral;
-              const hpPct = entity.isParty
+              const hpPct = (entity.isParty || entity.isControlledSheet)
                 ? Math.max(0, Math.min(100, ((entity.currentHp || 0) / Math.max(entity.maxHp || 1, 1)) * 100))
                 : null;
 
               return (
                 <div
                   key={id}
-                  onPointerDown={info.canMove ? (e => handleControlledTokenPointerDown(e, id, pos, entity)) : undefined}
+                  onPointerDown={(info.canMove || (info.isControlled && onClickMyToken)) ? (e => handleControlledTokenPointerDown(e, id, pos, entity)) : undefined}
                   style={{
                     position: 'absolute',
                     left: `${posX * 100}%`,
@@ -861,11 +1350,15 @@ export default function PlayerTacticalMapPanel({
                     zIndex: isDragging ? 40 : isActiveTurn ? 30 : isControlled ? 25 : 15,
                     transition: isDragging
                       ? 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), filter 140ms ease'
-                      : 'left 210ms cubic-bezier(0.22, 1, 0.36, 1), top 210ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms ease, height 180ms ease, transform 180ms ease',
+                      : opt
+                        ? 'left 210ms cubic-bezier(0.22, 1, 0.36, 1), top 210ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms ease, height 180ms ease, transform 180ms ease'
+                        : 'left 820ms cubic-bezier(0.25, 0.85, 0.35, 1), top 820ms cubic-bezier(0.25, 0.85, 0.35, 1), width 180ms ease, height 180ms ease, transform 180ms ease',
                     filter: isDragging ? 'drop-shadow(0 12px 14px rgba(0,0,0,0.65))' : undefined,
                   }}
-                  title={info.canMove ? `${entity.name} (arrastra para mover · ${formatDistances(`${info.remFt} ft`, distanceUnit)})` : entity.name}
-                  className={info.canMove ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'}
+                  title={info.canMove
+                    ? `${entity.name} (arrastra para mover · ${formatDistances(`${info.remFt} ft`, distanceUnit)}${info.isControlled && onClickMyToken ? ' · clic para ver ficha' : ''})`
+                    : (info.isControlled && onClickMyToken ? `${entity.name} (clic para ver ficha)` : entity.name)}
+                  className={info.canMove ? 'cursor-grab active:cursor-grabbing' : (info.isControlled && onClickMyToken ? 'cursor-pointer' : 'pointer-events-none')}
                 >
                   {isActiveTurn && (
                     <div
@@ -897,6 +1390,27 @@ export default function PlayerTacticalMapPanel({
                       </div>
                     )}
                   </div>
+                  {(entity.conditions || []).length > 0 && (
+                    <div className="absolute -top-1.5 -left-1.5 flex items-center gap-0.5 pointer-events-none">
+                      {(entity.conditions || []).slice(0, 3).map(cond => {
+                        const iconCls = CONDITION_ICONS[cond] || 'ph-warning-circle';
+                        const isConc = cond === 'Concentración';
+                        return (
+                          <span
+                            key={cond}
+                            title={cond}
+                            className={`w-4 h-4 rounded-full flex items-center justify-center shadow border ${
+                              isConc
+                                ? 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]'
+                                : 'bg-[#3b1515] border-[#f59e0b] text-[#fde68a]'
+                            }`}
+                          >
+                            <i className={`ph-bold ${iconCls} text-[9px]`}></i>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* HP bar ONLY for party members (strict Fog-of-War on enemies) */}
                   {hpPct !== null && (

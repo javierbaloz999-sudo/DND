@@ -59,15 +59,22 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const {
     loading, error, ended,
     myCreature, canEdit,
-    combatInfo, partyInfo, enemies, sharedResources, myRequests, tacticalBoard,
+    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, myRequests, tacticalBoard,
     updateMyCreature,
     appendRoll,
     submitRequest,
     cancelRequest,
     moveMyToken,
+    sendBoardPing,
   } = usePlayerSession(sessionId, shareToken);
 
   const [activeTab,   setActiveTab]   = useState(null);
+  const [drawerTab,   setDrawerTab]   = useState('combate');
+  const [sheetDrawerOpen, setSheetDrawerOpen] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  ));
+  const [selectedSheetId, setSelectedSheetId] = useState(null);
+  const [preferClassicView, setPreferClassicView] = useState(false);
   const [coinToast,   setCoinToast]   = useState(null);
   const [popOutDone,  setPopOutDone]  = useState(false);
   const [openResource, setOpenResource] = useState(null);
@@ -79,6 +86,19 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const resourceToastTimerRef = useRef(null);
   const prevRequestStatusRef = useRef(null);
   const requestToastTimerRef = useRef(null);
+  const prevBoardKeyRef = useRef('');
+
+  // Auto-switch the entire player session into Interactive Map mode whenever the DM projects a map
+  useEffect(() => {
+    const boardKey = tacticalBoard?.active ? `${tacticalBoard.mapId || 'map'}` : '';
+    if (boardKey && boardKey !== prevBoardKeyRef.current) {
+      setPreferClassicView(false);
+    }
+    if (!boardKey) {
+      setPreferClassicView(false);
+    }
+    prevBoardKeyRef.current = boardKey;
+  }, [tacticalBoard?.active, tacticalBoard?.mapId]);
 
   const handlePopOut = () => {
     const url = new URL(window.location.href);
@@ -191,15 +211,86 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
     </div>
   );
 
-  return (
-    <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
-      <PlayerHeader
-        characterName={myCreature.name}
-        combatInfo={combatInfo}
-        onPopOut={handlePopOut}
-        isDark={isDark}
-        onToggleTheme={onToggleTheme}
+  const isMapProjectedMode = Boolean(tacticalBoard?.active && !preferClassicView);
+  const pendingReqCount = (myRequests || []).filter(r => r.status === 'pending').length;
+
+  const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
+  const viewedCreature = (selectedSheetId && myControlledList.find(c => c.id === selectedSheetId)) || myCreature;
+  const isViewingSelf = viewedCreature.id === myCreature.id;
+
+  const renderExpandable = (tabKey, isNarrow = false, targetCreature = myCreature) => {
+    const isSelfTarget = targetCreature.id === myCreature.id;
+    const allowEditTarget = isSelfTarget && canEdit;
+    return (
+      <ExpandableDetails
+        creature={targetCreature}
+        activeTab={tabKey}
+        readOnly={!allowEditTarget}
+        isPlayerView={true}
+        lockClassProfile={true}
+        narrow={isNarrow}
+        onUpdate={allowEditTarget ? ((id, fields) => upd(fields)) : (() => {})}
+        onUpdateWeapon={allowEditTarget ? ((id, idx, field, value) => {
+          // Players can only update active ammo selection or weapon charges
+          if (field !== 'selectedAmmoId' && field !== 'charges') return;
+          const w = [...(myCreature.weapons || [])];
+          w[idx] = { ...w[idx], [field]: value };
+          upd({ weapons: w });
+        }) : (() => {})}
+        onAddWeapon={() => {}}
+        onRemoveWeapon={() => {}}
+        onToggleResistance={() => {}}
+        onToggleImmunity={() => {}}
+        onToggleVulnerability={() => {}}
+        onToggleArmorProf={() => {}}
+        onToggleWeaponProf={() => {}}
+        onAddSpell={() => {}}
+        onAddSpells={allowEditTarget ? ((id, spells) => {
+          const cur = new Set(myCreature.spells || []);
+          spells.forEach(s => cur.add(s));
+          upd({ spells: [...cur] });
+        }) : (() => {})}
+        onRemoveSpell={allowEditTarget ? ((id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })) : (() => {})}
+        onSetCharacterClass={() => {}}
+        onSetCreatureLevel={() => {}}
+        onUpdateClassResource={allowEditTarget ? ((id, name, current) =>
+          upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
+        ) : (() => {})}
+        onUpdateClassResourceMax={() => {}}
+        onApplyRest={() => {}}
+        onAddNote={allowEditTarget ? (() => {
+          const note = { id: crypto.randomUUID?.() ?? Date.now().toString(36), text: '' };
+          upd({ notes: [...(myCreature.notes || []), note] });
+        }) : (() => {})}
+        onRemoveNote={allowEditTarget ? ((id, noteId) => upd({ notes: (myCreature.notes || []).filter(n => n.id !== noteId) })) : (() => {})}
+        onUpdateNote={allowEditTarget ? ((id, noteId, text) => upd({ notes: (myCreature.notes || []).map(n => n.id === noteId ? { ...n, text } : n) })) : (() => {})}
+        onAddItem={() => {}}
+        onRemoveItem={allowEditTarget ? ((id, itemId) => upd({ items: (myCreature.items || []).filter(i => i.id !== itemId) })) : (() => {})}
+        onUpdateItem={allowEditTarget ? ((id, itemId, field, value) => {
+          // Players can only consume (decrease) item quantity, never increase or edit item properties
+          if (field !== 'quantity') return;
+          const target = (myCreature.items || []).find(i => i.id === itemId);
+          if (!target) return;
+          const curQty = Number(target.quantity) || 0;
+          const nextQty = Math.max(0, Math.min(curQty, Number(value) || 0));
+          upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, quantity: nextQty } : i) });
+        }) : (() => {})}
+        onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
       />
+    );
+  };
+
+  return (
+    <div className={`${isMapProjectedMode ? 'h-screen overflow-hidden bg-[#0d0906]' : 'min-h-screen'} flex flex-col selection:bg-[#8b6914]/30`}>
+      {!isMapProjectedMode && (
+        <PlayerHeader
+          characterName={myCreature.name}
+          combatInfo={combatInfo}
+          onPopOut={handlePopOut}
+          isDark={isDark}
+          onToggleTheme={onToggleTheme}
+        />
+      )}
 
       {/* Coin received toast */}
       {coinToast && (
@@ -267,7 +358,241 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
         />
       )}
 
+      {isMapProjectedMode ? (
+        /* ── Fullscreen Interactive Map Mode (auto-activated when DM projects) ── */
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
+          {/* Collapsible Left Character Sheet Drawer */}
+          {sheetDrawerOpen && (
+            <aside className="absolute inset-y-0 left-0 lg:static w-[340px] max-w-[90vw] flex-shrink-0 bg-[#f2e8d5] text-[#2c1a0e] border-r-2 border-[#8b6914]/60 flex flex-col overflow-hidden shadow-2xl z-40 lg:z-30">
+              <div className="px-3 py-2 bg-[#1c120a] text-[#f2e0b6] border-b border-[#8b6914]/50 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <i className={`ph-bold ${isViewingSelf ? 'ph-user-circle text-[#d4a84b]' : 'ph-paw-print text-[#38bdf8]'} text-base`}></i>
+                  <span className="font-cinzel font-bold text-xs truncate">{viewedCreature.name}</span>
+                  {(!canEdit || !isViewingSelf) && (
+                    <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40 flex-shrink-0">
+                      {!isViewingSelf ? 'Controlada' : 'Solo lectura'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRequestModal({ kind: 'item', data: {} })}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f2d08b] text-[10px] font-bold"
+                    title="Pedir un objeto, hechizo, descanso o cambio al DM"
+                  >
+                    <i className="ph-bold ph-hand-waving text-xs"></i>
+                    <span>Pedir</span>
+                    {pendingReqCount > 0 && (
+                      <span className="px-1 rounded-full bg-[#7a1c1c] text-white text-[9px]">{pendingReqCount}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSheetDrawerOpen(false)}
+                    className="p-1 rounded-md hover:bg-[#3d2512] text-[#c9a96e] hover:text-white"
+                    title="Ocultar ficha"
+                  >
+                    <i className="ph-bold ph-x text-xs"></i>
+                  </button>
+                </div>
+              </div>
+
+              {/* Controlled Creatures Switcher (own PC + assigned summons/NPCs) */}
+              {myControlledList.length > 1 && (
+                <div className="px-2.5 py-1.5 bg-[#25180d] border-b border-[#8b6914]/40 flex items-center gap-1 overflow-x-auto">
+                  {myControlledList.map(c => {
+                    const active = c.id === viewedCreature.id;
+                    const isPc = c.id === myCreature.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedSheetId(c.id)}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10.5px] font-bold whitespace-nowrap border transition-colors ${
+                          active
+                            ? 'bg-[#d4a84b] border-[#f2d08b] text-[#1a0e05]'
+                            : 'bg-[#1c120a] border-[#8b6914]/35 text-[#c9a96e] hover:text-[#f2e0b6]'
+                        }`}
+                      >
+                        {c.token ? (
+                          <img src={c.token} alt="" className="w-4 h-4 rounded-full object-cover" />
+                        ) : (
+                          <i className={`ph-bold ${isPc ? 'ph-user' : 'ph-paw-print'} text-[10px]`}></i>
+                        )}
+                        <span className="max-w-[100px] truncate">{c.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                <PlayerCharacterPanel
+                  creature={viewedCreature}
+                  canEdit={isViewingSelf && canEdit}
+                  onUpdate={isViewingSelf ? updateMyCreature : undefined}
+                  onOpenSpecial={() => setDrawerTab('especial')}
+                />
+
+                {/* Compact Sheet Tabs inside Drawer */}
+                <div className="sidebar-panel rounded-xl overflow-hidden">
+                  <div className="sidebar-panel-header px-1.5 py-1.5 flex items-center gap-1 flex-wrap">
+                    {[
+                      { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
+                      { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
+                      { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
+                      { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
+                      { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
+                      { id: 'grupo',    label: 'Grupo',    icon: 'ph-users-three'    },
+                      { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
+                    ].map(tab => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setDrawerTab(tab.id);
+                          if (tab.id === 'recursos') setHasUnreadResources(false);
+                        }}
+                        className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-cinzel font-bold transition-colors ${
+                          drawerTab === tab.id
+                            ? 'bg-[#3d2512] text-[#f2e0b6]'
+                            : 'text-[#6b4c2a] hover:bg-[#e0ccaa]/60 hover:text-[#2c1a0e]'
+                        }`}
+                      >
+                        <i className={`ph-bold ${tab.icon} text-[11px]`}></i>
+                        <span>{tab.label}</span>
+                        {tab.id === 'recursos' && (sharedResources || []).length > 0 && (
+                          <span className={`text-[9px] px-1 rounded-full ${hasUnreadResources ? 'bg-[#7a1c1c] text-white animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
+                            {sharedResources.length}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="p-2.5">
+                    {drawerTab === 'recursos' ? (
+                      <PlayerSharedResourcesPanel
+                        resources={sharedResources}
+                        onOpenResource={setOpenResource}
+                      />
+                    ) : drawerTab === 'grupo' ? (
+                      <PlayerCombatPanel
+                        combatInfo={combatInfo}
+                        partyInfo={partyInfo}
+                        enemies={enemies}
+                      />
+                    ) : (
+                      renderExpandable(drawerTab, true, viewedCreature)
+                    )}
+                  </div>
+                </div>
+              </div>
+            </aside>
+          )}
+
+          {/* Full-viewport Interactive Tactical Map */}
+          <PlayerTacticalMapPanel
+            fullViewportMode={true}
+            tacticalBoard={tacticalBoard}
+            myCreatureId={myCreature.id}
+            mySpeedFt={myCreature.speed ?? 30}
+            myConditions={myCreature.conditions || []}
+            myExhaustionLevel={myCreature.exhaustionLevel || 1}
+            partyInfo={partyInfo}
+            enemies={enemies}
+            controlledCreatures={controlledCreatures}
+            round={combatInfo?.round ?? 1}
+            turnIndex={combatInfo?.turnIndex ?? -1}
+            activeCreatureId={combatInfo?.activeCreatureId || null}
+            activeGroupId={combatInfo?.activeGroupId || null}
+            onMoveMyToken={moveMyToken}
+            onSendPing={sendBoardPing}
+            onClickMyToken={(cid) => {
+              if (cid) setSelectedSheetId(cid);
+              setSheetDrawerOpen(true);
+            }}
+            extraHeaderLeft={
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSheetDrawerOpen(v => !v)}
+                  title="Abrir / cerrar mi hoja de personaje"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                    sheetDrawerOpen
+                      ? 'bg-[#d4a84b] border-[#f2d08b] text-[#1a0e05]'
+                      : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#d4a84b]/55 text-[#f2d08b]'
+                  }`}
+                >
+                  <i className="ph-bold ph-user-circle text-xs"></i>
+                  <span>Mi Ficha</span>
+                </button>
+                {combatInfo?.turnIndex >= 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 text-[10.5px] font-bold text-[#f2e0b6]">
+                    <span className="font-cinzel text-[#d4a84b]">R{combatInfo.round}</span>
+                    {combatInfo.activeCreatureName && (
+                      <span className="truncate max-w-[110px]">· {combatInfo.activeCreatureName}</span>
+                    )}
+                  </span>
+                )}
+              </div>
+            }
+            extraHeaderRight={
+              <>
+                <button
+                  type="button"
+                  onClick={() => setRequestModal({ kind: 'item', data: {} })}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#8b6914]/45 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] text-[10.5px] font-bold transition-colors"
+                  title="Pedir un objeto, hechizo, descanso o cambio al DM"
+                >
+                  <i className="ph-bold ph-hand-waving text-xs"></i>
+                  <span className="hidden lg:inline">Pedir al DM</span>
+                  {pendingReqCount > 0 && (
+                    <span className="px-1 rounded-full bg-[#7a1c1c] text-white text-[9px]">{pendingReqCount}</span>
+                  )}
+                </button>
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    title={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+                    className="px-2 py-1 rounded-lg border border-[#8b6914]/40 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
+                  >
+                    <i className={`ph-bold ${isDark ? 'ph-sun' : 'ph-moon'} text-xs`}></i>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreferClassicView(true)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#8b6914]/45 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#c9a96e] hover:text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
+                  title="Ver temporalmente la hoja clásica"
+                >
+                  <i className="ph-bold ph-article text-xs"></i>
+                  <span className="hidden xl:inline">Vista clásica</span>
+                </button>
+              </>
+            }
+          />
+        </div>
+      ) : (
       <main className="flex-1 flex flex-col gap-4 p-4 max-w-3xl mx-auto w-full">
+        {/* Live Map Banner if DM is projecting while player chose Classic View */}
+        {tacticalBoard?.active && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1a5c2a] text-white border border-[#4ade80]/50 shadow-md">
+            <div className="flex items-center gap-2 text-xs font-bold min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#4ade80] animate-pulse flex-shrink-0"></span>
+              <span className="truncate">Mapa en vivo: {tacticalBoard.title || 'Tablero Táctico'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreferClassicView(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#f2e0b6] hover:bg-white text-[#1a0e05] text-xs font-bold flex-shrink-0 transition-colors"
+            >
+              <i className="ph-bold ph-map-trifold text-xs"></i>
+              <span>Volver al Mapa</span>
+            </button>
+          </div>
+        )}
 
         {/* Top row: character card + combat sidebar */}
         <div className="flex flex-col lg:flex-row gap-4 w-full">
@@ -334,9 +659,9 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             >
               <i className="ph-bold ph-hand-waving text-xs text-[#8b6914]"></i>
               <span>Pedir al DM</span>
-              {(myRequests || []).filter(r => r.status === 'pending').length > 0 && (
+              {pendingReqCount > 0 && (
                 <span className="px-1 rounded-full bg-[#7a1c1c] text-white text-[9px]">
-                  {(myRequests || []).filter(r => r.status === 'pending').length}
+                  {pendingReqCount}
                 </span>
               )}
             </button>
@@ -368,73 +693,28 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   myExhaustionLevel={myCreature.exhaustionLevel || 1}
                   partyInfo={partyInfo}
                   enemies={enemies}
+                  controlledCreatures={controlledCreatures}
                   round={combatInfo?.round ?? 1}
                   turnIndex={combatInfo?.turnIndex ?? -1}
                   activeCreatureId={combatInfo?.activeCreatureId || null}
                   activeGroupId={combatInfo?.activeGroupId || null}
                   onMoveMyToken={moveMyToken}
+                  onSendPing={sendBoardPing}
+                  onClickMyToken={(cid) => {
+                    if (cid) setSelectedSheetId(cid);
+                    setPreferClassicView(false);
+                    setSheetDrawerOpen(true);
+                  }}
                 />
               ) : (
-              <ExpandableDetails
-                creature={myCreature}
-                activeTab={activeTab}
-                readOnly={!canEdit}
-                isPlayerView={true}
-                lockClassProfile={true}
-                onUpdate={(id, fields) => upd(fields)}
-                onUpdateWeapon={(id, idx, field, value) => {
-                  // Players can only update active ammo selection or weapon charges
-                  if (field !== 'selectedAmmoId' && field !== 'charges') return;
-                  const w = [...(myCreature.weapons || [])];
-                  w[idx] = { ...w[idx], [field]: value };
-                  upd({ weapons: w });
-                }}
-                onAddWeapon={() => {}}
-                onRemoveWeapon={() => {}}
-                onToggleResistance={() => {}}
-                onToggleImmunity={() => {}}
-                onToggleVulnerability={() => {}}
-                onToggleArmorProf={() => {}}
-                onToggleWeaponProf={() => {}}
-                onAddSpell={() => {}}
-                onAddSpells={(id, spells) => {
-                  const cur = new Set(myCreature.spells || []);
-                  spells.forEach(s => cur.add(s));
-                  upd({ spells: [...cur] });
-                }}
-                onRemoveSpell={(id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })}
-                onSetCharacterClass={() => {}}
-                onSetCreatureLevel={() => {}}
-                onUpdateClassResource={(id, name, current) =>
-                  upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
-                }
-                onUpdateClassResourceMax={() => {}}
-                onApplyRest={() => {}}
-                onAddNote={(id) => {
-                  const note = { id: crypto.randomUUID?.() ?? Date.now().toString(36), text: '' };
-                  upd({ notes: [...(myCreature.notes || []), note] });
-                }}
-                onRemoveNote={(id, noteId) => upd({ notes: (myCreature.notes || []).filter(n => n.id !== noteId) })}
-                onUpdateNote={(id, noteId, text) => upd({ notes: (myCreature.notes || []).map(n => n.id === noteId ? { ...n, text } : n) })}
-                onAddItem={() => {}}
-                onRemoveItem={(id, itemId) => upd({ items: (myCreature.items || []).filter(i => i.id !== itemId) })}
-                onUpdateItem={(id, itemId, field, value) => {
-                  // Players can only consume (decrease) item quantity, never increase or edit item properties
-                  if (field !== 'quantity') return;
-                  const target = (myCreature.items || []).find(i => i.id === itemId);
-                  if (!target) return;
-                  const curQty = Number(target.quantity) || 0;
-                  const nextQty = Math.max(0, Math.min(curQty, Number(value) || 0));
-                  upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, quantity: nextQty } : i) });
-                }}
-                onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
-              />
+                renderExpandable(activeTab, false)
               )}
             </div>
           )}
         </div>
 
       </main>
+      )}
 
       <DiceTray />
     </div>

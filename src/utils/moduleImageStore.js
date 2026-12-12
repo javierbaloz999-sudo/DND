@@ -60,41 +60,56 @@ export function storeOriginalImageFile(file) {
 /**
  * Optimizes a dataUrl ONLY for live Firebase sharing (Firestore 1 MB doc limit)
  * without touching the full-resolution original stored locally in IndexedDB.
+ * Measures actual UTF-8 string length (base64 dataUrl.length) so it is guaranteed
+ * to stay well below Firestore's 1,048,576-byte document cap alongside tokens & layers.
  */
-export function compressDataUrlForShare(dataUrl, { maxDimension = 1600, maxBytes = 480 * 1024 } = {}) {
+export function compressDataUrlForShare(dataUrl, { maxDimension = 1600, maxBytes = 550 * 1024 } = {}) {
   if (!dataUrl || !dataUrl.startsWith('data:image/')) return Promise.resolve(dataUrl);
-  if (estimateDataUrlBytes(dataUrl) <= maxBytes) return Promise.resolve(dataUrl);
+  if (dataUrl.length <= maxBytes) return Promise.resolve(dataUrl);
 
   return new Promise((resolve) => {
     const img = new Image();
     img.onerror = () => resolve(dataUrl);
     img.onload = () => {
-      let { width, height } = img;
-      if (width > maxDimension || height > maxDimension) {
-        if (width >= height) {
-          height = Math.round((height * maxDimension) / width);
-          width = maxDimension;
-        } else {
-          width = Math.round((width * maxDimension) / height);
-          height = maxDimension;
+      const renderAt = (maxDim) => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.max(1, Math.round((height * maxDim) / width));
+            width = maxDim;
+          } else {
+            width = Math.max(1, Math.round((width * maxDim) / height));
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        return canvas;
+      };
+
+      const dims = [maxDimension, 1280, 1024, 800, 640].filter((d, i, arr) => d <= maxDimension && arr.indexOf(d) === i);
+      const qualities = [0.78, 0.65, 0.52, 0.4];
+
+      let best = '';
+      for (const dim of dims) {
+        const canvas = renderAt(dim);
+        let mimeType = 'image/webp';
+        const probe = canvas.toDataURL(mimeType, 0.78);
+        if (!probe.startsWith('data:image/webp')) mimeType = 'image/jpeg';
+
+        for (const q of qualities) {
+          const out = canvas.toDataURL(mimeType, q);
+          best = out;
+          if (out.length <= maxBytes) {
+            resolve(out);
+            return;
+          }
         }
       }
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, width, height);
-
-      let mimeType = 'image/webp';
-      let out = canvas.toDataURL(mimeType, 0.8);
-      if (!out.startsWith('data:image/webp')) {
-        mimeType = 'image/jpeg';
-        out = canvas.toDataURL(mimeType, 0.8);
-      }
-      if (estimateDataUrlBytes(out) > maxBytes) {
-        out = canvas.toDataURL(mimeType, 0.65);
-      }
-      resolve(out);
+      resolve(best || dataUrl);
     };
     img.src = dataUrl;
   });

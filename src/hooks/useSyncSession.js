@@ -15,6 +15,8 @@ import {
   publishTacticalBoard,
   updateTacticalBoardTokens,
   updateTacticalBoardLayers,
+  updateTacticalBoardPinnedAreas,
+  sendTacticalBoardPing,
   updateTacticalBoardSettings,
   stopTacticalBoard,
   appendRollEntry,
@@ -382,9 +384,14 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   }, [active, sessionId]);
 
   const publishBoard = useCallback(async (payload) => {
-    if (!active || !sessionId) return;
-    try { await publishTacticalBoard(sessionId, payload); }
-    catch (e) { console.error('[sync] publishBoard error', e); }
+    if (!active || !sessionId) return { ok: false, error: 'No hay una sesión online activa.' };
+    try {
+      await publishTacticalBoard(sessionId, payload);
+      return { ok: true };
+    } catch (e) {
+      console.error('[sync] publishBoard error', e);
+      return { ok: false, error: e?.message || 'Error al proyectar el mapa en Firebase.' };
+    }
   }, [active, sessionId]);
 
   const syncBoardTokens = useCallback(async (tokensMap) => {
@@ -397,6 +404,18 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     if (!active || !sessionId) return;
     try { await updateTacticalBoardLayers(sessionId, cellLayers); }
     catch (e) { console.error('[sync] syncBoardLayers error', e); }
+  }, [active, sessionId]);
+
+  const syncBoardPinnedAreas = useCallback(async (pinnedAreas) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardPinnedAreas(sessionId, pinnedAreas); }
+    catch (e) { console.error('[sync] syncBoardPinnedAreas error', e); }
+  }, [active, sessionId]);
+
+  const sendBoardPing = useCallback(async (ping) => {
+    if (!active || !sessionId || !ping) return;
+    try { await sendTacticalBoardPing(sessionId, ping); }
+    catch (e) { console.error('[sync] sendBoardPing error', e); }
   }, [active, sessionId]);
 
   const setBoardSettings = useCallback(async (fields) => {
@@ -432,6 +451,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     publishBoard,
     syncBoardTokens,
     syncBoardLayers,
+    syncBoardPinnedAreas,
+    sendBoardPing,
     setBoardSettings,
     stopBoard,
   };

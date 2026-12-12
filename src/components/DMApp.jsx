@@ -374,6 +374,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onPublishBoard={sync.publishBoard}
             onSyncBoardTokens={sync.syncBoardTokens}
             onSyncBoardLayers={sync.syncBoardLayers}
+            onSyncBoardPinnedAreas={sync.syncBoardPinnedAreas}
+            onSendBoardPing={sync.sendBoardPing}
             onSetBoardSettings={sync.setBoardSettings}
             onStopBoard={sync.stopBoard}
             onSelectCreature={(id) => { setSelectedCreatureId(id); setInspectorTab('combate'); }}

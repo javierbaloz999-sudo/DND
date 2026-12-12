@@ -349,7 +349,7 @@ export function buildGridGeometry(grid, vw, vh) {
  *  - hex-flat:   Exact odd-q cube hex distance
  *  - none:       Euclidean fallback
  */
-export function measureMapDistance(p1, p2, grid, vw, vh) {
+export function measureMapDistance(p1, p2, grid, vw, vh, sizeSquares = 1) {
   const scaleVal = Number(grid?.scaleValue) > 0 ? Number(grid.scaleValue) : 5;
   const unitMeta = SCALE_UNITS.find(u => u.id === (grid?.scaleUnit || 'ft'));
   const unitShort = unitMeta ? unitMeta.short : (grid?.scaleUnit || 'ft');
@@ -357,8 +357,9 @@ export function measureMapDistance(p1, p2, grid, vw, vh) {
   let cellsValue = 0;
 
   if (grid && grid.type && grid.type !== 'none') {
-    const c1 = snapPointToGrid(p1.x, p1.y, grid, vw, vh, 1);
-    const c2 = snapPointToGrid(p2.x, p2.y, grid, vw, vh, 1);
+    const mult = clamp(Number(sizeSquares) || 1, 1, 4);
+    const c1 = snapPointToGrid(p1.x, p1.y, grid, vw, vh, mult);
+    const c2 = snapPointToGrid(p2.x, p2.y, grid, vw, vh, mult);
 
     if (grid.type === 'square') {
       cellsValue = Math.max(Math.abs(c2.col - c1.col), Math.abs(c2.row - c1.row));
@@ -830,6 +831,155 @@ export function getAllVisibleCellKeys(grid, vw, vh) {
 }
 
 /**
+ * Returns all grid cell keys occupied by a token of `sizeSquares` (1..4) at (normX, normY).
+ * Properly handles even-sized creatures (2×2, 4×4) whose centers lie on grid intersections.
+ */
+export function getOccupiedCellKeys(normX, normY, sizeSquares = 1, grid, vw, vh) {
+  if (!grid || grid.type === 'none') return [];
+  const mult = clamp(Number(sizeSquares) || 1, 1, 4);
+  const snap = snapPointToGrid(normX, normY, grid, vw, vh, mult);
+
+  if (grid.type === 'square') {
+    const keys = [];
+    if (mult === 1) {
+      keys.push(cellKey(snap.col, snap.row));
+    } else if (mult === 2) {
+      for (let dc = -1; dc <= 0; dc++) {
+        for (let dr = -1; dr <= 0; dr++) {
+          keys.push(cellKey(snap.col + dc, snap.row + dr));
+        }
+      }
+    } else if (mult === 3) {
+      for (let dc = -1; dc <= 1; dc++) {
+        for (let dr = -1; dr <= 1; dr++) {
+          keys.push(cellKey(snap.col + dc, snap.row + dr));
+        }
+      }
+    } else {
+      for (let dc = -2; dc <= 1; dc++) {
+        for (let dr = -2; dr <= 1; dr++) {
+          keys.push(cellKey(snap.col + dc, snap.row + dr));
+        }
+      }
+    }
+    return keys;
+  }
+
+  // Hex grids: center hex + ring-1 neighbors for size >= 2
+  const keys = [cellKey(snap.col, snap.row)];
+  if (mult >= 2) {
+    const isOddRow = (((snap.row % 2) + 2) % 2) === 1;
+    const isOddCol = (((snap.col % 2) + 2) % 2) === 1;
+    const offsets = grid.type === 'hex-pointy'
+      ? (isOddRow
+          ? [[1, 0], [-1, 0], [0, -1], [1, -1], [0, 1], [1, 1]]
+          : [[1, 0], [-1, 0], [-1, -1], [0, -1], [-1, 1], [0, 1]])
+      : (isOddCol
+          ? [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]]
+          : [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]);
+    offsets.forEach(([dc, dr]) => keys.push(cellKey(snap.col + dc, snap.row + dr)));
+  }
+  return keys;
+}
+
+/**
+ * Expands a list of cell keys according to brush size (1 = 1×1, 2 = 2×2 / ring-1, 3 = 3×3 / ring-1..2).
+ */
+export function expandCellKeysByBrushSize(keys, brushSize = 1, grid = null) {
+  const sz = clamp(Number(brushSize) || 1, 1, 3);
+  if (sz <= 1 || !keys || keys.length === 0) return keys || [];
+  const out = new Set();
+  for (const k of keys) {
+    const parsed = parseCellKey(k);
+    if (!parsed) continue;
+    const { col, row } = parsed;
+    if (!grid || grid.type === 'square') {
+      const minD = sz === 2 ? 0 : -1;
+      const maxD = sz === 2 ? 1 : 1;
+      for (let dc = minD; dc <= maxD; dc++) {
+        for (let dr = minD; dr <= maxD; dr++) {
+          out.add(cellKey(col + dc, row + dr));
+        }
+      }
+    } else {
+      // Hex: size 2 = center + ring 1; size 3 = center + ring 1 + ring 2
+      const addNeighbors = (c, r, targetSet) => {
+        targetSet.add(cellKey(c, r));
+        const isOddRow = (((r % 2) + 2) % 2) === 1;
+        const isOddCol = (((c % 2) + 2) % 2) === 1;
+        const offsets = grid.type === 'hex-pointy'
+          ? (isOddRow
+              ? [[1, 0], [-1, 0], [0, -1], [1, -1], [0, 1], [1, 1]]
+              : [[1, 0], [-1, 0], [-1, -1], [0, -1], [-1, 1], [0, 1]])
+          : (isOddCol
+              ? [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]]
+              : [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]);
+        offsets.forEach(([dc, dr]) => targetSet.add(cellKey(c + dc, r + dr)));
+      };
+      const ring1 = new Set();
+      addNeighbors(col, row, ring1);
+      ring1.forEach(rk => out.add(rk));
+      if (sz >= 3) {
+        ring1.forEach(rk => {
+          const p = parseCellKey(rk);
+          if (p) addNeighbors(p.col, p.row, out);
+        });
+      }
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Returns all grid cell keys whose centers lie inside the normalized rectangle (p1..p2).
+ */
+export function getRectCellKeys(p1, p2, grid, vw, vh) {
+  if (!grid || grid.type === 'none' || !p1 || !p2) return [];
+  const safeVw = Math.max(1, vw || 1000);
+  const safeVh = Math.max(1, vh || 562.5);
+  const xMin = Math.min(p1.x, p2.x) * safeVw;
+  const xMax = Math.max(p1.x, p2.x) * safeVw;
+  const yMin = Math.min(p1.y, p2.y) * safeVh;
+  const yMax = Math.max(p1.y, p2.y) * safeVh;
+
+  const all = getAllVisibleCellKeys(grid, safeVw, safeVh);
+  const out = [];
+  for (const k of all) {
+    const parsed = parseCellKey(k);
+    if (!parsed) continue;
+    const poly = getCellPolygon(parsed.col, parsed.row, grid, safeVw, safeVh);
+    if (!poly) continue;
+    if (poly.cx >= xMin && poly.cx <= xMax && poly.cy >= yMin && poly.cy <= yMax) {
+      out.push(k);
+    }
+  }
+  // Always include at least the snapped start/end cells even for tiny drags
+  if (out.length === 0) {
+    const s = snapPointToGrid(p1.x, p1.y, grid, safeVw, safeVh, 1);
+    out.push(cellKey(s.col, s.row));
+  }
+  return out;
+}
+
+/**
+ * Traces all distinct grid cell keys touched by a brush stroke from p1 to p2 (inclusive).
+ */
+export function traceBrushCellKeys(p1, p2, grid, vw, vh) {
+  if (!grid || grid.type === 'none' || !p1 || !p2) return [];
+  const baseDist = measureMapDistance(p1, p2, grid, vw, vh, 1).cells || 1;
+  const steps = Math.max(4, Math.ceil(baseDist * 5));
+  const seen = new Set();
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = p1.x + (p2.x - p1.x) * t;
+    const y = p1.y + (p2.y - p1.y) * t;
+    const c = snapPointToGrid(x, y, grid, vw, vh, 1);
+    seen.add(cellKey(c.col, c.row));
+  }
+  return [...seen];
+}
+
+/**
  * Traces the sequence of distinct grid cell keys entered along the straight path
  * from p1 to p2 (excluding the starting cell, including the destination cell).
  */
@@ -841,15 +991,20 @@ export function traceEnteredCellKeys(p1, p2, grid, vw, vh) {
   const endKey = cellKey(end.col, end.row);
   if (startKey === endKey) return [];
 
-  const baseDist = measureMapDistance(p1, p2, grid, vw, vh).cells || 1;
+  const baseDist = measureMapDistance(p1, p2, grid, vw, vh, 1).cells || 1;
   const steps = Math.max(8, Math.ceil(baseDist * 6));
   const visited = new Set([startKey]);
   const entered = [];
+  // Tiny perpendicular nudge on exact square diagonals so samples never land dead-on a 4-way corner vertex
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const epsX = grid.type === 'square' && dx !== 0 && dy !== 0 ? 1e-5 : 0;
+  const epsY = grid.type === 'square' && dx !== 0 && dy !== 0 ? -1.3e-5 : 0;
 
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
-    const x = p1.x + (p2.x - p1.x) * t;
-    const y = p1.y + (p2.y - p1.y) * t;
+    const x = p1.x + dx * t + (i < steps ? epsX : 0);
+    const y = p1.y + dy * t + (i < steps ? epsY : 0);
     const c = snapPointToGrid(x, y, grid, vw, vh, 1);
     const k = cellKey(c.col, c.row);
     if (!visited.has(k)) {
@@ -867,8 +1022,8 @@ export function traceEnteredCellKeys(p1, p2, grid, vw, vh) {
  * Measures tactical movement distance including D&D 5e/2024 Difficult Terrain
  * (each difficult cell entered costs +1 extra cell, i.e., ×2 movement cost).
  */
-export function measureMovementWithTerrain(p1, p2, grid, vw, vh, cellLayers = null) {
-  const base = measureMapDistance(p1, p2, grid, vw, vh);
+export function measureMovementWithTerrain(p1, p2, grid, vw, vh, cellLayers = null, sizeSquares = 1) {
+  const base = measureMapDistance(p1, p2, grid, vw, vh, sizeSquares);
   if (!grid || grid.type === 'none' || !cellLayers || Object.keys(cellLayers).length === 0) {
     return { ...base, difficultCells: 0, effectiveCells: base.cells };
   }
@@ -899,4 +1054,115 @@ export function measureMovementWithTerrain(p1, p2, grid, vw, vh, cellLayers = nu
     scaled: scaledDisplay,
     label: `${base.cells} ${cellWord} (+${difficultCells} dif.) · ${String(scaledDisplay).replace('.', ',')} ${unitShort}`,
   };
+}
+
+/**
+ * Measures a multi-segment waypoint path [p0, p1, ..., pn] including Difficult Terrain ×2.
+ */
+export function measureWaypointPathWithTerrain(points, grid, vw, vh, cellLayers = null, sizeSquares = 1) {
+  if (!Array.isArray(points) || points.length < 2) {
+    return { cells: 0, rawCells: 0, difficultCells: 0, effectiveCells: 0, scaled: 0, label: '0 ft' };
+  }
+  if (points.length === 2) {
+    return measureMovementWithTerrain(points[0], points[1], grid, vw, vh, cellLayers, sizeSquares);
+  }
+  let totalRaw = 0;
+  let totalDiff = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const seg = measureMovementWithTerrain(points[i], points[i + 1], grid, vw, vh, cellLayers, sizeSquares);
+    totalRaw += Number(seg.rawCells ?? seg.cells) || 0;
+    totalDiff += Number(seg.difficultCells) || 0;
+  }
+  const effectiveCells = totalRaw + totalDiff;
+  const scaleVal = Number(grid?.scaleValue) > 0 ? Number(grid.scaleValue) : 5;
+  const unitMeta = SCALE_UNITS.find(u => u.id === (grid?.scaleUnit || 'ft'));
+  const unitShort = unitMeta ? unitMeta.short : (grid?.scaleUnit || 'ft');
+  const scaled = effectiveCells * scaleVal;
+  const scaledDisplay = Number.isInteger(scaled)
+    ? scaled
+    : (scaled >= 100 ? Math.round(scaled) : Math.round(scaled * 10) / 10);
+  const cellWord = grid?.type === 'square'
+    ? (totalRaw === 1 ? 'casilla' : 'casillas')
+    : (grid?.type === 'none' ? 'ud.' : 'hex');
+  const scaledStr = String(scaledDisplay).replace('.', ',');
+  const label = totalDiff > 0
+    ? `${totalRaw} ${cellWord} (+${totalDiff} dif.) · ${scaledStr} ${unitShort}`
+    : `${totalRaw} ${cellWord} · ${scaledStr} ${unitShort}`;
+
+  return {
+    cells: effectiveCells,
+    rawCells: totalRaw,
+    difficultCells: totalDiff,
+    effectiveCells,
+    scaled: scaledDisplay,
+    label,
+  };
+}
+
+/**
+ * Returns true if normalized point `pt` ({ x, y }) lies inside a Spell AoE template
+ * (circle, cone, cube, ray), matching the exact pixel geometry rendered in SpellAreaOverlaySvg.
+ */
+export function isPointInSpellArea(pt, template, grid, vw, vh) {
+  if (!pt || !template || !template.p1 || !template.p2) return false;
+  const kind = template.kind || 'ruler';
+  if (kind === 'ruler') return false;
+
+  const x1 = template.p1.x * vw;
+  const y1 = template.p1.y * vh;
+  const x2 = template.p2.x * vw;
+  const y2 = template.p2.y * vh;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const distPx = Math.hypot(dx, dy);
+  if (distPx < 3) return false;
+
+  const measure = measureMapDistance(template.p1, template.p2, grid, vw, vh);
+  const cols = clamp(Number(grid?.columns) || 20, 4, 80);
+  const rawStepX = vw / cols;
+  const cellPx = grid?.type === 'hex-flat'
+    ? (rawStepX / 1.5) * SQRT3
+    : rawStepX;
+  const shapeDistPx = (grid && grid.type && grid.type !== 'none' && measure.cells > 0)
+    ? measure.cells * cellPx
+    : distPx;
+
+  const px = pt.x * vw;
+  const py = pt.y * vh;
+  const vx = px - x1;
+  const vy = py - y1;
+
+  // Small forgiving tolerance (15% of cell) so tokens snapped right on an edge count cleanly
+  const tol = cellPx * 0.15;
+
+  if (kind === 'circle') {
+    return Math.hypot(vx, vy) <= shapeDistPx + tol;
+  }
+
+  const angle = Math.atan2(dy, dx);
+  const cosA = Math.cos(-angle);
+  const sinA = Math.sin(-angle);
+  // Rotate point into template's local frame (origin at p1, +X pointing toward p2)
+  const lx = vx * cosA - vy * sinA;
+  const ly = vx * sinA + vy * cosA;
+
+  if (kind === 'cone') {
+    const halfAngle = Math.atan(0.5);
+    const sideLen = shapeDistPx / Math.cos(halfAngle);
+    const d = Math.hypot(lx, ly);
+    if (lx < -tol || d > sideLen + tol) return false;
+    return Math.abs(ly) <= Math.max(0, lx) * 0.5 + tol;
+  }
+
+  if (kind === 'cube') {
+    const half = shapeDistPx / 2;
+    return lx >= -tol && lx <= shapeDistPx + tol && Math.abs(ly) <= half + tol;
+  }
+
+  if (kind === 'ray') {
+    const halfBand = Math.max(14, cellPx) / 2;
+    return lx >= -tol && lx <= shapeDistPx + tol && Math.abs(ly) <= halfBand + tol;
+  }
+
+  return false;
 }

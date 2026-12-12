@@ -4,6 +4,8 @@ import {
   buildGridGeometry,
   measureMapDistance,
   measureMovementWithTerrain,
+  measureWaypointPathWithTerrain,
+  isPointInSpellArea,
   formatScaleLabel,
   fitRectToBounds,
   TOKEN_SIZES,
@@ -11,6 +13,10 @@ import {
   snapPointToGrid,
   cellKey,
   getAllVisibleCellKeys,
+  getOccupiedCellKeys,
+  traceBrushCellKeys,
+  expandCellKeysByBrushSize,
+  getRectCellKeys,
 } from '../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import { getLocalImage, compressDataUrlForShare } from '../utils/moduleImageStore.js';
@@ -20,8 +26,14 @@ import TokenAvatar from './TokenAvatar.jsx';
 import {
   AREA_TOOLS,
   DM_BRUSH_TOOLS,
+  AURA_COLORS,
+  AURA_RADII,
   TacticalCellLayersSvg,
+  TacticalTerrainLegend,
   SpellAreaOverlaySvg,
+  TokenAurasOverlaySvg,
+  PinnedAreasOverlaySvg,
+  MapPingOverlaySvg,
 } from './TacticalOverlaysSvg.jsx';
 import { CONDITIONS, CONDITION_ICONS, PROF_BONUS } from '../constants/index.js';
 import { rollDice } from '../utils/dice.js';
@@ -47,6 +59,7 @@ const SAVE_STATS = [
 const MODULES_STORAGE_KEY = 'dndTracker_Modules';
 const BOARDS_STORAGE_KEY  = 'dndTracker_TacticalBoards';
 const LAYERS_STORAGE_KEY  = 'dndTracker_TacticalCellLayers';
+const PINNED_AREAS_KEY    = 'dndTracker_TacticalPinnedAreas';
 const VIEWS_STORAGE_KEY   = 'dndTracker_TacticalBoardViews';
 const LAST_MAP_KEY        = 'dndTracker_LastTacticalMap';
 
@@ -62,6 +75,23 @@ function loadCellLayersStore() {
 function saveCellLayersStore(store) {
   try {
     localStorage.setItem(LAYERS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function loadPinnedAreasStore() {
+  try {
+    const raw = localStorage.getItem(PINNED_AREAS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePinnedAreasStore(store) {
+  try {
+    localStorage.setItem(PINNED_AREAS_KEY, JSON.stringify(store));
   } catch {
     // ignore quota errors
   }
@@ -149,13 +179,15 @@ function buildPublicTokens(placementsMap, creaturesList = []) {
   Object.entries(placementsMap || {}).forEach(([id, entry]) => {
     if (!entry || entry.hidden) return;
     const c = byId.get(id);
+    if (!c) return; // Never publish orphaned tokens for deleted creatures
     out[id] = {
       x: entry.x,
       y: entry.y,
       size: entry.size || 1,
-      speed: Number(c?.speed ?? 30),
-      groupId: c?.groupId || null,
-      controlledBy: c?.controlledBy || null,
+      speed: Number(c.speed ?? 30),
+      groupId: c.groupId || null,
+      controlledBy: c.controlledBy || null,
+      aura: entry.aura || null,
     };
   });
   return out;
@@ -206,6 +238,8 @@ export default function TacticalMapModal({
   onPublishBoard = null,
   onSyncBoardTokens = null,
   onSyncBoardLayers = null,
+  onSyncBoardPinnedAreas = null,
+  onSendBoardPing = null,
   onSetBoardSettings = null,
   onStopBoard = null,
   onSelectCreature = null,
@@ -271,57 +305,112 @@ export default function TacticalMapModal({
     return () => { cancelled = true; };
   }, [activeMap]);
 
-  // Persistent token positions per map: { [creatureId]: { x, y, size, hidden } }
+  // Persistent token positions per map: { [creatureId]: { x, y, size, hidden, aura } }
   const [boardsStore, setBoardsStore] = useState(() => loadBoardsStore());
   const [layersStore, setLayersStore] = useState(() => loadCellLayersStore());
+  const [pinnedAreasStore, setPinnedAreasStore] = useState(() => loadPinnedAreasStore());
   const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState('');
+  const [activePing, setActivePing] = useState(null);
+  const pingTimerRef = useRef(null);
+  const lastRemotePingIdRef = useRef(null);
+  const [pinLabelInput, setPinLabelInput] = useState('');
+  const [aoeDmgInput, setAoeDmgInput] = useState('');
+  const [auraEditorOpen, setAuraEditorOpen] = useState(false);
   const placements = useMemo(
     () => (activeMap?.id ? (boardsStore[activeMap.id] || {}) : {}),
     [boardsStore, activeMap?.id]
   );
+  const placementsRef = useRef(placements);
+  placementsRef.current = placements;
+  const lastDmWriteByCreatureRef = useRef({});
   const cellLayers = useMemo(
     () => (activeMap?.id ? (layersStore[activeMap.id] || {}) : {}),
     [layersStore, activeMap?.id]
   );
   const cellLayersRef = useRef(cellLayers);
   cellLayersRef.current = cellLayers;
+  const pinnedAreas = useMemo(
+    () => (activeMap?.id ? (pinnedAreasStore[activeMap.id] || []) : []),
+    [pinnedAreasStore, activeMap?.id]
+  );
 
   const isThisMapLive = Boolean(
     sessionActive && tacticalBoard?.active && activeMap?.id && tacticalBoard?.mapId === activeMap.id
   );
   const allowPlayerMove = Boolean(tacticalBoard?.allowPlayerMove);
 
+  const updatePinnedAreas = useCallback((updater) => {
+    if (!activeMap?.id) return;
+    setPinnedAreasStore(prev => {
+      const cur = prev[activeMap.id] || [];
+      const nextList = typeof updater === 'function' ? updater(cur) : updater;
+      const nextStore = { ...prev, [activeMap.id]: nextList };
+      savePinnedAreasStore(nextStore);
+      if (isThisMapLive && onSyncBoardPinnedAreas) {
+        onSyncBoardPinnedAreas(nextList);
+      }
+      return nextStore;
+    });
+  }, [activeMap?.id, isThisMapLive, onSyncBoardPinnedAreas]);
+
+  const showPingLocal = useCallback((ping) => {
+    if (!ping) return;
+    clearTimeout(pingTimerRef.current);
+    setActivePing(ping);
+    pingTimerRef.current = setTimeout(() => setActivePing(null), 2500);
+  }, []);
+
+  useEffect(() => () => clearTimeout(pingTimerRef.current), []);
+
+  // Show incoming shared pings from players
+  useEffect(() => {
+    const p = tacticalBoard?.lastPing;
+    if (!isThisMapLive || !p || !p.id) return;
+    if (lastRemotePingIdRef.current === p.id) return;
+    lastRemotePingIdRef.current = p.id;
+    if (Date.now() - (p.ts || 0) < 6000) {
+      showPingLocal(p);
+    }
+  }, [isThisMapLive, tacticalBoard?.lastPing, showPingLocal]);
+
   const updateCellLayers = useCallback((updater, { syncNow = true } = {}) => {
     if (!activeMap?.id) return;
+    const cur = cellLayersRef.current || {};
+    const nextMapLayers = typeof updater === 'function' ? updater(cur) : updater;
+    cellLayersRef.current = nextMapLayers;
     setLayersStore(prev => {
-      const cur = prev[activeMap.id] || {};
-      const nextMapLayers = typeof updater === 'function' ? updater(cur) : updater;
       const nextStore = { ...prev, [activeMap.id]: nextMapLayers };
       saveCellLayersStore(nextStore);
-      if (syncNow && isThisMapLive && onSyncBoardLayers) {
-        onSyncBoardLayers(nextMapLayers);
-      }
       return nextStore;
     });
+    if (syncNow && isThisMapLive && onSyncBoardLayers) {
+      onSyncBoardLayers(nextMapLayers);
+    }
   }, [activeMap?.id, isThisMapLive, onSyncBoardLayers]);
 
-  const updatePlacements = useCallback((updater, { skipCloudSync = false } = {}) => {
+  const updatePlacements = useCallback((updater, { skipCloudSync = false, touchedIds = null } = {}) => {
     if (!activeMap?.id) return;
+    const cur = placementsRef.current || {};
+    const nextMapBoard = typeof updater === 'function' ? updater(cur) : updater;
+    placementsRef.current = nextMapBoard;
     setBoardsStore(prev => {
-      const cur = prev[activeMap.id] || {};
-      const nextMapBoard = typeof updater === 'function' ? updater(cur) : updater;
       const nextStore = { ...prev, [activeMap.id]: nextMapBoard };
       saveBoardsStore(nextStore);
-      if (!skipCloudSync && isThisMapLive && onSyncBoardTokens) {
-        onSyncBoardTokens(buildPublicTokens(nextMapBoard, creatures));
-      }
       return nextStore;
     });
+    if (!skipCloudSync && isThisMapLive && onSyncBoardTokens) {
+      const now = Date.now();
+      const ids = touchedIds || Object.keys(nextMapBoard || {});
+      ids.forEach(cid => { lastDmWriteByCreatureRef.current[cid] = now; });
+      onSyncBoardTokens(buildPublicTokens(nextMapBoard, creatures));
+    }
   }, [activeMap?.id, isThisMapLive, onSyncBoardTokens, creatures]);
 
-  // Receive player self-moves from Firestore when this map is live
+  // Receive player self-moves from Firestore when this map is live (per-creature debounce so other players' moves are never dropped)
   useEffect(() => {
     if (!isThisMapLive || !tacticalBoard?.tokens || !activeMap?.id) return;
+    const now = Date.now();
     setBoardsStore(prev => {
       const cur = prev[activeMap.id] || {};
       let changed = false;
@@ -329,6 +418,8 @@ export default function TacticalMapModal({
       Object.entries(tacticalBoard.tokens).forEach(([cid, remotePos]) => {
         const local = cur[cid];
         if (!local || local.hidden) return;
+        const lastDmTs = lastDmWriteByCreatureRef.current[cid] || 0;
+        if (now - lastDmTs < 900) return;
         const dx = Math.abs((local.x ?? 0) - (remotePos.x ?? 0));
         const dy = Math.abs((local.y ?? 0) - (remotePos.y ?? 0));
         if (dx > 0.001 || dy > 0.001) {
@@ -343,22 +434,44 @@ export default function TacticalMapModal({
     });
   }, [isThisMapLive, tacticalBoard?.tokens, activeMap?.id]);
 
+  // Keep published token metadata (speed, groupId, controlledBy) in sync if DM edits them while live
+  const metaSyncSigRef = useRef('');
+  useEffect(() => {
+    if (!isThisMapLive || !onSyncBoardTokens) return;
+    const pub = buildPublicTokens(placementsRef.current, creatures);
+    const sig = Object.entries(pub)
+      .map(([id, t]) => `${id}:${t.speed}:${t.groupId || ''}:${t.controlledBy || ''}`)
+      .sort()
+      .join('|');
+    if (metaSyncSigRef.current && metaSyncSigRef.current !== sig) {
+      onSyncBoardTokens(pub);
+    }
+    metaSyncSigRef.current = sig;
+  }, [isThisMapLive, creatures, onSyncBoardTokens]);
+
   const handleProjectToPlayers = async () => {
     if (!activeMap || !imageSrc || !onPublishBoard || publishing) return;
     setPublishing(true);
+    setPublishError('');
     try {
       const cloudImageUrl = imageSrc.startsWith('data:image/')
-        ? await compressDataUrlForShare(imageSrc, { maxDimension: 1600, maxBytes: 550 * 1024 })
+        ? await compressDataUrlForShare(imageSrc, { maxDimension: 1400, maxBytes: 520 * 1024 })
         : imageSrc;
-      await onPublishBoard({
+      const res = await onPublishBoard({
         mapId: activeMap.id,
         title: activeMap.title,
         imageUrl: cloudImageUrl,
         mapConfig: activeMap.mapConfig || null,
-        allowPlayerMove: Boolean(tacticalBoard?.allowPlayerMove),
+        allowPlayerMove: tacticalBoard?.allowPlayerMove !== undefined ? Boolean(tacticalBoard.allowPlayerMove) : true,
         tokens: buildPublicTokens(placements, creatures),
         cellLayers,
+        pinnedAreas,
       });
+      if (res && res.ok === false) {
+        setPublishError(res.error || 'No se pudo proyectar el mapa.');
+      }
+    } catch (err) {
+      setPublishError(err?.message || 'Error al proyectar el mapa.');
     } finally {
       setPublishing(false);
     }
@@ -374,9 +487,16 @@ export default function TacticalMapModal({
   const [mapLocked, setMapLocked] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const [showTerrainLayers, setShowTerrainLayers] = useState(true);
   const [savedFlash, setSavedFlash] = useState(false);
   const savedFlashTimerRef = useRef(null);
   const [tool, setTool] = useState('move'); // 'move' | 'ruler'|'circle'|'cone'|'cube'|'ray' | 'fog'|'difficult'|'cover-half'|'cover-three'|'elevation'|'eraser'
+  const [brushSize, setBrushSize] = useState(1); // 1 | 2 | 3
+  const [brushShape, setBrushShape] = useState('free'); // 'free' | 'rect'
+  const [brushRect, setBrushRect] = useState(null); // { p1, p2, paintMode }
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [dmUndoCount, setDmUndoCount] = useState(0);
+  const dmUndoStackRef = useRef([]);
   const [elevationValue, setElevationValue] = useState(10);
   const [openMenu, setOpenMenu] = useState(null); // null | 'measure' | 'terrain' | 'view' | 'live'
   const menuBarRef = useRef(null);
@@ -398,10 +518,16 @@ export default function TacticalMapModal({
   const panDragRef = useRef(null);
   const viewportRef = useRef(null);
   const mapBoxRef = useRef(null);
+  const imgRef = useRef(null);
 
   // Restore saved view config (zoom, pan, snap, lock, grid, labels) whenever map changes
   useEffect(() => {
-    setNatSize({ w: 0, h: 0 });
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNatSize({ w: img.naturalWidth, h: img.naturalHeight });
+    } else {
+      setNatSize({ w: 0, h: 0 });
+    }
     setRuler(null);
     setDraggingToken(null);
     const savedView = activeMap?.id ? loadBoardViewsStore()[activeMap.id] : null;
@@ -479,11 +605,111 @@ export default function TacticalMapModal({
     return () => ro.disconnect();
   }, [sidebarOpen, combatDrawerId]);
 
-  // Keyboard Escape: clear multi-selection -> close combat drawer -> close modal
+  const pushDmUndo = useCallback((entry) => {
+    if (!entry) return;
+    dmUndoStackRef.current = [...dmUndoStackRef.current.slice(-24), entry];
+    setDmUndoCount(dmUndoStackRef.current.length);
+  }, []);
+
+  const handleDmUndo = useCallback(() => {
+    const stack = dmUndoStackRef.current;
+    if (!stack || stack.length === 0) return;
+    const last = stack[stack.length - 1];
+    dmUndoStackRef.current = stack.slice(0, -1);
+    setDmUndoCount(dmUndoStackRef.current.length);
+    if (last.kind === 'layers') {
+      updateCellLayers(last.prevLayers || {}, { syncNow: true });
+    } else if (last.kind === 'placements') {
+      updatePlacements(last.prevPlacements || {}, { touchedIds: last.touchedIds || null });
+    }
+  }, [updateCellLayers, updatePlacements]);
+
+  // Clear DM undo stack when switching maps
+  useEffect(() => {
+    dmUndoStackRef.current = [];
+    setDmUndoCount(0);
+    setBrushRect(null);
+  }, [activeMap?.id]);
+
+  // Hold Space to temporarily pan the map even when locked + Ctrl+Z for DM Undo
+  useEffect(() => {
+    const isTypingTarget = (el) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+    const onKeyDown = (e) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setSpacePressed(true);
+      } else if (e.key.toLowerCase() === 'w' && draggingToken) {
+        e.preventDefault();
+        setDraggingToken(prev => {
+          if (!prev) return null;
+          const pt = { x: prev.curX, y: prev.curY };
+          const wps = prev.waypoints || [];
+          const last = wps.length > 0 ? wps[wps.length - 1] : { x: prev.startX, y: prev.startY };
+          if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.004) return prev;
+          return { ...prev, moved: true, waypoints: [...wps, pt] };
+        });
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        if (dmUndoStackRef.current.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleDmUndo();
+        }
+      }
+    };
+    const onKeyUp = (e) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    const onBlur = () => setSpacePressed(false);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [handleDmUndo, draggingToken]);
+
+  // Non-passive wheel zoom centered on cursor position
+  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
+  zoomPanRef.current = { zoom, pan };
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const cx = e.clientX - (rect.left + rect.width / 2);
+      const cy = e.clientY - (rect.top + rect.height / 2);
+      const { zoom: oldZoom, pan: oldPan } = zoomPanRef.current;
+      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+      const nextZoom = Math.max(0.6, Math.min(4.5, +(oldZoom * factor).toFixed(3)));
+      if (nextZoom === oldZoom) return;
+      const ratio = nextZoom / oldZoom;
+      setZoom(nextZoom);
+      setPan({
+        x: Math.round(cx - (cx - oldPan.x) * ratio),
+        y: Math.round(cy - (cy - oldPan.y) * ratio),
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Keyboard Escape: close open menu -> exit active brush/area -> clear multi-selection -> close combat drawer -> close modal
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        if (linkSelectedIds.length > 0 || linkMode) {
+        if (openMenu) {
+          setOpenMenu(null);
+        } else if (tool !== 'move') {
+          setTool('move');
+        } else if (linkSelectedIds.length > 0 || linkMode) {
           setLinkMode(false);
           setLinkSelectedIds([]);
           setLinkGroupName('');
@@ -496,7 +722,7 @@ export default function TacticalMapModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, combatDrawerId, linkSelectedIds.length, linkMode]);
+  }, [onClose, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -523,6 +749,7 @@ export default function TacticalMapModal({
 
   const activeCreature = turnIndex >= 0 ? (creatures[turnIndex] || null) : null;
   const activeCreatureId = activeCreature?.id || null;
+  const activeGroupId = activeCreature?.groupId || null;
 
   const clientToNorm = useCallback((clientX, clientY) => {
     const el = mapBoxRef.current;
@@ -537,7 +764,7 @@ export default function TacticalMapModal({
 
   // Place a single creature on the board (snapped near center or slight offset so tokens don't stack identically)
   const placeCreature = useCallback((creatureId, preferredNorm = null) => {
-    const existingCount = Object.keys(placements).length;
+    const existingCount = Object.keys(placementsRef.current || {}).length;
     const baseX = preferredNorm ? preferredNorm.x : Math.min(0.85, Math.max(0.15, 0.42 + (existingCount % 5) * 0.045));
     const baseY = preferredNorm ? preferredNorm.y : Math.min(0.85, Math.max(0.15, 0.42 + Math.floor(existingCount / 5) * 0.06));
     const size = 1;
@@ -547,9 +774,30 @@ export default function TacticalMapModal({
     updatePlacements(cur => ({
       ...cur,
       [creatureId]: { x: pos.x, y: pos.y, size, hidden: false },
-    }));
+    }), { touchedIds: [creatureId] });
     setSelectedCreatureId(creatureId);
-  }, [placements, snapEnabled, cfg.grid, refW, refH, updatePlacements]);
+  }, [snapEnabled, cfg.grid, refW, refH, updatePlacements]);
+
+  // Place an entire group in one staggered formation & single Firestore write
+  const placeCreatureGroup = useCallback((creatureIds = []) => {
+    if (!creatureIds.length) return;
+    updatePlacements(cur => {
+      const next = { ...cur };
+      let idx = Object.keys(cur || {}).length;
+      for (const cid of creatureIds) {
+        if (next[cid]) continue;
+        const baseX = Math.min(0.85, Math.max(0.15, 0.42 + (idx % 5) * 0.045));
+        const baseY = Math.min(0.85, Math.max(0.15, 0.42 + Math.floor(idx / 5) * 0.06));
+        const pos = snapEnabled && cfg.grid.type !== 'none'
+          ? snapPointToGrid(baseX, baseY, cfg.grid, refW, refH, 1)
+          : { x: baseX, y: baseY };
+        next[cid] = { x: pos.x, y: pos.y, size: 1, hidden: false };
+        idx += 1;
+      }
+      return next;
+    }, { touchedIds: creatureIds });
+    setSelectedCreatureId(creatureIds[0]);
+  }, [snapEnabled, cfg.grid, refW, refH, updatePlacements]);
 
   // Place all creatures currently in the encounter in a clean formation
   const placeAllEncounter = () => {
@@ -597,6 +845,17 @@ export default function TacticalMapModal({
     });
   };
 
+  const setTokenAura = (creatureId, auraObj) => {
+    updatePlacements(cur => {
+      const entry = cur[creatureId];
+      if (!entry) return cur;
+      return {
+        ...cur,
+        [creatureId]: { ...entry, aura: auraObj || null },
+      };
+    }, { touchedIds: [creatureId] });
+  };
+
   const toggleTokenHidden = (creatureId) => {
     updatePlacements(cur => {
       const entry = cur[creatureId];
@@ -611,50 +870,66 @@ export default function TacticalMapModal({
   const isAreaTool = AREA_TOOLS.some(t => t.id === tool);
   const isBrushTool = DM_BRUSH_TOOLS.some(t => t.id === tool);
 
-  const applyBrushAtNorm = useCallback((p, paintMode, syncNow = false) => {
-    if (!p || cfg.grid.type === 'none') return;
-    const snap = snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1);
-    const k = cellKey(snap.col, snap.row);
+  const applyBrushToKeys = useCallback((keys, paintMode, syncNow = false) => {
+    if (!keys || keys.length === 0 || cfg.grid.type === 'none') return;
     updateCellLayers(cur => {
-      const existing = cur[k] || {};
-      const nextCell = { ...existing };
-
-      if (tool === 'eraser') {
-        if (!cur[k]) return cur;
-        const copy = { ...cur };
-        delete copy[k];
-        return copy;
-      }
-
-      if (tool === 'fog') {
-        if (paintMode === 'add') nextCell.fog = true;
-        else delete nextCell.fog;
-      } else if (tool === 'difficult') {
-        if (paintMode === 'add') nextCell.difficult = true;
-        else delete nextCell.difficult;
-      } else if (tool === 'cover-half') {
-        if (paintMode === 'add') nextCell.cover = 'half';
-        else if (nextCell.cover === 'half') delete nextCell.cover;
-      } else if (tool === 'cover-three') {
-        if (paintMode === 'add') nextCell.cover = 'three-quarters';
-        else if (nextCell.cover === 'three-quarters') delete nextCell.cover;
-      } else if (tool === 'elevation') {
-        if (paintMode === 'add' && elevationValue !== 0) nextCell.elevation = elevationValue;
-        else delete nextCell.elevation;
-      }
-
       const copy = { ...cur };
-      if (!nextCell.fog && !nextCell.difficult && !nextCell.cover && !nextCell.elevation) {
-        delete copy[k];
-      } else {
-        copy[k] = nextCell;
+      let changed = false;
+      for (const k of keys) {
+        const existing = copy[k] || {};
+        const nextCell = { ...existing };
+
+        if (tool === 'eraser') {
+          if (copy[k]) {
+            delete copy[k];
+            changed = true;
+          }
+          continue;
+        }
+
+        if (tool === 'fog') {
+          if (paintMode === 'add') nextCell.fog = true;
+          else delete nextCell.fog;
+        } else if (tool === 'difficult') {
+          if (paintMode === 'add') nextCell.difficult = true;
+          else delete nextCell.difficult;
+        } else if (tool === 'cover-half') {
+          if (paintMode === 'add') nextCell.cover = 'half';
+          else if (nextCell.cover === 'half') delete nextCell.cover;
+        } else if (tool === 'cover-three') {
+          if (paintMode === 'add') nextCell.cover = 'three-quarters';
+          else if (nextCell.cover === 'three-quarters') delete nextCell.cover;
+        } else if (tool === 'elevation') {
+          if (paintMode === 'add' && elevationValue !== 0) nextCell.elevation = elevationValue;
+          else delete nextCell.elevation;
+        }
+
+        if (!nextCell.fog && !nextCell.difficult && !nextCell.cover && !nextCell.elevation) {
+          if (copy[k]) {
+            delete copy[k];
+            changed = true;
+          }
+        } else {
+          copy[k] = nextCell;
+          changed = true;
+        }
       }
-      return copy;
+      return changed ? copy : cur;
     }, { syncNow });
-  }, [cfg.grid, refW, refH, tool, elevationValue, updateCellLayers]);
+  }, [cfg.grid.type, tool, elevationValue, updateCellLayers]);
+
+  const applyBrushAtNorm = useCallback((p, paintMode, syncNow = false, prevNorm = null) => {
+    if (!p || cfg.grid.type === 'none') return;
+    const baseKeys = prevNorm
+      ? traceBrushCellKeys(prevNorm, p, cfg.grid, refW, refH)
+      : [cellKey(snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1).col, snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1).row)];
+    const expanded = expandCellKeysByBrushSize(baseKeys, brushSize, cfg.grid);
+    applyBrushToKeys(expanded, paintMode, syncNow);
+  }, [cfg.grid, refW, refH, brushSize, applyBrushToKeys]);
 
   const handleCoverAllFog = () => {
     if (cfg.grid.type === 'none') return;
+    pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
     const keys = getAllVisibleCellKeys(cfg.grid, refW, refH);
     updateCellLayers(cur => {
       const next = { ...cur };
@@ -664,6 +939,7 @@ export default function TacticalMapModal({
   };
 
   const handleRevealAllFog = () => {
+    pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
     updateCellLayers(cur => {
       const next = {};
       Object.entries(cur).forEach(([k, val]) => {
@@ -676,19 +952,59 @@ export default function TacticalMapModal({
     }, { syncNow: true });
   };
 
-  // Pointer handlers for viewport (pan / area template / DM brush / token dragging)
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    setZoom(z => Math.max(0.6, Math.min(4.5, +(z * factor).toFixed(3))));
-  };
+  const handleCenterOnToken = useCallback((creatureId) => {
+    const entry = placementsRef.current?.[creatureId];
+    if (!entry) return;
+    const targetX = (0.5 - entry.x) * fittedBox.width * zoom;
+    const targetY = (0.5 - entry.y) * fittedBox.height * zoom;
+    setPan({ x: Math.round(targetX), y: Math.round(targetY) });
+  }, [fittedBox.width, fittedBox.height, zoom]);
 
   const handleViewportPointerDown = (e) => {
-    // Allow middle-button pan even when locked
-    if (e.button === 1) {
+    // Alt + left-click anywhere on the map sends a shared Ping
+    if (e.button === 0 && e.altKey && activeMap) {
+      e.preventDefault();
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p) return;
+      const ping = { id: `ping_${Date.now()}`, x: p.x, y: p.y, color: '#facc15', name: 'DM', ts: Date.now() };
+      lastRemotePingIdRef.current = ping.id;
+      showPingLocal(ping);
+      if (isThisMapLive && onSendBoardPing) onSendBoardPing(ping);
+      return;
+    }
+    // Right-click while dragging a token drops a Waypoint corner
+    if (e.button === 2 && draggingToken) {
+      e.preventDefault();
+      setDraggingToken(prev => {
+        if (!prev) return null;
+        const pt = { x: prev.curX, y: prev.curY };
+        const wps = prev.waypoints || [];
+        const last = wps.length > 0 ? wps[wps.length - 1] : { x: prev.startX, y: prev.startY };
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.004) return prev;
+        return { ...prev, moved: true, waypoints: [...wps, pt] };
+      });
+      return;
+    }
+    // Allow middle-button pan or Space+drag pan even when locked
+    if (e.button === 1 || (e.button === 0 && spacePressed)) {
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
+      return;
+    }
+    if (e.button === 2 && isBrushTool) {
+      e.preventDefault();
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p || cfg.grid.type === 'none') return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
+      if (brushShape === 'rect') {
+        setBrushRect({ p1: p, p2: p, paintMode: 'remove' });
+        panDragRef.current = { kind: 'brush-rect', paintMode: 'remove', startNorm: p };
+      } else {
+        panDragRef.current = { kind: 'brush', paintMode: 'remove', lastNorm: p };
+        applyBrushAtNorm(p, 'remove', false);
+      }
       return;
     }
     if (e.button !== 0) return;
@@ -711,8 +1027,14 @@ export default function TacticalMapModal({
       else if (tool === 'cover-three') alreadyHas = curCell.cover === 'three-quarters';
       else if (tool === 'elevation') alreadyHas = curCell.elevation === elevationValue;
       const paintMode = alreadyHas ? 'remove' : 'add';
-      panDragRef.current = { kind: 'brush', paintMode };
-      applyBrushAtNorm(p, paintMode, false);
+      pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
+      if (brushShape === 'rect') {
+        setBrushRect({ p1: p, p2: p, paintMode });
+        panDragRef.current = { kind: 'brush-rect', paintMode, startNorm: p };
+      } else {
+        panDragRef.current = { kind: 'brush', paintMode, lastNorm: p };
+        applyBrushAtNorm(p, paintMode, false);
+      }
     } else if (!mapLocked) {
       e.currentTarget.setPointerCapture?.(e.pointerId);
       panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
@@ -753,7 +1075,13 @@ export default function TacticalMapModal({
       if (p) setRuler(prev => (prev ? { ...prev, p2: p } : null));
     } else if (d.kind === 'brush') {
       const p = clientToNorm(e.clientX, e.clientY);
-      if (p) applyBrushAtNorm(p, d.paintMode, false);
+      if (p) {
+        applyBrushAtNorm(p, d.paintMode, false, d.lastNorm || null);
+        d.lastNorm = p;
+      }
+    } else if (d.kind === 'brush-rect') {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (p) setBrushRect(prev => (prev ? { ...prev, p2: p } : null));
     }
   };
 
@@ -761,11 +1089,16 @@ export default function TacticalMapModal({
     if (draggingToken) {
       const { creatureId, curX, curY, moved } = draggingToken;
       if (moved) {
+        pushDmUndo({
+          kind: 'placements',
+          prevPlacements: { ...(placementsRef.current || {}) },
+          touchedIds: [creatureId],
+        });
         updatePlacements(cur => {
           const entry = cur[creatureId];
           if (!entry) return cur;
           return { ...cur, [creatureId]: { ...entry, x: curX, y: curY } };
-        });
+        }, { touchedIds: [creatureId] });
       } else {
         // Clean single-click (no drag): open/switch Combat drawer to this creature
         openCombatDrawer(creatureId);
@@ -774,6 +1107,11 @@ export default function TacticalMapModal({
     }
     if (panDragRef.current?.kind === 'brush' && isThisMapLive && onSyncBoardLayers) {
       onSyncBoardLayers(cellLayersRef.current);
+    }
+    if (panDragRef.current?.kind === 'brush-rect' && brushRect) {
+      const keys = getRectCellKeys(brushRect.p1, brushRect.p2, cfg.grid, refW, refH);
+      applyBrushToKeys(keys, brushRect.paintMode, true);
+      setBrushRect(null);
     }
     panDragRef.current = null;
   };
@@ -800,20 +1138,53 @@ export default function TacticalMapModal({
     });
   };
 
-  // Distance calculation for active drag (includes ×2 Difficult Terrain!)
+  // Distance calculation for active drag (supports Waypoints + ×2 Difficult Terrain!)
   const dragMeasure = useMemo(() => {
     if (!draggingToken) return null;
-    const dist = Math.hypot(draggingToken.curX - draggingToken.startX, draggingToken.curY - draggingToken.startY);
-    if (dist < 0.004) return null;
-    return measureMovementWithTerrain(
+    const pts = [
       { x: draggingToken.startX, y: draggingToken.startY },
+      ...(draggingToken.waypoints || []),
       { x: draggingToken.curX, y: draggingToken.curY },
-      cfg.grid,
-      refW,
-      refH,
-      cellLayers
-    );
+    ];
+    const dist = Math.hypot(draggingToken.curX - draggingToken.startX, draggingToken.curY - draggingToken.startY);
+    if (dist < 0.004 && (!draggingToken.waypoints || draggingToken.waypoints.length === 0)) return null;
+    return measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
   }, [draggingToken, cfg.grid, refW, refH, cellLayers]);
+
+  // Auto-detect creatures inside the active Spell AoE template (circle / cone / cube / ray)
+  const aoeAffectedCreatures = useMemo(() => {
+    if (!ruler || ruler.kind === 'ruler') return [];
+    return placedCreatures.filter(c => {
+      const pos = placements[c.id];
+      if (!pos) return false;
+      return isPointInSpellArea({ x: pos.x, y: pos.y }, ruler, cfg.grid, refW, refH);
+    });
+  }, [ruler, placedCreatures, placements, cfg.grid, refW, refH]);
+
+  const handlePinCurrentArea = () => {
+    if (!ruler || ruler.kind === 'ruler') return;
+    const meta = AREA_TOOLS.find(t => t.id === ruler.kind) || AREA_TOOLS[1];
+    const item = {
+      id: `area_${Date.now()}`,
+      kind: ruler.kind,
+      p1: ruler.p1,
+      p2: ruler.p2,
+      color: meta.color,
+      label: pinLabelInput.trim(),
+    };
+    updatePinnedAreas(cur => [...cur, item]);
+    setPinLabelInput('');
+    setRuler(null);
+    setTool('move');
+  };
+
+  const handleApplyAoeDamage = (half = false) => {
+    const raw = parseInt(aoeDmgInput, 10);
+    if (!raw || raw <= 0 || !combatActions?.onApplyHpChange || aoeAffectedCreatures.length === 0) return;
+    const amt = half ? Math.max(1, Math.floor(raw / 2)) : raw;
+    aoeAffectedCreatures.forEach(c => combatActions.onApplyHpChange(c.id, true, amt));
+    if (!half) setAoeDmgInput('');
+  };
 
   // Split creatures into placed vs unplaced
   const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
@@ -965,8 +1336,18 @@ export default function TacticalMapModal({
           <span className="font-cinzel font-bold text-[#d4a84b] text-[11px]">R{round}</span>
           {activeCreature && (
             <span className="text-[#f2e0b6] font-bold truncate max-w-[140px]">
-              · {activeCreature.name}
+              · {activeCreature.groupName || activeCreature.name}
             </span>
+          )}
+          {activeCreature && placements[activeCreature.id] && (
+            <button
+              type="button"
+              onClick={() => handleCenterOnToken(activeCreature.id)}
+              title="Centrar cámara en la peana del turno activo"
+              className="p-1 rounded hover:bg-[#5c3317] text-[#f2d08b]"
+            >
+              <i className="ph-bold ph-crosshair text-xs"></i>
+            </button>
           )}
           {onPrevTurn && (
             <button
@@ -1114,6 +1495,39 @@ export default function TacticalMapModal({
                         {tool === at.id && <i className="ph-bold ph-check text-xs"></i>}
                       </button>
                     ))}
+                    {pinnedAreas.length > 0 && (
+                      <>
+                        <div className="my-1 border-t border-[#8b6914]/30" />
+                        <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
+                          <span>Áreas fijadas ({pinnedAreas.length})</span>
+                          <button
+                            type="button"
+                            onClick={() => updatePinnedAreas([])}
+                            className="text-[#fca5a5] hover:underline normal-case font-bold"
+                          >
+                            Borrar todas
+                          </button>
+                        </div>
+                        <div className="max-h-28 overflow-y-auto space-y-0.5 px-1">
+                          {pinnedAreas.map(pa => (
+                            <div key={pa.id} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-[#2c1a0e]/70 text-[10.5px]">
+                              <span className="truncate text-[#f2e0b6] font-bold flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: pa.color }} />
+                                {pa.label || (AREA_TOOLS.find(t => t.id === pa.kind)?.label || 'Área')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updatePinnedAreas(cur => cur.filter(x => x.id !== pa.id))}
+                                className="text-[#fca5a5] hover:text-white px-1"
+                                title="Quitar área fijada"
+                              >
+                                <i className="ph-bold ph-x text-[10px]"></i>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
                     {ruler && (
                       <>
                         <div className="my-1 border-t border-[#8b6914]/30" />
@@ -1321,6 +1735,23 @@ export default function TacticalMapModal({
                   }`}>{showLabels ? 'SÍ' : 'NO'}</span>
                 </button>
 
+                {cfg.grid.type !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTerrainLayers(v => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                    title="Mostrar / ocultar marcas de terreno difícil, cobertura y altura (no afecta a la Niebla)"
+                  >
+                    <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                      <i className="ph-bold ph-mountains text-sm text-[#f59e0b]"></i>
+                      <span>Capas de terreno</span>
+                    </span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      showTerrainLayers ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                    }`}>{showTerrainLayers ? 'SÍ' : 'NO'}</span>
+                  </button>
+                )}
+
                 <div className="my-1 border-t border-[#8b6914]/30" />
                 <div className="flex items-center justify-between gap-2 px-2 py-1">
                   <span className="font-bold text-[#c9a96e] text-[11px]">Zoom</span>
@@ -1355,7 +1786,18 @@ export default function TacticalMapModal({
             )}
           </div>
 
-          {/* 5. Direct 1-click actions: Save, Sidebar, Close */}
+          {/* 5. Direct 1-click actions: Undo, Save, Sidebar, Close */}
+          {dmUndoCount > 0 && (
+            <button
+              type="button"
+              onClick={handleDmUndo}
+              title="Deshacer último cambio en el tablero (Ctrl+Z)"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#d4a84b]/45 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] text-[11px] font-bold transition-colors"
+            >
+              <i className="ph-bold ph-arrow-u-up-left text-xs"></i>
+            </button>
+          )}
+
           {activeMap && (
             <button
               type="button"
@@ -1400,7 +1842,7 @@ export default function TacticalMapModal({
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Slide-in Combat Drawer (matches CreatureInspector visual richness) */}
         {drawerCreature && combatActions && (() => {
-          const isDrawerTurn = drawerCreature.id === activeCreatureId;
+          const isDrawerTurn = drawerCreature.id === activeCreatureId || (Boolean(activeGroupId) && drawerCreature.groupId === activeGroupId);
           const isDrawerDead = (drawerCreature.currentHp ?? 1) <= 0;
           const cardClass = isDrawerTurn
             ? `card-active-${drawerCreature.type || 'neutral'}`
@@ -1733,16 +2175,42 @@ export default function TacticalMapModal({
         {/* Interactive Map Viewport */}
         <div
           ref={viewportRef}
-          onWheel={handleWheel}
+          onContextMenu={e => { if (isBrushTool || draggingToken) e.preventDefault(); }}
           onPointerDown={handleViewportPointerDown}
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
           className={`flex-1 min-w-0 relative overflow-hidden flex items-center justify-center bg-[#090604] ${
-            isAreaTool || isBrushTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+            spacePressed ? 'cursor-grab active:cursor-grabbing' : (isAreaTool || isBrushTool) ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
           style={{ touchAction: 'none' }}
         >
+          {/* Compact floating terrain legend & toggle (never hides Fog of War) */}
+          {activeMap && (
+            <TacticalTerrainLegend
+              cellLayers={cellLayers}
+              showTerrainLayers={showTerrainLayers}
+              onToggleTerrainLayers={() => setShowTerrainLayers(v => !v)}
+            />
+          )}
+
+          {/* Floating publish error banner if Firestore rejects projection */}
+          {publishError && (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              className="absolute top-3 right-3 z-40 max-w-sm flex items-start gap-2 px-3 py-2 rounded-xl bg-[#7a1c1c] border border-[#ef4444]/70 text-white text-xs shadow-2xl"
+            >
+              <i className="ph-bold ph-warning-circle text-base flex-shrink-0 mt-0.5"></i>
+              <div className="min-w-0 flex-1">
+                <p className="font-bold">No se pudo proyectar el mapa</p>
+                <p className="text-[11px] opacity-90 break-words">{publishError}</p>
+              </div>
+              <button type="button" onClick={() => setPublishError('')} className="opacity-80 hover:opacity-100">
+                <i className="ph-bold ph-x text-xs"></i>
+              </button>
+            </div>
+          )}
+
           {/* Floating contextual pill when a measurement or DM brush tool is active */}
           {(tool !== 'move' || ruler) && activeMap && (() => {
             const activeArea = AREA_TOOLS.find(a => a.id === tool);
@@ -1759,10 +2227,42 @@ export default function TacticalMapModal({
                   </span>
                 )}
                 {activeBrush && (
-                  <span className="inline-flex items-center gap-1.5 font-bold text-[#f3e8ff]">
-                    <i className={`ph-bold ${activeBrush.icon} text-xs text-[#c084fc]`}></i>
-                    <span>{activeBrush.label}</span>
-                  </span>
+                  <>
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#f3e8ff]">
+                      <i className={`ph-bold ${activeBrush.icon} text-xs text-[#c084fc]`}></i>
+                      <span>{activeBrush.label}</span>
+                    </span>
+                    <div className="inline-flex items-center rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 overflow-hidden text-[10px]">
+                      {[1, 2, 3].map(sz => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => { setBrushShape('free'); setBrushSize(sz); }}
+                          title={`Pincel ${sz}×${sz}`}
+                          className={`px-1.5 py-0.5 font-bold transition-colors ${
+                            brushShape === 'free' && brushSize === sz
+                              ? 'bg-[#c084fc] text-[#1a0e05]'
+                              : 'text-[#c9a96e] hover:text-white'
+                          }`}
+                        >
+                          {sz}×{sz}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setBrushShape(s => (s === 'rect' ? 'free' : 'rect'))}
+                        title="Arrastrar un rectángulo para cubrir o revelar una habitación entera"
+                        className={`inline-flex items-center gap-0.5 px-2 py-0.5 font-bold transition-colors ${
+                          brushShape === 'rect'
+                            ? 'bg-[#c084fc] text-[#1a0e05]'
+                            : 'text-[#c9a96e] hover:text-white'
+                        }`}
+                      >
+                        <i className="ph-bold ph-selection text-[10px]"></i>
+                        <span>Rect.</span>
+                      </button>
+                    </div>
+                  </>
                 )}
                 {tool === 'fog' && (
                   <>
@@ -1795,6 +2295,26 @@ export default function TacticalMapModal({
                     ))}
                   </select>
                 )}
+                {ruler && ruler.kind !== 'ruler' && (
+                  <div className="inline-flex items-center gap-1 pl-1 border-l border-[#8b6914]/45">
+                    <input
+                      type="text"
+                      value={pinLabelInput}
+                      onChange={e => setPinLabelInput(e.target.value)}
+                      placeholder="Etiqueta (ej. Oscuridad)"
+                      className="w-32 bg-[#2c1a0e] border border-[#8b6914]/50 rounded-full px-2 py-0.5 text-[10px] text-[#f2e0b6] placeholder:text-[#8a6d50] focus:outline-none focus:border-[#d4a84b]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handlePinCurrentArea}
+                      title="Dejar esta área fija en el mapa (visible para jugadores)"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1a5c2a] hover:bg-[#1f6e33] text-white font-bold text-[10px]"
+                    >
+                      <i className="ph-bold ph-push-pin text-[10px]"></i>
+                      <span>Fijar</span>
+                    </button>
+                  </div>
+                )}
                 {ruler && (
                   <button
                     type="button"
@@ -1818,6 +2338,60 @@ export default function TacticalMapModal({
               </div>
             );
           })()}
+          {/* Auto-detected creatures inside active Spell AoE template */}
+          {ruler && ruler.kind !== 'ruler' && aoeAffectedCreatures.length > 0 && (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              className="absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 flex-wrap justify-center max-w-[90%] px-3 py-1.5 rounded-xl bg-[#1c120a]/95 border border-[#f97316]/65 shadow-2xl text-[10.5px] backdrop-blur-sm"
+            >
+              <span className="font-bold text-[#fed7aa] inline-flex items-center gap-1">
+                <i className="ph-bold ph-crosshair text-xs text-[#fb923c]"></i>
+                {aoeAffectedCreatures.length} en el área:
+              </span>
+              {aoeAffectedCreatures.map(c => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => openCombatDrawer(c.id, 'combate')}
+                  className="px-1.5 py-0.5 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f2e0b6] font-bold transition-colors"
+                  title={`Abrir ficha de ${c.name}`}
+                >
+                  {c.name}
+                </button>
+              ))}
+              {combatActions?.onApplyHpChange && (
+                <div className="inline-flex items-center gap-1 pl-1.5 border-l border-[#8b6914]/45">
+                  <input
+                    type="number"
+                    min="1"
+                    value={aoeDmgInput}
+                    onChange={e => setAoeDmgInput(e.target.value)}
+                    placeholder="Daño"
+                    className="w-14 bg-[#2c1a0e] border border-[#ef4444]/50 rounded px-1.5 py-0.5 text-[10px] font-mono text-[#fecaca] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAoeDamage(false)}
+                    disabled={!aoeDmgInput}
+                    className="px-1.5 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#991b1b] text-white font-bold text-[10px] disabled:opacity-40"
+                    title="Aplicar daño completo a todas las criaturas del área"
+                  >
+                    Aplicar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAoeDamage(true)}
+                    disabled={!aoeDmgInput}
+                    className="px-1.5 py-0.5 rounded bg-[#5c3317] hover:bg-[#784321] text-[#f2d08b] font-bold text-[10px] disabled:opacity-40"
+                    title="Aplicar mitad de daño (salvación superada) a todas"
+                  >
+                    ½
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {!activeMap ? (
             <div className="text-center max-w-sm px-6 space-y-2 text-[#c9a96e]">
               <i className="ph-bold ph-map-trifold text-4xl opacity-60"></i>
@@ -1850,6 +2424,7 @@ export default function TacticalMapModal({
                 {imageSrc && (
                   <div style={metrics.stageStyle} className="pointer-events-none">
                     <img
+                      ref={imgRef}
                       src={imageSrc}
                       alt={activeMap.title}
                       draggable={false}
@@ -1896,15 +2471,46 @@ export default function TacticalMapModal({
                   </svg>
                 )}
 
-                {/* Terrain, Cover & Elevation cell layers (below tokens) */}
-                <TacticalCellLayersSvg
-                  cellLayers={cellLayers}
+                {/* Terrain, Cover & Elevation cell layers (below tokens, toggleable) */}
+                {showTerrainLayers && (
+                  <TacticalCellLayersSvg
+                    cellLayers={cellLayers}
+                    grid={cfg.grid}
+                    vw={refW}
+                    vh={refH}
+                    isPlayerView={false}
+                    mode="terrain"
+                  />
+                )}
+
+                {/* Token Auras / Emanations (D&D 2024) */}
+                <TokenAurasOverlaySvg
+                  items={placedCreatures.map(c => {
+                    const entry = placements[c.id];
+                    const isDr = draggingToken?.creatureId === c.id && draggingToken?.moved;
+                    return {
+                      id: c.id,
+                      x: isDr ? draggingToken.rawX : entry?.x,
+                      y: isDr ? draggingToken.rawY : entry?.y,
+                      size: entry?.size || 1,
+                      aura: entry?.aura || null,
+                    };
+                  })}
                   grid={cfg.grid}
                   vw={refW}
                   vh={refH}
-                  isPlayerView={false}
-                  mode="terrain"
                 />
+
+                {/* Persistent Pinned Spell Areas */}
+                <PinnedAreasOverlaySvg
+                  areas={pinnedAreas}
+                  grid={cfg.grid}
+                  vw={refW}
+                  vh={refH}
+                />
+
+                {/* Shared Animated Ping Beacon */}
+                <MapPingOverlaySvg ping={activePing} vw={refW} vh={refH} />
 
                 {/* Fog of War cell layer (translucent for DM) */}
                 <TacticalCellLayersSvg
@@ -1915,6 +2521,26 @@ export default function TacticalMapModal({
                   isPlayerView={false}
                   mode="fog"
                 />
+
+                {/* Live Rectangle Brush Preview */}
+                {brushRect && (
+                  <svg
+                    viewBox={`0 0 ${refW} ${refH}`}
+                    preserveAspectRatio="xMidYMid meet"
+                    className="absolute inset-0 w-full h-full pointer-events-none z-[38]"
+                  >
+                    <rect
+                      x={Math.min(brushRect.p1.x, brushRect.p2.x) * refW}
+                      y={Math.min(brushRect.p1.y, brushRect.p2.y) * refH}
+                      width={Math.abs(brushRect.p2.x - brushRect.p1.x) * refW}
+                      height={Math.abs(brushRect.p2.y - brushRect.p1.y) * refH}
+                      fill={brushRect.paintMode === 'remove' ? 'rgba(74, 222, 128, 0.18)' : 'rgba(192, 132, 252, 0.22)'}
+                      stroke={brushRect.paintMode === 'remove' ? '#4ade80' : '#c084fc'}
+                      strokeWidth="2.5"
+                      strokeDasharray="8 4"
+                    />
+                  </svg>
+                )}
 
                 {/* Spell Area / Ruler Measurement Template */}
                 <SpellAreaOverlaySvg
@@ -1929,25 +2555,33 @@ export default function TacticalMapModal({
                   <svg
                     viewBox={`0 0 ${refW} ${refH}`}
                     preserveAspectRatio="xMidYMid meet"
-                    className="absolute inset-0 w-full h-full pointer-events-none z-25"
+                    className="absolute inset-0 w-full h-full pointer-events-none z-[25]"
                   >
                     {(() => {
-                      const x1 = draggingToken.startX * refW;
-                      const y1 = draggingToken.startY * refH;
-                      const x2 = draggingToken.curX * refW;
-                      const y2 = draggingToken.curY * refH;
-                      const mx = (x1 + x2) / 2;
-                      const my = (y1 + y2) / 2;
+                      const pts = [
+                        { x: draggingToken.startX * refW, y: draggingToken.startY * refH },
+                        ...(draggingToken.waypoints || []).map(w => ({ x: w.x * refW, y: w.y * refH })),
+                        { x: draggingToken.curX * refW, y: draggingToken.curY * refH },
+                      ];
+                      const polyStr = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+                      const lastSegA = pts[pts.length - 2];
+                      const lastSegB = pts[pts.length - 1];
+                      const mx = (lastSegA.x + lastSegB.x) / 2;
+                      const my = (lastSegA.y + lastSegB.y) / 2;
                       const boxW = Math.max(118, dragMeasure.label.length * 7.2 + 18);
                       return (
                         <g>
-                          <line
-                            x1={x1} y1={y1} x2={x2} y2={y2}
+                          <polyline
+                            points={polyStr}
+                            fill="none"
                             stroke={dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15'}
                             strokeWidth="3"
                             strokeDasharray="8 5"
+                            strokeLinejoin="round"
                           />
-                          <circle cx={x1} cy={y1} r="5" fill="#facc15" opacity="0.8" />
+                          {pts.slice(0, -1).map((pt, i) => (
+                            <circle key={i} cx={pt.x} cy={pt.y} r={i === 0 ? 5 : 4} fill={i === 0 ? '#facc15' : '#38bdf8'} opacity="0.9" />
+                          ))}
                           <rect
                             x={mx - boxW / 2}
                             y={my - 26}
@@ -2006,7 +2640,7 @@ export default function TacticalMapModal({
                   const posY = isDragging ? draggingToken.rawY : entry.y;
                   const sizeSquares = entry.size || 1;
                   const diameter = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, sizeSquares));
-                  const isActiveTurn = c.id === activeCreatureId;
+                  const isActiveTurn = c.id === activeCreatureId || (Boolean(activeGroupId) && c.groupId === activeGroupId);
                   const isSelected = c.id === selectedCreatureId;
                   const isDead = (c.currentHp ?? 1) <= 0;
                   const hpPct = Math.max(0, Math.min(100, ((c.currentHp || 0) / Math.max(c.maxHp || 1, 1)) * 100));
@@ -2083,6 +2717,29 @@ export default function TacticalMapModal({
                         )}
                       </div>
 
+                      {/* Condition / Concentration micro-badges around token */}
+                      {(c.conditions || []).length > 0 && (
+                        <div className="absolute -top-1.5 -left-1.5 flex items-center gap-0.5 pointer-events-none">
+                          {(c.conditions || []).slice(0, 3).map(cond => {
+                            const iconCls = CONDITION_ICONS[cond] || 'ph-warning-circle';
+                            const isConc = cond === 'Concentración';
+                            return (
+                              <span
+                                key={cond}
+                                title={cond}
+                                className={`w-4 h-4 rounded-full flex items-center justify-center shadow border ${
+                                  isConc
+                                    ? 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]'
+                                    : 'bg-[#3b1515] border-[#f59e0b] text-[#fde68a]'
+                                }`}
+                              >
+                                <i className={`ph-bold ${iconCls} text-[9px]`}></i>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Hidden eye-slash badge */}
                       {entry.hidden && (
                         <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#1a120b] border border-[#d4a84b] flex items-center justify-center text-[#f2d08b] shadow">
@@ -2120,8 +2777,26 @@ export default function TacticalMapModal({
           {selectedCreature && selectedPlacement && (() => {
             const curCell = cfg.grid.type !== 'none'
               ? (() => {
-                  const s = snapPointToGrid(selectedPlacement.x, selectedPlacement.y, cfg.grid, refW, refH, 1);
-                  return cellLayers[cellKey(s.col, s.row)] || null;
+                  const occKeys = getOccupiedCellKeys(
+                    selectedPlacement.x,
+                    selectedPlacement.y,
+                    selectedPlacement.size || 1,
+                    cfg.grid,
+                    refW,
+                    refH
+                  );
+                  const merged = { difficult: false, cover: null, elevation: 0 };
+                  for (const k of occKeys) {
+                    const cell = cellLayers[k];
+                    if (!cell) continue;
+                    if (cell.difficult) merged.difficult = true;
+                    if (cell.cover === 'three-quarters') merged.cover = 'three-quarters';
+                    else if (cell.cover === 'half' && merged.cover !== 'three-quarters') merged.cover = 'half';
+                    if (typeof cell.elevation === 'number' && Math.abs(cell.elevation) > Math.abs(merged.elevation)) {
+                      merged.elevation = cell.elevation;
+                    }
+                  }
+                  return (merged.difficult || merged.cover || merged.elevation) ? merged : null;
                 })()
               : null;
             return (
@@ -2182,6 +2857,88 @@ export default function TacticalMapModal({
                 <i className="ph-bold ph-sword text-xs"></i>
                 Combate
               </button>
+
+              {/* Token Aura / Emanation quick editor */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAuraEditorOpen(v => !v)}
+                  title="Configurar Aura / Emanación (Paladín, Espíritus Guardianes, Antorcha…)"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10.5px] font-bold transition-colors ${
+                    selectedPlacement.aura?.radiusFt
+                      ? 'bg-[#3d2512] border-[#facc15]/70 text-[#fef08a]'
+                      : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/50 text-[#c9a96e]'
+                  }`}
+                >
+                  <i className="ph-bold ph-circle-dashed text-xs"></i>
+                  <span>{selectedPlacement.aura?.radiusFt ? `Aura ${selectedPlacement.aura.radiusFt}ft` : 'Aura'}</span>
+                </button>
+                {auraEditorOpen && (
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 rounded-xl bg-[#1c120a] border border-[#d4a84b]/65 shadow-2xl p-2.5 z-50 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="font-cinzel font-bold text-[#f2d08b] text-[11px]">Aura / Emanación</span>
+                      {selectedPlacement.aura?.radiusFt && (
+                        <button
+                          type="button"
+                          onClick={() => { setTokenAura(selectedCreature.id, null); setAuraEditorOpen(false); }}
+                          className="text-[10px] text-[#fca5a5] hover:underline font-bold"
+                        >
+                          Quitar
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {AURA_RADII.map(r => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setTokenAura(selectedCreature.id, {
+                            radiusFt: r,
+                            color: selectedPlacement.aura?.color || '#facc15',
+                            label: selectedPlacement.aura?.label || '',
+                          })}
+                          className={`px-2 py-0.5 rounded-md border font-mono font-bold text-[10px] ${
+                            selectedPlacement.aura?.radiusFt === r
+                              ? 'bg-[#d4a84b] border-[#f2d08b] text-[#1a0e05]'
+                              : 'bg-[#2c1a0e] border-[#8b6914]/45 text-[#f2e0b6] hover:bg-[#3d2512]'
+                          }`}
+                        >
+                          {r} ft
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {AURA_COLORS.map(col => (
+                        <button
+                          key={col.id}
+                          type="button"
+                          title={col.label}
+                          onClick={() => setTokenAura(selectedCreature.id, {
+                            radiusFt: selectedPlacement.aura?.radiusFt || 10,
+                            color: col.id,
+                            label: selectedPlacement.aura?.label || '',
+                          })}
+                          className={`w-5 h-5 rounded-full border-2 transition-transform ${
+                            (selectedPlacement.aura?.color || '#facc15') === col.id ? 'border-white scale-110' : 'border-transparent'
+                          }`}
+                          style={{ backgroundColor: col.id }}
+                        />
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={selectedPlacement.aura?.label || ''}
+                      onChange={e => setTokenAura(selectedCreature.id, {
+                        radiusFt: selectedPlacement.aura?.radiusFt || 10,
+                        color: selectedPlacement.aura?.color || '#facc15',
+                        label: e.target.value,
+                      })}
+                      placeholder="Etiqueta (ej. Aura +3, Antorcha)"
+                      className="w-full bg-[#2c1a0e] border border-[#8b6914]/50 rounded-lg px-2 py-1 text-[10.5px] text-[#f2e0b6] placeholder:text-[#8a6d50] focus:outline-none focus:border-[#d4a84b]"
+                    />
+                  </div>
+                )}
+              </div>
 
               {/* Assign NPC / Summon / Group control to a Player */}
               {selectedCreature.type !== 'player' && playerCreatures.length > 0 && combatActions?.onUpdate && (
@@ -2328,7 +3085,11 @@ export default function TacticalMapModal({
                     <span>En el mapa ({placedCreatures.length})</span>
                     <button
                       type="button"
-                      onClick={() => updatePlacements({})}
+                      onClick={() => {
+                        if (window.confirm('¿Quitar todas las peanas del mapa?')) {
+                          updatePlacements({});
+                        }
+                      }}
                       className="text-[9.5px] text-[#ef4444] hover:underline font-bold"
                     >
                       Vaciar mapa
@@ -2590,7 +3351,7 @@ export default function TacticalMapModal({
                               disabled={!activeMap}
                               onClick={e => {
                                 e.stopPropagation();
-                                item.members.forEach(m => placeCreature(m.id));
+                                placeCreatureGroup(item.members.map(m => m.id));
                               }}
                               title="Colocar todo el grupo en el mapa"
                               className="px-1.5 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] text-[9.5px] font-bold transition-colors disabled:opacity-30 flex-shrink-0"

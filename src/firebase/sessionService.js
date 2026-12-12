@@ -30,16 +30,21 @@ function cleanUndefined(obj) {
 }
 
 // Fog-of-War sanitizer:
-// - Non-player creatures (enemy/boss/neutral) ONLY expose public combat info.
-//   HP, AC, stats, weapons, RIV, DM notes, and secret mechanics never reach Firestore.
+// - Non-player creatures (enemy/boss/neutral) ONLY expose public combat info,
+//   EXCEPT when explicitly assigned to a player via `controlledBy`, in which case
+//   their sheet (minus dmOnly mechanics & DM notes) is synced so that player can view it.
 // - Player creatures strip any DM-only secret customMechanics (dmOnly === true).
 export function sanitizeCreatureForSession(creature) {
   if (!creature) return null;
 
-  if (creature.type === 'player') {
+  if (creature.type === 'player' || Boolean(creature.controlledBy)) {
     const safe = cleanUndefined(creature);
     if (Array.isArray(safe.customMechanics)) {
       safe.customMechanics = safe.customMechanics.filter(m => !m?.dmOnly);
+    }
+    if (creature.type !== 'player') {
+      // Never leak private DM notes on assigned NPCs/summons
+      delete safe.notes;
     }
     return safe;
   }
@@ -387,6 +392,8 @@ export async function publishTacticalBoard(sessionId, boardPayload) {
       allowPlayerMove: Boolean(boardPayload.allowPlayerMove),
       tokens: boardPayload.tokens || {},
       cellLayers: boardPayload.cellLayers || {},
+      pinnedAreas: Array.isArray(boardPayload.pinnedAreas) ? boardPayload.pinnedAreas : [],
+      lastPing: null,
       updatedAt: Date.now(),
     })
   );
@@ -405,6 +412,28 @@ export async function updateTacticalBoardLayers(sessionId, cellLayers) {
   await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
     cellLayers: cellLayers || {},
     updatedAt: Date.now(),
+  });
+}
+
+export async function updateTacticalBoardPinnedAreas(sessionId, pinnedAreas) {
+  if (!sessionId) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    pinnedAreas: Array.isArray(pinnedAreas) ? pinnedAreas : [],
+    updatedAt: Date.now(),
+  });
+}
+
+export async function sendTacticalBoardPing(sessionId, ping) {
+  if (!sessionId || !ping) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    lastPing: cleanUndefined({
+      id: ping.id || `ping_${Date.now()}`,
+      x: ping.x,
+      y: ping.y,
+      color: ping.color || '#facc15',
+      name: ping.name || '',
+      ts: Date.now(),
+    }),
   });
 }
 
