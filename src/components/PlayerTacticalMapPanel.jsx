@@ -102,6 +102,7 @@ export default function PlayerTacticalMapPanel({
   const [moveHistoryByToken, setMoveHistoryByToken] = useState({}); // { [tokenId]: [{ x, y, costFt }] }
   const [remoteTrails, setRemoteTrails] = useState([]); // [{ id, fromX, fromY, toX, toY, color }]
   const [activePing, setActivePing] = useState(null);
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, normX, normY, tokenId }
   const pingTimerRef = useRef(null);
   const lastRemotePingIdRef = useRef(null);
   const prevRemoteTokensRef = useRef({});
@@ -455,7 +456,30 @@ export default function PlayerTacticalMapPanel({
     return () => el.removeEventListener('wheel', onWheel);
   }, [fullscreen, fullViewportMode, tacticalBoard?.active]);
 
+  const handleViewportContextMenu = (e, forcedTokenId = null) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (draggingSelf) return; // Right-click during drag drops a Waypoint
+    const p = clientToNorm(e.clientX, e.clientY);
+    const vpRect = viewportRef.current?.getBoundingClientRect();
+    const relX = vpRect ? e.clientX - vpRect.left : e.clientX;
+    const relY = vpRect ? e.clientY - vpRect.top : e.clientY;
+    const menuW = 215;
+    const menuH = forcedTokenId ? 190 : 195;
+    const x = vpRect ? Math.max(8, Math.min(vpRect.width - menuW - 8, relX)) : relX;
+    const y = vpRect ? Math.max(8, Math.min(vpRect.height - menuH - 8, relY)) : relY;
+    setOpenMenu(null);
+    setContextMenu({
+      x,
+      y,
+      normX: p?.x ?? 0.5,
+      normY: p?.y ?? 0.5,
+      tokenId: forcedTokenId,
+    });
+  };
+
   const handleViewportPointerDown = (e) => {
+    if (contextMenu) setContextMenu(null);
     // Alt + left-click sends a shared Ping visible to DM & party
     if (e.button === 0 && e.altKey) {
       e.preventDefault();
@@ -611,6 +635,10 @@ export default function PlayerTacticalMapPanel({
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
     };
     const onKeyDown = (e) => {
+      if (e.key === 'Escape' && contextMenu) {
+        setContextMenu(null);
+        return;
+      }
       if (isTypingTarget(e.target)) return;
       if (e.code === 'Space') {
         e.preventDefault();
@@ -645,7 +673,7 @@ export default function PlayerTacticalMapPanel({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [activeControlledToken?.id, moveHistoryByToken, handleUndoMove, draggingSelf]);
+  }, [activeControlledToken?.id, moveHistoryByToken, handleUndoMove, draggingSelf, contextMenu]);
 
   const handleResetMoveToOrigin = (tokenId) => {
     if (!tokenId || !onMoveMyToken) return;
@@ -1021,7 +1049,7 @@ export default function PlayerTacticalMapPanel({
       {/* Viewport */}
       <div
         ref={viewportRef}
-        onContextMenu={e => { if (draggingSelf) e.preventDefault(); }}
+        onContextMenu={e => handleViewportContextMenu(e, null)}
         onPointerDown={handleViewportPointerDown}
         onPointerMove={handleViewportPointerMove}
         onPointerUp={handleViewportPointerUp}
@@ -1036,6 +1064,126 @@ export default function PlayerTacticalMapPanel({
           showTerrainLayers={showTerrainLayers}
           onToggleTerrainLayers={() => setShowTerrainLayers(v => !v)}
         />
+        {contextMenu && (() => {
+          const targetVis = contextMenu.tokenId ? visibleTokens.find(v => v.id === contextMenu.tokenId) : null;
+          const targetInfo = targetVis ? getTokenMoveInfo(targetVis.id, targetVis.pos, targetVis.entity) : null;
+          const hasUndo = targetVis && (moveHistoryByToken[targetVis.id]?.length || 0) > 0;
+          return (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              onContextMenu={e => e.preventDefault()}
+              style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+              className="absolute z-50 w-52 rounded-xl bg-[#1c120a]/98 border border-[#d4a84b]/65 shadow-2xl p-1.5 text-xs text-[#f2e0b6] backdrop-blur-md space-y-0.5"
+            >
+              {targetVis && targetInfo?.isControlled ? (
+                <>
+                  <div className="px-2 py-1 border-b border-[#8b6914]/35 font-cinzel font-bold text-[#f2d08b] truncate">
+                    {targetVis.entity.name}
+                  </div>
+                  {onClickMyToken && (
+                    <button
+                      type="button"
+                      onClick={() => { onClickMyToken(targetVis.id); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className="ph-bold ph-user-circle text-sm text-[#d4a84b]"></i>
+                      <span>Ver ficha</span>
+                    </button>
+                  )}
+                  {inCombat && isTacticalScale && targetInfo.isTurnActive && !targetInfo.dashed && targetInfo.baseFt > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDashedByToken(prev => ({ ...prev, [targetVis.id]: true }));
+                        setContextMenu(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left text-[#fef08a]"
+                    >
+                      <i className="ph-bold ph-lightning text-sm text-[#facc15]"></i>
+                      <span>Correr (+{formatDistances(`${targetInfo.baseFt} ft`, distanceUnit)})</span>
+                    </button>
+                  )}
+                  {hasUndo && (
+                    <button
+                      type="button"
+                      onClick={() => { handleUndoMove(targetVis.id); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className="ph-bold ph-arrow-u-up-left text-sm text-[#38bdf8]"></i>
+                      <span>Deshacer movimiento</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tx = (0.5 - targetVis.pos.x) * fittedBox.width * zoom;
+                      const ty = (0.5 - targetVis.pos.y) * fittedBox.height * zoom;
+                      setPan({ x: Math.round(tx), y: Math.round(ty) });
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                  >
+                    <i className="ph-bold ph-crosshair text-sm text-[#38bdf8]"></i>
+                    <span>Centrar cámara aquí</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="px-2 py-1 border-b border-[#8b6914]/35 font-cinzel font-bold text-[#f2d08b] text-[11px]">
+                    Acciones del Mapa
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const myName = partyInfo.find(x => x.id === myCreatureId)?.name || 'Jugador';
+                      const ping = { id: `ping_${Date.now()}`, x: contextMenu.normX, y: contextMenu.normY, color: '#38bdf8', name: myName, ts: Date.now() };
+                      lastRemotePingIdRef.current = ping.id;
+                      showPingLocal(ping);
+                      onSendPing?.({ x: contextMenu.normX, y: contextMenu.normY });
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                  >
+                    <i className="ph-bold ph-broadcast text-sm text-[#38bdf8]"></i>
+                    <span>Enviar Ping aquí</span>
+                  </button>
+                  <div className="px-2 py-1">
+                    <div className="text-[9.5px] uppercase font-bold text-[#a08060] mb-1">Medir / Plantilla</div>
+                    <div className="flex items-center gap-1">
+                      {AREA_TOOLS.map(at => (
+                        <button
+                          key={at.id}
+                          type="button"
+                          title={at.label}
+                          onClick={() => { setTool(at.id); setContextMenu(null); }}
+                          className="flex-1 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 flex items-center justify-center"
+                        >
+                          <i className={`ph-bold ${at.icon} text-xs`} style={{ color: at.color }}></i>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { handleCenterOnActive(); setContextMenu(null); }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                  >
+                    <i className="ph-bold ph-crosshair text-sm text-[#d4a84b]"></i>
+                    <span>Centrar en turno activo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setContextMenu(null); }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left text-[#c9a96e]"
+                  >
+                    <i className="ph-bold ph-arrows-in-simple text-sm"></i>
+                    <span>Restablecer zoom (100%)</span>
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })()}
         {(tool !== 'move' || ruler) && (() => {
           const activeArea = AREA_TOOLS.find(a => a.id === tool);
           return (
@@ -1340,6 +1488,7 @@ export default function PlayerTacticalMapPanel({
                 <div
                   key={id}
                   onPointerDown={(info.canMove || (info.isControlled && onClickMyToken)) ? (e => handleControlledTokenPointerDown(e, id, pos, entity)) : undefined}
+                  onContextMenu={info.isControlled ? (e => handleViewportContextMenu(e, id)) : undefined}
                   style={{
                     position: 'absolute',
                     left: `${posX * 100}%`,

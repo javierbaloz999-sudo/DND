@@ -317,6 +317,7 @@ export default function TacticalMapModal({
   const [pinLabelInput, setPinLabelInput] = useState('');
   const [aoeDmgInput, setAoeDmgInput] = useState('');
   const [auraEditorOpen, setAuraEditorOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState(null); // { x, y, normX, normY, creatureId, cellK, coord }
   const placements = useMemo(
     () => (activeMap?.id ? (boardsStore[activeMap.id] || {}) : {}),
     [boardsStore, activeMap?.id]
@@ -701,11 +702,13 @@ export default function TacticalMapModal({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Keyboard Escape: close open menu -> exit active brush/area -> clear multi-selection -> close combat drawer -> close modal
+  // Keyboard Escape: close context menu -> close open menu -> exit active brush/area -> clear multi-selection -> close combat drawer -> close modal
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        if (openMenu) {
+        if (contextMenu) {
+          setContextMenu(null);
+        } else if (openMenu) {
           setOpenMenu(null);
         } else if (tool !== 'move') {
           setTool('move');
@@ -722,7 +725,7 @@ export default function TacticalMapModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
+  }, [onClose, contextMenu, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -960,7 +963,58 @@ export default function TacticalMapModal({
     setPan({ x: Math.round(targetX), y: Math.round(targetY) });
   }, [fittedBox.width, fittedBox.height, zoom]);
 
+  const handleViewportContextMenu = (e, forcedCreatureId = null) => {
+    if (!activeMap) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Don't open menu when using right-click to erase with brush or drop a waypoint while dragging
+    if (isBrushTool || draggingToken) return;
+    const p = clientToNorm(e.clientX, e.clientY);
+    const snap = (p && cfg.grid.type !== 'none')
+      ? snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1)
+      : null;
+    const vpRect = viewportRef.current?.getBoundingClientRect();
+    const relX = vpRect ? e.clientX - vpRect.left : e.clientX;
+    const relY = vpRect ? e.clientY - vpRect.top : e.clientY;
+    const menuW = 228;
+    const menuH = forcedCreatureId ? 275 : 260;
+    const x = vpRect ? Math.max(8, Math.min(vpRect.width - menuW - 8, relX)) : relX;
+    const y = vpRect ? Math.max(8, Math.min(vpRect.height - menuH - 8, relY)) : relY;
+    setOpenMenu(null);
+    setContextMenu({
+      x,
+      y,
+      normX: p?.x ?? 0.5,
+      normY: p?.y ?? 0.5,
+      creatureId: forcedCreatureId,
+      cellK: snap ? cellKey(snap.col, snap.row) : null,
+      coord: snap?.coord || '',
+    });
+  };
+
+  const toggleQuickCellProp = (cellK, prop, value = true) => {
+    if (!cellK) return;
+    pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
+    updateCellLayers(cur => {
+      const copy = { ...cur };
+      const existing = { ...(copy[cellK] || {}) };
+      if (prop === 'clear') {
+        delete copy[cellK];
+        return copy;
+      }
+      if (existing[prop] === value) delete existing[prop];
+      else existing[prop] = value;
+      if (!existing.fog && !existing.difficult && !existing.cover && !existing.elevation) {
+        delete copy[cellK];
+      } else {
+        copy[cellK] = existing;
+      }
+      return copy;
+    }, { syncNow: true });
+  };
+
   const handleViewportPointerDown = (e) => {
+    if (contextMenu) setContextMenu(null);
     // Alt + left-click anywhere on the map sends a shared Ping
     if (e.button === 0 && e.altKey && activeMap) {
       e.preventDefault();
@@ -1151,6 +1205,17 @@ export default function TacticalMapModal({
     return measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
   }, [draggingToken, cfg.grid, refW, refH, cellLayers]);
 
+  // Split creatures into placed vs unplaced
+  const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
+  const placedCreatures = useMemo(
+    () => creatures.filter(c => Boolean(placements[c.id])),
+    [creatures, placements]
+  );
+  const unplacedCreatures = useMemo(
+    () => creatures.filter(c => !placements[c.id]),
+    [creatures, placements]
+  );
+
   // Auto-detect creatures inside the active Spell AoE template (circle / cone / cube / ray)
   const aoeAffectedCreatures = useMemo(() => {
     if (!ruler || ruler.kind === 'ruler') return [];
@@ -1185,17 +1250,6 @@ export default function TacticalMapModal({
     aoeAffectedCreatures.forEach(c => combatActions.onApplyHpChange(c.id, true, amt));
     if (!half) setAoeDmgInput('');
   };
-
-  // Split creatures into placed vs unplaced
-  const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
-  const placedCreatures = useMemo(
-    () => creatures.filter(c => Boolean(placements[c.id])),
-    [creatures, placements]
-  );
-  const unplacedCreatures = useMemo(
-    () => creatures.filter(c => !placements[c.id]),
-    [creatures, placements]
-  );
 
   const selectedCreature = selectedCreatureId ? creatureMap.get(selectedCreatureId) : null;
   const selectedPlacement = selectedCreatureId ? placements[selectedCreatureId] : null;
@@ -2175,7 +2229,7 @@ export default function TacticalMapModal({
         {/* Interactive Map Viewport */}
         <div
           ref={viewportRef}
-          onContextMenu={e => { if (isBrushTool || draggingToken) e.preventDefault(); }}
+          onContextMenu={e => handleViewportContextMenu(e, null)}
           onPointerDown={handleViewportPointerDown}
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
@@ -2650,6 +2704,7 @@ export default function TacticalMapModal({
                     <div
                       key={c.id}
                       onPointerDown={e => handleTokenPointerDown(e, c.id)}
+                      onContextMenu={e => handleViewportContextMenu(e, c.id)}
                       onDoubleClick={e => { e.stopPropagation(); openCombatDrawer(c.id, 'combate'); }}
                       style={{
                         position: 'absolute',
@@ -2772,6 +2827,193 @@ export default function TacticalMapModal({
               </div>
             </div>
           )}
+
+          {/* Custom TTRPG Right-Click Context Menu (DM) */}
+          {contextMenu && (() => {
+            const targetC = contextMenu.creatureId ? creatureMap.get(contextMenu.creatureId) : null;
+            const targetPos = contextMenu.creatureId ? placements[contextMenu.creatureId] : null;
+            const cellData = contextMenu.cellK ? (cellLayers[contextMenu.cellK] || {}) : {};
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                onContextMenu={e => e.preventDefault()}
+                style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+                className="absolute z-50 w-56 rounded-xl bg-[#1c120a]/98 border border-[#d4a84b]/65 shadow-2xl p-1.5 text-xs text-[#f2e0b6] backdrop-blur-md space-y-0.5"
+              >
+                {targetC && targetPos ? (
+                  <>
+                    <div className="px-2 py-1 border-b border-[#8b6914]/35 flex items-center justify-between gap-2">
+                      <span className="font-cinzel font-bold text-[#f2d08b] truncate">{targetC.name}</span>
+                      <span className="text-[10px] font-mono text-[#c9a96e] flex-shrink-0">
+                        {targetC.currentHp ?? 0}/{targetC.maxHp ?? 0} PG
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { openCombatDrawer(targetC.id, 'combate'); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className="ph-bold ph-sword text-sm text-[#d4a84b]"></i>
+                      <span>Abrir ficha de Combate</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedCreatureId(targetC.id); setAuraEditorOpen(true); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className="ph-bold ph-circle-dashed text-sm text-[#facc15]"></i>
+                      <span>{targetPos.aura?.radiusFt ? `Editar Aura (${targetPos.aura.radiusFt} ft)` : 'Añadir Aura / Emanación'}</span>
+                    </button>
+                    <div className="px-2 py-1 flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-[#a08060]">Tamaño</span>
+                      <div className="inline-flex items-center rounded-md overflow-hidden border border-[#8b6914]/45 bg-[#2c1a0e]">
+                        {TOKEN_SIZES.map(sz => (
+                          <button
+                            key={sz.squares}
+                            type="button"
+                            onClick={() => { setTokenSize(targetC.id, sz.squares); setContextMenu(null); }}
+                            className={`px-1.5 py-0.5 text-[10px] font-bold ${
+                              (targetPos.size || 1) === sz.squares ? 'bg-[#d4a84b] text-[#1a0e05]' : 'text-[#c9a96e] hover:bg-[#3d2512]'
+                            }`}
+                          >
+                            {sz.short}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { toggleTokenHidden(targetC.id); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className={`ph-bold ${targetPos.hidden ? 'ph-eye text-[#4ade80]' : 'ph-eye-slash text-[#c9a96e]'} text-sm`}></i>
+                      <span>{targetPos.hidden ? 'Revelar a jugadores' : 'Ocultar a jugadores'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { handleCenterOnToken(targetC.id); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className="ph-bold ph-crosshair text-sm text-[#38bdf8]"></i>
+                      <span>Centrar cámara aquí</span>
+                    </button>
+                    <div className="my-0.5 border-t border-[#8b6914]/30" />
+                    <button
+                      type="button"
+                      onClick={() => { removeFromBoard(targetC.id); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold text-left"
+                    >
+                      <i className="ph-bold ph-trash text-sm"></i>
+                      <span>Quitar peana del mapa</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="px-2 py-1 border-b border-[#8b6914]/35 flex items-center justify-between text-[10.5px]">
+                      <span className="font-cinzel font-bold text-[#f2d08b]">
+                        {contextMenu.coord ? `Casilla ${contextMenu.coord}` : 'Acciones del Mapa'}
+                      </span>
+                      <span className="text-[9.5px] text-[#a08060]">DM</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ping = { id: `ping_${Date.now()}`, x: contextMenu.normX, y: contextMenu.normY, color: '#facc15', name: 'DM', ts: Date.now() };
+                        lastRemotePingIdRef.current = ping.id;
+                        showPingLocal(ping);
+                        if (isThisMapLive && onSendBoardPing) onSendBoardPing(ping);
+                        setContextMenu(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                    >
+                      <i className="ph-bold ph-broadcast text-sm text-[#facc15]"></i>
+                      <span>Enviar Ping aquí</span>
+                    </button>
+                    <div className="px-2 py-1">
+                      <div className="text-[9.5px] uppercase font-bold text-[#a08060] mb-1">Medir / Plantilla</div>
+                      <div className="flex items-center gap-1">
+                        {AREA_TOOLS.map(at => (
+                          <button
+                            key={at.id}
+                            type="button"
+                            title={at.label}
+                            onClick={() => { setTool(at.id); setContextMenu(null); }}
+                            className="flex-1 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 flex items-center justify-center"
+                          >
+                            <i className={`ph-bold ${at.icon} text-xs`} style={{ color: at.color }}></i>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {contextMenu.cellK && (
+                      <>
+                        <div className="my-0.5 border-t border-[#8b6914]/30" />
+                        <button
+                          type="button"
+                          onClick={() => { toggleQuickCellProp(contextMenu.cellK, 'fog', true); setContextMenu(null); }}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                        >
+                          <span className="flex items-center gap-2">
+                            <i className="ph-bold ph-cloud-fog text-sm text-[#c084fc]"></i>
+                            <span>{cellData.fog ? 'Revelar Niebla' : 'Cubrir con Niebla'}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { toggleQuickCellProp(contextMenu.cellK, 'difficult', true); setContextMenu(null); }}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
+                        >
+                          <span className="flex items-center gap-2">
+                            <i className="ph-bold ph-mountains text-sm text-[#f59e0b]"></i>
+                            <span>{cellData.difficult ? 'Quitar terreno difícil' : 'Terreno difícil (×2)'}</span>
+                          </span>
+                        </button>
+                        <div className="grid grid-cols-2 gap-1 px-1.5 py-0.5">
+                          <button
+                            type="button"
+                            onClick={() => { toggleQuickCellProp(contextMenu.cellK, 'cover', 'half'); setContextMenu(null); }}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-bold ${
+                              cellData.cover === 'half' ? 'bg-[#0284c7] border-[#38bdf8] text-white' : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#bae6fd] hover:bg-[#3d2512]'
+                            }`}
+                          >
+                            Cob. ½ (+2)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { toggleQuickCellProp(contextMenu.cellK, 'cover', 'three-quarters'); setContextMenu(null); }}
+                            className={`px-2 py-1 rounded-md border text-[10px] font-bold ${
+                              cellData.cover === 'three-quarters' ? 'bg-[#2563eb] border-[#60a5fa] text-white' : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#dbeafe] hover:bg-[#3d2512]'
+                            }`}
+                          >
+                            Cob. ¾ (+5)
+                          </button>
+                        </div>
+                        {(cellData.fog || cellData.difficult || cellData.cover || cellData.elevation) && (
+                          <button
+                            type="button"
+                            onClick={() => { toggleQuickCellProp(contextMenu.cellK, 'clear'); setContextMenu(null); }}
+                            className="w-full flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold text-[11px] text-left"
+                          >
+                            <i className="ph-bold ph-eraser text-xs"></i>
+                            <span>Limpiar esta casilla</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                    <div className="my-0.5 border-t border-[#8b6914]/30" />
+                    <button
+                      type="button"
+                      onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setContextMenu(null); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left text-[#c9a96e]"
+                    >
+                      <i className="ph-bold ph-arrows-in-simple text-sm"></i>
+                      <span>Restablecer zoom (100%)</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Selected Token Floating Inspector Bar */}
           {selectedCreature && selectedPlacement && (() => {
