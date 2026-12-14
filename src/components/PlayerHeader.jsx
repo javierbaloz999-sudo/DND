@@ -1,8 +1,10 @@
 import { useDistanceUnit } from '../utils/distanceUnits.js';
+import { useAutoDice } from '../utils/dice.js';
 
 export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDark = false, onToggleTheme = null }) {
   const { round, activeCreatureName } = combatInfo || {};
   const [distanceUnit, , toggleDistanceUnit] = useDistanceUnit();
+  const [autoDice, , toggleAutoDice] = useAutoDice();
 
   return (
     <header className="header-gradient sticky top-0 z-30 flex items-center justify-between px-4 py-3 border-b border-[#8b6914]/30">
@@ -30,6 +32,22 @@ export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDa
           <i className="ph-bold ph-wifi-high text-[#3d7a3d] text-sm"></i>
           En vivo
         </div>
+        <button
+          type="button"
+          onClick={toggleAutoDice}
+          className={`flex items-center gap-1 px-2 py-1 rounded-lg border transition-colors text-[10px] font-mono font-black ${
+            autoDice
+              ? 'text-[#f2d08b] bg-[#5c3317]/45 hover:bg-[#5c3317] border-[#d4a84b]/45'
+              : 'text-[#a08060] bg-[#2c1a0e]/70 hover:bg-[#3d2512] border-[#8b6914]/30'
+          }`}
+          title={autoDice
+            ? 'Dados automáticos: ACTIVADOS — clic para desactivar (modo dados físicos)'
+            : 'Dados automáticos: DESACTIVADOS — clic para activar'}
+          aria-label={autoDice ? 'Desactivar dados automáticos' : 'Activar dados automáticos'}
+        >
+          <i className="ph-bold ph-dice-five text-xs"></i>
+          <span>{autoDice ? 'ON' : 'OFF'}</span>
+        </button>
         <button
           type="button"
           onClick={toggleDistanceUnit}

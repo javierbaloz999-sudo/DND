@@ -8,6 +8,17 @@ import {
   setPlayerPermission,
   stopSession as stopSessionService,
   subscribeToSession,
+  subscribeToPlayerRequests,
+  subscribeToTacticalBoard,
+  resolvePlayerRequest,
+  deletePlayerRequest,
+  publishTacticalBoard,
+  updateTacticalBoardTokens,
+  updateTacticalBoardLayers,
+  updateTacticalBoardPinnedAreas,
+  sendTacticalBoardPing,
+  updateTacticalBoardSettings,
+  stopTacticalBoard,
   appendRollEntry,
   clearRollLog,
   PLAYER_EDITABLE_FIELDS,
@@ -45,6 +56,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const [syncing,     setSyncing]     = useState(false);
   const [rollLog,     setRollLog]     = useState([]);   // sorted roll entries
   const [sharedResources, setSharedResources] = useState({}); // { resourceId: payload }
+  const [playerRequests, setPlayerRequests] = useState([]);
+  const [tacticalBoard, setTacticalBoard] = useState(null);
 
   // Tracks the last Firestore value seen for each PLAYER_EDITABLE_FIELD of each editable creature.
   const lastFirestoreValues = useRef({});  // { [creatureId]: { [field]: value } }
@@ -59,6 +72,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const combatDebounce    = useRef(null);
   const creaturesDebounce = useRef(null);
   const unsubscribeRef    = useRef(null);
+  const unsubscribeRequestsRef = useRef(null);
+  const unsubscribeBoardRef = useRef(null);
 
   const editableIds = Object.entries(permissions)
     .filter(([, v]) => v)
@@ -107,6 +122,14 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   // ── Subscribe to Firestore when active ──────────────────────────────────
   const attachListener = useCallback((sid) => {
     if (unsubscribeRef.current) unsubscribeRef.current();
+    if (unsubscribeRequestsRef.current) unsubscribeRequestsRef.current();
+    if (unsubscribeBoardRef.current) unsubscribeBoardRef.current();
+    unsubscribeRequestsRef.current = subscribeToPlayerRequests(sid, (reqs) => {
+      setPlayerRequests(reqs || []);
+    });
+    unsubscribeBoardRef.current = subscribeToTacticalBoard(sid, (board) => {
+      setTacticalBoard(board || null);
+    });
     unsubscribeRef.current = subscribeToSession(sid, (data) => {
       if (data.players) {
         const perms = {};
@@ -175,6 +198,16 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
           unsubscribeRef.current();
           unsubscribeRef.current = null;
         }
+        if (unsubscribeRequestsRef.current) {
+          unsubscribeRequestsRef.current();
+          unsubscribeRequestsRef.current = null;
+        }
+        if (unsubscribeBoardRef.current) {
+          unsubscribeBoardRef.current();
+          unsubscribeBoardRef.current = null;
+        }
+        setPlayerRequests([]);
+        setTacticalBoard(null);
       }
     });
   }, []);
@@ -229,6 +262,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
       clearTimeout(combatDebounce.current);
       clearTimeout(creaturesDebounce.current);
       if (unsubscribeRef.current) unsubscribeRef.current();
+      if (unsubscribeRequestsRef.current) unsubscribeRequestsRef.current();
+      if (unsubscribeBoardRef.current) unsubscribeBoardRef.current();
     };
   }, []);
 
@@ -280,11 +315,15 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     setPlayerLinks({});
     setPermissions({});
     setRollLog([]);
+    setPlayerRequests([]);
+    setTacticalBoard(null);
     permissionsRef.current = {};
     lastFirestoreValues.current = {};
     syncedCreatureIdsRef.current = new Set();
     localStorage.removeItem(SESSION_KEY);
     if (unsubscribeRef.current) { unsubscribeRef.current(); unsubscribeRef.current = null; }
+    if (unsubscribeRequestsRef.current) { unsubscribeRequestsRef.current(); unsubscribeRequestsRef.current = null; }
+    if (unsubscribeBoardRef.current) { unsubscribeBoardRef.current(); unsubscribeBoardRef.current = null; }
   }, [sessionId]);
 
   // ── setPermission ────────────────────────────────────────────────────────
@@ -337,6 +376,65 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     playerUrls[creatureId] = `${window.location.origin}${window.location.pathname}?session=${sessionId}&char=${shareToken}`;
   });
 
+  const resolveRequest = useCallback(async (requestId, status, dmNote = '') => {
+    if (!active || !sessionId || !requestId) return;
+    try { await resolvePlayerRequest(sessionId, requestId, status, dmNote); }
+    catch (e) { console.error('[sync] resolveRequest error', e); }
+  }, [active, sessionId]);
+
+  const dismissRequest = useCallback(async (requestId) => {
+    if (!active || !sessionId || !requestId) return;
+    try { await deletePlayerRequest(sessionId, requestId); }
+    catch (e) { console.error('[sync] dismissRequest error', e); }
+  }, [active, sessionId]);
+
+  const publishBoard = useCallback(async (payload) => {
+    if (!active || !sessionId) return { ok: false, error: 'No hay una sesión online activa.' };
+    try {
+      await publishTacticalBoard(sessionId, payload);
+      return { ok: true };
+    } catch (e) {
+      console.error('[sync] publishBoard error', e);
+      return { ok: false, error: e?.message || 'Error al proyectar el mapa en Firebase.' };
+    }
+  }, [active, sessionId]);
+
+  const syncBoardTokens = useCallback(async (tokensMap) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardTokens(sessionId, tokensMap); }
+    catch (e) { console.error('[sync] syncBoardTokens error', e); }
+  }, [active, sessionId]);
+
+  const syncBoardLayers = useCallback(async (cellLayers) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardLayers(sessionId, cellLayers); }
+    catch (e) { console.error('[sync] syncBoardLayers error', e); }
+  }, [active, sessionId]);
+
+  const syncBoardPinnedAreas = useCallback(async (pinnedAreas) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardPinnedAreas(sessionId, pinnedAreas); }
+    catch (e) { console.error('[sync] syncBoardPinnedAreas error', e); }
+  }, [active, sessionId]);
+
+  const sendBoardPing = useCallback(async (ping) => {
+    if (!active || !sessionId || !ping) return;
+    try { await sendTacticalBoardPing(sessionId, ping); }
+    catch (e) { console.error('[sync] sendBoardPing error', e); }
+  }, [active, sessionId]);
+
+  const setBoardSettings = useCallback(async (fields) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardSettings(sessionId, fields); }
+    catch (e) { console.error('[sync] setBoardSettings error', e); }
+  }, [active, sessionId]);
+
+  const stopBoard = useCallback(async () => {
+    if (!active || !sessionId) return;
+    try { await stopTacticalBoard(sessionId); }
+    catch (e) { console.error('[sync] stopBoard error', e); }
+  }, [active, sessionId]);
+
   return {
     sessionId,
     active,
@@ -346,11 +444,22 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     syncing,
     rollLog,         // sorted array of roll entries
     sharedResources, // { resourceId: payload }
+    playerRequests,  // live array of player → DM permission requests
+    tacticalBoard,   // live projected tactical battleboard
     startSession,
     stopSession,
     setPermission,
     appendRoll,
     clearRolls,
     immediateHpSync,
+    resolveRequest,
+    dismissRequest,
+    publishBoard,
+    syncBoardTokens,
+    syncBoardLayers,
+    syncBoardPinnedAreas,
+    sendBoardPing,
+    setBoardSettings,
+    stopBoard,
   };
 }

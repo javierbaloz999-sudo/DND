@@ -217,6 +217,7 @@ export default function CustomMechanicsPanel({
   readOnly = false,
   isPlayerView = false,
 }) {
+  const dmLocked = readOnly || isPlayerView;
   const rawMechanics = Array.isArray(creature.customMechanics) ? creature.customMechanics : [];
   const mechanics = isPlayerView
     ? rawMechanics.filter(m => !m?.dmOnly && m?.category !== 'secreto')
@@ -233,12 +234,12 @@ export default function CustomMechanicsPanel({
   const [collapsedFacets, setCollapsedFacets] = useState({});
 
   const commitFacets = (nextFacets) => {
-    if (readOnly) return;
+    if (dmLocked) return;
     onUpdate(creature.id, { specialFacets: nextFacets, specialFacet: null });
   };
 
   const addFacet = (category = 'bendicion') => {
-    if (readOnly) return;
+    if (dmLocked) return;
     const newFacet = {
       id: `facet_${generateId()}`,
       title: '',
@@ -253,7 +254,7 @@ export default function CustomMechanicsPanel({
   };
 
   const updateFacetById = (facetId, fields) => {
-    if (readOnly) return;
+    if (dmLocked) return;
     commitFacets(facets.map(f => (f.id === facetId ? { ...f, ...fields } : f)));
   };
 
@@ -387,7 +388,7 @@ export default function CustomMechanicsPanel({
   return (
     <div className="flex flex-col gap-3">
       {/* ── Facetas Especiales de Campaña (múltiples: bendiciones, facciones, marcas, etc.) ── */}
-      {(!readOnly || facets.length > 0) && (
+      {(!dmLocked || facets.length > 0) && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5">
@@ -396,7 +397,7 @@ export default function CustomMechanicsPanel({
                 Facetas Especiales y Facciones ({facets.length})
               </span>
             </div>
-            {!readOnly && (
+            {!dmLocked && (
               <button
                 type="button"
                 onClick={() => addFacet('bendicion')}
@@ -408,7 +409,7 @@ export default function CustomMechanicsPanel({
             )}
           </div>
 
-          {facets.length === 0 && !readOnly && (
+          {facets.length === 0 && !dmLocked && (
             <div className="rounded-xl bg-[#faf4e8]/80 border border-dashed border-[#8b6914]/40 p-3 flex flex-col gap-2">
               <p className="text-[11px] text-[#6b4c2a] leading-snug">
                 Añade una o varias facetas únicas de campaña (p. ej. una <strong>Bendición</strong> como <em>Macuil</em>, un símbolo de <strong>Facción</strong> o una <strong>Maldición</strong>). Sus emblemas aparecerán junto a la peana del personaje.
@@ -452,7 +453,7 @@ export default function CustomMechanicsPanel({
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5">
-                    {!readOnly ? (
+                    {!dmLocked ? (
                       <select
                         value={facet.category || 'bendicion'}
                         onChange={e => updateFacetById(facet.id, { category: e.target.value })}
@@ -477,7 +478,7 @@ export default function CustomMechanicsPanel({
                   </div>
 
                   <div className="flex items-center gap-0.5">
-                    {!readOnly && facets.length > 1 && (
+                    {!dmLocked && facets.length > 1 && (
                       <>
                         <button
                           type="button"
@@ -507,7 +508,7 @@ export default function CustomMechanicsPanel({
                     >
                       <i className={`ph-bold ${isCollapsed ? 'ph-caret-right' : 'ph-caret-down'} text-xs`}></i>
                     </button>
-                    {!readOnly && (
+                    {!dmLocked && (
                       isConfirmDel ? (
                         <div className="inline-flex items-center gap-1 pl-1">
                           <button
@@ -539,7 +540,7 @@ export default function CustomMechanicsPanel({
                   </div>
                 </div>
 
-                {!readOnly ? (
+                {!dmLocked ? (
                   <>
                     <div className="flex items-center gap-2.5">
                       <button
@@ -703,7 +704,7 @@ export default function CustomMechanicsPanel({
           </span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
-          {!readOnly && hasRechargeable && onApplyRest && (
+          {!dmLocked && hasRechargeable && onApplyRest && (
             <>
               <button
                 type="button"
@@ -725,7 +726,7 @@ export default function CustomMechanicsPanel({
               </button>
             </>
           )}
-          {!readOnly && editingId !== 'new' && (
+          {!dmLocked && editingId !== 'new' && (
             <button
               type="button"
               onClick={() => openNew()}
@@ -924,7 +925,7 @@ export default function CustomMechanicsPanel({
       )}
 
       {/* ── Empty state with quick starter templates ── */}
-      {!readOnly && mechanics.length === 0 && editingId === null && (
+      {!dmLocked && mechanics.length === 0 && editingId === null && (
         <div className="rounded-xl bg-[#faf4e8]/75 border border-dashed border-[#8b6914]/40 p-4 flex flex-col gap-3">
           <p className="text-xs text-[#6b4c2a] leading-snug">
             Registra aquí <strong>bendiciones, maldiciones, pactos, reliquias, mecánicas homebrew o secretos</strong> propios de <span className="font-bold text-[#2c1a0e]">{creature.name}</span>. Si añades cargas con descanso corto o largo, se recuperan automáticamente al descansar.
@@ -988,7 +989,7 @@ export default function CustomMechanicsPanel({
                   </div>
 
                   {/* Card actions */}
-                  {!readOnly && (
+                  {!dmLocked && (
                     <div className="flex items-center gap-0.5 flex-shrink-0">
                       <button
                         type="button"

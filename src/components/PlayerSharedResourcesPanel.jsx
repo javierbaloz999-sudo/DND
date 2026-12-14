@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { RESOURCE_TYPES, DESCRIPTION_SUBTYPES } from '../hooks/useModules.js';
+import { hasCustomMapConfig } from '../utils/mapGrid.js';
+import MapCanvasView from './modules/MapCanvasView.jsx';
 
 const TYPE_META = Object.fromEntries(RESOURCE_TYPES.map(t => [t.id, t]));
 const SUBTYPE_META = Object.fromEntries(DESCRIPTION_SUBTYPES.map(s => [s.id, s]));
@@ -9,14 +11,19 @@ export function SharedResourceModal({ resource, onClose }) {
   if (!resource) return null;
 
   const meta = TYPE_META[resource.type] || TYPE_META.description;
+  const useInteractiveMap = Boolean(
+    resource.imageSrc && (resource.type === 'map' || hasCustomMapConfig(resource.mapConfig))
+  );
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-2 sm:p-5"
       onClick={onClose}
     >
       <div
-        className="bg-[#faf4e8] border-2 border-[#8b6914] rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto custom-scrollbar p-4 sm:p-5 shadow-2xl flex flex-col gap-3"
+        className={`bg-[#faf4e8] border-2 border-[#8b6914] rounded-xl w-full max-h-[92vh] overflow-y-auto custom-scrollbar p-4 sm:p-5 shadow-2xl flex flex-col gap-3 ${
+          useInteractiveMap ? 'max-w-5xl' : 'max-w-2xl'
+        }`}
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2 border-b border-[#8b6914]/25 pb-2.5">
@@ -50,19 +57,32 @@ export function SharedResourceModal({ resource, onClose }) {
         </div>
 
         {resource.imageSrc && (
-          <div className="rounded-lg overflow-hidden border border-[#8b6914]/30 bg-[#1a120b]/10">
-            <img
-              src={resource.imageSrc}
-              alt={resource.title || 'Recurso compartido'}
-              onClick={() => setZoomed(z => !z)}
-              className={`w-full object-contain cursor-zoom-in transition-all ${
-                zoomed ? 'max-h-none' : 'max-h-[55vh]'
-              }`}
-            />
-            <div className="text-[10px] text-center text-[#6b4c2a] py-1 bg-[#f0e6cc]/70">
-              Toca la imagen para {zoomed ? 'ajustar a pantalla' : 'ampliar'}
+          useInteractiveMap ? (
+            <div className="h-[62vh] min-h-[340px]">
+              <MapCanvasView
+                src={resource.imageSrc}
+                mapConfig={resource.mapConfig || null}
+                alt={resource.title || 'Mapa compartido'}
+                title={resource.title || 'mapa'}
+                interactive={true}
+                showDownload={true}
+              />
             </div>
-          </div>
+          ) : (
+            <div className="rounded-lg overflow-hidden border border-[#8b6914]/30 bg-[#1a120b]/10">
+              <img
+                src={resource.imageSrc}
+                alt={resource.title || 'Recurso compartido'}
+                onClick={() => setZoomed(z => !z)}
+                className={`w-full object-contain cursor-zoom-in transition-all ${
+                  zoomed ? 'max-h-none' : 'max-h-[55vh]'
+                }`}
+              />
+              <div className="text-[10px] text-center text-[#6b4c2a] py-1 bg-[#f0e6cc]/70">
+                Toca la imagen para {zoomed ? 'ajustar a pantalla' : 'ampliar'}
+              </div>
+            </div>
+          )
         )}
 
         {resource.content && (
@@ -114,12 +134,21 @@ export default function PlayerSharedResourcesPanel({ resources = [], onOpenResou
             className="text-left bg-[#faf4e8] hover:bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl overflow-hidden shadow-sm transition-colors flex flex-col"
           >
             {res.imageSrc && (
-              <div className="w-full h-36 bg-[#1a120b]/10 overflow-hidden border-b border-[#8b6914]/20">
-                <img
-                  src={res.imageSrc}
-                  alt={res.title || 'Recurso'}
-                  className="w-full h-full object-cover"
-                />
+              <div className="w-full h-36 bg-[#1a120b]/10 overflow-hidden border-b border-[#8b6914]/20 flex items-center justify-center">
+                {hasCustomMapConfig(res.mapConfig) ? (
+                  <MapCanvasView
+                    src={res.imageSrc}
+                    mapConfig={res.mapConfig}
+                    alt={res.title || 'Recurso'}
+                    maxHeightClass="max-h-36"
+                  />
+                ) : (
+                  <img
+                    src={res.imageSrc}
+                    alt={res.title || 'Recurso'}
+                    className="w-full h-full object-cover"
+                  />
+                )}
               </div>
             )}
             <div className="p-3 flex flex-col gap-1">

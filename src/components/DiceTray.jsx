@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { useAutoDice } from '../utils/dice.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -41,6 +42,7 @@ const EMPTY_COUNTS = Object.fromEntries(DICE_TYPES.map(d => [d, 0]));
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function DiceTray() {
+  const [autoDice] = useAutoDice();
   // Panel UI
   const [panelOpen,     setPanelOpen]     = useState(false);
   const [diceCounts,    setDiceCounts]    = useState(EMPTY_COUNTS);
@@ -73,6 +75,11 @@ export default function DiceTray() {
   const activeAdvRef      = useRef('normal'); // adv/dis applied to current roll
   const secretRef         = useRef(false);
   const [initFailed, setInitFailed] = useState(false);
+
+  // Close the 3D dice tray cleanly if global auto-dice is turned off (keep canvas mounted)
+  useEffect(() => {
+    if (!autoDice && panelOpen) setPanelOpen(false);
+  }, [autoDice, panelOpen]);
 
   useEffect(() => { modRef.current = modifier; }, [modifier]);
   useEffect(() => { secretRef.current = secretRoll; }, [secretRoll]);
@@ -369,7 +376,7 @@ export default function DiceTray() {
     <div className="dp-float" style={{ zIndex: 8999 }}>
 
       {/* ── Collapsed trigger ── */}
-      {!panelOpen && (
+      {autoDice && !panelOpen && (
         <button
           className="dp-trigger"
           onClick={() => setPanelOpen(true)}

@@ -1,4 +1,75 @@
+import { useState, useEffect, useCallback } from 'react';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
+
+const AUTO_DICE_KEY = 'dndTracker_AutoDice';
+const AUTO_DICE_EVENT = 'dnd-auto-dice-change';
+
+function applyAutoDiceAttr(enabled) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.autoDice = enabled ? 'on' : 'off';
+  }
+}
+
+export function getAutoDiceEnabled() {
+  try {
+    const raw = localStorage.getItem(AUTO_DICE_KEY);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setAutoDiceEnabled(enabled) {
+  const next = Boolean(enabled);
+  try {
+    localStorage.setItem(AUTO_DICE_KEY, String(next));
+  } catch {
+    // ignore storage errors
+  }
+  applyAutoDiceAttr(next);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTO_DICE_EVENT, { detail: { enabled: next } }));
+  }
+  return next;
+}
+
+export function toggleAutoDice() {
+  return setAutoDiceEnabled(!getAutoDiceEnabled());
+}
+
+// Initialize attribute on module load
+applyAutoDiceAttr(getAutoDiceEnabled());
+
+export function useAutoDice() {
+  const [enabled, setEnabled] = useState(getAutoDiceEnabled);
+
+  useEffect(() => {
+    applyAutoDiceAttr(enabled);
+  }, [enabled]);
+
+  useEffect(() => {
+    const onCustom = (e) => {
+      if (typeof e.detail?.enabled === 'boolean') setEnabled(e.detail.enabled);
+      else setEnabled(getAutoDiceEnabled());
+    };
+    const onStorage = (e) => {
+      if (e.key === AUTO_DICE_KEY) setEnabled(getAutoDiceEnabled());
+    };
+    window.addEventListener(AUTO_DICE_EVENT, onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(AUTO_DICE_EVENT, onCustom);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const toggle = useCallback(() => {
+    toggleAutoDice();
+  }, []);
+
+  return [enabled, setAutoDiceEnabled, toggle];
+}
 
 /**
  * Parse a multi-component damage formula string into an array of components.
@@ -47,8 +118,10 @@ export function parseDamageFormula(dmgStr) {
  * @param {string} label     - Human-readable label shown above the roll result
  * @param {function} onResult - Optional callback(total, rolls) called when dice settle
  */
-export function rollDice(notation, label = '', onResult = null, components = null) {
+export function rollDice(notation, label = '', onResult = null, components = null, options = {}) {
+  if (!options?.force && !getAutoDiceEnabled()) return false;
   window.dispatchEvent(new CustomEvent('roll-dice', {
     detail: { notation, label, onResult, components }
   }));
+  return true;
 }

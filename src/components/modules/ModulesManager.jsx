@@ -41,6 +41,7 @@ export default function ModulesManager({
   sessionId = null,
   sessionPlayerUrls = {},
   sessionSharedResources = {},
+  onOpenTacticalMap = null,
 }) {
   const {
     modules,
@@ -195,6 +196,7 @@ export default function ModulesManager({
               onRemoveResource={removeResource}
               onSetLocalImage={setResourceLocalImage}
               onClearLocalImage={clearResourceLocalImage}
+              onOpenTacticalMap={onOpenTacticalMap}
             />
           )}
 
