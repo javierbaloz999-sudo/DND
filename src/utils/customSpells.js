@@ -1,4 +1,5 @@
 import spellsData from '../data/spells.json';
+import { getHomebrewClassByName } from './homebrewStore.js';
 import {
   PREPARED_SPELL_CLASSES,
   isPreparedCasterClass,
@@ -95,12 +96,16 @@ export function getAllSpellsMap() {
 export function getClassAvailableSpells(cls, maxSpellLevel, spellsMap = null) {
   if (!cls || maxSpellLevel <= 0) return [];
   const source = spellsMap || getAllSpellsMap();
+  const hb = getHomebrewClassByName(cls);
+  const targetClasses = hb
+    ? [cls, hb.spellListClass || 'Mago'].filter(Boolean)
+    : [cls];
   return Object.entries(source)
     .filter(([, data]) => (
       data.level >= 1 &&
       data.level <= maxSpellLevel &&
       Array.isArray(data.classes) &&
-      data.classes.includes(cls)
+      targetClasses.some(tc => data.classes.includes(tc))
     ))
     .sort((a, b) => (a[1].level - b[1].level) || a[0].localeCompare(b[0], 'es'));
 }

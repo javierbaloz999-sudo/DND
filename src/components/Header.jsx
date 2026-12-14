@@ -17,7 +17,9 @@ export default function Header({
   partyTreasury,
   onOpenTreasury,
   onOpenShop,
-  onOpenTacticalMap = null,
+  musicOpen = false,
+  onToggleMusic = null,
+  tacticalMapLive = false,
   sessionActive = false,
   sessionSyncing = false,
   onStopSession = null,
@@ -85,21 +87,32 @@ export default function Header({
           {onViewChange && (
             <div className="flex items-center gap-0.5 bg-[#3d2512]/30 rounded-lg p-0.5">
               {[
-                { id: 'combat',  label: 'Combate', icon: 'ph-swords' },
-                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users'  },
-                { id: 'modules', label: 'Módulos', icon: 'ph-books'  },
+                { id: 'combat',  label: 'Combate', icon: 'ph-swords',      title: 'Vista de Combate e Iniciativa (atajo: M alterna con Mapa)' },
+                { id: 'map',     label: 'Mapa',    icon: 'ph-map-trifold', title: 'Tablero Táctico Interactivo (atajo: M)', live: tacticalMapLive },
+                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',       title: 'Gestión de PNJs' },
+                { id: 'modules', label: 'Módulos', icon: 'ph-books',       title: 'Módulos, mapas y recursos' },
               ].map(v => (
                 <button
                   key={v.id}
+                  type="button"
                   onClick={() => onViewChange(v.id)}
-                  className={`flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded transition-colors ${
+                  title={v.title}
+                  className={`relative flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded transition-colors ${
                     activeView === v.id
                       ? 'bg-[#d4a84b] text-[#1a0e05]'
-                      : 'text-[#c9a96e] hover:text-[#f2e0b6]'
+                      : v.live
+                        ? 'text-[#a7f3d0] hover:text-white bg-[#1a5c2a]/45'
+                        : 'text-[#c9a96e] hover:text-[#f2e0b6]'
                   }`}
                 >
                   <i className={`ph-bold ${v.icon} text-xs`}></i>
                   <span className="hidden sm:inline">{v.label}</span>
+                  {v.live && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-[#4ade80] animate-pulse"
+                      title="Mapa proyectado en vivo a jugadores"
+                    />
+                  )}
                 </button>
               ))}
             </div>
@@ -134,6 +147,21 @@ export default function Header({
             >
               <i className="ph-bold ph-storefront text-[#d4a84b] text-sm"></i>
               <span className="hidden xl:inline">Tienda</span>
+            </button>
+          )}
+          {onToggleMusic && (
+            <button
+              type="button"
+              onClick={() => onToggleMusic()}
+              title="DJ del DM · Música de ambiente y combate (Spotify)"
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border transition-colors shadow-sm text-xs font-bold ${
+                musicOpen
+                  ? 'bg-[#1db954]/25 border-[#1db954]/70 text-[#86efac]'
+                  : 'bg-[#5c3317]/45 hover:bg-[#5c3317] border-[#d4a84b]/35 text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-music-notes text-[#1db954] text-sm"></i>
+              <span className="hidden xl:inline">Música</span>
             </button>
           )}
 
@@ -264,19 +292,6 @@ export default function Header({
                 <i className="ph-bold ph-arrow-counter-clockwise text-xl"></i>
               </button>
             </>
-          )}
-
-          {/* Tactical Battleboard button */}
-          {onOpenTacticalMap && (
-            <button
-              type="button"
-              onClick={onOpenTacticalMap}
-              title="Abrir Tablero Táctico con mapas de tus Módulos y peanas del encuentro"
-              className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-[#1a5c2a]/70 hover:bg-[#1a5c2a] border-[#4ade80]/35 text-[#f2e0b6] text-[11px] font-bold transition-colors shadow-sm"
-            >
-              <i className="ph-bold ph-map-trifold text-sm text-[#a7f3d0]"></i>
-              <span className="hidden xl:inline">Mapa táctico</span>
-            </button>
           )}
 
           {/* Player Permission Requests inbox button (visible when online session is active) */}

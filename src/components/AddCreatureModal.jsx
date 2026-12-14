@@ -245,22 +245,20 @@ export default function AddCreatureModal({ onAddCreature, onClose, initialType =
     }
   };
 
-  // Compute combined stat bonuses from race + background
+  // Compute stat bonuses from Background only (D&D 2024 rules: Species no longer grant ability bonuses)
   const bonuses = useMemo(() => {
     const zero = { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
-    const race = RACES.find(r => r.id === form.race);
     const bg   = BACKGROUNDS.find(b => b.id === form.background);
-    const rb = race?.statBonuses || zero;
-    const bb = bg?.statBonuses   || zero;
+    const bb   = bg?.statBonuses || zero;
     return {
-      str: rb.str + bb.str,
-      dex: rb.dex + bb.dex,
-      con: rb.con + bb.con,
-      int: rb.int + bb.int,
-      wis: rb.wis + bb.wis,
-      cha: rb.cha + bb.cha,
+      str: bb.str || 0,
+      dex: bb.dex || 0,
+      con: bb.con || 0,
+      int: bb.int || 0,
+      wis: bb.wis || 0,
+      cha: bb.cha || 0,
     };
-  }, [form.race, form.background]);
+  }, [form.background]);
 
   const hasBonuses = Object.values(bonuses).some(v => v !== 0);
 

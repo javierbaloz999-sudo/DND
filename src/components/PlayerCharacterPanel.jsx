@@ -64,85 +64,91 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
         {(() => {
           const specialBadges = getSpecialFacetBadges(creature, { isPlayerView: true });
           return (
-            <div className="flex items-center gap-3 mb-3">
-              <div className="flex items-center gap-1 flex-shrink-0">
-                {creature.token ? (
-                  <TokenAvatar
-                    token={creature.token}
-                    tokenFrame={creature.tokenFrame || 'auto'}
-                    tokenMode={creature.tokenMode || 'circle'}
-                    creatureType={creature.type}
-                    name={creature.name}
-                    size="md"
-                    isDead={isDead}
-                  />
-                ) : (
-                  <span className="text-2xl leading-none">{getTypeIcon(creature.type, creature.characterClass)}</span>
-                )}
-                {specialBadges.map(badge => (
-                  <button
-                    key={badge.id}
-                    type="button"
-                    onClick={() => onOpenSpecial?.()}
-                    title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label} — clic para abrir Especial`}
-                    className="flex-shrink-0 self-end hover:scale-110 transition-transform focus:outline-none rounded-full"
-                  >
-                    <SpecialEmblem badge={badge} size="sm" />
-                  </button>
-                ))}
-              </div>
-              <div className="flex-1 min-w-0">
-                <h2 className="font-cinzel text-[#2c1a0e] font-bold text-lg leading-tight truncate">{creature.name}</h2>
-                <div className="flex items-center gap-1.5 flex-wrap text-xs text-[#6b4c2a] mt-0.5">
-                  {creature.characterClass && (() => {
-                    const clsIcon = getClassIconUrl(creature.characterClass);
-                    return (
-                      <span className="inline-flex items-center gap-1 font-bold text-[#1a3a6b]">
-                        {clsIcon && (
-                          <img
-                            src={clsIcon}
-                            alt={creature.characterClass}
-                            className="w-3.5 h-3.5 flex-shrink-0 svg-ink-player"
-                          />
-                        )}
-                        {creature.characterClass}
-                      </span>
-                    );
-                  })()}
-                  {(creature.characterSubclass || creature.subclass) && (
-                    <span className="text-[#4a1c6b] font-semibold">· {creature.characterSubclass || creature.subclass}</span>
+            <div className="space-y-2.5 mb-3">
+              {/* Row 1: Avatar + Name/Class + AC & Speed */}
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0">
+                  {creature.token ? (
+                    <TokenAvatar
+                      token={creature.token}
+                      tokenFrame={creature.tokenFrame || 'auto'}
+                      tokenMode={creature.tokenMode || 'circle'}
+                      creatureType={creature.type}
+                      name={creature.name}
+                      size="md"
+                      isDead={isDead}
+                    />
+                  ) : (
+                    <span className="text-2xl leading-none">{getTypeIcon(creature.type, creature.characterClass)}</span>
                   )}
-                  {creature.characterLevel > 0 && <span className="font-cinzel font-bold text-[#5c3317]">Nv. {creature.characterLevel}</span>}
-                  {creature.race && <span>• {creature.race}</span>}
-                  {specialBadges.filter(b => b.title).map(badge => (
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="font-cinzel text-[#2c1a0e] font-bold text-lg leading-tight break-words">
+                      {creature.name}
+                    </h2>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <span className="inline-flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] px-2 py-0.5 rounded-full border border-[#8b6914]/40" title="Clase de Armadura">
+                        <i className="ph-bold ph-shield text-xs"></i>
+                        <span className="font-cinzel font-black">{creature.ac || '—'}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] px-2 py-0.5 rounded-full border border-[#8b6914]/40" title="Velocidad (pies)">
+                        <i className="ph-bold ph-person-simple-run text-xs"></i>
+                        <span className="font-cinzel font-black">{creature.speed ?? 30}</span>
+                        <span className="text-[9px] opacity-60">ft</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-x-1.5 gap-y-0.5 flex-wrap text-xs text-[#6b4c2a] mt-0.5">
+                    {creature.characterClass && (() => {
+                      const clsIcon = getClassIconUrl(creature.characterClass);
+                      return (
+                        <span className="inline-flex items-center gap-1 font-bold text-[#1a3a6b]">
+                          {clsIcon && (
+                            <img
+                              src={clsIcon}
+                              alt={creature.characterClass}
+                              className="w-3.5 h-3.5 flex-shrink-0 svg-ink-player"
+                            />
+                          )}
+                          {creature.characterClass}
+                        </span>
+                      );
+                    })()}
+                    {(creature.characterSubclass || creature.subclass) && (
+                      <span className="text-[#4a1c6b] font-semibold">· {creature.characterSubclass || creature.subclass}</span>
+                    )}
+                    {creature.characterLevel > 0 && <span className="font-cinzel font-bold text-[#5c3317]">Nv. {creature.characterLevel}</span>}
+                    {creature.race && <span>• {creature.race}</span>}
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 2: Seals, Factions & Special Emblems (below name so they never squeeze the header) */}
+              {specialBadges.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {specialBadges.map(badge => (
                     <button
                       key={badge.id}
                       type="button"
                       onClick={() => onOpenSpecial?.()}
-                      title={`${badge.title} (${badge.category.label}) — clic para ver sus mecánicas`}
-                      className="inline-flex items-center text-[10px] font-cinzel font-bold px-2 py-0.5 rounded-full border transition-all hover:brightness-95"
+                      title={`${badge.title ? `${badge.title} · ` : ''}${badge.category.label} — clic para abrir Especial`}
+                      className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full border transition-all hover:brightness-95 focus:outline-none"
                       style={{
                         color: badge.category.color,
                         backgroundColor: badge.category.bg,
                         borderColor: badge.category.border,
                       }}
                     >
-                      <span>{badge.title}</span>
+                      <SpecialEmblem badge={badge} size="xs" />
+                      <span className="text-[10.5px] font-cinzel font-bold whitespace-nowrap">
+                        {badge.title || badge.category.label}
+                      </span>
                     </button>
                   ))}
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-2 pr-2 py-1 rounded-full border border-[#8b6914]/40" title="Clase de Armadura">
-                  <i className="ph-bold ph-shield text-sm"></i>
-                  <span className="font-cinzel font-black">{creature.ac || '—'}</span>
-                </span>
-                <span className="flex items-center gap-0.5 text-xs font-bold bg-[#e8d4a8] text-[#2c1a0e] pl-2 pr-2 py-1 rounded-full border border-[#8b6914]/40" title="Velocidad (pies)">
-                  <i className="ph-bold ph-person-simple-run text-sm"></i>
-                  <span className="font-cinzel font-black">{creature.speed ?? 30}</span>
-                  <span className="text-[9px] opacity-60">ft</span>
-                </span>
-              </div>
+              )}
             </div>
           );
         })()}

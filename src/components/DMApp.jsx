@@ -19,6 +19,7 @@ const ModulesManager     = lazy(() => import('./modules/ModulesManager.jsx'));
 const PartyTreasuryModal = lazy(() => import('./PartyTreasuryModal.jsx'));
 const ShopModal          = lazy(() => import('./ShopModal.jsx'));
 const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
+const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -39,9 +40,55 @@ export default function DMApp({ isDark, onToggleTheme }) {
     try { return JSON.parse(localStorage.getItem('dndTracker_FollowTurn') || 'true'); } catch { return true; }
   });
   const [treasuryOpen, setTreasuryOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return Boolean(p.get('code') && !p.get('session'));
+    } catch {
+      return false;
+    }
+  });
   const [requestsOpen, setRequestsOpen] = useState(false);
-  const [tacticalMapState, setTacticalMapState] = useState(null); // null | { mapId?, resource? }
+  const [tacticalMapMounted, setTacticalMapMounted] = useState(false);
+  const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
+
+  const openTacticalMap = useCallback((opts = null) => {
+    setTacticalMapMounted(true);
+    if (opts && (opts.mapId || opts.resource || opts.autoPlaceNonce)) {
+      setTacticalMapState({
+        mapId: opts.mapId || opts.resource?.id || null,
+        resource: opts.resource || null,
+        autoPlaceNonce: opts.autoPlaceNonce || 0,
+      });
+    }
+    setActiveView('map');
+  }, []);
+
+  const handleViewChange = useCallback((nextView) => {
+    if (nextView === 'map') setTacticalMapMounted(true);
+    setActiveView(nextView);
+  }, []);
+
+  // Global shortcut 'M' to toggle instantaneously between Combat and Tactical Map
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        if (activeView === 'map') {
+          setActiveView('combat');
+        } else {
+          setTacticalMapMounted(true);
+          setActiveView('map');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeView]);
 
   const openShop = (attitude = 2, merchantName = '') => {
     setShopState({ open: true, attitude, merchantName: merchantName || '' });
@@ -257,6 +304,41 @@ export default function DMApp({ isDark, onToggleTheme }) {
     )
   );
 
+  const handleLaunchEncounterToCombat = useCallback((encounter, { openMap = false, clearPrevEnemies = false } = {}) => {
+    if (!encounter) return;
+    if (clearPrevEnemies) {
+      combat.clearNPCs();
+    }
+    const rows = (encounter.enemies || []).filter(e => (e?.name || '').trim());
+    const built = [];
+    for (const row of rows) {
+      const count = Math.max(1, Math.min(30, parseInt(row.count, 10) || 1));
+      const hp = Math.max(1, parseInt(row.hp, 10) || 10);
+      const ac = Math.max(1, parseInt(row.ac, 10) || 12);
+      const baseName = row.name.trim();
+      const groupId = count > 1 ? `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}` : null;
+      for (let i = 0; i < count; i++) {
+        built.push({
+          name: count > 1 ? `${baseName} ${i + 1}` : baseName,
+          type: 'enemy',
+          maxHp: hp,
+          currentHp: hp,
+          ac,
+          inCombat: true,
+          ...(groupId ? { groupId, groupName: baseName } : {}),
+        });
+      }
+    }
+    if (built.length > 0) {
+      combat.importEncounterCreatures(built, { mode: 'append' });
+    }
+    if (openMap && encounter.linkedMapId) {
+      openTacticalMap({ mapId: encounter.linkedMapId, autoPlaceNonce: Date.now() });
+    } else {
+      setActiveView('combat');
+    }
+  }, [combat, openTacticalMap]);
+
   const handleSendNpcToCombat = (npc) => {
     const descParts = [];
     if (npc.tags) descParts.push(`Rol / Raza: ${npc.tags}`);
@@ -373,70 +455,82 @@ export default function DMApp({ isDark, onToggleTheme }) {
         />
       )}
 
-      {tacticalMapState && (
-        <Suspense fallback={null}>
-          <TacticalMapModal
-            creatures={combat.creatures}
-            round={combat.round}
-            turnIndex={combat.turnIndex}
-            onNextTurn={combat.nextTurn}
-            onPrevTurn={combat.prevTurn}
-            initialMapId={tacticalMapState.mapId || null}
-            initialResource={tacticalMapState.resource || null}
-            initialSessionId={tacticalMapState.sessionId || null}
-            sessionActive={sync.active}
-            sessionId={sync.sessionId}
-            sessionPlayerUrls={sync.playerUrls}
-            sessionSharedResources={sync.sharedResources}
-            tacticalBoard={sync.tacticalBoard}
-            onPublishBoard={sync.publishBoard}
-            onSyncBoardTokens={sync.syncBoardTokens}
-            onSyncBoardLayers={sync.syncBoardLayers}
-            onSyncBoardPinnedAreas={sync.syncBoardPinnedAreas}
-            onSendBoardPing={sync.sendBoardPing}
-            onSetBoardSettings={sync.setBoardSettings}
-            onStopBoard={sync.stopBoard}
-            rollLog={rollLog}
-            onSendLogEntry={handleSendLogEntry}
-            onClearRolls={handleClearRolls}
-            onAddCreature={combat.handleAddCreature}
-            onSelectCreature={(id) => { setSelectedCreatureId(id); setInspectorTab('combate'); }}
-            combatActions={{
-              onApplyHpChange: handleApplyHpChange,
-              onToggleCondition: handleToggleCondition,
-              onSetConditionDuration: (id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); },
-              onUpdate: handleCreatureUpdate,
-              onToggleResistance: combat.toggleResistance,
-              onToggleImmunity: combat.toggleImmunity,
-              onToggleVulnerability: combat.toggleVulnerability,
-              onToggleArmorProf: (id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); },
-              onToggleWeaponProf: (id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); },
-              onUpdateWeapon: (id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); },
-              onAddWeapon: (id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); },
-              onRemoveWeapon: (id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); },
-              onAddSpell: (id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); },
-              onAddSpells: (id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); },
-              onRemoveSpell: (id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); },
-              onSetCharacterClass: (id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); },
-              onSetCreatureLevel: (id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); },
-              onUpdateClassResource: (id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); },
-              onUpdateClassResourceMax: (id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); },
-              onSyncClassResources: (id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); },
-              onCleanEmptyWeapons: (id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); },
-              onApplyRest: (id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); },
-              onAddItem: (id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); },
-              onRemoveItem: (id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); },
-              onUpdateItem: (id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); },
-              onAddNote: (id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); },
-              onRemoveNote: (id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); },
-              onUpdateNote: (id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); },
-              onLinkGroup: combat.linkCreaturesIntoGroup,
-              onUnlinkGroup: combat.unlinkGroup,
-              onUnlinkFromGroup: combat.unlinkCreatureFromGroup,
-            }}
-            onClose={() => setTacticalMapState(null)}
-          />
-        </Suspense>
+      {tacticalMapMounted && (
+        <div className={activeView === 'map' ? 'contents' : 'hidden'} aria-hidden={activeView !== 'map'}>
+          <Suspense fallback={null}>
+            <TacticalMapModal
+              isVisible={activeView === 'map'}
+              creatures={combat.creatures}
+              round={combat.round}
+              turnIndex={combat.turnIndex}
+              onNextTurn={combat.nextTurn}
+              onPrevTurn={combat.prevTurn}
+              initialMapId={tacticalMapState.mapId || null}
+              initialResource={tacticalMapState.resource || null}
+              initialSessionId={tacticalMapState.sessionId || null}
+              autoPlaceNonce={tacticalMapState.autoPlaceNonce || 0}
+              sessionActive={sync.active}
+              sessionId={sync.sessionId}
+              sessionPlayerUrls={sync.playerUrls}
+              sessionSharedResources={sync.sharedResources}
+              tacticalBoard={sync.tacticalBoard}
+              onPublishBoard={sync.publishBoard}
+              onSyncBoardTokens={sync.syncBoardTokens}
+              onSyncBoardLayers={sync.syncBoardLayers}
+              onSyncBoardPinnedAreas={sync.syncBoardPinnedAreas}
+              onSyncBoardWalls={sync.syncBoardWalls}
+              onSendBoardPing={sync.sendBoardPing}
+              onSetBoardSettings={sync.setBoardSettings}
+              onStopBoard={sync.stopBoard}
+              rollLog={rollLog}
+              onSendLogEntry={handleSendLogEntry}
+              onClearRolls={handleClearRolls}
+              onAddCreature={combat.handleAddCreature}
+              onSelectCreature={(id) => { setSelectedCreatureId(id); setInspectorTab('combate'); }}
+              combatActions={{
+                onApplyHpChange: handleApplyHpChange,
+                onToggleCondition: handleToggleCondition,
+                onSetConditionDuration: (id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); },
+                onUpdate: handleCreatureUpdate,
+                onToggleResistance: combat.toggleResistance,
+                onToggleImmunity: combat.toggleImmunity,
+                onToggleVulnerability: combat.toggleVulnerability,
+                onToggleArmorProf: (id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); },
+                onToggleWeaponProf: (id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); },
+                onUpdateWeapon: (id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); },
+                onAddWeapon: (id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); },
+                onRemoveWeapon: (id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); },
+                onAddSpell: (id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); },
+                onAddSpells: (id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); },
+                onRemoveSpell: (id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); },
+                onSetCharacterClass: (id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); },
+                onSetCreatureLevel: (id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); },
+                onUpdateClassResource: (id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); },
+                onUpdateClassResourceMax: (id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); },
+                onSyncClassResources: (id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); },
+                onCleanEmptyWeapons: (id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); },
+                allCreatures: combat.creatures,
+                onSummonCompanion: combat.summonCompanion,
+                onDismissCompanion: combat.dismissCompanion,
+                onApplyRest: (id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); },
+                onAddItem: (id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); },
+                onRemoveItem: (id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); },
+                onUpdateItem: (id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); },
+                onAddNote: (id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); },
+                onRemoveNote: (id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); },
+                onUpdateNote: (id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); },
+                onLinkGroup: combat.linkCreaturesIntoGroup,
+                onUnlinkGroup: combat.unlinkGroup,
+                onUnlinkFromGroup: combat.unlinkCreatureFromGroup,
+                onUpdateGroupInitiative: combat.updateGroupInitiative,
+                onSortInitiative: combat.sortInitiative,
+                onStartCombatFromMap: combat.startCombatFromMap,
+              }}
+              onSwitchToCombat={() => setActiveView('combat')}
+              onClose={() => setActiveView('combat')}
+            />
+          </Suspense>
+        </div>
       )}
 
       <Header
@@ -448,11 +542,13 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onNextTurn={combat.nextTurn}
         onPrevTurn={combat.prevTurn}
         onReset={combat.resetCombat}
-        onViewChange={setActiveView}
+        onViewChange={handleViewChange}
         partyTreasury={party.treasury}
         onOpenTreasury={() => setTreasuryOpen(true)}
         onOpenShop={() => openShop(2, '')}
-        onOpenTacticalMap={() => setTacticalMapState({})}
+        musicOpen={musicOpen}
+        onToggleMusic={() => setMusicOpen(v => !v)}
+        tacticalMapLive={Boolean(sync.active && sync.tacticalBoard?.active)}
         sessionActive={sync.active}
         sessionSyncing={sync.syncing}
         onStopSession={sync.stopSession}
@@ -498,6 +594,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onStopSession={sync.stopSession}
               onSetPlayerPermission={sync.setPermission}
               onOpenShop={() => openShop(2, '')}
+              onOpenMusic={() => setMusicOpen(v => !v)}
             />
 
             <CombatList
@@ -578,6 +675,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
                   onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
                   onSyncClassResources={(id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); }}
                   onCleanEmptyWeapons={(id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); }}
+                  allCreatures={combat.creatures}
+                  onSummonCompanion={combat.summonCompanion}
+                  onDismissCompanion={combat.dismissCompanion}
                   onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
                   onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
                   onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
@@ -610,11 +710,24 @@ export default function DMApp({ isDark, onToggleTheme }) {
               sessionId={sync.sessionId}
               sessionPlayerUrls={sync.playerUrls}
               sessionSharedResources={sync.sharedResources}
-              onOpenTacticalMap={(resource, sessionId = null) => setTacticalMapState({ mapId: resource?.id || null, resource: resource || null, sessionId })}
+              onOpenTacticalMap={(resource, sessionId = null) => openTacticalMap({ mapId: resource?.id || null, resource: resource || null, sessionId })}
+              onLaunchEncounterToCombat={handleLaunchEncounterToCombat}
             />
           </Suspense>
         )}
       </main>
+
+      {/* Persistent DM DJ / Spotify Music Player (stays mounted across tabs) */}
+      <Suspense fallback={null}>
+        <MusicPlayerPanel
+          isOpen={musicOpen}
+          onOpen={() => setMusicOpen(true)}
+          onClose={() => setMusicOpen(false)}
+          viewMode={combat.viewMode}
+          hasBossInCombat={combat.combatCreatures.some(c => c.type === 'boss')}
+          combatCreatures={combat.combatCreatures}
+        />
+      </Suspense>
     </div>
   );
 }

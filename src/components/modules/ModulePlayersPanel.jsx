@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import AddCreatureModal from '../AddCreatureModal.jsx';
+
+const CharacterCreatorModal = lazy(() => import('../CharacterCreatorModal.jsx'));
 
 export default function ModulePlayersPanel({
   module,
@@ -10,6 +12,7 @@ export default function ModulePlayersPanel({
   onRemovePlayer,
 }) {
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createMode, setCreateMode] = useState('wizard'); // 'wizard' | 'quick'
 
   const assigned = module.players || [];
   const linkedCombatIds = new Set(assigned.map(p => p.combatCreatureId).filter(Boolean));
@@ -39,10 +42,10 @@ export default function ModulePlayersPanel({
           </div>
           <button
             type="button"
-            onClick={() => setShowCreateModal(true)}
+            onClick={() => { setCreateMode('wizard'); setShowCreateModal(true); }}
             className="text-xs font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-3.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
           >
-            <i className="ph-bold ph-user-plus text-sm"></i>
+            <i className="ph-bold ph-sparkle text-sm text-[#f2c96d]"></i>
             <span>Crear nuevo PJ</span>
           </button>
         </div>
@@ -173,7 +176,16 @@ export default function ModulePlayersPanel({
         )}
       </div>
 
-      {showCreateModal && (
+      {showCreateModal && createMode === 'wizard' && (
+        <Suspense fallback={null}>
+          <CharacterCreatorModal
+            onCreateCreature={handleCreatedPJ}
+            onClose={() => setShowCreateModal(false)}
+            onSwitchToQuickForm={() => setCreateMode('quick')}
+          />
+        </Suspense>
+      )}
+      {showCreateModal && createMode === 'quick' && (
         <AddCreatureModal
           initialType="player"
           lockType={true}

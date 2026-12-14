@@ -42,6 +42,7 @@ export default function ModulesManager({
   sessionPlayerUrls = {},
   sessionSharedResources = {},
   onOpenTacticalMap = null,
+  onLaunchEncounterToCombat = null,
 }) {
   const {
     modules,
@@ -201,6 +202,8 @@ export default function ModulesManager({
               onClearLocalImage={clearResourceLocalImage}
               onToggleLinkedResource={toggleLinkedResource}
               onOpenTacticalMap={onOpenTacticalMap}
+              allModules={modules}
+              onLaunchEncounterToCombat={onLaunchEncounterToCombat}
             />
           )}
 

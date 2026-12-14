@@ -1166,3 +1166,374 @@ export function isPointInSpellArea(pt, template, grid, vw, vh) {
 
   return false;
 }
+
+/**
+ * Snaps a normalized point (0..1) to the nearest grid vertex/corner (for wall drawing).
+ * For square grids, snaps to grid line intersections; for hex grids, snaps to the nearest hex vertex.
+ */
+export function snapPointToGridVertex(normX, normY, grid, vw, vh) {
+  const x = clamp(normX, 0, 1);
+  const y = clamp(normY, 0, 1);
+  if (!grid || grid.type === 'none' || vw <= 0 || vh <= 0) {
+    return { x, y };
+  }
+
+  const cols = clamp(Number(grid.columns) || 20, 4, 80);
+  const px = x * vw;
+  const py = y * vh;
+
+  if (grid.type === 'square') {
+    const step = vw / cols;
+    const ox = ((Number(grid.offsetX) || 0) / 100) * step;
+    const oy = ((Number(grid.offsetY) || 0) / 100) * step;
+    const vx = Math.round((px - ox) / step) * step + ox;
+    const vy = Math.round((py - oy) / step) * step + oy;
+    return {
+      x: clamp(vx / vw, 0, 1),
+      y: clamp(vy / vh, 0, 1),
+    };
+  }
+
+  // Hex grids: snap to nearest vertex of the closest hex cell
+  const snappedCell = snapPointToGrid(x, y, grid, vw, vh, 1);
+  const cx = snappedCell.x * vw;
+  const cy = snappedCell.y * vh;
+  const isFlat = grid.type === 'hex-flat';
+  const r = isFlat ? (vw / cols) / 1.5 : (vw / cols) / SQRT3;
+  let bestX = px;
+  let bestY = py;
+  let bestD = Infinity;
+  for (let i = 0; i < 6; i++) {
+    const ang = isFlat ? (Math.PI / 3) * i : (Math.PI / 3) * i - Math.PI / 6;
+    const vx = cx + r * Math.cos(ang);
+    const vy = cy + r * Math.sin(ang);
+    const d = Math.hypot(vx - px, vy - py);
+    if (d < bestD) {
+      bestD = d;
+      bestX = vx;
+      bestY = vy;
+    }
+  }
+  return {
+    x: clamp(bestX / vw, 0, 1),
+    y: clamp(bestY / vh, 0, 1),
+  };
+}
+
+/**
+ * Exact 2D segment intersection test between segment AB and segment CD.
+ */
+export function segmentsIntersect(a, b, c, d) {
+  if (!a || !b || !c || !d) return false;
+  const eps = 1e-7;
+  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const onSeg = (p, q, r) =>
+    Math.min(p.x, r.x) - eps <= q.x && q.x <= Math.max(p.x, r.x) + eps &&
+    Math.min(p.y, r.y) - eps <= q.y && q.y <= Math.max(p.y, r.y) + eps;
+
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+
+  if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
+      ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) {
+    return true;
+  }
+  if (Math.abs(d1) <= eps && onSeg(c, a, d)) return true;
+  if (Math.abs(d2) <= eps && onSeg(c, b, d)) return true;
+  if (Math.abs(d3) <= eps && onSeg(a, c, b)) return true;
+  if (Math.abs(d4) <= eps && onSeg(a, d, b)) return true;
+  return false;
+}
+
+/**
+ * Evaluates a token movement polyline `points` ([{x,y}, ...]) against tactical walls.
+ * - 'wall': always blocks players
+ * - 'door': blocks when !open, passes freely when open
+ * - 'climbable': blocks when !open (requires DM permission), passes with climbing cost when open
+ */
+export function checkPathAgainstWalls(points = [], walls = []) {
+  if (!Array.isArray(points) || points.length < 2 || !Array.isArray(walls) || walls.length === 0) {
+    return { blocked: false, blockedBy: null, climbCrossings: 0, hitWallIds: [], climbWallIds: [] };
+  }
+  let blocked = false;
+  let blockedBy = null;
+  let climbCrossings = 0;
+  const hitSet = new Set();
+  const climbSet = new Set();
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    if (!p1 || !p2 || Math.hypot(p2.x - p1.x, p2.y - p1.y) < 1e-5) continue;
+    for (const w of walls) {
+      if (!w) continue;
+      const wp1 = { x: w.x1, y: w.y1 };
+      const wp2 = { x: w.x2, y: w.y2 };
+      if (!segmentsIntersect(p1, p2, wp1, wp2)) continue;
+      const kind = w.kind || 'wall';
+      if (kind === 'wall') {
+        blocked = true;
+        if (!blockedBy) blockedBy = 'wall';
+        hitSet.add(w.id);
+      } else if (kind === 'door') {
+        if (!w.open) {
+          blocked = true;
+          if (!blockedBy) blockedBy = 'door';
+          hitSet.add(w.id);
+        }
+      } else if (kind === 'climbable') {
+        if (!w.open) {
+          blocked = true;
+          if (!blockedBy) blockedBy = 'climbable';
+          hitSet.add(w.id);
+        } else {
+          climbCrossings += 1;
+          climbSet.add(w.id);
+        }
+      }
+    }
+  }
+
+  return {
+    blocked,
+    blockedBy,
+    climbCrossings,
+    hitWallIds: [...hitSet],
+    climbWallIds: [...climbSet],
+  };
+}
+
+function getGridNeighbors(col, row, gridType) {
+  if (gridType === 'square') {
+    return [
+      [col + 1, row], [col - 1, row], [col, row + 1], [col, row - 1],
+      [col + 1, row + 1], [col + 1, row - 1], [col - 1, row + 1], [col - 1, row - 1],
+    ];
+  }
+  if (gridType === 'hex-pointy') {
+    const isOdd = ((row % 2) + 2) % 2 === 1;
+    const dirs = isOdd
+      ? [[1, 0], [-1, 0], [0, -1], [1, -1], [0, 1], [1, 1]]
+      : [[1, 0], [-1, 0], [-1, -1], [0, -1], [-1, 1], [0, 1]];
+    return dirs.map(([dc, dr]) => [col + dc, row + dr]);
+  }
+  // hex-flat (odd-q)
+  const isOdd = ((col % 2) + 2) % 2 === 1;
+  const dirs = isOdd
+    ? [[0, -1], [0, 1], [1, 0], [1, 1], [-1, 0], [-1, 1]]
+    : [[0, -1], [0, 1], [1, -1], [1, 0], [-1, -1], [-1, 0]];
+  return dirs.map(([dc, dr]) => [col + dc, row + dr]);
+}
+
+function cellCenterNorm(col, row, grid, vw, vh) {
+  const poly = getCellPolygon(col, row, grid, vw, vh);
+  if (!poly) return null;
+  return { x: poly.cx / vw, y: poly.cy / vh };
+}
+
+/**
+ * Finds the shortest legal path on the grid from `p1` to `p2` routing around blocking walls/closed doors,
+ * respecting difficult terrain (×2 cost) and open climbable barriers (+1 cell cost).
+ * Returns { found, path, cells, rawCells, difficultCells, climbCrossings, effectiveCells, climbWallIds, label }.
+ */
+export function findPathAroundWalls(p1, p2, grid, vw, vh, cellLayers = {}, walls = [], sizeSquares = 1) {
+  if (!p1 || !p2 || !grid || grid.type === 'none' || vw <= 0 || vh <= 0) {
+    return { found: false, path: [p1, p2].filter(Boolean) };
+  }
+
+  const startSnap = snapPointToGrid(p1.x, p1.y, grid, vw, vh, 1);
+  const goalSnap = snapPointToGrid(p2.x, p2.y, grid, vw, vh, 1);
+  const startKey = cellKey(startSnap.col, startSnap.row);
+  const goalKey = cellKey(goalSnap.col, goalSnap.row);
+
+  if (startKey === goalKey) {
+    return {
+      found: true,
+      path: [p1, p2],
+      cells: 0,
+      rawCells: 0,
+      difficultCells: 0,
+      climbCrossings: 0,
+      effectiveCells: 0,
+      climbWallIds: [],
+      label: '0 casillas',
+    };
+  }
+
+  // Determine reasonable map bounds in cell coordinates
+  const cols = clamp(Number(grid.columns) || 20, 4, 80);
+  const maxCol = cols + 4;
+  const maxRow = Math.ceil((vh / (vw / cols)) * 1.4) + 6;
+  const inBounds = (c, r) => c >= -2 && c <= maxCol && r >= -2 && r <= maxRow;
+
+  const centerCache = new Map();
+  const getCenter = (c, r) => {
+    const k = cellKey(c, r);
+    if (centerCache.has(k)) return centerCache.get(k);
+    const pt = cellCenterNorm(c, r, grid, vw, vh);
+    centerCache.set(k, pt);
+    return pt;
+  };
+
+  const goalCenter = getCenter(goalSnap.col, goalSnap.row) || p2;
+  const heuristic = (c, r) => {
+    const pt = getCenter(c, r);
+    if (!pt || !goalCenter) return 0;
+    const dx = (pt.x - goalCenter.x) * vw;
+    const dy = (pt.y - goalCenter.y) * vh;
+    const stepPx = vw / cols;
+    return Math.hypot(dx, dy) / Math.max(1, stepPx);
+  };
+
+  // A* search with simple binary-like scan (bounded to 2200 expansions for instant 60fps dragging)
+  const gScore = new Map([[startKey, 0]]);
+  const metaMap = new Map([[startKey, { col: startSnap.col, row: startSnap.row, raw: 0, diff: 0, climb: 0, climbIds: [] }]]);
+  const cameFrom = new Map();
+  const closed = new Set();
+  const open = [{ key: startKey, col: startSnap.col, row: startSnap.row, f: heuristic(startSnap.col, startSnap.row) }];
+
+  let found = false;
+  let expansions = 0;
+  const MAX_EXPANSIONS = 2200;
+
+  while (open.length > 0 && expansions < MAX_EXPANSIONS) {
+    // Pick node with lowest f
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].f < open[bestIdx].f) bestIdx = i;
+    }
+    const cur = open.splice(bestIdx, 1)[0];
+    if (closed.has(cur.key)) continue;
+    closed.add(cur.key);
+    expansions += 1;
+
+    if (cur.key === goalKey) {
+      found = true;
+      break;
+    }
+
+    const curCenter = getCenter(cur.col, cur.row);
+    if (!curCenter) continue;
+    const curG = gScore.get(cur.key);
+    const curMeta = metaMap.get(cur.key);
+
+    for (const [nc, nr] of getGridNeighbors(cur.col, cur.row, grid.type)) {
+      if (!inBounds(nc, nr)) continue;
+      const nk = cellKey(nc, nr);
+      if (closed.has(nk)) continue;
+      const nextCenter = getCenter(nc, nr);
+      if (!nextCenter) continue;
+      // Keep inside visible map bounds (0..1)
+      if (nextCenter.x < -0.02 || nextCenter.x > 1.02 || nextCenter.y < -0.02 || nextCenter.y > 1.02) continue;
+
+      // Check direct edge against walls
+      const edgeCheck = checkPathAgainstWalls([curCenter, nextCenter], walls);
+      if (edgeCheck.blocked) continue;
+
+      // For square diagonals, prevent squeezing diagonally through the corner of a blocking wall
+      if (grid.type === 'square' && nc !== cur.col && nr !== cur.row) {
+        const side1 = getCenter(nc, cur.row);
+        const side2 = getCenter(cur.col, nr);
+        if (side1 && side2) {
+          const b1 = checkPathAgainstWalls([curCenter, side1], walls).blocked || checkPathAgainstWalls([side1, nextCenter], walls).blocked;
+          const b2 = checkPathAgainstWalls([curCenter, side2], walls).blocked || checkPathAgainstWalls([side2, nextCenter], walls).blocked;
+          if (b1 && b2) continue;
+        }
+      }
+
+      const isDiff = Boolean(cellLayers?.[nk]?.difficult);
+      const climbAdd = edgeCheck.climbCrossings || 0;
+      const stepCost = 1 + (isDiff ? 1 : 0) + climbAdd;
+      // Tiny tie-breaker favors clean straight lines over zig-zags of equal cell count
+      const tie = Math.hypot((nextCenter.x - curCenter.x) * vw, (nextCenter.y - curCenter.y) * vh) * 0.0001;
+      const tentativeG = curG + stepCost + tie;
+
+      if (tentativeG < (gScore.get(nk) ?? Infinity)) {
+        cameFrom.set(nk, cur.key);
+        gScore.set(nk, tentativeG);
+        metaMap.set(nk, {
+          col: nc,
+          row: nr,
+          raw: curMeta.raw + 1,
+          diff: curMeta.diff + (isDiff ? 1 : 0),
+          climb: curMeta.climb + climbAdd,
+          climbIds: edgeCheck.climbWallIds.length > 0
+            ? [...new Set([...curMeta.climbIds, ...edgeCheck.climbWallIds])]
+            : curMeta.climbIds,
+        });
+        open.push({ key: nk, col: nc, row: nr, f: tentativeG + heuristic(nc, nr) });
+      }
+    }
+  }
+
+  if (!found) {
+    return { found: false, path: [p1, p2] };
+  }
+
+  // Reconstruct cell center path
+  const rawPts = [];
+  let k = goalKey;
+  while (k) {
+    const m = metaMap.get(k);
+    if (m) {
+      const pt = getCenter(m.col, m.row);
+      if (pt) rawPts.push(pt);
+    }
+    k = cameFrom.get(k);
+  }
+  rawPts.reverse();
+  if (rawPts.length >= 2) {
+    rawPts[0] = p1;
+    rawPts[rawPts.length - 1] = p2;
+  }
+
+  // Simplify collinear intermediate points so the polyline looks crisp
+  const path = [rawPts[0]];
+  for (let i = 1; i < rawPts.length - 1; i++) {
+    const a = path[path.length - 1];
+    const b = rawPts[i];
+    const c = rawPts[i + 1];
+    const cross = Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x));
+    if (cross > 1e-5) {
+      path.push(b);
+    }
+  }
+  if (rawPts.length > 1) path.push(rawPts[rawPts.length - 1]);
+
+  const finalMeta = metaMap.get(goalKey);
+  const rawCells = finalMeta.raw;
+  const difficultCells = finalMeta.diff;
+  const climbCrossings = finalMeta.climb;
+  const effectiveCells = rawCells + difficultCells + climbCrossings;
+
+  const scaleVal = Number(grid?.scaleValue) > 0 ? Number(grid.scaleValue) : 5;
+  const unit = grid?.scaleUnit || 'ft';
+  const unitShort = { ft: 'ft', m: 'm', mi: 'mi', km: 'km' }[unit] || unit;
+  const scaled = Math.round(effectiveCells * scaleVal * 10) / 10;
+  const scaledStr = Number.isInteger(scaled) ? String(scaled) : scaled.toFixed(1).replace('.', ',');
+  const cellWord = grid.type === 'square'
+    ? (rawCells === 1 ? 'casilla' : 'casillas')
+    : (rawCells === 1 ? 'hex' : 'hexágonos');
+
+  const extras = [];
+  if (difficultCells > 0) extras.push(`${difficultCells} dif.`);
+  if (climbCrossings > 0) extras.push(`escalar`);
+  const label = extras.length > 0
+    ? `${rawCells} ${cellWord} (${extras.join(', ')}) · ${scaledStr} ${unitShort}`
+    : `${rawCells} ${cellWord} · ${scaledStr} ${unitShort}`;
+
+  return {
+    found: true,
+    path,
+    cells: effectiveCells,
+    rawCells,
+    difficultCells,
+    climbCrossings,
+    effectiveCells,
+    climbWallIds: finalMeta.climbIds,
+    scaled,
+    label,
+  };
+}

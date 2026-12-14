@@ -6,11 +6,14 @@ import {
   measureMovementWithTerrain,
   measureWaypointPathWithTerrain,
   isPointInSpellArea,
+  checkPathAgainstWalls,
+  findPathAroundWalls,
   formatScaleLabel,
   fitRectToBounds,
   TOKEN_SIZES,
   getTokenDiameterPx,
   snapPointToGrid,
+  snapPointToGridVertex,
   cellKey,
   getAllVisibleCellKeys,
   getOccupiedCellKeys,
@@ -22,14 +25,17 @@ import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import { getLocalImage, compressDataUrlForShare } from '../utils/moduleImageStore.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import HealthOrb from './HealthOrb.jsx';
+import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
 import TokenAvatar from './TokenAvatar.jsx';
 import {
   AREA_TOOLS,
   DM_BRUSH_TOOLS,
+  WALL_TOOLS,
   AURA_COLORS,
   AURA_RADII,
   TacticalCellLayersSvg,
   TacticalTerrainLegend,
+  TacticalWallsOverlaySvg,
   SpellAreaOverlaySvg,
   TokenAurasOverlaySvg,
   PinnedAreasOverlaySvg,
@@ -64,8 +70,26 @@ const MODULES_STORAGE_KEY = 'dndTracker_Modules';
 const BOARDS_STORAGE_KEY  = 'dndTracker_TacticalBoards';
 const LAYERS_STORAGE_KEY  = 'dndTracker_TacticalCellLayers';
 const PINNED_AREAS_KEY    = 'dndTracker_TacticalPinnedAreas';
+const WALLS_STORAGE_KEY   = 'dndTracker_TacticalWalls';
 const VIEWS_STORAGE_KEY   = 'dndTracker_TacticalBoardViews';
 const LAST_MAP_KEY        = 'dndTracker_LastTacticalMap';
+
+function loadWallsStore() {
+  try {
+    const raw = localStorage.getItem(WALLS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveWallsStore(store) {
+  try {
+    localStorage.setItem(WALLS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 function loadCellLayersStore() {
   try {
@@ -230,6 +254,7 @@ function groupCreaturesForSidebar(list) {
  * - Highlights active combat turn and marks defeated (0 HP) creatures
  */
 export default function TacticalMapModal({
+  isVisible = true,
   creatures = [],
   round = 1,
   turnIndex = -1,
@@ -238,6 +263,7 @@ export default function TacticalMapModal({
   initialMapId = null,
   initialResource = null, // optional direct resource object when opened from Modules
   initialSessionId = null, // optional pre-selected session from Modules > Sesiones
+  autoPlaceNonce = 0,
   sessionActive = false,
   sessionId = null,
   sessionPlayerUrls = {},
@@ -247,6 +273,7 @@ export default function TacticalMapModal({
   onSyncBoardTokens = null,
   onSyncBoardLayers = null,
   onSyncBoardPinnedAreas = null,
+  onSyncBoardWalls = null,
   onSendBoardPing = null,
   onSetBoardSettings = null,
   onStopBoard = null,
@@ -256,6 +283,7 @@ export default function TacticalMapModal({
   onAddCreature = null,
   onSelectCreature = null,
   combatActions = null, // { onApplyHpChange, onToggleCondition, onUpdate, onUpdateWeapon, ... }
+  onSwitchToCombat = null,
   onClose,
 }) {
   const allMaps = useMemo(() => {
@@ -272,7 +300,7 @@ export default function TacticalMapModal({
       });
     }
     return list;
-  }, [initialResource]);
+  }, [initialResource, isVisible]);
 
   const [selectedMapId, setSelectedMapId] = useState(() => {
     if (initialMapId && allMaps.some(m => m.id === initialMapId)) return initialMapId;
@@ -281,6 +309,14 @@ export default function TacticalMapModal({
     if (saved && allMaps.some(m => m.id === saved)) return saved;
     return allMaps[0]?.id || '';
   });
+
+  // Sync selected map if DM opens a specific map from Modules while already mounted
+  useEffect(() => {
+    const targetId = initialMapId || initialResource?.id || null;
+    if (targetId && allMaps.some(m => m.id === targetId)) {
+      setSelectedMapId(targetId);
+    }
+  }, [initialMapId, initialResource?.id, allMaps]);
 
   const activeMap = useMemo(
     () => allMaps.find(m => m.id === selectedMapId) || allMaps[0] || null,
@@ -321,6 +357,12 @@ export default function TacticalMapModal({
   const [boardsStore, setBoardsStore] = useState(() => loadBoardsStore());
   const [layersStore, setLayersStore] = useState(() => loadCellLayersStore());
   const [pinnedAreasStore, setPinnedAreasStore] = useState(() => loadPinnedAreasStore());
+  const [wallsStore, setWallsStore] = useState(() => loadWallsStore());
+  const [showWallsToPlayers, setShowWallsToPlayers] = useState(false);
+  const [showWallsDm, setShowWallsDm] = useState(true);
+  const [wallSnapToVertex, setWallSnapToVertex] = useState(true);
+  const [climbDc, setClimbDc] = useState(15); // Reference Athletics DC for climbable walls (DM-only)
+  const [draftWall, setDraftWall] = useState(null); // { x1, y1, x2, y2, kind }
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   const [activePing, setActivePing] = useState(null);
@@ -330,6 +372,7 @@ export default function TacticalMapModal({
   const [aoeDmgInput, setAoeDmgInput] = useState('');
   const [auraEditorOpen, setAuraEditorOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState(null); // { x, y, normX, normY, creatureId, cellK, coord }
+  const [ctxHpInput, setCtxHpInput] = useState('');
   const placements = useMemo(
     () => (activeMap?.id ? (boardsStore[activeMap.id] || {}) : {}),
     [boardsStore, activeMap?.id]
@@ -347,11 +390,32 @@ export default function TacticalMapModal({
     () => (activeMap?.id ? (pinnedAreasStore[activeMap.id] || []) : []),
     [pinnedAreasStore, activeMap?.id]
   );
+  const walls = useMemo(
+    () => (activeMap?.id ? (wallsStore[activeMap.id] || []) : []),
+    [wallsStore, activeMap?.id]
+  );
+  const wallsRef = useRef(walls);
+  wallsRef.current = walls;
 
   const isThisMapLive = Boolean(
     sessionActive && tacticalBoard?.active && activeMap?.id && tacticalBoard?.mapId === activeMap.id
   );
   const allowPlayerMove = Boolean(tacticalBoard?.allowPlayerMove);
+
+  const updateWalls = useCallback((updater, { syncNow = true } = {}) => {
+    if (!activeMap?.id) return;
+    const cur = wallsRef.current || [];
+    const nextList = typeof updater === 'function' ? updater(cur) : updater;
+    wallsRef.current = nextList;
+    setWallsStore(prev => {
+      const nextStore = { ...prev, [activeMap.id]: nextList };
+      saveWallsStore(nextStore);
+      return nextStore;
+    });
+    if (syncNow && isThisMapLive && onSyncBoardWalls) {
+      onSyncBoardWalls(nextList);
+    }
+  }, [activeMap?.id, isThisMapLive, onSyncBoardWalls]);
 
   const updatePinnedAreas = useCallback((updater) => {
     if (!activeMap?.id) return;
@@ -479,6 +543,8 @@ export default function TacticalMapModal({
         tokens: buildPublicTokens(placements, creatures),
         cellLayers,
         pinnedAreas,
+        walls,
+        showWallsToPlayers,
       });
       if (res && res.ok === false) {
         setPublishError(res.error || 'No se pudo proyectar el mapa.');
@@ -587,15 +653,22 @@ export default function TacticalMapModal({
   const [showTerrainLayers, setShowTerrainLayers] = useState(true);
   const [savedFlash, setSavedFlash] = useState(false);
   const savedFlashTimerRef = useRef(null);
-  const [tool, setTool] = useState('move'); // 'move' | 'ruler'|'circle'|'cone'|'cube'|'ray' | 'fog'|'difficult'|'cover-half'|'cover-three'|'elevation'|'eraser'
+  const [tool, setTool] = useState('move'); // 'move' | 'ruler'|'circle'|'cone'|'cube'|'ray' | 'fog'|'difficult'|'cover-half'|'cover-three'|'elevation'|'eraser' | 'ping'
   const [brushSize, setBrushSize] = useState(1); // 1 | 2 | 3
   const [brushShape, setBrushShape] = useState('free'); // 'free' | 'rect'
+  const [brushMode, setBrushMode] = useState('auto'); // 'auto' | 'paint' | 'erase'
   const [brushRect, setBrushRect] = useState(null); // { p1, p2, paintMode }
+  const [openFlyout, setOpenFlyout] = useState(null); // null | 'measure' | 'fog' | 'terrain' | 'walls'
+  const [lastAreaTool, setLastAreaTool] = useState('ruler');
+  const [lastTerrainTool, setLastTerrainTool] = useState('difficult');
+  const [lastWallTool, setLastWallTool] = useState('wall');
+  const paletteRef = useRef(null);
   const [spacePressed, setSpacePressed] = useState(false);
+  const [altPressed, setAltPressed] = useState(false);
   const [dmUndoCount, setDmUndoCount] = useState(0);
   const dmUndoStackRef = useRef([]);
   const [elevationValue, setElevationValue] = useState(10);
-  const [openMenu, setOpenMenu] = useState(null); // null | 'measure' | 'terrain' | 'view' | 'live'
+  const [openMenu, setOpenMenu] = useState(null); // null | 'view' | 'live'
   const menuBarRef = useRef(null);
   const [ruler, setRuler] = useState(null); // { kind, p1, p2 }
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
@@ -690,6 +763,49 @@ export default function TacticalMapModal({
   const [linkSelectedIds, setLinkSelectedIds] = useState([]);
   const [linkAnchorId, setLinkAnchorId] = useState(null);
   const [linkGroupName, setLinkGroupName] = useState('');
+  const [initRollToast, setInitRollToast] = useState('');
+
+  const handleRollNonPlayerInitiatives = () => {
+    const placedIds = placedCreatures.map(c => c.id);
+    if (combatActions?.onStartCombatFromMap) {
+      combatActions.onStartCombatFromMap(placedIds);
+      const nonPlayers = (placedIds.length > 0 ? placedCreatures : creatures)
+        .filter(c => c.type !== 'player').length;
+      setInitRollToast(
+        placedIds.length > 0
+          ? `⚔️ Combate iniciado con ${placedIds.length} peanas (${nonPlayers} iniciativas tiradas)`
+          : `⚔️ Combate iniciado (${nonPlayers} iniciativas tiradas)`
+      );
+      window.setTimeout(() => setInitRollToast(''), 3000);
+      return;
+    }
+    if (!combatActions?.onUpdate) return;
+    const playerGroupIds = new Set(
+      creatures.filter(c => c.type === 'player' && c.groupId).map(c => c.groupId)
+    );
+    const rolledGroups = new Set();
+    let count = 0;
+
+    for (const c of creatures) {
+      if (c.type === 'player') continue;
+      if (c.groupId && playerGroupIds.has(c.groupId)) continue;
+      if (c.groupId) {
+        if (rolledGroups.has(c.groupId)) continue;
+        rolledGroups.add(c.groupId);
+        const val = rollQuickInitiative(c.stats);
+        combatActions.onUpdateGroupInitiative?.(c.groupId, val);
+        count += 1;
+      } else {
+        combatActions.onUpdate(c.id, { initiative: rollQuickInitiative(c.stats) });
+        count += 1;
+      }
+    }
+
+    if (count > 0) {
+      setInitRollToast(`🎲 Iniciativas tiradas (${count})`);
+      window.setTimeout(() => setInitRollToast(''), 2500);
+    }
+  };
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const [distanceUnit] = useDistanceUnit();
 
@@ -718,6 +834,8 @@ export default function TacticalMapModal({
       if (typeof savedView.mapLocked === 'boolean') setMapLocked(savedView.mapLocked);
       if (typeof savedView.showGrid === 'boolean') setShowGrid(savedView.showGrid);
       if (typeof savedView.showLabels === 'boolean') setShowLabels(savedView.showLabels);
+      if (typeof savedView.showWallsToPlayers === 'boolean') setShowWallsToPlayers(savedView.showWallsToPlayers);
+      if (typeof savedView.showWallsDm === 'boolean') setShowWallsDm(savedView.showWallsDm);
     } else {
       setZoom(1);
       setPan({ x: 0, y: 0 });
@@ -729,6 +847,7 @@ export default function TacticalMapModal({
     // Persist token positions & sizes
     saveBoardsStore(boardsStore);
     saveCellLayersStore(layersStore);
+    saveWallsStore(wallsStore);
     // Persist view settings for this map
     const views = loadBoardViewsStore();
     views[activeMap.id] = {
@@ -738,6 +857,8 @@ export default function TacticalMapModal({
       mapLocked,
       showGrid,
       showLabels,
+      showWallsToPlayers,
+      showWallsDm,
       savedAt: Date.now(),
     };
     saveBoardViewsStore(views);
@@ -747,20 +868,29 @@ export default function TacticalMapModal({
     if (isThisMapLive && onSyncBoardLayers) {
       onSyncBoardLayers(cellLayers);
     }
+    if (isThisMapLive && onSyncBoardWalls) {
+      onSyncBoardWalls(walls);
+    }
     clearTimeout(savedFlashTimerRef.current);
     setSavedFlash(true);
     savedFlashTimerRef.current = setTimeout(() => setSavedFlash(false), 2000);
   };
 
   useEffect(() => {
-    if (!openMenu) return undefined;
+    if (!openMenu && !openFlyout) return undefined;
     const onDown = (e) => {
-      if (menuBarRef.current && !menuBarRef.current.contains(e.target)) {
+      if (openMenu && menuBarRef.current && !menuBarRef.current.contains(e.target)) {
         setOpenMenu(null);
+      }
+      if (openFlyout && paletteRef.current && !paletteRef.current.contains(e.target)) {
+        setOpenFlyout(null);
       }
     };
     const onKey = (e) => {
-      if (e.key === 'Escape') setOpenMenu(null);
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+        setOpenFlyout(null);
+      }
     };
     window.addEventListener('pointerdown', onDown);
     window.addEventListener('keydown', onKey);
@@ -768,7 +898,21 @@ export default function TacticalMapModal({
       window.removeEventListener('pointerdown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [openMenu]);
+  }, [openMenu, openFlyout]);
+
+  const selectTool = useCallback((nextTool) => {
+    setTool(nextTool);
+    setDraftWall(null);
+    if (AREA_TOOLS.some(t => t.id === nextTool)) setLastAreaTool(nextTool);
+    if (['difficult', 'cover-half', 'cover-three', 'elevation', 'eraser'].includes(nextTool)) {
+      setLastTerrainTool(nextTool);
+    }
+    if (WALL_TOOLS.some(t => t.id === nextTool)) {
+      setLastWallTool(nextTool);
+      setShowWallsDm(true);
+    }
+    setOpenFlyout(null);
+  }, []);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -801,24 +945,42 @@ export default function TacticalMapModal({
       updateCellLayers(last.prevLayers || {}, { syncNow: true });
     } else if (last.kind === 'placements') {
       updatePlacements(last.prevPlacements || {}, { touchedIds: last.touchedIds || null });
+    } else if (last.kind === 'walls') {
+      updateWalls(last.prevWalls || [], { syncNow: true });
     }
-  }, [updateCellLayers, updatePlacements]);
+  }, [updateCellLayers, updatePlacements, updateWalls]);
 
   // Clear DM undo stack when switching maps
   useEffect(() => {
     dmUndoStackRef.current = [];
     setDmUndoCount(0);
     setBrushRect(null);
+    setDraftWall(null);
   }, [activeMap?.id]);
 
-  // Hold Space to temporarily pan the map even when locked + Ctrl+Z for DM Undo
+  // Hold Space to pan + Hold Alt to highlight shortcuts + Ctrl+Z DM Undo + Photoshop-style tool shortcuts (2nd press opens flyout, Shift cycles, 1-5 picks flyout item, [ ] resizes brush)
   useEffect(() => {
+    if (!isVisible) return undefined;
     const isTypingTarget = (el) => {
       if (!el) return false;
       const tag = el.tagName;
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
     };
+    const AREA_IDS = AREA_TOOLS.map(a => a.id);
+    const TERRAIN_IDS = ['difficult', 'cover-half', 'cover-three', 'elevation', 'eraser'];
+    const WALL_IDS = ['wall', 'door', 'climbable', 'wall-eraser'];
+    const BRUSH_STEPS = [
+      { shape: 'free', size: 1 },
+      { shape: 'free', size: 2 },
+      { shape: 'free', size: 3 },
+      { shape: 'rect', size: 1 },
+    ];
+
     const onKeyDown = (e) => {
+      if (e.key === 'Alt') {
+        setAltPressed(true);
+        return;
+      }
       if (isTypingTarget(e.target)) return;
       if (e.code === 'Space') {
         e.preventDefault();
@@ -839,12 +1001,116 @@ export default function TacticalMapModal({
           e.stopPropagation();
           handleDmUndo();
         }
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+
+        // Number keys 1..5 select an option directly when a flyout is open
+        if (openFlyout && /^[1-5]$/.test(k)) {
+          const idx = parseInt(k, 10) - 1;
+          if (openFlyout === 'measure' && AREA_IDS[idx]) {
+            e.preventDefault();
+            selectTool(AREA_IDS[idx]);
+            return;
+          }
+          if (openFlyout === 'terrain' && TERRAIN_IDS[idx]) {
+            e.preventDefault();
+            selectTool(TERRAIN_IDS[idx]);
+            return;
+          }
+          if (openFlyout === 'walls' && WALL_IDS[idx]) {
+            e.preventDefault();
+            selectTool(WALL_IDS[idx]);
+            return;
+          }
+          if (openFlyout === 'fog') {
+            e.preventDefault();
+            if (idx === 0) selectTool('fog');
+            else if (idx === 1) { handleCoverAllFog(); setOpenFlyout(null); }
+            else if (idx === 2) { handleRevealAllFog(); setOpenFlyout(null); }
+            return;
+          }
+        }
+
+        // Brush size cycling with [ / ] (or - / +) while a brush is active
+        if ((k === '[' || k === ']' || k === '-' || k === '+' || k === '=') && (DM_BRUSH_TOOLS.some(b => b.id === tool) || tool === 'eraser')) {
+          e.preventDefault();
+          const curIdx = brushShape === 'rect' ? 3 : Math.max(0, Math.min(2, brushSize - 1));
+          const delta = (k === ']' || k === '+' || k === '=') ? 1 : -1;
+          const next = BRUSH_STEPS[(curIdx + delta + BRUSH_STEPS.length) % BRUSH_STEPS.length];
+          setBrushShape(next.shape);
+          setBrushSize(next.size);
+          return;
+        }
+
+        if (k === 'v') {
+          e.preventDefault();
+          selectTool('move');
+        } else if (k === 'r') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const cur = AREA_IDS.indexOf(tool);
+            const next = AREA_IDS[(cur + 1) % AREA_IDS.length];
+            selectTool(next);
+          } else if (AREA_IDS.includes(tool)) {
+            setOpenFlyout(f => (f === 'measure' ? null : 'measure'));
+          } else {
+            selectTool(lastAreaTool);
+          }
+        } else if (k === 'f' && cfg.grid.type !== 'none') {
+          e.preventDefault();
+          if (tool === 'fog') {
+            setOpenFlyout(f => (f === 'fog' ? null : 'fog'));
+          } else {
+            selectTool('fog');
+          }
+        } else if (k === 't' && cfg.grid.type !== 'none') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const cur = TERRAIN_IDS.indexOf(tool);
+            const next = TERRAIN_IDS[(cur + 1) % TERRAIN_IDS.length];
+            selectTool(next);
+          } else if (TERRAIN_IDS.includes(tool)) {
+            setOpenFlyout(f => (f === 'terrain' ? null : 'terrain'));
+          } else {
+            selectTool(lastTerrainTool);
+          }
+        } else if (k === 'b') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            const cur = WALL_IDS.indexOf(tool);
+            const next = WALL_IDS[(cur + 1) % WALL_IDS.length];
+            selectTool(next);
+          } else if (WALL_IDS.includes(tool)) {
+            setOpenFlyout(f => (f === 'walls' ? null : 'walls'));
+          } else {
+            selectTool(lastWallTool);
+          }
+        } else if (k === 'l') {
+          e.preventDefault();
+          setMapLocked(v => !v);
+        } else if (k === 'c' && cfg.grid.type !== 'none') {
+          e.preventDefault();
+          setShowTerrainLayers(v => !v);
+        } else if (k === 'o') {
+          e.preventDefault();
+          setShowWallsDm(v => !v);
+        } else if (e.key === 'ArrowRight' && onNextTurn) {
+          e.preventDefault();
+          onNextTurn();
+        } else if (e.key === 'ArrowLeft' && onPrevTurn) {
+          e.preventDefault();
+          onPrevTurn();
+        }
       }
     };
     const onKeyUp = (e) => {
       if (e.code === 'Space') setSpacePressed(false);
+      if (e.key === 'Alt') setAltPressed(false);
     };
-    const onBlur = () => setSpacePressed(false);
+    const onBlur = () => {
+      setSpacePressed(false);
+      setAltPressed(false);
+    };
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -853,7 +1119,7 @@ export default function TacticalMapModal({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [handleDmUndo, draggingToken]);
+  }, [isVisible, tool, openFlyout, brushSize, brushShape, selectTool, handleDmUndo, draggingToken, lastAreaTool, lastTerrainTool, lastWallTool, cfg.grid.type, onNextTurn, onPrevTurn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Non-passive wheel zoom centered on cursor position
   const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
@@ -881,12 +1147,17 @@ export default function TacticalMapModal({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Keyboard Escape: close context menu -> close open menu -> exit active brush/area -> clear multi-selection -> close combat drawer -> close modal
+  // Keyboard Escape: close context menu -> close open menu/flyout -> exit active tool -> clear multi-selection -> close combat drawer -> return to combat
   useEffect(() => {
+    if (!isVisible) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
         if (contextMenu) {
           setContextMenu(null);
+        } else if (draftWall) {
+          setDraftWall(null);
+        } else if (openFlyout) {
+          setOpenFlyout(null);
         } else if (openMenu) {
           setOpenMenu(null);
         } else if (tool !== 'move') {
@@ -904,7 +1175,7 @@ export default function TacticalMapModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, contextMenu, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
+  }, [isVisible, onClose, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -944,7 +1215,7 @@ export default function TacticalMapModal({
     };
   }, []);
 
-  // Place a single creature on the board (snapped near center or slight offset so tokens don't stack identically)
+  // Place a single creature on the board (snapped near center or slight offset) & ensure it is active in Combat
   const placeCreature = useCallback((creatureId, preferredNorm = null) => {
     const existingCount = Object.keys(placementsRef.current || {}).length;
     const baseX = preferredNorm ? preferredNorm.x : Math.min(0.85, Math.max(0.15, 0.42 + (existingCount % 5) * 0.045));
@@ -957,10 +1228,14 @@ export default function TacticalMapModal({
       ...cur,
       [creatureId]: { x: pos.x, y: pos.y, size, hidden: false },
     }), { touchedIds: [creatureId] });
+    const target = creatures.find(c => c.id === creatureId);
+    if (target && target.inCombat === false && combatActions?.onUpdate) {
+      combatActions.onUpdate(creatureId, { inCombat: true });
+    }
     setSelectedCreatureId(creatureId);
-  }, [snapEnabled, cfg.grid, refW, refH, updatePlacements]);
+  }, [snapEnabled, cfg.grid, refW, refH, updatePlacements, creatures, combatActions]);
 
-  // Place an entire group in one staggered formation & single Firestore write
+  // Place an entire group in one staggered formation & ensure all group members are active in Combat
   const placeCreatureGroup = useCallback((creatureIds = []) => {
     if (!creatureIds.length) return;
     updatePlacements(cur => {
@@ -978,11 +1253,19 @@ export default function TacticalMapModal({
       }
       return next;
     }, { touchedIds: creatureIds });
+    if (combatActions?.onUpdate) {
+      for (const cid of creatureIds) {
+        const target = creatures.find(c => c.id === cid);
+        if (target && target.inCombat === false) {
+          combatActions.onUpdate(cid, { inCombat: true });
+        }
+      }
+    }
     setSelectedCreatureId(creatureIds[0]);
-  }, [snapEnabled, cfg.grid, refW, refH, updatePlacements]);
+  }, [snapEnabled, cfg.grid, refW, refH, updatePlacements, creatures, combatActions]);
 
   // Place all creatures currently in the encounter in a clean formation
-  const placeAllEncounter = () => {
+  const placeAllEncounter = useCallback(() => {
     const inCombat = creatures.filter(c => c.inCombat !== false);
     const list = inCombat.length > 0 ? inCombat : creatures;
     updatePlacements(cur => {
@@ -1002,7 +1285,16 @@ export default function TacticalMapModal({
       }
       return next;
     });
-  };
+  }, [creatures, updatePlacements, snapEnabled, cfg.grid, refW, refH]);
+
+  // Auto-place unplaced encounter tokens when launched directly from a Module Encounter
+  const handledAutoPlaceRef = useRef(0);
+  useEffect(() => {
+    if (!autoPlaceNonce || autoPlaceNonce === handledAutoPlaceRef.current) return;
+    if (!activeMap?.id || creatures.length === 0) return;
+    handledAutoPlaceRef.current = autoPlaceNonce;
+    placeAllEncounter();
+  }, [autoPlaceNonce, activeMap?.id, creatures.length, placeAllEncounter]);
 
   const removeFromBoard = (creatureId) => {
     updatePlacements(cur => {
@@ -1050,7 +1342,38 @@ export default function TacticalMapModal({
   };
 
   const isAreaTool = AREA_TOOLS.some(t => t.id === tool);
-  const isBrushTool = DM_BRUSH_TOOLS.some(t => t.id === tool);
+  const isBrushTool = DM_BRUSH_TOOLS.some(t => t.id === tool) || tool === 'eraser';
+  const isWallDrawTool = tool === 'wall' || tool === 'door' || tool === 'climbable';
+  const isWallTool = isWallDrawTool || tool === 'wall-eraser';
+  const isPingTool = tool === 'ping';
+
+  const handleToggleWallOpen = useCallback((wallId) => {
+    if (!wallId) return;
+    pushDmUndo({ kind: 'walls', prevWalls: [...(wallsRef.current || [])] });
+    updateWalls(cur => cur.map(w => (w.id === wallId ? { ...w, open: !w.open } : w)), { syncNow: true });
+  }, [pushDmUndo, updateWalls]);
+
+  const handleDeleteWall = useCallback((wallId) => {
+    if (!wallId) return;
+    pushDmUndo({ kind: 'walls', prevWalls: [...(wallsRef.current || [])] });
+    updateWalls(cur => cur.filter(w => w.id !== wallId), { syncNow: true });
+  }, [pushDmUndo, updateWalls]);
+
+  const handleUpdateWall = useCallback((wallId, patch) => {
+    if (!wallId || !patch) return;
+    pushDmUndo({ kind: 'walls', prevWalls: [...(wallsRef.current || [])] });
+    updateWalls(cur => cur.map(w => (w.id === wallId ? { ...w, ...patch } : w)), { syncNow: true });
+  }, [pushDmUndo, updateWalls]);
+
+  const handleToggleShowWallsToPlayers = useCallback(() => {
+    setShowWallsToPlayers(prev => {
+      const next = !prev;
+      if (isThisMapLive && onSetBoardSettings) {
+        onSetBoardSettings({ showWallsToPlayers: next });
+      }
+      return next;
+    });
+  }, [isThisMapLive, onSetBoardSettings]);
 
   const applyBrushToKeys = useCallback((keys, paintMode, syncNow = false) => {
     if (!keys || keys.length === 0 || cfg.grid.type === 'none') return;
@@ -1142,12 +1465,22 @@ export default function TacticalMapModal({
     setPan({ x: Math.round(targetX), y: Math.round(targetY) });
   }, [fittedBox.width, fittedBox.height, zoom]);
 
-  const handleViewportContextMenu = (e, forcedCreatureId = null) => {
+  const handleViewportContextMenu = (e, forcedCreatureId = null, forcedWallId = null) => {
     if (!activeMap) return;
     e.preventDefault();
     e.stopPropagation();
-    // Don't open menu when using right-click to erase with brush or drop a waypoint while dragging
-    if (isBrushTool || draggingToken) return;
+    // Right-click while dragging drops a waypoint (handled in pointerDown); never open menu
+    if (draggingToken) return;
+    // Right-click while any non-default tool is active: if mid-wall chain cut chain, else return to Move mode!
+    if (tool !== 'move') {
+      if (draftWall) {
+        setDraftWall(null);
+      } else {
+        setTool('move');
+        setOpenFlyout(null);
+      }
+      return;
+    }
     const p = clientToNorm(e.clientX, e.clientY);
     const snap = (p && cfg.grid.type !== 'none')
       ? snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1)
@@ -1155,17 +1488,20 @@ export default function TacticalMapModal({
     const vpRect = viewportRef.current?.getBoundingClientRect();
     const relX = vpRect ? e.clientX - vpRect.left : e.clientX;
     const relY = vpRect ? e.clientY - vpRect.top : e.clientY;
-    const menuW = 228;
-    const menuH = forcedCreatureId ? 275 : 260;
+    const menuW = forcedCreatureId ? 268 : forcedWallId ? 248 : 228;
+    const menuH = forcedCreatureId ? 395 : forcedWallId ? 260 : 275;
     const x = vpRect ? Math.max(8, Math.min(vpRect.width - menuW - 8, relX)) : relX;
     const y = vpRect ? Math.max(8, Math.min(vpRect.height - menuH - 8, relY)) : relY;
     setOpenMenu(null);
+    setOpenFlyout(null);
+    setCtxHpInput('');
     setContextMenu({
       x,
       y,
       normX: p?.x ?? 0.5,
       normY: p?.y ?? 0.5,
       creatureId: forcedCreatureId,
+      wallId: forcedWallId,
       cellK: snap ? cellKey(snap.col, snap.row) : null,
       coord: snap?.coord || '',
     });
@@ -1194,8 +1530,9 @@ export default function TacticalMapModal({
 
   const handleViewportPointerDown = (e) => {
     if (contextMenu) setContextMenu(null);
-    // Alt + left-click anywhere on the map sends a shared Ping
-    if (e.button === 0 && e.altKey && activeMap) {
+    if (openFlyout) setOpenFlyout(null);
+    // Alt + left-click (or Ping tool) anywhere on the map sends a shared Ping
+    if (e.button === 0 && (e.altKey || isPingTool) && activeMap) {
       e.preventDefault();
       const p = clientToNorm(e.clientX, e.clientY);
       if (!p) return;
@@ -1218,6 +1555,18 @@ export default function TacticalMapModal({
       });
       return;
     }
+    // Right-click with any active tool: if drawing a wall chain cut chain first; otherwise return to Move mode
+    if (e.button === 2 && tool !== 'move') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (draftWall) {
+        setDraftWall(null);
+      } else {
+        setTool('move');
+        setOpenFlyout(null);
+      }
+      return;
+    }
     // Allow middle-button pan or Space+drag pan even when locked
     if (e.button === 1 || (e.button === 0 && spacePressed)) {
       e.preventDefault();
@@ -1225,22 +1574,43 @@ export default function TacticalMapModal({
       panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
       return;
     }
-    if (e.button === 2 && isBrushTool) {
-      e.preventDefault();
-      const p = clientToNorm(e.clientX, e.clientY);
-      if (!p || cfg.grid.type === 'none') return;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-      pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
-      if (brushShape === 'rect') {
-        setBrushRect({ p1: p, p2: p, paintMode: 'remove' });
-        panDragRef.current = { kind: 'brush-rect', paintMode: 'remove', startNorm: p };
+    if (e.button !== 0) return;
+    if (isWallDrawTool) {
+      const rawP = clientToNorm(e.clientX, e.clientY);
+      if (!rawP) return;
+      const pt = (wallSnapToVertex && !e.shiftKey && cfg.grid.type !== 'none')
+        ? snapPointToGridVertex(rawP.x, rawP.y, cfg.grid, refW, refH)
+        : rawP;
+      if (!draftWall) {
+        setDraftWall({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, kind: tool });
       } else {
-        panDragRef.current = { kind: 'brush', paintMode: 'remove', lastNorm: p };
-        applyBrushAtNorm(p, 'remove', false);
+        const len = Math.hypot(pt.x - draftWall.x1, pt.y - draftWall.y1);
+        if (len > 0.004) {
+          const newWall = {
+            id: `w_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            x1: draftWall.x1,
+            y1: draftWall.y1,
+            x2: pt.x,
+            y2: pt.y,
+            kind: tool,
+            open: false,
+            ...(tool === 'climbable' && climbDc > 0 ? { dc: climbDc } : {}),
+          };
+          pushDmUndo({ kind: 'walls', prevWalls: [...(wallsRef.current || [])] });
+          updateWalls(cur => [...cur, newWall], { syncNow: true });
+        }
+        // Doors are single segments; walls & climbables chain continuously
+        if (tool === 'door') {
+          setDraftWall(null);
+        } else {
+          setDraftWall({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, kind: tool });
+        }
       }
       return;
     }
-    if (e.button !== 0) return;
+    if (tool === 'wall-eraser') {
+      return;
+    }
     if (isAreaTool) {
       const p = clientToNorm(e.clientX, e.clientY);
       if (!p) return;
@@ -1251,15 +1621,22 @@ export default function TacticalMapModal({
       const p = clientToNorm(e.clientX, e.clientY);
       if (!p || cfg.grid.type === 'none') return;
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      const snap = snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1);
-      const curCell = cellLayersRef.current[cellKey(snap.col, snap.row)] || {};
-      let alreadyHas = false;
-      if (tool === 'fog') alreadyHas = Boolean(curCell.fog);
-      else if (tool === 'difficult') alreadyHas = Boolean(curCell.difficult);
-      else if (tool === 'cover-half') alreadyHas = curCell.cover === 'half';
-      else if (tool === 'cover-three') alreadyHas = curCell.cover === 'three-quarters';
-      else if (tool === 'elevation') alreadyHas = curCell.elevation === elevationValue;
-      const paintMode = alreadyHas ? 'remove' : 'add';
+      let paintMode = 'add';
+      if (tool === 'eraser' || e.shiftKey || brushMode === 'erase') {
+        paintMode = 'remove';
+      } else if (brushMode === 'paint') {
+        paintMode = 'add';
+      } else {
+        const snap = snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1);
+        const curCell = cellLayersRef.current[cellKey(snap.col, snap.row)] || {};
+        let alreadyHas = false;
+        if (tool === 'fog') alreadyHas = Boolean(curCell.fog);
+        else if (tool === 'difficult') alreadyHas = Boolean(curCell.difficult);
+        else if (tool === 'cover-half') alreadyHas = curCell.cover === 'half';
+        else if (tool === 'cover-three') alreadyHas = curCell.cover === 'three-quarters';
+        else if (tool === 'elevation') alreadyHas = curCell.elevation === elevationValue;
+        paintMode = alreadyHas ? 'remove' : 'add';
+      }
       pushDmUndo({ kind: 'layers', prevLayers: { ...(cellLayersRef.current || {}) } });
       if (brushShape === 'rect') {
         setBrushRect({ p1: p, p2: p, paintMode });
@@ -1278,6 +1655,15 @@ export default function TacticalMapModal({
   };
 
   const handleViewportPointerMove = (e) => {
+    if (draftWall && isWallDrawTool) {
+      const rawP = clientToNorm(e.clientX, e.clientY);
+      if (rawP) {
+        const pt = (wallSnapToVertex && !e.shiftKey && cfg.grid.type !== 'none')
+          ? snapPointToGridVertex(rawP.x, rawP.y, cfg.grid, refW, refH)
+          : rawP;
+        setDraftWall(prev => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
+      }
+    }
     if (draggingToken) {
       const distPx = Math.hypot(e.clientX - draggingToken.startClientX, e.clientY - draggingToken.startClientY);
       if (!draggingToken.moved && distPx < 5) return;
@@ -1350,7 +1736,8 @@ export default function TacticalMapModal({
   };
 
   const handleTokenPointerDown = (e, creatureId) => {
-    if (isAreaTool || isBrushTool) return;
+    if (isAreaTool || isBrushTool || isWallTool || isPingTool) return;
+    if (e.button !== 0) return;
     e.stopPropagation();
     const entry = placements[creatureId];
     if (!entry) return;
@@ -1371,18 +1758,65 @@ export default function TacticalMapModal({
     });
   };
 
-  // Distance calculation for active drag (supports Waypoints + ×2 Difficult Terrain!)
-  const dragMeasure = useMemo(() => {
-    if (!draggingToken) return null;
-    const pts = [
+  // Distance & automatic wall-detour calculation for active DM drag
+  const dragPathPoints = useMemo(() => {
+    if (!draggingToken) return [];
+    return [
       { x: draggingToken.startX, y: draggingToken.startY },
       ...(draggingToken.waypoints || []),
       { x: draggingToken.curX, y: draggingToken.curY },
     ];
+  }, [draggingToken]);
+
+  const dragDirectWallCheck = useMemo(() => {
+    if (!draggingToken || dragPathPoints.length < 2 || walls.length === 0) {
+      return { blocked: false, blockedBy: null, climbCrossings: 0, hitWallIds: [], climbWallIds: [] };
+    }
+    return checkPathAgainstWalls(dragPathPoints, walls);
+  }, [draggingToken, dragPathPoints, walls]);
+
+  const dragAutoDetour = useMemo(() => {
+    if (!draggingToken || !dragDirectWallCheck.blocked || (draggingToken.waypoints && draggingToken.waypoints.length > 0)) {
+      return null;
+    }
+    if (cfg.grid.type === 'none') return null;
+    return findPathAroundWalls(
+      { x: draggingToken.startX, y: draggingToken.startY },
+      { x: draggingToken.curX, y: draggingToken.curY },
+      cfg.grid,
+      refW,
+      refH,
+      cellLayers,
+      walls,
+      draggingToken.size || 1
+    );
+  }, [draggingToken, dragDirectWallCheck.blocked, cfg.grid, refW, refH, cellLayers, walls]);
+
+  const effectiveDragPath = (dragAutoDetour && dragAutoDetour.found) ? dragAutoDetour.path : dragPathPoints;
+
+  const dragWallCheck = useMemo(() => {
+    if (dragAutoDetour && dragAutoDetour.found) {
+      return {
+        blocked: false,
+        blockedBy: null,
+        routed: true,
+        climbCrossings: dragAutoDetour.climbCrossings || 0,
+        hitWallIds: [],
+        climbWallIds: dragAutoDetour.climbWallIds || [],
+      };
+    }
+    return { ...dragDirectWallCheck, routed: false };
+  }, [dragAutoDetour, dragDirectWallCheck]);
+
+  const dragMeasure = useMemo(() => {
+    if (!draggingToken) return null;
     const dist = Math.hypot(draggingToken.curX - draggingToken.startX, draggingToken.curY - draggingToken.startY);
     if (dist < 0.004 && (!draggingToken.waypoints || draggingToken.waypoints.length === 0)) return null;
-    return measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
-  }, [draggingToken, cfg.grid, refW, refH, cellLayers]);
+    if (dragAutoDetour && dragAutoDetour.found) {
+      return dragAutoDetour;
+    }
+    return measureWaypointPathWithTerrain(dragPathPoints, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
+  }, [draggingToken, dragAutoDetour, dragPathPoints, cfg.grid, refW, refH, cellLayers]);
 
   // Split creatures into placed vs unplaced
   const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
@@ -1536,9 +1970,27 @@ export default function TacticalMapModal({
       {/* ── Top Command Bar ── */}
       <div className="px-3 py-2 bg-[#1c120a] border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          <div className="flex items-center gap-1.5 text-[#d4a84b]">
-            <i className="ph-bold ph-map-trifold text-base"></i>
-            <span className="font-cinzel font-bold text-xs sm:text-sm whitespace-nowrap">Tablero Táctico</span>
+          {/* Quick DM Switcher: Combate <-> Mapa (shortcut M) */}
+          <div className="flex items-center gap-0.5 bg-[#2c1a0e] border border-[#8b6914]/55 rounded-lg p-0.5">
+            <button
+              type="button"
+              onClick={() => (onSwitchToCombat ? onSwitchToCombat() : onClose?.())}
+              title="Cambiar a la vista de Combate e Iniciativa (atajo: M)"
+              className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
+            >
+              <i className="ph-bold ph-swords text-xs"></i>
+              <span className="hidden sm:inline">Combate</span>
+              {altPressed && (
+                <span className="ml-0.5 px-1 py-px rounded bg-[#facc15] text-[#1a0e05] font-mono text-[9px] font-black leading-none shadow">M</span>
+              )}
+            </button>
+            <div
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#d4a84b] text-[#1a0e05] shadow-sm"
+              title="Estás en el Tablero Táctico (pulsa M para volver a Combate)"
+            >
+              <i className="ph-bold ph-map-trifold text-xs"></i>
+              <span className="hidden sm:inline">Mapa</span>
+            </div>
           </div>
 
           {/* Map switcher */}
@@ -1642,6 +2094,21 @@ export default function TacticalMapModal({
                           {allowPlayerMove ? 'SÍ' : 'NO'}
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={handleToggleShowWallsToPlayers}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[#2c1a0e] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-[#f2e0b6] font-bold">
+                          <i className="ph-bold ph-wall text-sm text-[#fb923c]"></i>
+                          <span>Mostrar líneas de muro a PJ</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          showWallsToPlayers ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                        }`}>
+                          {showWallsToPlayers ? 'SÍ' : 'NO'}
+                        </span>
+                      </button>
                       <div className="my-1 border-t border-[#8b6914]/30" />
                       <button
                         type="button"
@@ -1669,224 +2136,7 @@ export default function TacticalMapModal({
             </div>
           )}
 
-          {/* 2. Measure & Spell Areas Dropdown Menu */}
-          {activeMap && (() => {
-            const activeArea = AREA_TOOLS.find(a => a.id === tool);
-            return (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu(m => (m === 'measure' ? null : 'measure'))}
-                  title="Regla y plantillas de áreas de conjuro"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
-                    activeArea
-                      ? 'bg-[#1a3a6b] border-[#38bdf8]/75 text-[#e0f2fe]'
-                      : openMenu === 'measure'
-                        ? 'bg-[#3d2512] border-[#d4a84b]/65 text-[#f2d08b]'
-                        : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#f2e0b6] hover:bg-[#3d2512]'
-                  }`}
-                >
-                  <i className={`ph-bold ${activeArea ? activeArea.icon : 'ph-ruler'} text-xs`} style={activeArea ? { color: '#7dd3fc' } : undefined}></i>
-                  <span className="hidden sm:inline">{activeArea ? activeArea.label : 'Medir'}</span>
-                  <i className="ph-bold ph-caret-down text-[10px] opacity-75"></i>
-                </button>
-                {openMenu === 'measure' && (
-                  <div className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[#1c120a] border border-[#8b6914]/65 shadow-2xl p-1.5 z-50 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => { setTool('move'); setOpenMenu(null); }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
-                        tool === 'move'
-                          ? 'bg-[#d4a84b] text-[#1a0e05]'
-                          : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <i className="ph-bold ph-cursor text-sm"></i>
-                        <span>Peanas (Mover)</span>
-                      </span>
-                      {tool === 'move' && <i className="ph-bold ph-check text-xs"></i>}
-                    </button>
-                    <div className="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
-                      Regla y Áreas de Conjuro
-                    </div>
-                    {AREA_TOOLS.map(at => (
-                      <button
-                        key={at.id}
-                        type="button"
-                        onClick={() => { setTool(at.id); setOpenMenu(null); }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
-                          tool === at.id
-                            ? 'bg-[#1a3a6b] text-[#e0f2fe]'
-                            : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <i className={`ph-bold ${at.icon} text-sm`} style={{ color: tool === at.id ? '#7dd3fc' : at.color }}></i>
-                          <span>{at.label}</span>
-                        </span>
-                        {tool === at.id && <i className="ph-bold ph-check text-xs"></i>}
-                      </button>
-                    ))}
-                    {pinnedAreas.length > 0 && (
-                      <>
-                        <div className="my-1 border-t border-[#8b6914]/30" />
-                        <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
-                          <span>Áreas fijadas ({pinnedAreas.length})</span>
-                          <button
-                            type="button"
-                            onClick={() => updatePinnedAreas([])}
-                            className="text-[#fca5a5] hover:underline normal-case font-bold"
-                          >
-                            Borrar todas
-                          </button>
-                        </div>
-                        <div className="max-h-28 overflow-y-auto space-y-0.5 px-1">
-                          {pinnedAreas.map(pa => (
-                            <div key={pa.id} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-[#2c1a0e]/70 text-[10.5px]">
-                              <span className="truncate text-[#f2e0b6] font-bold flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: pa.color }} />
-                                {pa.label || (AREA_TOOLS.find(t => t.id === pa.kind)?.label || 'Área')}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => updatePinnedAreas(cur => cur.filter(x => x.id !== pa.id))}
-                                className="text-[#fca5a5] hover:text-white px-1"
-                                title="Quitar área fijada"
-                              >
-                                <i className="ph-bold ph-x text-[10px]"></i>
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                    {ruler && (
-                      <>
-                        <div className="my-1 border-t border-[#8b6914]/30" />
-                        <button
-                          type="button"
-                          onClick={() => { setRuler(null); setOpenMenu(null); }}
-                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold transition-colors"
-                        >
-                          <i className="ph-bold ph-trash text-sm"></i>
-                          <span>Quitar área del mapa</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* 3. DM Terrain & Fog of War Dropdown Menu */}
-          {activeMap && cfg.grid.type !== 'none' && (() => {
-            const activeBrush = DM_BRUSH_TOOLS.find(b => b.id === tool);
-            return (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenu(m => (m === 'terrain' ? null : 'terrain'))}
-                  title="Herramientas DM: Niebla de Guerra, Terreno difícil, Cobertura y Altura"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
-                    activeBrush
-                      ? 'bg-[#4a1c6b] border-[#c084fc]/75 text-[#f3e8ff]'
-                      : openMenu === 'terrain'
-                        ? 'bg-[#3d2512] border-[#d4a84b]/65 text-[#f2d08b]'
-                        : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#f2e0b6] hover:bg-[#3d2512]'
-                  }`}
-                >
-                  <i className={`ph-bold ${activeBrush ? activeBrush.icon : 'ph-paint-brush-broad'} text-xs`}></i>
-                  <span className="hidden sm:inline">{activeBrush ? activeBrush.label : 'Terreno DM'}</span>
-                  <i className="ph-bold ph-caret-down text-[10px] opacity-75"></i>
-                </button>
-                {openMenu === 'terrain' && (
-                  <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[#1c120a] border border-[#8b6914]/65 shadow-2xl p-1.5 z-50 text-xs">
-                    {/* Sub-section: Fog of War */}
-                    <div className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
-                      Niebla de Guerra
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => { setTool('fog'); setOpenMenu(null); }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
-                        tool === 'fog' ? 'bg-[#4a1c6b] text-[#f3e8ff]' : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <i className="ph-bold ph-cloud-fog text-sm text-[#c084fc]"></i>
-                        <span>Pincel de Niebla</span>
-                      </span>
-                      {tool === 'fog' && <i className="ph-bold ph-check text-xs"></i>}
-                    </button>
-                    <div className="grid grid-cols-2 gap-1 px-1.5 py-1">
-                      <button
-                        type="button"
-                        onClick={() => { handleCoverAllFog(); setOpenMenu(null); }}
-                        className="px-2 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#f2d08b] font-bold text-[10.5px] transition-colors"
-                      >
-                        Cubrir todo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { handleRevealAllFog(); setOpenMenu(null); }}
-                        className="px-2 py-1 rounded-md bg-[#1a5c2a]/75 hover:bg-[#1a5c2a] border border-[#4ade80]/40 text-white font-bold text-[10.5px] transition-colors"
-                      >
-                        Revelar todo
-                      </button>
-                    </div>
-
-                    {/* Sub-section: Terrain, Cover & Elevation */}
-                    <div className="my-1 border-t border-[#8b6914]/30" />
-                    <div className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
-                      Casillas Tácticas
-                    </div>
-                    {DM_BRUSH_TOOLS.filter(b => b.id !== 'fog').map(bt => (
-                      <div key={bt.id} className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => { setTool(bt.id); setOpenMenu(null); }}
-                          title={bt.desc}
-                          className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
-                            tool === bt.id ? 'bg-[#4a1c6b] text-[#f3e8ff]' : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <i className={`ph-bold ${bt.icon} text-sm`}></i>
-                            <span>{bt.label}</span>
-                          </span>
-                          {tool === bt.id && <i className="ph-bold ph-check text-xs"></i>}
-                        </button>
-                        {bt.id === 'elevation' && (
-                          <select
-                            value={elevationValue}
-                            onClick={e => e.stopPropagation()}
-                            onChange={e => {
-                              setElevationValue(parseInt(e.target.value, 10) || 0);
-                              setTool('elevation');
-                            }}
-                            className="bg-[#2c1a0e] border border-[#34d399]/50 rounded-md px-1.5 py-1 text-[10.5px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
-                          >
-                            {[5, 10, 15, 20, 30, -5, -10, -20].map(v => (
-                              <option key={v} value={v} className="bg-[#2c1a0e] text-[#f2e0b6]">
-                                {v > 0 ? `+${v}ft` : `${v}ft`}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                    ))}
-                    <div className="px-2 pt-1.5 pb-0.5 text-[10px] text-[#a08060] leading-snug">
-                      Clic izq. pinta · Clic der. quita la capa
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* 4. View Options Dropdown Menu */}
+          {/* 2. View Options Dropdown Menu */}
           <div className="relative">
             <button
               type="button"
@@ -1985,6 +2235,21 @@ export default function TacticalMapModal({
                   </button>
                 )}
 
+                <button
+                  type="button"
+                  onClick={() => setShowWallsDm(v => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors"
+                  title="Mostrar / ocultar líneas de muros, puertas y escalables en tu vista de DM (siguen bloqueando)"
+                >
+                  <span className="flex items-center gap-2 font-bold text-[#f2e0b6]">
+                    <i className="ph-bold ph-wall text-sm text-[#fb923c]"></i>
+                    <span>Mostrar muros (DM)</span>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    showWallsDm ? 'bg-[#5c3317] text-[#f2d08b]' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                  }`}>{showWallsDm ? 'SÍ' : 'NO'}</span>
+                </button>
+
                 <div className="my-1 border-t border-[#8b6914]/30" />
                 <div className="flex items-center justify-between gap-2 px-2 py-1">
                   <span className="font-bold text-[#c9a96e] text-[11px]">Zoom</span>
@@ -2019,18 +2284,7 @@ export default function TacticalMapModal({
             )}
           </div>
 
-          {/* 5. Direct 1-click actions: Undo, Save, Sidebar, Close */}
-          {dmUndoCount > 0 && (
-            <button
-              type="button"
-              onClick={handleDmUndo}
-              title="Deshacer último cambio en el tablero (Ctrl+Z)"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#d4a84b]/45 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] text-[11px] font-bold transition-colors"
-            >
-              <i className="ph-bold ph-arrow-u-up-left text-xs"></i>
-            </button>
-          )}
-
+          {/* 3. Direct 1-click actions: Save, Sidebar */}
           {activeMap && (
             <button
               type="button"
@@ -2058,15 +2312,6 @@ export default function TacticalMapModal({
             }`}
           >
             <i className="ph-bold ph-users-three text-xs"></i>
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7a1c1c] hover:bg-[#991b1b] text-white text-xs font-bold transition-colors ml-0.5"
-          >
-            <i className="ph-bold ph-x text-xs"></i>
-            <span className="hidden sm:inline">Cerrar</span>
           </button>
         </div>
       </div>
@@ -2414,10 +2659,614 @@ export default function TacticalMapModal({
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
           className={`flex-1 min-w-0 relative overflow-hidden flex items-center justify-center bg-[#090604] ${
-            spacePressed ? 'cursor-grab active:cursor-grabbing' : (isAreaTool || isBrushTool) ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+            spacePressed ? 'cursor-grab active:cursor-grabbing' : (isAreaTool || isBrushTool || isWallTool || isPingTool) ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
           style={{ touchAction: 'none' }}
         >
+          {/* Floating Photoshop-style vertical Tool Palette (left edge of map) */}
+          {activeMap && (() => {
+            const activeAreaMeta = AREA_TOOLS.find(a => a.id === tool) || AREA_TOOLS.find(a => a.id === lastAreaTool) || AREA_TOOLS[0];
+            const terrainBrushes = DM_BRUSH_TOOLS.filter(b => b.id !== 'fog');
+            const activeTerrainMeta = terrainBrushes.find(b => b.id === tool)
+              || (tool === 'eraser' ? { id: 'eraser', label: 'Borrar casilla', icon: 'ph-eraser' } : null)
+              || terrainBrushes.find(b => b.id === lastTerrainTool)
+              || terrainBrushes[0];
+            const isTerrainGroupActive = terrainBrushes.some(b => b.id === tool) || tool === 'eraser';
+            const hasGrid = cfg.grid.type !== 'none';
+
+            const keyBadgeCls = altPressed
+              ? 'bg-[#facc15] text-[#1a0e05] shadow-md scale-110 opacity-100 px-1 py-px rounded font-black text-[8.5px]'
+              : 'text-current opacity-50 font-bold text-[8px]';
+
+            return (
+              <div
+                ref={paletteRef}
+                onPointerDown={e => e.stopPropagation()}
+                onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}
+                className="absolute left-3 top-1/2 -translate-y-1/2 z-[38] flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-[#1a1109]/95 border border-[#8b6914]/65 shadow-2xl backdrop-blur-md"
+              >
+                {/* 1. Move / Select Tokens (V) */}
+                <button
+                  type="button"
+                  onClick={() => selectTool('move')}
+                  title="Mover y seleccionar peanas (V · o Clic derecho con cualquier herramienta)"
+                  className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                    tool === 'move'
+                      ? 'bg-[#d4a84b] text-[#1a0e05] shadow-md ring-1 ring-[#f2e0b6]/60'
+                      : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                  }`}
+                >
+                  <i className="ph-bold ph-cursor text-lg"></i>
+                  <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>V</span>
+                </button>
+
+                {/* 2. Measure & Spell AoE group (R) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isAreaTool) {
+                        setTool(lastAreaTool);
+                        setOpenFlyout('measure');
+                      } else {
+                        setOpenFlyout(f => (f === 'measure' ? null : 'measure'));
+                      }
+                    }}
+                    title={`Medir y Áreas de Conjuro: ${activeAreaMeta.label} (R · 2× R abre menú · Shift+R cicla)`}
+                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                      isAreaTool
+                        ? 'bg-[#1a3a6b] text-[#e0f2fe] shadow-md ring-1 ring-[#38bdf8]/75'
+                        : openFlyout === 'measure'
+                          ? 'bg-[#3d2512] text-[#f2d08b]'
+                          : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className={`ph-bold ${activeAreaMeta.icon} text-lg`} style={isAreaTool ? { color: '#7dd3fc' } : undefined}></i>
+                    <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>R</span>
+                    {pinnedAreas.length > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#f97316] text-white text-[9px] font-black flex items-center justify-center">
+                        {pinnedAreas.length}
+                      </span>
+                    )}
+                    <span
+                      className="absolute bottom-1 right-1 w-0 h-0 border-l-[5px] border-l-transparent border-b-[5px] border-b-current opacity-65"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {openFlyout === 'measure' && (
+                    <div className="absolute left-full top-0 ml-2.5 w-56 rounded-xl bg-[#1a1109]/98 border border-[#8b6914]/70 shadow-2xl p-1.5 text-xs backdrop-blur-md">
+                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
+                        <span>Medir y Áreas</span>
+                        <span className="font-mono text-[9.5px] opacity-75">R · 1–5</span>
+                      </div>
+                      {AREA_TOOLS.map((at, idx) => (
+                        <button
+                          key={at.id}
+                          type="button"
+                          onClick={() => selectTool(at.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                            tool === at.id
+                              ? 'bg-[#1a3a6b] text-[#e0f2fe]'
+                              : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <i className={`ph-bold ${at.icon} text-sm`} style={{ color: tool === at.id ? '#7dd3fc' : at.color }}></i>
+                            <span>{at.label}</span>
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            {tool === at.id && <i className="ph-bold ph-check text-xs"></i>}
+                            <span className="font-mono text-[9.5px] opacity-55">{idx + 1}</span>
+                          </span>
+                        </button>
+                      ))}
+                      {pinnedAreas.length > 0 && (
+                        <>
+                          <button
+                        type="button"
+                        onClick={handleToggleShowWallsToPlayers}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[#2c1a0e] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-[#f2e0b6] font-bold">
+                          <i className="ph-bold ph-wall text-sm text-[#fb923c]"></i>
+                          <span>Mostrar líneas de muro a PJ</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          showWallsToPlayers ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                        }`}>
+                          {showWallsToPlayers ? 'SÍ' : 'NO'}
+                        </span>
+                      </button>
+                      <div className="my-1 border-t border-[#8b6914]/30" />
+                          <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
+                            <span>Fijadas ({pinnedAreas.length})</span>
+                            <button
+                              type="button"
+                              onClick={() => updatePinnedAreas([])}
+                              className="text-[#fca5a5] hover:underline normal-case font-bold"
+                            >
+                              Borrar todas
+                            </button>
+                          </div>
+                          <div className="max-h-28 overflow-y-auto space-y-0.5 px-1">
+                            {pinnedAreas.map(pa => (
+                              <div key={pa.id} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-[#2c1a0e]/70 text-[10.5px]">
+                                <span className="truncate text-[#f2e0b6] font-bold flex items-center gap-1.5">
+                                  <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: pa.color }} />
+                                  {pa.label || (AREA_TOOLS.find(t => t.id === pa.kind)?.label || 'Área')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => updatePinnedAreas(cur => cur.filter(x => x.id !== pa.id))}
+                                  className="text-[#fca5a5] hover:text-white px-1"
+                                  title="Quitar área fijada"
+                                >
+                                  <i className="ph-bold ph-x text-[10px]"></i>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                      {ruler && (
+                        <>
+                          <button
+                        type="button"
+                        onClick={handleToggleShowWallsToPlayers}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[#2c1a0e] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-[#f2e0b6] font-bold">
+                          <i className="ph-bold ph-wall text-sm text-[#fb923c]"></i>
+                          <span>Mostrar líneas de muro a PJ</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          showWallsToPlayers ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                        }`}>
+                          {showWallsToPlayers ? 'SÍ' : 'NO'}
+                        </span>
+                      </button>
+                      <div className="my-1 border-t border-[#8b6914]/30" />
+                          <button
+                            type="button"
+                            onClick={() => { setRuler(null); setOpenFlyout(null); }}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold transition-colors"
+                          >
+                            <i className="ph-bold ph-trash text-sm"></i>
+                            <span>Quitar área actual</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Fog of War group (F) */}
+                {hasGrid && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (tool !== 'fog') {
+                          setTool('fog');
+                          setOpenFlyout('fog');
+                        } else {
+                          setOpenFlyout(f => (f === 'fog' ? null : 'fog'));
+                        }
+                      }}
+                      title="Niebla de Guerra (F · 2× F abre menú · [ ] tamaño pincel)"
+                      className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                        tool === 'fog'
+                          ? 'bg-[#4a1c6b] text-[#f3e8ff] shadow-md ring-1 ring-[#c084fc]/80'
+                          : openFlyout === 'fog'
+                            ? 'bg-[#3d2512] text-[#f2d08b]'
+                            : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-cloud-fog text-lg" style={tool === 'fog' ? { color: '#e9d5ff' } : undefined}></i>
+                      <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>F</span>
+                      <span
+                        className="absolute bottom-1 right-1 w-0 h-0 border-l-[5px] border-l-transparent border-b-[5px] border-b-current opacity-65"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {openFlyout === 'fog' && (
+                      <div className="absolute left-full top-0 ml-2.5 w-52 rounded-xl bg-[#1a1109]/98 border border-[#8b6914]/70 shadow-2xl p-1.5 text-xs backdrop-blur-md">
+                        <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
+                          <span>Niebla de Guerra</span>
+                          <span className="font-mono text-[9.5px] opacity-75">F · 1–3</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => selectTool('fog')}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                            tool === 'fog' ? 'bg-[#4a1c6b] text-[#f3e8ff]' : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <i className="ph-bold ph-cloud-fog text-sm text-[#c084fc]"></i>
+                            <span>Pincel de Niebla</span>
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            {tool === 'fog' && <i className="ph-bold ph-check text-xs"></i>}
+                            <span className="font-mono text-[9.5px] opacity-55">1</span>
+                          </span>
+                        </button>
+                        <div className="grid grid-cols-2 gap-1 px-1 pt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => { handleCoverAllFog(); setOpenFlyout(null); }}
+                            className="px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#f2d08b] font-bold text-[10.5px] transition-colors"
+                          >
+                            Cubrir <span className="font-mono opacity-55">2</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { handleRevealAllFog(); setOpenFlyout(null); }}
+                            className="px-2 py-1.5 rounded-lg bg-[#1a5c2a]/80 hover:bg-[#1a5c2a] border border-[#4ade80]/40 text-white font-bold text-[10.5px] transition-colors"
+                          >
+                            Revelar <span className="font-mono opacity-70">3</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 4. Tactical Terrain group (T): Difficult, Cover ½, Cover ¾, Elevation, Eraser */}
+                {hasGrid && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isTerrainGroupActive) {
+                          setTool(lastTerrainTool);
+                          setOpenFlyout('terrain');
+                        } else {
+                          setOpenFlyout(f => (f === 'terrain' ? null : 'terrain'));
+                        }
+                      }}
+                      title={`Terreno Táctico: ${activeTerrainMeta.label} (T · 2× T abre menú · Shift+T cicla · [ ] tamaño)`}
+                      className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                        isTerrainGroupActive
+                          ? 'bg-[#7c2d12] text-[#ffedd5] shadow-md ring-1 ring-[#fb923c]/80'
+                          : openFlyout === 'terrain'
+                            ? 'bg-[#3d2512] text-[#f2d08b]'
+                            : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                      }`}
+                    >
+                      <i className={`ph-bold ${activeTerrainMeta.icon} text-lg`}></i>
+                      <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>T</span>
+                      <span
+                        className="absolute bottom-1 right-1 w-0 h-0 border-l-[5px] border-l-transparent border-b-[5px] border-b-current opacity-65"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {openFlyout === 'terrain' && (
+                      <div className="absolute left-full top-0 ml-2.5 w-60 rounded-xl bg-[#1a1109]/98 border border-[#8b6914]/70 shadow-2xl p-1.5 text-xs backdrop-blur-md">
+                        <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
+                          <span>Terreno Táctico</span>
+                          <span className="font-mono text-[9.5px] opacity-75">T · 1–5</span>
+                        </div>
+                        {terrainBrushes.map((bt, idx) => (
+                          <div key={bt.id} className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => selectTool(bt.id)}
+                              title={bt.desc}
+                              className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                                tool === bt.id
+                                  ? 'bg-[#7c2d12] text-[#ffedd5]'
+                                  : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2">
+                                <i className={`ph-bold ${bt.icon} text-sm`}></i>
+                                <span>{bt.label}</span>
+                              </span>
+                              <span className="flex items-center gap-1.5">
+                                {tool === bt.id && <i className="ph-bold ph-check text-xs"></i>}
+                                <span className="font-mono text-[9.5px] opacity-55">{idx + 1}</span>
+                              </span>
+                            </button>
+                            {bt.id === 'elevation' && (
+                              <select
+                                value={elevationValue}
+                                onClick={e => e.stopPropagation()}
+                                onChange={e => {
+                                  setElevationValue(parseInt(e.target.value, 10) || 0);
+                                  selectTool('elevation');
+                                }}
+                                className="bg-[#2c1a0e] border border-[#34d399]/50 rounded-md px-1.5 py-1 text-[10.5px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
+                              >
+                                {[5, 10, 15, 20, 30, -5, -10, -20].map(v => (
+                                  <option key={v} value={v} className="bg-[#2c1a0e] text-[#f2e0b6]">
+                                    {v > 0 ? `+${v}ft` : `${v}ft`}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        ))}
+                        <button
+                        type="button"
+                        onClick={handleToggleShowWallsToPlayers}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[#2c1a0e] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-[#f2e0b6] font-bold">
+                          <i className="ph-bold ph-wall text-sm text-[#fb923c]"></i>
+                          <span>Mostrar líneas de muro a PJ</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          showWallsToPlayers ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                        }`}>
+                          {showWallsToPlayers ? 'SÍ' : 'NO'}
+                        </span>
+                      </button>
+                      <div className="my-1 border-t border-[#8b6914]/30" />
+                        <button
+                          type="button"
+                          onClick={() => selectTool('eraser')}
+                          title="Borrar todas las capas (niebla, terreno, cobertura y altura) de una casilla"
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                            tool === 'eraser'
+                              ? 'bg-[#7a1c1c] text-white'
+                              : 'text-[#fca5a5] hover:bg-[#2c1a0e]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <i className="ph-bold ph-eraser text-sm"></i>
+                            <span>Limpiar casilla</span>
+                          </span>
+                          {tool === 'eraser' && <i className="ph-bold ph-check text-xs"></i>}
+                        </button>
+                        <div className="px-2 pt-1.5 pb-0.5 text-[10px] text-[#a08060] leading-snug">
+                          Clic der. vuelve a Mover peanas
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 5. Walls, Doors & Climbable Barriers group (B) */}
+                {(() => {
+                  const activeWallMeta = WALL_TOOLS.find(w => w.id === tool) || WALL_TOOLS.find(w => w.id === lastWallTool) || WALL_TOOLS[0];
+                  return (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isWallTool) {
+                            setTool(lastWallTool);
+                            setDraftWall(null);
+                            setOpenFlyout('walls');
+                          } else {
+                            setOpenFlyout(f => (f === 'walls' ? null : 'walls'));
+                          }
+                        }}
+                        title={`Muros, Puertas y Escalables: ${activeWallMeta.label} (B · 2× B abre menú · Shift+B cicla)`}
+                        className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                          isWallTool
+                            ? 'bg-[#7c2d12] text-[#ffedd5] shadow-md ring-1 ring-[#fb923c]/80'
+                            : openFlyout === 'walls'
+                              ? 'bg-[#3d2512] text-[#f2d08b]'
+                              : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                        }`}
+                      >
+                        <i className={`ph-bold ${activeWallMeta.icon} text-lg`} style={isWallTool ? { color: activeWallMeta.color } : undefined}></i>
+                        <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>B</span>
+                        {walls.length > 0 && (
+                          <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#ea580c] text-white text-[9px] font-black flex items-center justify-center">
+                            {walls.length}
+                          </span>
+                        )}
+                        <span
+                          className="absolute bottom-1 right-1 w-0 h-0 border-l-[5px] border-l-transparent border-b-[5px] border-b-current opacity-65"
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      {openFlyout === 'walls' && (
+                        <div className="absolute left-full top-0 ml-2.5 w-60 rounded-xl bg-[#1a1109]/98 border border-[#8b6914]/70 shadow-2xl p-1.5 text-xs backdrop-blur-md">
+                          <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#a08060] flex items-center justify-between">
+                            <span>Muros y Barreras</span>
+                            <span className="font-mono text-[9.5px] opacity-75">B · 1–4</span>
+                          </div>
+                          {WALL_TOOLS.map((wt, idx) => (
+                            <div key={wt.id} className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => selectTool(wt.id)}
+                                title={wt.desc}
+                                className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg font-bold transition-colors ${
+                                  tool === wt.id
+                                    ? wt.id === 'wall-eraser' ? 'bg-[#7a1c1c] text-white' : 'bg-[#7c2d12] text-[#ffedd5]'
+                                    : 'text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <i className={`ph-bold ${wt.icon} text-sm`} style={{ color: wt.color }}></i>
+                                  <span>{wt.label}</span>
+                                </span>
+                                <span className="flex items-center gap-1.5">
+                                  {tool === wt.id && <i className="ph-bold ph-check text-xs"></i>}
+                                  <span className="font-mono text-[9.5px] opacity-55">{idx + 1}</span>
+                                </span>
+                              </button>
+                              {wt.id === 'climbable' && (
+                                <select
+                                  value={climbDc}
+                                  onClick={e => e.stopPropagation()}
+                                  onChange={e => {
+                                    setClimbDc(parseInt(e.target.value, 10) || 0);
+                                    selectTool('climbable');
+                                  }}
+                                  title="CD de Atletismo de referencia (solo visible para el DM)"
+                                  className="bg-[#2c1a0e] border border-[#34d399]/50 rounded-md px-1.5 py-1 text-[10.5px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
+                                >
+                                  <option value={0} className="bg-[#2c1a0e] text-[#f2e0b6]">Sin CD</option>
+                                  {[10, 12, 13, 15, 17, 18, 20, 22, 25].map(dc => (
+                                    <option key={dc} value={dc} className="bg-[#2c1a0e] text-[#f2e0b6]">CD {dc}</option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          ))}
+                          <div className="my-1 border-t border-[#8b6914]/30" />
+                          <button
+                            type="button"
+                            onClick={handleToggleShowWallsToPlayers}
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] transition-colors text-[11px]"
+                            title="Si tu mapa ya tiene paredes dibujadas, déjalo en NO para que los muros sean invisibles a los jugadores pero bloqueen el movimiento"
+                          >
+                            <span className="font-bold text-[#d4b895]">Muros visibles a PJ</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                              showWallsToPlayers ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                            }`}>{showWallsToPlayers ? 'SÍ' : 'NO'}</span>
+                          </button>
+                          {walls.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                pushDmUndo({ kind: 'walls', prevWalls: [...(wallsRef.current || [])] });
+                                updateWalls([], { syncNow: true });
+                                setOpenFlyout(null);
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-1.5 mt-0.5 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold text-[11px] transition-colors"
+                            >
+                              <i className="ph-bold ph-trash text-xs"></i>
+                              <span>Borrar todos ({walls.length})</span>
+                            </button>
+                          )}
+                          <div className="px-2 pt-1.5 pb-0.5 text-[10px] text-[#a08060] leading-snug">
+                            Clic encadena · Clic der. corta trazo · Shift libre
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* 6. Ping / Señalar (Alt + clic) */}
+                <button
+                  type="button"
+                  onClick={() => selectTool(tool === 'ping' ? 'move' : 'ping')}
+                  title="Señalar / Ping en el mapa para todos (Alt + clic en cualquier modo)"
+                  className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                    tool === 'ping'
+                      ? 'bg-[#854d0e] text-[#fef08a] shadow-md ring-1 ring-[#facc15]/80'
+                      : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                  }`}
+                >
+                  <i className="ph-bold ph-broadcast text-lg"></i>
+                  <span className={`absolute top-0.5 left-0.5 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>Alt</span>
+                </button>
+
+                <div className="w-6 h-px bg-[#8b6914]/35 my-0.5" />
+
+                {/* Quick utilities: Lock Map (L), Toggle Terrain Visibility, Undo (Ctrl+Z) */}
+                <button
+                  type="button"
+                  onClick={() => setMapLocked(v => !v)}
+                  title={mapLocked ? 'Mapa fijo — clic para permitir arrastrar el fondo (L · o mantén Espacio)' : 'Mapa libre — clic para fijar el fondo (L)'}
+                  className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                    mapLocked
+                      ? 'bg-[#3d2512] text-[#d4a84b] border border-[#8b6914]/45'
+                      : 'text-[#a08060] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                  }`}
+                >
+                  <i className={`ph-bold ${mapLocked ? 'ph-lock-simple' : 'ph-lock-simple-open'} text-base`}></i>
+                  <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>L</span>
+                </button>
+
+                {hasGrid && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTerrainLayers(v => !v)}
+                    title={showTerrainLayers ? 'Ocultar capas de terreno (C · no afecta a la Niebla)' : 'Mostrar capas de terreno (C)'}
+                    className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                      showTerrainLayers
+                        ? 'text-[#fbbf24] hover:bg-[#2c1a0e]'
+                        : 'text-[#786148] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className={`ph-bold ${showTerrainLayers ? 'ph-mountains' : 'ph-eye-slash'} text-base`}></i>
+                    <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>C</span>
+                  </button>
+                )}
+
+                {walls.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowWallsDm(v => !v)}
+                    title={showWallsDm ? 'Ocultar líneas de muros en tu vista de DM (O · siguen activos)' : 'Mostrar líneas de muros en tu vista de DM (O)'}
+                    className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                      showWallsDm
+                        ? 'text-[#fb923c] hover:bg-[#2c1a0e]'
+                        : 'text-[#786148] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className={`ph-bold ${showWallsDm ? 'ph-wall' : 'ph-eye-slash'} text-base`}></i>
+                    <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>O</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={dmUndoCount === 0}
+                  onClick={handleDmUndo}
+                  title={dmUndoCount > 0 ? `Deshacer último cambio (${dmUndoCount}) · Ctrl+Z` : 'Nada que deshacer (Ctrl+Z)'}
+                  className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                    dmUndoCount > 0
+                      ? 'text-[#f2d08b] hover:bg-[#2c1a0e]'
+                      : 'text-[#6b533b]/45 cursor-not-allowed'
+                  }`}
+                >
+                  <i className="ph-bold ph-arrow-u-up-left text-base"></i>
+                  {altPressed && (
+                    <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1 py-px rounded bg-[#facc15] text-[#1a0e05] font-mono text-[7.5px] font-black leading-none shadow pointer-events-none whitespace-nowrap">
+                      ^Z
+                    </span>
+                  )}
+                  {dmUndoCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#d4a84b] text-[#1a0e05] text-[8.5px] font-black flex items-center justify-center">
+                      {dmUndoCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Compact floating zoom pill (bottom-left of viewport) */}
+          {activeMap && (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              className="absolute bottom-3 left-3 z-30 inline-flex items-center bg-[#1a1109]/92 border border-[#8b6914]/55 rounded-xl overflow-hidden shadow-xl text-[11px] backdrop-blur-sm"
+            >
+              <button
+                type="button"
+                onClick={() => setZoom(z => Math.max(0.6, +(z / 1.2).toFixed(2)))}
+                className="px-2 py-1.5 text-[#f2d08b] hover:bg-[#2c1a0e] font-bold transition-colors"
+                title="Alejar zoom"
+              >−</button>
+              <button
+                type="button"
+                onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}
+                className="px-2 py-1.5 font-mono text-[10.5px] text-[#f2e0b6] hover:bg-[#2c1a0e] transition-colors"
+                title="Restablecer zoom al 100% y centrar mapa"
+              >{Math.round(zoom * 100)}%</button>
+              <button
+                type="button"
+                onClick={() => setZoom(z => Math.min(4.5, +(z * 1.2).toFixed(2)))}
+                className="px-2 py-1.5 text-[#f2d08b] hover:bg-[#2c1a0e] font-bold transition-colors"
+                title="Acercar zoom"
+              >+</button>
+            </div>
+          )}
+
           {/* Compact floating terrain legend & toggle (never hides Fog of War) */}
           {activeMap && (
             <TacticalTerrainLegend
@@ -2444,14 +3293,14 @@ export default function TacticalMapModal({
             </div>
           )}
 
-          {/* Floating contextual pill when a measurement or DM brush tool is active */}
+          {/* Floating contextual pill when a measurement, ping or DM brush tool is active */}
           {(tool !== 'move' || ruler) && activeMap && (() => {
             const activeArea = AREA_TOOLS.find(a => a.id === tool);
-            const activeBrush = DM_BRUSH_TOOLS.find(b => b.id === tool);
+            const activeBrush = DM_BRUSH_TOOLS.find(b => b.id === tool) || (tool === 'eraser' ? { id: 'eraser', label: 'Limpiar casilla', icon: 'ph-eraser' } : null);
             return (
               <div
                 onPointerDown={e => e.stopPropagation()}
-                className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-[11px] backdrop-blur-sm"
+                className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 flex-wrap justify-center max-w-[85%] px-2.5 py-1.5 rounded-full bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-[11px] backdrop-blur-sm"
               >
                 {activeArea && (
                   <span className="inline-flex items-center gap-1.5 font-bold text-[#e0f2fe]">
@@ -2459,12 +3308,100 @@ export default function TacticalMapModal({
                     <span>{activeArea.label}</span>
                   </span>
                 )}
+                {tool === 'ping' && (
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#fef08a]">
+                    <i className="ph-bold ph-broadcast text-xs text-[#facc15]"></i>
+                    <span>Señalar / Ping · clic en el mapa</span>
+                  </span>
+                )}
+                {isWallTool && (() => {
+                  const wt = WALL_TOOLS.find(x => x.id === tool) || WALL_TOOLS[0];
+                  return (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[#ffedd5]">
+                        <i className={`ph-bold ${wt.icon} text-xs`} style={{ color: wt.color }}></i>
+                        <span>{wt.label}</span>
+                      </span>
+                      {tool === 'climbable' && (
+                        <select
+                          value={climbDc}
+                          onChange={e => setClimbDc(parseInt(e.target.value, 10) || 0)}
+                          title="CD de Atletismo de referencia (solo visible para el DM)"
+                          className="bg-[#2c1a0e] border border-[#34d399]/55 rounded-full px-2 py-0.5 text-[10px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
+                        >
+                          <option value={0} className="bg-[#2c1a0e] text-[#f2e0b6]">Sin CD</option>
+                          {[10, 12, 13, 15, 17, 18, 20, 22, 25].map(dc => (
+                            <option key={dc} value={dc} className="bg-[#2c1a0e] text-[#f2e0b6]">Atletismo CD {dc}</option>
+                          ))}
+                        </select>
+                      )}
+                      {isWallDrawTool && cfg.grid.type !== 'none' && (
+                        <button
+                          type="button"
+                          onClick={() => setWallSnapToVertex(v => !v)}
+                          title="Ajustar puntos a las esquinas de la cuadrícula (mantén Shift para trazo libre)"
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold transition-colors ${
+                            wallSnapToVertex
+                              ? 'bg-[#5c3317] border-[#d4a84b]/60 text-[#f2d08b]'
+                              : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#a08060]'
+                          }`}
+                        >
+                          Esquinas: {wallSnapToVertex ? 'ON' : 'OFF'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleToggleShowWallsToPlayers}
+                        title="Mostrar u ocultar líneas de muro sólido a los jugadores (siempre bloquean)"
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-bold transition-colors ${
+                          showWallsToPlayers
+                            ? 'bg-[#1a5c2a] border-[#4ade80]/50 text-white'
+                            : 'bg-[#2c1a0e] border-[#8b6914]/40 text-[#c9a96e]'
+                        }`}
+                      >
+                        PJ ven muros: {showWallsToPlayers ? 'SÍ' : 'NO'}
+                      </button>
+                      {draftWall && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftWall(null)}
+                          className="px-2 py-0.5 rounded-full bg-[#3d2512] hover:bg-[#5c3317] border border-[#d4a84b]/45 text-[#f2d08b] font-bold text-[10px]"
+                        >
+                          Cortar trazo
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
                 {activeBrush && (
                   <>
                     <span className="inline-flex items-center gap-1.5 font-bold text-[#f3e8ff]">
                       <i className={`ph-bold ${activeBrush.icon} text-xs text-[#c084fc]`}></i>
                       <span>{activeBrush.label}</span>
                     </span>
+                    {tool !== 'eraser' && (
+                      <div className="inline-flex items-center rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 overflow-hidden text-[10px]">
+                        {[
+                          { id: 'auto', label: 'Auto', title: 'Alterna automáticamente: pinta si está vacía, borra si ya tiene la capa' },
+                          { id: 'paint', label: 'Pintar', title: 'Siempre pintar esta capa' },
+                          { id: 'erase', label: 'Borrar', title: 'Siempre quitar esta capa (o mantén Shift+clic)' },
+                        ].map(m => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setBrushMode(m.id)}
+                            title={m.title}
+                            className={`px-1.5 py-0.5 font-bold transition-colors ${
+                              brushMode === m.id
+                                ? m.id === 'erase' ? 'bg-[#991b1b] text-white' : 'bg-[#d4a84b] text-[#1a0e05]'
+                                : 'text-[#c9a96e] hover:text-white'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <div className="inline-flex items-center rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 overflow-hidden text-[10px]">
                       {[1, 2, 3].map(sz => (
                         <button
@@ -2559,14 +3496,19 @@ export default function TacticalMapModal({
                   </button>
                 )}
                 {tool !== 'move' && (
-                  <button
-                    type="button"
-                    onClick={() => setTool('move')}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] font-bold text-[10px]"
-                  >
-                    <i className="ph-bold ph-check text-[10px]"></i>
-                    <span>Listo</span>
-                  </button>
+                  <>
+                    <span className="hidden md:inline text-[9.5px] text-[#a08060] pl-1 border-l border-[#8b6914]/35">
+                      Clic der. → Mover
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTool('move')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] font-bold text-[10px]"
+                    >
+                      <i className="ph-bold ph-check text-[10px]"></i>
+                      <span>Listo</span>
+                    </button>
+                  </>
                 )}
               </div>
             );
@@ -2742,6 +3684,24 @@ export default function TacticalMapModal({
                   vh={refH}
                 />
 
+                {/* Tactical Walls, Doors & Climbable Barriers (toggleable anytime with O) */}
+                {showWallsDm && (
+                  <TacticalWallsOverlaySvg
+                    walls={walls}
+                    draftWall={draftWall}
+                    vw={refW}
+                    vh={refH}
+                    isDm={true}
+                    showWallsToPlayers={showWallsToPlayers}
+                    eraserActive={tool === 'wall-eraser'}
+                    hitWallIds={dragWallCheck.hitWallIds}
+                    climbWallIds={dragWallCheck.climbWallIds}
+                    onToggleWallOpen={handleToggleWallOpen}
+                    onDeleteWall={handleDeleteWall}
+                    onWallContextMenu={tool === 'move' ? ((e, wallId) => handleViewportContextMenu(e, null, wallId)) : null}
+                  />
+                )}
+
                 {/* Shared Animated Ping Beacon */}
                 <MapPingOverlaySvg ping={activePing} vw={refW} vh={refH} />
 
@@ -2791,29 +3751,43 @@ export default function TacticalMapModal({
                     className="absolute inset-0 w-full h-full pointer-events-none z-[25]"
                   >
                     {(() => {
-                      const pts = [
-                        { x: draggingToken.startX * refW, y: draggingToken.startY * refH },
-                        ...(draggingToken.waypoints || []).map(w => ({ x: w.x * refW, y: w.y * refH })),
-                        { x: draggingToken.curX * refW, y: draggingToken.curY * refH },
-                      ];
+                      const pts = effectiveDragPath.map(p => ({ x: p.x * refW, y: p.y * refH }));
+                      if (pts.length < 2) return null;
                       const polyStr = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
                       const lastSegA = pts[pts.length - 2];
                       const lastSegB = pts[pts.length - 1];
                       const mx = (lastSegA.x + lastSegB.x) / 2;
                       const my = (lastSegA.y + lastSegB.y) / 2;
-                      const boxW = Math.max(118, dragMeasure.label.length * 7.2 + 18);
+                      const strokeColor = dragWallCheck.blocked
+                        ? '#f87171'
+                        : dragWallCheck.climbCrossings > 0
+                          ? '#34d399'
+                          : dragWallCheck.routed
+                            ? '#38bdf8'
+                            : (dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15');
+                      const textFill = dragWallCheck.blocked
+                        ? '#fecaca'
+                        : dragWallCheck.routed
+                          ? '#bae6fd'
+                          : '#fef08a';
+                      const labelText = dragWallCheck.blocked
+                        ? `Cruza barrera (DM) · ${dragMeasure.label}`
+                        : dragWallCheck.routed
+                          ? `Rodeo · ${dragMeasure.label}`
+                          : dragMeasure.label;
+                      const boxW = Math.max(122, labelText.length * 7.2 + 18);
                       return (
                         <g>
                           <polyline
                             points={polyStr}
                             fill="none"
-                            stroke={dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15'}
+                            stroke={strokeColor}
                             strokeWidth="3"
                             strokeDasharray="8 5"
                             strokeLinejoin="round"
                           />
                           {pts.slice(0, -1).map((pt, i) => (
-                            <circle key={i} cx={pt.x} cy={pt.y} r={i === 0 ? 5 : 4} fill={i === 0 ? '#facc15' : '#38bdf8'} opacity="0.9" />
+                            <circle key={i} cx={pt.x} cy={pt.y} r={i === 0 ? 5 : 4} fill={i === 0 ? strokeColor : '#38bdf8'} opacity="0.9" />
                           ))}
                           <rect
                             x={mx - boxW / 2}
@@ -2822,18 +3796,18 @@ export default function TacticalMapModal({
                             height="22"
                             rx="6"
                             fill="rgba(26,14,5,0.92)"
-                            stroke={dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15'}
+                            stroke={strokeColor}
                             strokeWidth="1.2"
                           />
                           <text
                             x={mx}
                             y={my - 11}
                             textAnchor="middle"
-                            fill="#fef08a"
+                            fill={textFill}
                             fontSize="11.5"
                             fontWeight="800"
                           >
-                            {dragMeasure.label}
+                            {labelText}
                           </text>
                         </g>
                       );
@@ -3011,84 +3985,383 @@ export default function TacticalMapModal({
           {contextMenu && (() => {
             const targetC = contextMenu.creatureId ? creatureMap.get(contextMenu.creatureId) : null;
             const targetPos = contextMenu.creatureId ? placements[contextMenu.creatureId] : null;
+            const targetWall = contextMenu.wallId ? walls.find(w => w.id === contextMenu.wallId) : null;
             const cellData = contextMenu.cellK ? (cellLayers[contextMenu.cellK] || {}) : {};
+            const QUICK_CONDS = ['Concentración', 'Derribado', 'Envenenado', 'Apresado', 'Cegado', 'Asustado', 'Aturdido', 'Invisible'];
+            const targetConds = targetC?.conditions || [];
+            const targetPb = targetC
+              ? (targetC.profBonus !== undefined && targetC.profBonus !== ''
+                ? (parseInt(targetC.profBonus, 10) || 2)
+                : (PROF_BONUS[Math.max(1, Math.min(20, parseInt(targetC.characterLevel, 10) || 1)) - 1] ?? 2))
+              : 2;
+            const applyCtxHp = (mode) => {
+              if (!targetC || !combatActions) return;
+              const amt = parseInt(ctxHpInput, 10);
+              if (!amt || amt <= 0) return;
+              if (mode === 'temp') {
+                combatActions.onUpdate?.(targetC.id, { tempHp: amt });
+              } else {
+                combatActions.onApplyHpChange?.(targetC.id, mode === 'dmg', amt);
+              }
+              setCtxHpInput('');
+            };
             return (
               <div
                 onPointerDown={e => e.stopPropagation()}
                 onContextMenu={e => e.preventDefault()}
                 style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-                className="absolute z-50 w-56 rounded-xl bg-[#1c120a]/98 border border-[#d4a84b]/65 shadow-2xl p-1.5 text-xs text-[#f2e0b6] backdrop-blur-md space-y-0.5"
+                className={`absolute z-50 rounded-xl bg-[#1c120a]/98 border border-[#d4a84b]/65 shadow-2xl p-2 text-xs text-[#f2e0b6] backdrop-blur-md space-y-1.5 ${
+                  targetC && targetPos ? 'w-[268px]' : targetWall ? 'w-[248px]' : 'w-56'
+                }`}
               >
-                {targetC && targetPos ? (
+                {targetWall ? (
                   <>
-                    <div className="px-2 py-1 border-b border-[#8b6914]/35 flex items-center justify-between gap-2">
-                      <span className="font-cinzel font-bold text-[#f2d08b] truncate">{targetC.name}</span>
-                      <span className="text-[10px] font-mono text-[#c9a96e] flex-shrink-0">
-                        {targetC.currentHp ?? 0}/{targetC.maxHp ?? 0} PG
+                    <div className="px-1 pb-1.5 border-b border-[#8b6914]/35 flex items-center justify-between gap-2">
+                      <span className="font-cinzel font-bold text-[#f2d08b]">
+                        {targetWall.kind === 'door'
+                          ? 'Puerta'
+                          : targetWall.kind === 'climbable'
+                            ? 'Muro escalable'
+                            : 'Muro sólido'}
                       </span>
+                      <span className="text-[9.5px] font-bold text-[#a08060]">DM</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => { openCombatDrawer(targetC.id, 'combate'); setContextMenu(null); }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
-                    >
-                      <i className="ph-bold ph-sword text-sm text-[#d4a84b]"></i>
-                      <span>Abrir ficha de Combate</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setSelectedCreatureId(targetC.id); setAuraEditorOpen(true); setContextMenu(null); }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
-                    >
-                      <i className="ph-bold ph-circle-dashed text-sm text-[#facc15]"></i>
-                      <span>{targetPos.aura?.radiusFt ? `Editar Aura (${targetPos.aura.radiusFt} ft)` : 'Añadir Aura / Emanación'}</span>
-                    </button>
-                    <div className="px-2 py-1 flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-bold text-[#a08060]">Tamaño</span>
-                      <div className="inline-flex items-center rounded-md overflow-hidden border border-[#8b6914]/45 bg-[#2c1a0e]">
-                        {TOKEN_SIZES.map(sz => (
+
+                    {/* Change wall kind */}
+                    <div className="space-y-1">
+                      <div className="text-[9.5px] uppercase font-bold tracking-wider text-[#a08060] px-0.5">Tipo de barrera</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {[
+                          { id: 'wall', label: 'Muro', icon: 'ph-wall' },
+                          { id: 'door', label: 'Puerta', icon: 'ph-door' },
+                          { id: 'climbable', label: 'Escalable', icon: 'ph-ladder' },
+                        ].map(opt => (
                           <button
-                            key={sz.squares}
+                            key={opt.id}
                             type="button"
-                            onClick={() => { setTokenSize(targetC.id, sz.squares); setContextMenu(null); }}
-                            className={`px-1.5 py-0.5 text-[10px] font-bold ${
-                              (targetPos.size || 1) === sz.squares ? 'bg-[#d4a84b] text-[#1a0e05]' : 'text-[#c9a96e] hover:bg-[#3d2512]'
+                            onClick={() => handleUpdateWall(targetWall.id, {
+                              kind: opt.id,
+                              ...(opt.id !== 'climbable' ? { dc: null } : {}),
+                            })}
+                            className={`flex items-center justify-center gap-1 py-1 px-1 rounded-md border text-[10px] font-bold transition-colors ${
+                              (targetWall.kind || 'wall') === opt.id
+                                ? 'bg-[#7c2d12] border-[#fb923c] text-[#ffedd5]'
+                                : 'bg-[#2c1a0e] border-[#8b6914]/35 text-[#c9a96e] hover:bg-[#3d2512]'
                             }`}
                           >
-                            {sz.short}
+                            <i className={`ph-bold ${opt.icon} text-[11px]`}></i>
+                            <span>{opt.label}</span>
                           </button>
                         ))}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => { toggleTokenHidden(targetC.id); setContextMenu(null); }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
-                    >
-                      <i className={`ph-bold ${targetPos.hidden ? 'ph-eye text-[#4ade80]' : 'ph-eye-slash text-[#c9a96e]'} text-sm`}></i>
-                      <span>{targetPos.hidden ? 'Revelar a jugadores' : 'Ocultar a jugadores'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { handleCenterOnToken(targetC.id); setContextMenu(null); }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
-                    >
-                      <i className="ph-bold ph-crosshair text-sm text-[#38bdf8]"></i>
-                      <span>Centrar cámara aquí</span>
-                    </button>
-                    <div className="my-0.5 border-t border-[#8b6914]/30" />
-                    <button
-                      type="button"
-                      onClick={() => { removeFromBoard(targetC.id); setContextMenu(null); }}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#7a1c1c]/80 text-[#fca5a5] hover:text-white font-bold text-left"
-                    >
-                      <i className="ph-bold ph-trash text-sm"></i>
-                      <span>Quitar peana del mapa</span>
-                    </button>
+
+                    {/* Toggle Open / Closed for Door or Climbable */}
+                    {(targetWall.kind === 'door' || targetWall.kind === 'climbable') && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleWallOpen(targetWall.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border font-bold text-[11px] transition-colors ${
+                          targetWall.open
+                            ? 'bg-[#1a5c2a]/85 hover:bg-[#1f6e33] border-[#4ade80]/50 text-white'
+                            : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#f2e0b6]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <i className={`ph-bold ${targetWall.open ? 'ph-lock-simple-open' : 'ph-lock-simple'} text-sm`}></i>
+                          <span>
+                            {targetWall.kind === 'door'
+                              ? (targetWall.open ? 'Puerta abierta' : 'Puerta cerrada')
+                              : (targetWall.open ? 'Escalada permitida (×2)' : 'Escalada bloqueada')}
+                          </span>
+                        </span>
+                        <span className="text-[9.5px] opacity-85">{targetWall.open ? 'Cerrar' : 'Abrir'}</span>
+                      </button>
+                    )}
+
+                    {/* Per-wall Athletics DC (DM reference only) */}
+                    {targetWall.kind === 'climbable' && (
+                      <div className="space-y-1 pt-0.5">
+                        <div className="flex items-center justify-between px-0.5">
+                          <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#a7f3d0]">
+                            Atletismo CD (solo DM)
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            max="35"
+                            placeholder="—"
+                            value={targetWall.dc || ''}
+                            onChange={e => {
+                              const val = parseInt(e.target.value, 10);
+                              handleUpdateWall(targetWall.id, { dc: Number.isFinite(val) && val > 0 ? val : null });
+                            }}
+                            className="w-12 text-center bg-[#2c1a0e] border border-[#34d399]/55 rounded px-1 py-0.5 text-[11px] font-mono font-bold text-[#a7f3d0] focus:outline-none"
+                          />
+                        </div>
+                        <div className="grid grid-cols-6 gap-1">
+                          {[0, 10, 12, 15, 18, 20].map(dc => (
+                            <button
+                              key={dc}
+                              type="button"
+                              onClick={() => handleUpdateWall(targetWall.id, { dc: dc > 0 ? dc : null })}
+                              className={`py-0.5 rounded border text-[10px] font-mono font-bold transition-colors ${
+                                (targetWall.dc || 0) === dc
+                                  ? 'bg-[#1a5c2a] border-[#34d399] text-white'
+                                  : 'bg-[#2c1a0e] border-[#8b6914]/35 text-[#c9a96e] hover:bg-[#3d2512]'
+                              }`}
+                            >
+                              {dc === 0 ? '—' : dc}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="pt-1 border-t border-[#8b6914]/30">
+                      <button
+                        type="button"
+                        onClick={() => { handleDeleteWall(targetWall.id); setContextMenu(null); }}
+                        className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-[#7a1c1c]/80 border border-[#7a1c1c]/45 text-[#fca5a5] hover:text-white font-bold text-[11px]"
+                      >
+                        <i className="ph-bold ph-trash text-xs"></i>
+                        <span>Borrar este muro</span>
+                      </button>
+                    </div>
+                  </>
+                ) : targetC && targetPos ? (
+                  <>
+                    {/* Header: Name, AC & HP */}
+                    <div className="px-1 pb-1.5 border-b border-[#8b6914]/35 flex items-center justify-between gap-2">
+                      <span className="font-cinzel font-bold text-[#f2d08b] truncate">{targetC.name}</span>
+                      <div className="flex items-center gap-1.5 flex-shrink-0 font-mono text-[10.5px]">
+                        {targetC.ac && (
+                          <span className="px-1.5 py-px rounded bg-[#2c1a0e] border border-[#8b6914]/45 text-[#d4b895]" title="Clase de Armadura">
+                            CA {targetC.ac}
+                          </span>
+                        )}
+                        <span className="font-bold text-[#f2e0b6]">
+                          {targetC.currentHp ?? 0}/{targetC.maxHp ?? 0}
+                          {(targetC.tempHp || 0) > 0 && <span className="text-[#7dd3fc]"> +{targetC.tempHp}</span>}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 1. Quick Damage / Heal / Temp HP */}
+                    {combatActions && (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min="1"
+                          autoFocus
+                          placeholder="PG"
+                          value={ctxHpInput}
+                          onChange={e => setCtxHpInput(e.target.value)}
+                          onKeyDown={e => { if (e.key === 'Enter') applyCtxHp('dmg'); }}
+                          className="w-14 text-center bg-[#2c1a0e] border border-[#8b6914]/55 rounded-lg px-1.5 py-1 text-xs font-mono font-bold text-[#f2e0b6] placeholder:text-[#8a6d50] focus:outline-none focus:border-[#d4a84b]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!ctxHpInput}
+                          onClick={() => applyCtxHp('dmg')}
+                          title="Aplicar daño (Enter)"
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-lg bg-[#7a1c1c] hover:bg-[#991b1b] text-white text-[10.5px] font-bold disabled:opacity-35 transition-colors"
+                        >
+                          <i className="ph-bold ph-sword text-[11px]"></i>
+                          <span>−Daño</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!ctxHpInput}
+                          onClick={() => applyCtxHp('heal')}
+                          title="Curar PG"
+                          className="flex-1 inline-flex items-center justify-center gap-1 py-1 px-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#1f6e33] text-white text-[10.5px] font-bold disabled:opacity-35 transition-colors"
+                        >
+                          <i className="ph-bold ph-heart text-[11px]"></i>
+                          <span>+Curar</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!ctxHpInput}
+                          onClick={() => applyCtxHp('temp')}
+                          title="Establecer PG temporales"
+                          className="inline-flex items-center justify-center py-1 px-1.5 rounded-lg bg-[#1a3a6b] hover:bg-[#1e4b8a] text-[#e0f2fe] text-[10px] font-bold disabled:opacity-35 transition-colors"
+                        >
+                          Temp
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 2. Quick Conditions + Concentration */}
+                    {combatActions?.onToggleCondition && (
+                      <div className="space-y-1 pt-0.5">
+                        <div className="grid grid-cols-2 gap-1">
+                          {QUICK_CONDS.map(cond => {
+                            const active = targetConds.includes(cond);
+                            const isConc = cond === 'Concentración';
+                            return (
+                              <button
+                                key={cond}
+                                type="button"
+                                onClick={() => combatActions.onToggleCondition(targetC.id, cond)}
+                                className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10.5px] font-bold text-left transition-colors truncate ${
+                                  active
+                                    ? isConc
+                                      ? 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]'
+                                      : 'bg-[#7c2d12] border-[#f59e0b] text-[#fef3c7]'
+                                    : 'bg-[#2c1a0e]/85 border-[#8b6914]/35 text-[#d4b895] hover:bg-[#3d2512] hover:text-[#f2e0b6]'
+                                }`}
+                              >
+                                <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[11px] flex-shrink-0`}></i>
+                                <span className="truncate">{cond}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {/* Extra active conditions outside the quick 8 */}
+                        {targetConds.filter(c => !QUICK_CONDS.includes(c)).length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {targetConds.filter(c => !QUICK_CONDS.includes(c)).map(cond => (
+                              <button
+                                key={cond}
+                                type="button"
+                                onClick={() => combatActions.onToggleCondition(targetC.id, cond)}
+                                title={`Quitar ${cond}`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#7c2d12] border border-[#f59e0b]/70 text-[#fef3c7] text-[9.5px] font-bold"
+                              >
+                                <span>{cond}</span>
+                                <i className="ph-bold ph-x text-[8px]"></i>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <select
+                          value=""
+                          onChange={e => {
+                            if (e.target.value) combatActions.onToggleCondition(targetC.id, e.target.value);
+                          }}
+                          className="w-full bg-[#2c1a0e] border border-[#8b6914]/40 rounded-md px-2 py-1 text-[10.5px] font-bold text-[#c9a96e] focus:outline-none focus:border-[#d4a84b]"
+                        >
+                          <option value="">+ Otro estado…</option>
+                          {CONDITIONS.filter(c => !QUICK_CONDS.includes(c) && !targetConds.includes(c)).map(c => (
+                            <option key={c} value={c} className="bg-[#1c120a] text-[#f2e0b6]">{c}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {/* 3. Quick 1-click Saving Throws */}
+                    <div className="pt-0.5">
+                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#a08060] mb-1 px-0.5">
+                        Salvación rápida (d20)
+                      </div>
+                      <div className="grid grid-cols-6 gap-1">
+                        {SAVE_STATS.map(({ key, label }) => {
+                          const score = parseInt(targetC.stats?.[key], 10);
+                          const hasScore = !Number.isNaN(score);
+                          const mod = hasScore ? Math.floor((score - 10) / 2) : null;
+                          const isProf = Boolean(targetC.savingThrowProfs?.[key]);
+                          const saveVal = mod !== null ? (isProf ? mod + targetPb : mod) : null;
+                          const saveStr = saveVal === null ? '—' : (saveVal >= 0 ? `+${saveVal}` : `${saveVal}`);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              disabled={saveVal === null}
+                              onClick={() => {
+                                if (saveVal === null) return;
+                                const notation = saveVal >= 0 ? `1d20+${saveVal}` : `1d20${saveVal}`;
+                                rollDice(notation, `Salvación ${label} — ${targetC.name}`);
+                                setContextMenu(null);
+                              }}
+                              title={hasScore ? `Tirar Salvación de ${label} (${saveStr})` : `${label} sin puntuar`}
+                              className={`py-1 px-0.5 rounded border text-center leading-tight transition-colors disabled:opacity-35 ${
+                                isProf
+                                  ? 'bg-[#1a3a6b]/70 hover:bg-[#1e4b8a] border-[#38bdf8]/55 text-[#e0f2fe]'
+                                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#f2e0b6]'
+                              }`}
+                            >
+                              <div className="text-[8px] font-bold opacity-80">{label}</div>
+                              <div className="text-[10px] font-mono font-black">{saveStr}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 4. Compact Token & Sheet Actions */}
+                    <div className="pt-1 border-t border-[#8b6914]/30 space-y-1">
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => { openCombatDrawer(targetC.id, 'combate'); setContextMenu(null); }}
+                          className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[11px]"
+                        >
+                          <i className="ph-bold ph-sword text-xs text-[#d4a84b]"></i>
+                          <span>Combate</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { openCombatDrawer(targetC.id, 'magia'); setContextMenu(null); }}
+                          className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[11px]"
+                        >
+                          <i className="ph-bold ph-magic-wand text-xs text-[#c084fc]"></i>
+                          <span>Magia</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 px-0.5">
+                        <span className="text-[10px] font-bold text-[#a08060]">Tamaño</span>
+                        <div className="inline-flex items-center rounded-md overflow-hidden border border-[#8b6914]/45 bg-[#2c1a0e]">
+                          {TOKEN_SIZES.map(sz => (
+                            <button
+                              key={sz.squares}
+                              type="button"
+                              onClick={() => { setTokenSize(targetC.id, sz.squares); setContextMenu(null); }}
+                              className={`px-1.5 py-0.5 text-[10px] font-bold ${
+                                (targetPos.size || 1) === sz.squares ? 'bg-[#d4a84b] text-[#1a0e05]' : 'text-[#c9a96e] hover:bg-[#3d2512]'
+                              }`}
+                            >
+                              {sz.short}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => { setSelectedCreatureId(targetC.id); setAuraEditorOpen(true); setContextMenu(null); }}
+                          title={targetPos.aura?.radiusFt ? `Editar Aura (${targetPos.aura.radiusFt} ft)` : 'Añadir Aura / Emanación'}
+                          className="flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg hover:bg-[#2c1a0e] border border-[#8b6914]/30 font-bold text-[10.5px] text-[#fde047]"
+                        >
+                          <i className="ph-bold ph-circle-dashed text-xs"></i>
+                          <span>{targetPos.aura?.radiusFt ? `${targetPos.aura.radiusFt}ft` : 'Aura'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { toggleTokenHidden(targetC.id); setContextMenu(null); }}
+                          title={targetPos.hidden ? 'Revelar peana a jugadores' : 'Ocultar peana a jugadores'}
+                          className="flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg hover:bg-[#2c1a0e] border border-[#8b6914]/30 font-bold text-[10.5px]"
+                        >
+                          <i className={`ph-bold ${targetPos.hidden ? 'ph-eye text-[#4ade80]' : 'ph-eye-slash text-[#c9a96e]'} text-xs`}></i>
+                          <span>{targetPos.hidden ? 'Revelar' : 'Ocultar'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { removeFromBoard(targetC.id); setContextMenu(null); }}
+                          title="Quitar peana del mapa"
+                          className="flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg hover:bg-[#7a1c1c]/80 border border-[#7a1c1c]/45 text-[#fca5a5] hover:text-white font-bold text-[10.5px]"
+                        >
+                          <i className="ph-bold ph-trash text-xs"></i>
+                          <span>Quitar</span>
+                        </button>
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <>
-                    <div className="px-2 py-1 border-b border-[#8b6914]/35 flex items-center justify-between text-[10.5px]">
+                    <div className="px-1.5 py-1 border-b border-[#8b6914]/35 flex items-center justify-between text-[10.5px]">
                       <span className="font-cinzel font-bold text-[#f2d08b]">
                         {contextMenu.coord ? `Casilla ${contextMenu.coord}` : 'Acciones del Mapa'}
                       </span>
@@ -3108,22 +4381,27 @@ export default function TacticalMapModal({
                       <i className="ph-bold ph-broadcast text-sm text-[#facc15]"></i>
                       <span>Enviar Ping aquí</span>
                     </button>
-                    <div className="px-2 py-1">
-                      <div className="text-[9.5px] uppercase font-bold text-[#a08060] mb-1">Medir / Plantilla</div>
-                      <div className="flex items-center gap-1">
-                        {AREA_TOOLS.map(at => (
-                          <button
-                            key={at.id}
-                            type="button"
-                            title={at.label}
-                            onClick={() => { setTool(at.id); setContextMenu(null); }}
-                            className="flex-1 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 flex items-center justify-center"
-                          >
-                            <i className={`ph-bold ${at.icon} text-xs`} style={{ color: at.color }}></i>
-                          </button>
-                        ))}
+                    {unplacedCreatures.length > 0 && (
+                      <div className="px-1 py-0.5">
+                        <select
+                          value=""
+                          onChange={e => {
+                            if (e.target.value) {
+                              placeCreature(e.target.value, { x: contextMenu.normX, y: contextMenu.normY });
+                              setContextMenu(null);
+                            }
+                          }}
+                          className="w-full bg-[#2c1a0e] border border-[#d4a84b]/45 rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#f2d08b] focus:outline-none focus:border-[#d4a84b]"
+                        >
+                          <option value="">+ Colocar peana aquí…</option>
+                          {unplacedCreatures.map(c => (
+                            <option key={c.id} value={c.id} className="bg-[#1c120a] text-[#f2e0b6]">
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                    </div>
+                    )}
                     {contextMenu.cellK && (
                       <>
                         <div className="my-0.5 border-t border-[#8b6914]/30" />
@@ -3147,7 +4425,7 @@ export default function TacticalMapModal({
                             <span>{cellData.difficult ? 'Quitar terreno difícil' : 'Terreno difícil (×2)'}</span>
                           </span>
                         </button>
-                        <div className="grid grid-cols-2 gap-1 px-1.5 py-0.5">
+                        <div className="grid grid-cols-2 gap-1 px-1 py-0.5">
                           <button
                             type="button"
                             onClick={() => { toggleQuickCellProp(contextMenu.cellK, 'cover', 'half'); setContextMenu(null); }}
@@ -3540,6 +4818,17 @@ export default function TacticalMapModal({
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
+                  {combatActions?.onStartCombatFromMap && creatures.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRollNonPlayerInitiatives}
+                      title="Iniciar Combate con las peanas del mapa y tirar iniciativa (1d20 + DES) a todos excepto PJs"
+                      className="px-2 py-1 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1010] border border-[#d4a84b]/60 text-[#f2e0b6] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap shadow-sm"
+                    >
+                      <i className="ph-bold ph-swords text-xs text-[#f2c96d]"></i>
+                      Iniciar
+                    </button>
+                  )}
                   {combatActions?.onLinkGroup && creatures.length >= 2 && (
                     <button
                       type="button"
@@ -3570,6 +4859,12 @@ export default function TacticalMapModal({
                   )}
                 </div>
               </div>
+
+              {initRollToast && (
+                <div className="text-[10px] font-bold text-[#86efac] bg-[#1a5c2a]/25 border border-[#4ade80]/35 rounded-lg px-2 py-1 text-center">
+                  {initRollToast}
+                </div>
+              )}
 
               {(linkMode || linkSelectedIds.length > 0) && (
                 <div className="rounded-lg bg-[#22160c] border border-[#38bdf8]/40 p-2 space-y-1.5">
