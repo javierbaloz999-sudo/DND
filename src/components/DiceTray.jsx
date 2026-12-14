@@ -6,6 +6,44 @@ import { useAutoDice } from '../utils/dice.js';
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const DICE_TYPES = [4, 6, 8, 10, 12, 20, 100];
+const DICE_MODE_KEY = 'dndTracker_DiceMode';
+
+function isCoarseOrMobile() {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth < 768 || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+}
+
+function getInitialDiceMode() {
+  try {
+    const saved = localStorage.getItem(DICE_MODE_KEY);
+    if (saved === 'fast' || saved === '3d') return saved;
+  } catch { /* ignore */ }
+  return isCoarseOrMobile() ? 'fast' : '3d';
+}
+
+function secureRollDie(sides) {
+  const max = Math.max(2, parseInt(sides, 10) || 20);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / max) * max;
+    let r;
+    do {
+      crypto.getRandomValues(buf);
+      r = buf[0];
+    } while (r >= limit);
+    return (r % max) + 1;
+  }
+  return Math.floor(Math.random() * max) + 1;
+}
+
+function isLightHex(hex = '') {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 155;
+}
 
 const COLORS = [
   // Neutrals
@@ -45,6 +83,7 @@ export default function DiceTray() {
   const [autoDice] = useAutoDice();
   // Panel UI
   const [panelOpen,     setPanelOpen]     = useState(false);
+  const [diceMode,      setDiceMode]      = useState(getInitialDiceMode); // 'fast' | '3d'
   const [diceCounts,    setDiceCounts]    = useState(EMPTY_COUNTS);
   const [modifier,      setModifier]      = useState(0);
   const [selectedColor, setSelectedColor] = useState(COLORS[0].hex);
@@ -57,6 +96,9 @@ export default function DiceTray() {
   const [rollLabel, setRollLabel] = useState('');
   const [result,    setResult]    = useState(null);
   const [hasRolled, setHasRolled] = useState(false);
+  const [fastDice,  setFastDice]  = useState([]); // [{ id, sides, value, color, dropped }]
+  const fastTimerRef     = useRef(null);
+  const lastFastReqRef   = useRef(null); // { rollArray, rawLabel, mod, breakdown }
 
   // DiceBox — initialized lazily when panel first opens
   const boxRef            = useRef(null);
@@ -83,33 +125,48 @@ export default function DiceTray() {
 
   useEffect(() => { modRef.current = modifier; }, [modifier]);
   useEffect(() => { secretRef.current = secretRoll; }, [secretRoll]);
+  useEffect(() => () => clearInterval(fastTimerRef.current), []);
 
-  // ── Lazy init: dynamically loads @3d-dice/dice-box the first time the panel opens ──
+  const toggleDiceMode = () => {
+    const next = diceMode === 'fast' ? '3d' : 'fast';
+    setDiceMode(next);
+    try { localStorage.setItem(DICE_MODE_KEY, next); } catch { /* ignore */ }
+    clearInterval(fastTimerRef.current);
+    setFastDice([]);
+    if (next === 'fast' && boxRef.current && initDoneRef.current) {
+      try { boxRef.current.clear(); } catch { /* ignore */ }
+    }
+  };
+
+  // ── Lazy init: dynamically loads @3d-dice/dice-box ONLY when 3D mode is active ──
   useEffect(() => {
-    if (!panelOpen || hasInitedRef.current) return;
+    if (!panelOpen || diceMode !== '3d' || hasInitedRef.current) return;
     hasInitedRef.current = true;
 
     (async () => {
       try {
+        const container = document.getElementById('dice-box-canvas');
+        if (container) container.innerHTML = '';
+        const mobile = isCoarseOrMobile();
         const { default: DiceBox } = await import('@3d-dice/dice-box');
         const box = new DiceBox('#dice-box-canvas', {
           assetPath: '/assets/dice-box/',
           theme: 'default',
           offscreen: true,
-          gravity: 1,
+          gravity: 1.6,
           mass: 1,
-          friction: 0.8,
-          restitution: 0.15,
-          angularDamping: 0.55,
-          linearDamping: 0.65,
-          spinForce: 4,
-          throwForce: 3,
-          startingHeight: 10,
-          settleTimeout: 6000,
+          friction: 0.88,
+          restitution: 0.08,
+          angularDamping: 0.65,
+          linearDamping: 0.72,
+          spinForce: 3,
+          throwForce: 2.0,
+          startingHeight: 8,
+          settleTimeout: 3000,
           delay: 10,
           lightIntensity: 1,
-          scale: 9,
-          enableShadows: true,
+          scale: 7.5,
+          enableShadows: !mobile,
         });
         boxRef.current = box;
 
@@ -124,9 +181,11 @@ export default function DiceTray() {
       } catch (err) {
         console.error('[DiceTray] init failed:', err);
         setInitFailed(true);
+        setRolling(false);
+        pendingRef.current = null;
       }
     })();
-  }, [panelOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [panelOpen, diceMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Roll-complete handler ─────────────────────────────────────────────────
   function onRollComplete(results) {
@@ -221,10 +280,18 @@ export default function DiceTray() {
     hasRolledRef.current = false;
     setPanelOpen(true); // ensure panel (and canvas) is in DOM
 
-    if (initFailed) {
+    if (diceMode === 'fast' || initFailed) {
+      clearInterval(fastTimerRef.current);
       const bd = breakdownRef.current;
+      lastFastReqRef.current = {
+        rollArray: rawRollArray,
+        rawLabel,
+        mod,
+        breakdown: bd ? [...bd] : null,
+      };
       let total, breakdown, keptRoll = null;
       const rolls = [];
+      const finalDice = [];
       if (bd) {
         const typeMap = {};
         let raIdx = 0;
@@ -233,10 +300,12 @@ export default function DiceTray() {
           typeMap[key] ??= { type: comp.type || null, total: 0 };
           if (comp.dice) {
             const d = rollArray[raIdx++];
+            if (!d || !d.qty || !d.sides) continue;
             let t = 0;
             for (let i = 0; i < d.qty; i++) {
-              const v = Math.floor(Math.random() * d.sides) + 1;
+              const v = secureRollDie(d.sides);
               rolls.push(v);
+              finalDice.push({ id: `${finalDice.length}-${d.sides}`, sides: d.sides, value: v, color: d.themeColor || selectedColor, dropped: false });
               t += v;
             }
             typeMap[key].total += t + (parseInt(comp.mod) || 0);
@@ -250,12 +319,19 @@ export default function DiceTray() {
         breakdownRef.current = null;
       } else {
         for (const d of rollArray) {
+          if (!d || !d.qty || !d.sides) continue;
           for (let i = 0; i < d.qty; i++) {
-            rolls.push(Math.floor(Math.random() * d.sides) + 1);
+            const v = secureRollDie(d.sides);
+            rolls.push(v);
+            finalDice.push({ id: `${finalDice.length}-${d.sides}`, sides: d.sides, value: v, color: d.themeColor || selectedColor, dropped: false });
           }
         }
         if ((rollAdv === 'adv' || rollAdv === 'dis') && rolls.length === 2) {
-          keptRoll = rollAdv === 'adv' ? Math.max(rolls[0], rolls[1]) : Math.min(rolls[0], rolls[1]);
+          const keptIdx = rollAdv === 'adv'
+            ? (rolls[0] >= rolls[1] ? 0 : 1)
+            : (rolls[0] <= rolls[1] ? 0 : 1);
+          keptRoll = rolls[keptIdx];
+          finalDice[1 - keptIdx].dropped = true;
           total = keptRoll + mod;
         } else {
           total = rolls.reduce((s, v) => s + v, 0) + mod;
@@ -264,45 +340,73 @@ export default function DiceTray() {
         lastBreakdownRef.current = null;
       }
       const effectiveMod = breakdown ? 0 : mod;
-      setResult({ total, rolls, mod: effectiveMod, breakdown, advMode: rollAdv, keptRoll });
-      setRolling(false);
-      setHasRolled(true);
-      hasRolledRef.current = true;
-      window.dispatchEvent(new CustomEvent('dnd-roll-result', {
-        detail: {
-          total,
-          rolls,
-          mod: effectiveMod,
-          breakdown,
-          dieSides: dieSidesRef.current,
-          advMode: rollAdv !== 'normal' ? rollAdv : null,
-          keptRoll,
-          secret: secretRef.current,
-          label,
-          ts: Date.now(),
-        },
-      }));
-      if (onResult) onResult(total, rolls);
+      const finishFastRoll = () => {
+        setFastDice(finalDice);
+        setResult({ total, rolls, mod: effectiveMod, breakdown, advMode: rollAdv, keptRoll });
+        setRolling(false);
+        setHasRolled(true);
+        hasRolledRef.current = true;
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          const isD20Crit = dieSidesRef.current === 20 && (keptRoll === 20 || (keptRoll === null && rolls.includes(20)));
+          try { navigator.vibrate(isD20Crit ? [35, 30, 55] : 18); } catch { /* ignore */ }
+        }
+        window.dispatchEvent(new CustomEvent('dnd-roll-result', {
+          detail: {
+            total,
+            rolls,
+            mod: effectiveMod,
+            breakdown,
+            dieSides: dieSidesRef.current,
+            advMode: rollAdv !== 'normal' ? rollAdv : null,
+            keptRoll,
+            secret: secretRef.current,
+            label,
+            ts: Date.now(),
+          },
+        }));
+        if (onResult) onResult(total, rolls);
+      };
+
+      // Quick lightweight CSS tumble (~320 ms) before settling on the real rolled numbers
+      let ticks = 0;
+      setFastDice(finalDice.map(d => ({ ...d, value: secureRollDie(d.sides), dropped: false })));
+      fastTimerRef.current = setInterval(() => {
+        ticks += 1;
+        if (ticks >= 4) {
+          clearInterval(fastTimerRef.current);
+          fastTimerRef.current = null;
+          finishFastRoll();
+        } else {
+          setFastDice(finalDice.map(d => ({ ...d, value: secureRollDie(d.sides), dropped: false })));
+        }
+      }, 75);
       return;
     }
 
     if (initDoneRef.current && boxRef.current) {
-      boxRef.current.onRollComplete = onRollComplete; // re-attach in case it was lost
+      try {
+        boxRef.current.onRollComplete = onRollComplete; // re-attach in case it was lost
 
-      // Include themeColor so changing dice color triggers a fresh colored roll
-      const configKey = rollArray.map(d => `${d.qty}d${d.sides}:${d.themeColor || ''}`).sort().join(',');
-      const sameConfig = hasRolledRef.current && lastRollConfigRef.current === configKey;
-      lastRollConfigRef.current = configKey;
+        // Include themeColor so changing dice color triggers a fresh colored roll
+        const configKey = rollArray.map(d => `${d.qty}d${d.sides}:${d.themeColor || ''}`).sort().join(',');
+        const sameConfig = hasRolledRef.current && lastRollConfigRef.current === configKey;
+        lastRollConfigRef.current = configKey;
 
-      if (sameConfig && lastDiceRef.current?.length > 0) {
-        boxRef.current.reroll(lastDiceRef.current, { remove: true });
-      } else {
-        boxRef.current.roll(rollArray);
+        if (sameConfig && lastDiceRef.current?.length > 0) {
+          boxRef.current.reroll(lastDiceRef.current, { remove: true });
+        } else {
+          boxRef.current.roll(rollArray);
+        }
+      } catch (err) {
+        console.error('[DiceTray] 3D roll failed, falling back to fast mode:', err);
+        setInitFailed(true);
+        setDiceMode('fast');
+        setRolling(false);
       }
     } else {
       pendingRef.current = rollArray;
     }
-  }, [initFailed, advMode]);
+  }, [diceMode, initFailed, advMode, selectedColor]);
 
   // ── External rollDice() event listener ───────────────────────────────────
   useEffect(() => {
@@ -316,8 +420,10 @@ export default function DiceTray() {
         const rollArray = components
           .filter(c => c.dice)
           .map(c => {
-            const m = c.dice.match(/^(\d*)d(\d+)$/i);
-            return { qty: parseInt(m?.[1] || '1'), sides: parseInt(m?.[2]), themeColor: selectedColor };
+            const m = String(c.dice).match(/^(\d*)d(\d+)$/i);
+            const qty = Math.max(1, parseInt(m?.[1] || '1', 10) || 1);
+            const sides = Math.max(2, parseInt(m?.[2] || '6', 10) || 6);
+            return { qty, sides, themeColor: selectedColor };
           });
         doRoll(rollArray, label, 0, onResult);
       } else {
@@ -343,6 +449,18 @@ export default function DiceTray() {
   // ── Click dice area to reroll ─────────────────────────────────────────────
   const handleDiceAreaClick = useCallback(() => {
     if (rolling || !hasRolled) return;
+    if (diceMode === 'fast' || initFailed) {
+      const req = lastFastReqRef.current;
+      if (!req) return;
+      breakdownRef.current = req.breakdown ? [...req.breakdown] : null;
+      doRoll(
+        req.rollArray.map(d => ({ ...d, themeColor: selectedColor })),
+        req.rawLabel,
+        req.mod,
+        null
+      );
+      return;
+    }
     if (!initDoneRef.current || !boxRef.current) return;
     if (!lastDiceRef.current?.length) return;
     breakdownRef.current = lastBreakdownRef.current;
@@ -352,12 +470,14 @@ export default function DiceTray() {
     hasRolledRef.current = false;
     boxRef.current.onRollComplete = onRollComplete;
     boxRef.current.reroll(lastDiceRef.current, { remove: true });
-  }, [rolling, hasRolled]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rolling, hasRolled, diceMode, initFailed, doRoll, selectedColor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Die helpers ───────────────────────────────────────────────────────────
   const addDie    = (s) => setDiceCounts(p => ({ ...p, [s]: p[s] + 1 }));
   const removeDie = (s) => setDiceCounts(p => ({ ...p, [s]: Math.max(0, p[s] - 1) }));
   const clearAll  = () => {
+    clearInterval(fastTimerRef.current);
+    setFastDice([]);
     setDiceCounts(EMPTY_COUNTS);
     setModifier(0);
     setResult(null);
@@ -365,6 +485,7 @@ export default function DiceTray() {
     hasRolledRef.current = false;
     lastRollConfigRef.current = null;
     lastDiceRef.current = null;
+    lastFastReqRef.current = null;
     if (boxRef.current && initDoneRef.current) boxRef.current.clear();
   };
 
@@ -410,6 +531,17 @@ export default function DiceTray() {
               Dados
             </span>
             <div style={{ display: 'flex', gap: '.25rem', alignItems: 'center' }}>
+              <button
+                type="button"
+                className={`dp-mode-pill${diceMode === 'fast' ? ' dp-mode-pill--fast' : ''}`}
+                onClick={toggleDiceMode}
+                title={diceMode === 'fast'
+                  ? 'Modo Rápido 2D activo (0 WebGL, ideal para móvil) — clic para cambiar a Dados 3D'
+                  : 'Modo 3D activo — clic para cambiar a Modo Rápido 2D (más ligero)'}
+              >
+                <i className={`ph-bold ${diceMode === 'fast' ? 'ph-lightning' : 'ph-cube'}`} />
+                <span>{diceMode === 'fast' ? 'Rápido' : '3D'}</span>
+              </button>
               <button
                 className="dp-icon-btn"
                 onClick={() => setSecretRoll(s => !s)}
@@ -458,16 +590,63 @@ export default function DiceTray() {
             </div>
           )}
 
-          {/* ── Dice rolling area — canvas renders inside here ── */}
+          {/* ── Dice rolling area — 2D fast stage or 3D WebGL canvas ── */}
           <div
-            className={`dp-dice-area${hasRolled && !rolling ? ' dp-dice-area--clickable' : ''}`}
+            className={`dp-dice-area${diceMode === 'fast' ? ' dp-dice-area--fast' : ''}${hasRolled && !rolling ? ' dp-dice-area--clickable' : ''}`}
             onClick={handleDiceAreaClick}
           >
-            {/* DiceBox mounts its WebGL canvas into this div */}
+            {/* DiceBox mounts its WebGL canvas into this div (hidden when in fast 2D mode) */}
             <div
               id="dice-box-canvas"
-              style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: 0,
+                pointerEvents: 'none',
+                opacity: diceMode === '3d' ? 1 : 0,
+              }}
             />
+
+            {/* Fast 2D animated polyhedral dice */}
+            {(diceMode === 'fast' || initFailed) && fastDice.length > 0 && (
+              <div className="dp-fast-stage">
+                {fastDice.map((d, idx) => {
+                  const isCrit = !rolling && !d.dropped && d.sides === 20 && d.value === 20;
+                  const isFumble = !rolling && !d.dropped && d.sides === 20 && d.value === 1;
+                  const fillColor = d.color || selectedColor;
+                  const lightBg = isLightHex(fillColor);
+                  const strokeColor = isCrit ? '#facc15' : isFumble ? '#ef4444' : (lightBg ? 'rgba(44,26,14,0.45)' : 'rgba(242,208,139,0.65)');
+                  const facetColor = lightBg ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)';
+                  return (
+                    <div
+                      key={`${d.id}-${idx}`}
+                      className={`dp-fast-die${rolling ? ' dp-fast-die--rolling' : ''}${isCrit ? ' dp-fast-die--crit' : ''}${isFumble ? ' dp-fast-die--fumble' : ''}${d.dropped ? ' dp-fast-die--dropped' : ''}`}
+                      style={{
+                        color: lightBg ? '#1a0e05' : '#fef3c7',
+                        animationDelay: rolling ? `${(idx % 4) * 35}ms` : `${idx * 25}ms`,
+                      }}
+                    >
+                      <FastDiePolySvg sides={d.sides} fill={fillColor} stroke={strokeColor} facet={facetColor} />
+                      <div
+                        className="dp-fast-die-content"
+                        style={d.sides === 4 ? { marginTop: '0.5rem' } : undefined}
+                      >
+                        <span
+                          className="dp-fast-die-val"
+                          style={{
+                            ...(d.dropped ? { textDecoration: 'line-through' } : {}),
+                            ...(d.sides === 100 && d.value >= 100 ? { fontSize: '.85rem' } : {}),
+                          }}
+                        >
+                          {d.value}
+                        </span>
+                        <span className="dp-fast-die-sides">d{d.sides === 100 ? '%' : d.sides}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Empty state */}
             {!hasRolled && !rolling && (
@@ -477,8 +656,8 @@ export default function DiceTray() {
               </div>
             )}
 
-            {/* Rolling indicator */}
-            {rolling && (
+            {/* Rolling indicator (3D mode only; 2D mode animates the dice directly) */}
+            {rolling && diceMode === '3d' && !initFailed && (
               <div className="dp-area-rolling-dots" style={{ position: 'relative', zIndex: 1, pointerEvents: 'none' }}>
                 <span className="dp-rolling-dot" />
                 <span className="dp-rolling-dot" style={{ animationDelay: '.15s' }} />
@@ -634,6 +813,78 @@ export default function DiceTray() {
         </div>
     </div>,
     document.body
+  );
+}
+
+// ── Polyhedral SVG silhouettes for Fast 2D dice ──────────────────────────────
+function FastDiePolySvg({ sides, fill, stroke, facet }) {
+  const common = {
+    position: 'absolute',
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    pointerEvents: 'none',
+  };
+
+  if (sides === 4) {
+    // Tetrahedron (triangle)
+    return (
+      <svg viewBox="0 0 100 100" style={common} aria-hidden="true">
+        <polygon points="50,6 95,88 5,88" fill={fill} stroke={stroke} strokeWidth="4" strokeLinejoin="round" />
+        <polyline points="50,6 50,88" fill="none" stroke={facet} strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (sides === 6) {
+    // Cube (beveled square)
+    return (
+      <svg viewBox="0 0 100 100" style={common} aria-hidden="true">
+        <rect x="10" y="10" width="80" height="80" rx="14" ry="14" fill={fill} stroke={stroke} strokeWidth="4" />
+        <rect x="18" y="18" width="64" height="64" rx="9" ry="9" fill="none" stroke={facet} strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (sides === 8) {
+    // Octahedron (diamond)
+    return (
+      <svg viewBox="0 0 100 100" style={common} aria-hidden="true">
+        <polygon points="50,4 94,50 50,96 6,50" fill={fill} stroke={stroke} strokeWidth="4" strokeLinejoin="round" />
+        <polygon points="50,18 80,50 50,82 20,50" fill="none" stroke={facet} strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (sides === 10 || sides === 100) {
+    // Pentagonal trapezohedron (kite / crystal)
+    return (
+      <svg viewBox="0 0 100 100" style={common} aria-hidden="true">
+        <polygon points="50,4 92,42 78,76 50,96 22,76 8,42" fill={fill} stroke={stroke} strokeWidth="4" strokeLinejoin="round" />
+        <polyline points="50,4 22,76 50,96 78,76 50,4" fill="none" stroke={facet} strokeWidth="2" />
+        <line x1="8" y1="42" x2="92" y2="42" stroke={facet} strokeWidth="1.5" opacity="0.7" />
+      </svg>
+    );
+  }
+  if (sides === 12) {
+    // Dodecahedron (pentagon)
+    return (
+      <svg viewBox="0 0 100 100" style={common} aria-hidden="true">
+        <polygon points="50,5 95,38 78,92 22,92 5,38" fill={fill} stroke={stroke} strokeWidth="4" strokeLinejoin="round" />
+        <polygon points="50,20 80,42 68,78 32,78 20,42" fill="none" stroke={facet} strokeWidth="2" />
+      </svg>
+    );
+  }
+  // d20 — Icosahedron (hexagon with inner triangle facets)
+  return (
+    <svg viewBox="0 0 100 100" style={common} aria-hidden="true">
+      <polygon points="50,4 92,27 92,73 50,96 8,73 8,27" fill={fill} stroke={stroke} strokeWidth="4" strokeLinejoin="round" />
+      <polygon points="50,19 80,70 20,70" fill="none" stroke={facet} strokeWidth="2" strokeLinejoin="round" />
+      <line x1="50" y1="4" x2="50" y2="19" stroke={facet} strokeWidth="2" />
+      <line x1="92" y1="27" x2="50" y2="19" stroke={facet} strokeWidth="1.5" />
+      <line x1="8" y1="27" x2="50" y2="19" stroke={facet} strokeWidth="1.5" />
+      <line x1="92" y1="73" x2="80" y2="70" stroke={facet} strokeWidth="2" />
+      <line x1="8" y1="73" x2="20" y2="70" stroke={facet} strokeWidth="2" />
+      <line x1="50" y1="96" x2="80" y2="70" stroke={facet} strokeWidth="1.5" />
+      <line x1="50" y1="96" x2="20" y2="70" stroke={facet} strokeWidth="1.5" />
+    </svg>
   );
 }
 

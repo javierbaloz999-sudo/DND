@@ -381,20 +381,41 @@ export function subscribeToPlayerRequests(sessionId, callback) {
 // ─────────────────────────────────────────────────────────────────────────────
 export async function publishTacticalBoard(sessionId, boardPayload) {
   if (!sessionId || !boardPayload) return;
+  const now = Date.now();
+  const imageVersion = `${boardPayload.mapId || 'map'}_${now}`;
+  const rawImageUrl = boardPayload.imageUrl || '';
+
+  // Store the heavy map image in its own document so frequent token/fog/wall/ping updates
+  // on `tacticalBoard/current` never re-transfer the ~400 KB image over onSnapshot (~95% egress savings).
+  if (rawImageUrl) {
+    await setDoc(
+      doc(db, 'sessions', sessionId, 'tacticalBoard', 'image'),
+      cleanUndefined({
+        mapId: boardPayload.mapId || '',
+        imageVersion,
+        imageUrl: rawImageUrl,
+        updatedAt: now,
+      })
+    );
+  }
+
   await setDoc(
     doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'),
     cleanUndefined({
       active: true,
       mapId: boardPayload.mapId || '',
       title: boardPayload.title || 'Mapa táctico',
-      imageUrl: boardPayload.imageUrl || '',
+      imageUrl: '',
+      imageVersion: rawImageUrl ? imageVersion : '',
       mapConfig: boardPayload.mapConfig || null,
       allowPlayerMove: Boolean(boardPayload.allowPlayerMove),
       tokens: boardPayload.tokens || {},
       cellLayers: boardPayload.cellLayers || {},
       pinnedAreas: Array.isArray(boardPayload.pinnedAreas) ? boardPayload.pinnedAreas : [],
+      walls: Array.isArray(boardPayload.walls) ? boardPayload.walls : [],
+      showWallsToPlayers: Boolean(boardPayload.showWallsToPlayers),
       lastPing: null,
-      updatedAt: Date.now(),
+      updatedAt: now,
     })
   );
 }
@@ -419,6 +440,14 @@ export async function updateTacticalBoardPinnedAreas(sessionId, pinnedAreas) {
   if (!sessionId) return;
   await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
     pinnedAreas: Array.isArray(pinnedAreas) ? pinnedAreas : [],
+    updatedAt: Date.now(),
+  });
+}
+
+export async function updateTacticalBoardWalls(sessionId, walls) {
+  if (!sessionId) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    walls: Array.isArray(walls) ? walls : [],
     updatedAt: Date.now(),
   });
 }
@@ -468,13 +497,66 @@ export async function stopTacticalBoard(sessionId) {
 
 export function subscribeToTacticalBoard(sessionId, callback) {
   if (!sessionId) return () => {};
-  return onSnapshot(
+  let cachedVersion = '';
+  let cachedImageUrl = '';
+  let latestData = null;
+  let unsubscribed = false;
+  let fetchSeq = 0;
+
+  const unsub = onSnapshot(
     doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'),
     snapshot => {
-      callback(snapshot.exists() ? snapshot.data() : null);
+      if (!snapshot.exists()) {
+        latestData = null;
+        callback(null);
+        return;
+      }
+      const data = snapshot.data();
+      latestData = data;
+
+      // Legacy fallback: if imageUrl is embedded directly in `current`, use it as-is
+      if (data.imageUrl) {
+        cachedVersion = data.imageVersion || data.mapId || '';
+        cachedImageUrl = data.imageUrl;
+        callback(data);
+        return;
+      }
+
+      const ver = data.imageVersion || '';
+      if (!ver || !data.active) {
+        callback(data);
+        return;
+      }
+
+      if (ver === cachedVersion && cachedImageUrl) {
+        callback({ ...data, imageUrl: cachedImageUrl });
+        return;
+      }
+
+      // Fetch the separate `tacticalBoard/image` document once per projected map version
+      const mySeq = ++fetchSeq;
+      callback({ ...data, imageUrl: '' });
+      getDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'image'))
+        .then(imgSnap => {
+          if (unsubscribed || mySeq !== fetchSeq) return;
+          const imgData = imgSnap.exists() ? imgSnap.data() : null;
+          cachedVersion = ver;
+          cachedImageUrl = imgData?.imageUrl || '';
+          if (latestData) {
+            callback({ ...latestData, imageUrl: cachedImageUrl });
+          }
+        })
+        .catch(err => {
+          console.error('[tacticalBoard] image fetch error', err);
+        });
     },
     err => {
       console.error('[tacticalBoard] listener error', err);
     }
   );
+
+  return () => {
+    unsubscribed = true;
+    unsub();
+  };
 }

@@ -82,11 +82,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [hasUnreadResources, setHasUnreadResources] = useState(false);
   const [requestModal, setRequestModal] = useState(null); // null | { kind, data }
   const [requestToast, setRequestToast] = useState(null); // { tone, text }
+  const [turnBanner, setTurnBanner] = useState(null); // { name, isSelf }
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
   const prevRequestStatusRef = useRef(null);
   const requestToastTimerRef = useRef(null);
   const prevBoardKeyRef = useRef('');
+  const prevMyTurnKeyRef = useRef('');
+  const turnBannerTimerRef = useRef(null);
 
   // Auto-switch the entire player session into Interactive Map mode whenever the DM projects a map
   useEffect(() => {
@@ -218,6 +221,33 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const viewedCreature = (selectedSheetId && myControlledList.find(c => c.id === selectedSheetId)) || myCreature;
   const isViewingSelf = viewedCreature.id === myCreature.id;
 
+  // Trigger a prominent "¡Es tu turno!" banner whenever the active turn switches to the player or a controlled creature
+  const activeTurnId = combatInfo?.activeCreatureId || null;
+  const activeTurnGroupId = combatInfo?.activeGroupId || null;
+  const activeRound = combatInfo?.round || 1;
+  const activeControlledInTurn = (combatInfo?.turnIndex ?? -1) >= 0
+    ? myControlledList.find(c => c.id === activeTurnId || (Boolean(activeTurnGroupId) && c.groupId === activeTurnGroupId)) || null
+    : null;
+  const isMyTurnNow = Boolean(activeControlledInTurn);
+
+  useEffect(() => {
+    const key = activeControlledInTurn ? `${activeRound}:${activeTurnId || activeTurnGroupId}` : '';
+    if (key && key !== prevMyTurnKeyRef.current) {
+      clearTimeout(turnBannerTimerRef.current);
+      const isSelf = activeControlledInTurn.id === myCreature?.id;
+      setTurnBanner({ name: activeControlledInTurn.name, isSelf });
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try { navigator.vibrate([90, 50, 90]); } catch { /* ignore */ }
+      }
+      turnBannerTimerRef.current = setTimeout(() => setTurnBanner(null), 4500);
+    } else if (!key) {
+      setTurnBanner(null);
+    }
+    prevMyTurnKeyRef.current = key;
+  }, [activeControlledInTurn?.id, activeRound, activeTurnId, activeTurnGroupId, myCreature?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => clearTimeout(turnBannerTimerRef.current), []);
+
   const renderExpandable = (tabKey, isNarrow = false, targetCreature = myCreature) => {
     const isSelfTarget = targetCreature.id === myCreature.id;
     const allowEditTarget = isSelfTarget && canEdit;
@@ -290,6 +320,29 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           isDark={isDark}
           onToggleTheme={onToggleTheme}
         />
+      )}
+
+      {/* "¡ES TU TURNO!" prominent floating banner */}
+      {turnBanner && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#5c3317] via-[#8b5a14] to-[#5c3317] border-2 border-[#facc15] text-[#fef9c3] shadow-2xl animate-bounce max-w-[92vw]">
+          <i className="ph-bold ph-swords text-xl text-[#facc15] flex-shrink-0"></i>
+          <div className="leading-tight">
+            <div className="font-cinzel font-black text-sm sm:text-base tracking-wide text-[#fef08a]">
+              {turnBanner.isSelf ? '¡ES TU TURNO!' : `¡ES EL TURNO DE ${turnBanner.name.toUpperCase()}!`}
+            </div>
+            <div className="text-[10.5px] text-[#f2e0b6]/90 font-semibold">
+              Ronda {activeRound} · Ya puedes actuar y mover tu peana
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTurnBanner(null)}
+            className="ml-1 p-1 rounded-lg hover:bg-black/25 text-[#fef08a]/80 hover:text-white transition-colors"
+            title="Cerrar aviso"
+          >
+            <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        </div>
       )}
 
       {/* Coin received toast */}

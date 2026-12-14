@@ -4,6 +4,14 @@ import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOUR
 import { CLASS_FEATURES } from '../data/classFeatures.js';
 import { SUBCLASS_FEATURES } from '../data/subclassFeatures.js';
 import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
+import { FEAT_CATEGORIES, STAT_LABELS_ES, getAsiLevelsForClass } from '../data/feats.js';
+import { getHomebrewClassByName, getHomebrewRaceByIdOrName, getHomebrewSubclassSpells } from '../utils/homebrewStore.js';
+import { COMPANION_CLASSES, COMPANION_TEMPLATES, buildCompanionCreaturePayload } from '../data/companions.js';
+import TokenAvatar from './TokenAvatar.jsx';
+
+const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
+const MonsterPickerModal = lazy(() => import('./MonsterPickerModal.jsx'));
+import FeatPickerModal from './FeatPickerModal.jsx';
 import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
@@ -144,8 +152,14 @@ function SelectWithPortalTooltip({ label, value, onChange, options, emptyLabel, 
 }
 
 function ClassProgression({ cls, currentLevel, subclass }) {
-  const clsFeatures = CLASS_FEATURES[cls] || {};
-  const subclassFeatures = subclass ? (SUBCLASS_FEATURES[cls]?.[subclass] || {}) : {};
+  const hbClass = getHomebrewClassByName(cls);
+  const clsFeatures = CLASS_FEATURES[cls] || hbClass?.featuresByLevel || {};
+  const hbSub = subclass && hbClass?.subclasses
+    ? hbClass.subclasses.find(sc => sc.name === subclass)
+    : null;
+  const subclassFeatures = subclass
+    ? (SUBCLASS_FEATURES[cls]?.[subclass] || hbSub?.featuresByLevel || {})
+    : {};
   const [tooltip, setTooltip] = useState(null); // { classFeats, subclassFeats, x, y }
 
   const handleEnter = useCallback((e, classFeats, subclassFeats) => {
@@ -312,6 +326,9 @@ export default function ExpandableDetails({
   onAddItem, onRemoveItem, onUpdateItem,
   onAddNote, onRemoveNote, onUpdateNote,
   onRequestDM = null,
+  allCreatures = [],
+  onSummonCompanion = null,
+  onDismissCompanion = null,
 }) {
   const [collapsed, setCollapsed] = useState({
     weapons: false,
@@ -335,7 +352,62 @@ export default function ExpandableDetails({
   const [editingAttackIdx, setEditingAttackIdx] = useState(null);
   const [expandedWeaponLevels, setExpandedWeaponLevels] = useState({});
   const [showFightingStylesOverride, setShowFightingStylesOverride] = useState(false);
+  const [showCompanionPanelOverride, setShowCompanionPanelOverride] = useState(false);
+  const [showAddCompanionForm, setShowAddCompanionForm] = useState(false);
+  const [showCompanionMonsterPicker, setShowCompanionMonsterPicker] = useState(false);
+  const [editingCompanionToken, setEditingCompanionToken] = useState(null);
+  const [companionDraft, setCompanionDraft] = useState({
+    templateId: 'beast-land',
+    name: '',
+    ac: 13,
+    maxHp: 15,
+    speed: 30,
+    attackName: 'Mordisco',
+    attackHit: '+4',
+    attackDmg: '1d6+2 Perforante',
+    notes: '',
+  });
+  const [featPickerState, setFeatPickerState] = useState(null); // null | { title, subtitle, initialCategory }
+  const [expandedFeatKey, setExpandedFeatKey] = useState(null);
+  const [levelUpFeatLevel, setLevelUpFeatLevel] = useState(null);
   const [dmgPopup, setDmgPopup] = useState(null); // { idx, suggestions }
+
+  const handleAddFeatToCreature = ({ feat, asiChanges, applyStats, applyHpBonus, customNote, levelTaken }) => {
+    const existing = Array.isArray(creature.feats) ? creature.feats : [];
+    const newEntry = {
+      key: `${feat.id}_${Date.now()}`,
+      id: feat.id,
+      name: feat.name,
+      category: feat.category,
+      summary: feat.summary,
+      description: feat.description,
+      levelTaken: levelTaken || (creature.characterLevel || 1),
+      asiApplied: applyStats && asiChanges && Object.keys(asiChanges).length > 0 ? asiChanges : null,
+      note: customNote || '',
+    };
+    const patch = { feats: [...existing, newEntry] };
+    if (applyStats && asiChanges && Object.keys(asiChanges).length > 0) {
+      const cap = feat.maxStatCap || 20;
+      const nextStats = { ...(creature.stats || {}) };
+      Object.entries(asiChanges).forEach(([k, delta]) => {
+        const cur = parseInt(nextStats[k], 10);
+        const base = Number.isNaN(cur) ? 10 : cur;
+        nextStats[k] = Math.min(cap, base + delta);
+      });
+      patch.stats = nextStats;
+    }
+    if (applyHpBonus > 0) {
+      patch.maxHp = (parseInt(creature.maxHp, 10) || 0) + applyHpBonus;
+      patch.currentHp = (parseInt(creature.currentHp, 10) || 0) + applyHpBonus;
+    }
+    onUpdate?.(creature.id, patch);
+    setLevelUpFeatLevel(null);
+  };
+
+  const handleRemoveFeatFromCreature = (featKey) => {
+    const existing = Array.isArray(creature.feats) ? creature.feats : [];
+    onUpdate?.(creature.id, { feats: existing.filter(f => (f.key || f.id) !== featKey) });
+  };
   const [distanceUnit] = useDistanceUnit();
   const [autoDice] = useAutoDice();
 
@@ -2262,7 +2334,7 @@ export default function ExpandableDetails({
             const cls = creature.characterClass;
             const sub = creature.characterSubclass;
             const lv  = creature.characterLevel || 1;
-            const subSpellsByLevel = (cls && sub) ? (SUBCLASS_SPELLS[cls]?.[sub] || {}) : {};
+            const subSpellsByLevel = (cls && sub) ? (SUBCLASS_SPELLS[cls]?.[sub] || getHomebrewSubclassSpells(cls, sub)) : {};
             const activeSubclassSpells = Object.entries(subSpellsByLevel)
               .filter(([charLv]) => parseInt(charLv, 10) <= lv)
               .flatMap(([, names]) => names);
@@ -2651,7 +2723,7 @@ export default function ExpandableDetails({
               const cls = creature.characterClass;
               const sub = creature.characterSubclass;
               const lv  = creature.characterLevel || 1;
-              const subSpellsByLevel = (cls && sub) ? (SUBCLASS_SPELLS[cls]?.[sub] || {}) : {};
+              const subSpellsByLevel = (cls && sub) ? (SUBCLASS_SPELLS[cls]?.[sub] || getHomebrewSubclassSpells(cls, sub)) : {};
               const activeSubclassSpells = Object.entries(subSpellsByLevel)
                 .filter(([charLv]) => parseInt(charLv) <= lv)
                 .flatMap(([, names]) => names);
@@ -2709,7 +2781,18 @@ export default function ExpandableDetails({
                   <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1">Nivel</label>
                   <select
                     value={creature.characterLevel || 1}
-                    onChange={e => onSetCreatureLevel(creature.id, parseInt(e.target.value))}
+                    onChange={e => {
+                      const prevLv = parseInt(creature.characterLevel, 10) || 1;
+                      const nextLv = parseInt(e.target.value, 10) || 1;
+                      onSetCreatureLevel(creature.id, nextLv);
+                      if (!lockClassProfile && nextLv > prevLv) {
+                        const asiLevels = getAsiLevelsForClass(creature.characterClass);
+                        const crossed = asiLevels.filter(l => l > prevLv && l <= nextLv);
+                        if (crossed.length > 0) {
+                          setLevelUpFeatLevel(crossed[crossed.length - 1]);
+                        }
+                      }
+                    }}
                     disabled={!creature.characterClass || lockClassProfile}
                     className={`bg-[#faf4e8] border border-[#8b6914]/40 rounded p-1.5 text-xs text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none disabled:opacity-40 ${lockClassProfile ? 'cursor-default pointer-events-none' : ''}`}
                   >
@@ -2828,6 +2911,201 @@ export default function ExpandableDetails({
                 })()}
               </div>
 
+              {/* Level-up Feat / ASI prompt when reaching level 4, 6/8/10/12/14/16/19 */}
+              {!lockClassProfile && levelUpFeatLevel && (
+                <div className="p-2.5 rounded-xl bg-gradient-to-r from-[#5c3317]/15 via-[#d4a84b]/20 to-[#5c3317]/15 border border-[#8b6914]/55 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <i className="ph-bold ph-sparkle text-base text-[#8b6914] flex-shrink-0"></i>
+                    <div className="text-[11px] leading-tight text-[#2c1a0e]">
+                      <strong className="font-cinzel">¡Nivel {levelUpFeatLevel} alcanzado!</strong>{' '}
+                      Puedes elegir una <strong>Dote</strong> o <strong>Mejora de Característica (+2 / +1+1)</strong>.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setFeatPickerState({
+                        title: `Dote o Mejora — Nivel ${levelUpFeatLevel}`,
+                        subtitle: `${creature.name} · ${creature.characterClass || ''} Nv. ${creature.characterLevel || levelUpFeatLevel}`,
+                        initialCategory: levelUpFeatLevel >= 19 ? 'epic' : 'general',
+                      })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-white text-[10.5px] font-bold transition-colors shadow-sm"
+                    >
+                      <i className="ph-bold ph-medal text-xs"></i>
+                      Elegir Dote / ASI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLevelUpFeatLevel(null)}
+                      className="p-1 rounded hover:bg-[#8b6914]/20 text-[#6b4c2a]"
+                      title="Ocultar aviso"
+                    >
+                      <i className="ph-bold ph-x text-xs"></i>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Homebrew Species Senses & Traits by level (when PJ uses a Homebrew species) */}
+              {(() => {
+                const hbRace = getHomebrewRaceByIdOrName(creature.race);
+                if (!hbRace) return null;
+                const curLv = Math.max(1, parseInt(creature.characterLevel, 10) || 1);
+                const traits = Array.isArray(hbRace.traits) ? hbRace.traits : [];
+                if (!hbRace.darkvision && !hbRace.extraSenses && traits.length === 0) return null;
+                return (
+                  <div className="bg-[#faf4e8]/85 border border-[#6b1a8b]/35 rounded-xl p-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#6b1a8b] flex items-center gap-1.5">
+                        <i className="ph-bold ph-flask text-xs"></i>
+                        Especie Homebrew · {hbRace.name}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                        {hbRace.darkvision > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#1a3a6b]/15 text-[#1a3a6b]">
+                            👁 Visión osc. {hbRace.darkvision} ft
+                          </span>
+                        )}
+                        {hbRace.extraSenses && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#8b6914]/15 text-[#5c3317]">
+                            {hbRace.extraSenses}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {traits.length > 0 && (
+                      <div className="space-y-1">
+                        {traits.map((tr, i) => {
+                          const unlocked = curLv >= (tr.level || 1);
+                          return (
+                            <div
+                              key={i}
+                              className={`text-[11px] px-2 py-1 rounded border ${
+                                unlocked
+                                  ? 'bg-white/80 border-[#8b6914]/25 text-[#2c1a0e]'
+                                  : 'bg-[#f0e6cc]/45 border-[#8b6914]/15 text-[#8a6d50] opacity-65'
+                              }`}
+                            >
+                              <span className={`font-black mr-1.5 ${unlocked ? 'text-[#6b1a8b]' : 'text-[#8b6914]'}`}>
+                                Nv.{tr.level || 1}
+                              </span>
+                              <strong>{tr.name}</strong>
+                              {!unlocked && <span className="ml-1 text-[9px] uppercase font-bold">(Bloqueado)</span>}
+                              {tr.desc && <span className="text-[#5c3317]"> — {tr.desc}</span>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Character Feats (Dotes) Section */}
+              {(() => {
+                const featsList = Array.isArray(creature.feats) ? creature.feats : [];
+                if (lockClassProfile && featsList.length === 0) return null;
+                return (
+                  <div className="bg-[#faf4e8]/85 border border-[#8b6914]/30 rounded-xl p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#5c3317] flex items-center gap-1.5">
+                        <i className="ph-bold ph-medal text-xs text-[#8b6914]"></i>
+                        Dotes (Feats){featsList.length > 0 ? ` · ${featsList.length}` : ''}
+                      </span>
+                      {!lockClassProfile && (
+                        <button
+                          type="button"
+                          onClick={() => setFeatPickerState({
+                            title: 'Añadir Dote (Feat)',
+                            subtitle: `${creature.name} · ${creature.characterClass || 'Sin clase'} Nv. ${creature.characterLevel || 1}`,
+                            initialCategory: (creature.characterLevel || 1) >= 4 ? 'all' : 'origin',
+                          })}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] text-[10px] font-bold transition-colors"
+                        >
+                          <i className="ph-bold ph-plus text-[9px]"></i>
+                          Añadir Dote
+                        </button>
+                      )}
+                    </div>
+
+                    {featsList.length === 0 ? (
+                      <p className="text-[11px] text-[#8b6914] italic">
+                        Sin dotes añadidas aún. Pulsa «Añadir Dote» para elegir Dotes de Origen, Generales (Nv. 4+) o Bendiciones Épicas.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {featsList.map((f, i) => {
+                          const fKey = f.key || `${f.id || f.name}_${i}`;
+                          const isOpen = expandedFeatKey === fKey;
+                          const cat = FEAT_CATEGORIES[f.category] || FEAT_CATEGORIES.general;
+                          const asiText = f.asiApplied
+                            ? Object.entries(f.asiApplied).map(([k, v]) => `+${v} ${STAT_LABELS_ES[k] || k}`).join(', ')
+                            : '';
+                          return (
+                            <div key={fKey} className="rounded-lg bg-white/80 border border-[#8b6914]/25 overflow-hidden">
+                              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedFeatKey(isOpen ? null : fKey)}
+                                  className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
+                                >
+                                  <i className={`ph-bold ${isOpen ? 'ph-caret-down' : 'ph-caret-right'} text-[10px] text-[#8b6914] flex-shrink-0`}></i>
+                                  <span className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">{f.name}</span>
+                                  <span
+                                    className={`text-[8.5px] font-bold px-1.5 py-px rounded-full flex-shrink-0 feat-cat-${f.category || 'general'}`}
+                                  >
+                                    {cat.short}
+                                  </span>
+                                  {asiText && (
+                                    <span className="text-[9.5px] font-mono font-bold px-1.5 py-px rounded bg-[#1a5c2a]/12 text-[#1a5c2a] flex-shrink-0">
+                                      {asiText}
+                                    </span>
+                                  )}
+                                  {f.note && (
+                                    <span className="text-[10px] text-[#6b4c2a] italic truncate">({f.note})</span>
+                                  )}
+                                </button>
+                                <div className="flex items-center gap-1 flex-shrink-0">
+                                  {f.levelTaken && (
+                                    <span className="text-[9px] font-mono text-[#8b6914]">Nv.{f.levelTaken}</span>
+                                  )}
+                                  {!lockClassProfile && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveFeatFromCreature(fKey)}
+                                      title="Quitar dote"
+                                      className="p-0.5 text-[#a08060] hover:text-[#7a1c1c]"
+                                    >
+                                      <i className="ph-bold ph-x text-[11px]"></i>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {isOpen && (
+                                <div className="px-3 pb-2.5 pt-1 border-t border-[#8b6914]/15 text-[11px] text-[#3d2512] leading-relaxed bg-[#faf4e8]/55">
+                                  {f.description || f.summary}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {featPickerState && (
+                <FeatPickerModal
+                  creature={creature}
+                  title={featPickerState.title}
+                  subtitle={featPickerState.subtitle}
+                  initialCategory={featPickerState.initialCategory}
+                  onSelect={handleAddFeatToCreature}
+                  onClose={() => setFeatPickerState(null)}
+                />
+              )}
+
               {/* Fighting Styles (native for Fighter, Paladin, Ranger, Swords Bard, or opt-in via feat) */}
               {(() => {
                 const activeStyles = Array.isArray(creature.fightingStyles) ? creature.fightingStyles : [];
@@ -2912,6 +3190,429 @@ export default function ExpandableDetails({
                           );
                         })}
                       </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Companion / Familiar / Summon (discreet on non-companion classes, prominent on Ranger/Druid/Wizard/Warlock/Artificer/Paladin) */}
+              {creature.type === 'player' && (() => {
+                const companionsList = Array.isArray(creature.companions) ? creature.companions : [];
+                const isNativeCompClass = COMPANION_CLASSES.has(creature.characterClass);
+                const showCompSection = isNativeCompClass || companionsList.length > 0 || showCompanionPanelOverride;
+
+                if (!showCompSection) {
+                  if (lockClassProfile || isPlayerView) return null;
+                  return (
+                    <div className="flex">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCompanionPanelOverride(true);
+                          setShowAddCompanionForm(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-[#6b4c2a] hover:text-[#1a3a6b] transition-colors"
+                      >
+                        <i className="ph-bold ph-paw-print text-xs"></i>
+                        + Compañero / Familiar / Invocación (campaña)
+                      </button>
+                    </div>
+                  );
+                }
+
+                const handleSaveCompanion = () => {
+                  const tpl = COMPANION_TEMPLATES.find(t => t.id === companionDraft.templateId);
+                  const entry = {
+                    id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    templateId: companionDraft.templateId,
+                    name: companionDraft.name.trim() || tpl?.name || 'Compañero',
+                    ...(companionDraft.templateId === 'custom' ? {
+                      ac: parseInt(companionDraft.ac, 10) || 12,
+                      maxHp: parseInt(companionDraft.maxHp, 10) || 15,
+                      speed: parseInt(companionDraft.speed, 10) || 30,
+                      attackName: companionDraft.attackName.trim(),
+                      attackHit: companionDraft.attackHit.trim() || '+4',
+                      attackDmg: companionDraft.attackDmg.trim() || '1d6+2',
+                    } : {}),
+                    notes: companionDraft.notes.trim(),
+                  };
+                  onUpdate(creature.id, { companions: [...companionsList, entry] });
+                  setShowAddCompanionForm(false);
+                  setCompanionDraft(d => ({ ...d, name: '', notes: '' }));
+                };
+
+                const handleDeleteCompanion = (comp) => {
+                  const label = comp.name || 'este compañero';
+                  if (!window.confirm(`¿Eliminar a «${label}» de la ficha de ${creature.name}?`)) return;
+                  if (onDismissCompanion) onDismissCompanion(creature.id, comp.id);
+                  onUpdate(creature.id, { companions: companionsList.filter(c => c.id !== comp.id) });
+                };
+
+                return (
+                  <div className="p-2.5 rounded-xl bg-[#faf4e8]/85 border border-[#8b6914]/30 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#5c3317] flex items-center gap-1.5">
+                        <i className="ph-bold ph-paw-print text-xs text-[#8b6914]"></i>
+                        Compañero / Invocación{companionsList.length > 0 ? ` · ${companionsList.length}` : ''}
+                      </span>
+                      {!lockClassProfile && !isPlayerView && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowCompanionMonsterPicker(true)}
+                            title="Importar una criatura completa desde el Bestiario, Monstruos Propios o Módulos"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#8b6914] hover:bg-[#6e520e] text-[#faf4e8] text-[10px] font-bold transition-colors"
+                          >
+                            <i className="ph-bold ph-book-open-text text-[10px]"></i>
+                            Importar criatura
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const rec = COMPANION_TEMPLATES.find(t => t.recommendedClasses.includes(creature.characterClass));
+                              if (rec && !showAddCompanionForm) {
+                                setCompanionDraft(d => ({ ...d, templateId: rec.id }));
+                              }
+                              setShowAddCompanionForm(v => !v);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#1a5c2a] hover:bg-[#12421e] text-[#f2e0b6] text-[10px] font-bold transition-colors"
+                          >
+                            <i className={`ph-bold ${showAddCompanionForm ? 'ph-x' : 'ph-plus'} text-[9px]`}></i>
+                            {showAddCompanionForm ? 'Cancelar' : 'Plantilla'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {showAddCompanionForm && !lockClassProfile && !isPlayerView && (
+                      <div className="p-2.5 rounded-lg bg-white/80 border border-[#8b6914]/30 space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[9.5px] font-bold text-[#5c3317] mb-0.5">Plantilla escalable</label>
+                            <select
+                              value={companionDraft.templateId}
+                              onChange={e => setCompanionDraft(d => ({ ...d, templateId: e.target.value }))}
+                              className="w-full px-2 py-1 rounded bg-white border border-[#8b6914]/35 text-[11px] font-bold text-[#2c1a0e]"
+                            >
+                              {COMPANION_TEMPLATES.map(t => (
+                                <option key={t.id} value={t.id}>{t.name} — {t.tag}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[9.5px] font-bold text-[#5c3317] mb-0.5">Nombre propio (opcional)</label>
+                            <input
+                              type="text"
+                              value={companionDraft.name}
+                              onChange={e => setCompanionDraft(d => ({ ...d, name: e.target.value }))}
+                              placeholder="Ej. Colmillo, Búho Arcano, Rex..."
+                              className="w-full px-2 py-1 rounded bg-white border border-[#8b6914]/35 text-[11px] font-bold text-[#2c1a0e]"
+                            />
+                          </div>
+                        </div>
+
+                        {companionDraft.templateId === 'custom' && (
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                            <div>
+                              <label className="block text-[9px] font-bold text-[#5c3317]">CA</label>
+                              <input type="number" value={companionDraft.ac} onChange={e => setCompanionDraft(d => ({ ...d, ac: e.target.value }))} className="w-full px-1.5 py-0.5 rounded bg-white border border-[#8b6914]/35 text-[11px] font-bold text-[#2c1a0e]" />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-[#5c3317]">PG</label>
+                              <input type="number" value={companionDraft.maxHp} onChange={e => setCompanionDraft(d => ({ ...d, maxHp: e.target.value }))} className="w-full px-1.5 py-0.5 rounded bg-white border border-[#8b6914]/35 text-[11px] font-bold text-[#2c1a0e]" />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-[#5c3317]">Vel (ft)</label>
+                              <input type="number" step={5} value={companionDraft.speed} onChange={e => setCompanionDraft(d => ({ ...d, speed: e.target.value }))} className="w-full px-1.5 py-0.5 rounded bg-white border border-[#8b6914]/35 text-[11px] font-bold text-[#2c1a0e]" />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-[#5c3317]">Ataque</label>
+                              <input type="text" value={companionDraft.attackName} onChange={e => setCompanionDraft(d => ({ ...d, attackName: e.target.value }))} className="w-full px-1.5 py-0.5 rounded bg-white border border-[#8b6914]/35 text-[11px] text-[#2c1a0e]" />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-[#5c3317]">Impacto</label>
+                              <input type="text" value={companionDraft.attackHit} onChange={e => setCompanionDraft(d => ({ ...d, attackHit: e.target.value }))} className="w-full px-1.5 py-0.5 rounded bg-white border border-[#8b6914]/35 text-[11px] text-[#2c1a0e]" />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-bold text-[#5c3317]">Daño</label>
+                              <input type="text" value={companionDraft.attackDmg} onChange={e => setCompanionDraft(d => ({ ...d, attackDmg: e.target.value }))} className="w-full px-1.5 py-0.5 rounded bg-white border border-[#8b6914]/35 text-[11px] text-[#2c1a0e]" />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={companionDraft.notes}
+                            onChange={e => setCompanionDraft(d => ({ ...d, notes: e.target.value }))}
+                            placeholder="Notas o rasgos extra (opcional)..."
+                            className="flex-1 px-2 py-1 rounded bg-white border border-[#8b6914]/30 text-[11px] text-[#2c1a0e]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveCompanion}
+                            className="px-3 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#12421e] text-[#f2e0b6] text-[11px] font-bold"
+                          >
+                            Guardar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {companionsList.length === 0 ? (
+                      <p className="text-[11px] text-[#8b6914] italic">
+                        Sin compañeros configurados. Añade una bestia, familiar o invocación para sacarlo en bloque con {creature.name} en 1 clic.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {companionsList.map(comp => {
+                          const preview = buildCompanionCreaturePayload(comp, creature);
+                          const activeInCombat = (allCreatures || []).find(
+                            c => c.companionOf === creature.id && c.companionEntryId === comp.id
+                          );
+                          const tpl = COMPANION_TEMPLATES.find(t => t.id === comp.templateId);
+                          const effectiveToken = activeInCombat?.token || comp.token || '';
+                          const effectiveFrame = activeInCombat?.tokenFrame || comp.tokenFrame || 'auto';
+                          const effectiveMode = activeInCombat?.tokenMode || comp.tokenMode || 'circle';
+                          return (
+                            <div
+                              key={comp.id}
+                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/80 border border-[#8b6914]/25"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  disabled={lockClassProfile || isPlayerView}
+                                  onClick={() => setEditingCompanionToken({
+                                    ...comp,
+                                    token: effectiveToken,
+                                    tokenFrame: effectiveFrame,
+                                    tokenMode: effectiveMode,
+                                    activeId: activeInCombat?.id || null,
+                                  })}
+                                  title={lockClassProfile || isPlayerView ? preview.name : 'Cambiar imagen / peana del compañero'}
+                                  className="relative group flex-shrink-0 rounded-full focus:outline-none"
+                                >
+                                  <TokenAvatar
+                                    token={effectiveToken}
+                                    tokenFrame={effectiveFrame}
+                                    tokenMode={effectiveMode}
+                                    name={preview.name}
+                                    type="neutral"
+                                    size={34}
+                                    fallback={
+                                      <div className="w-[34px] h-[34px] rounded-full bg-[#e8d4a8] border border-[#8b6914]/45 flex items-center justify-center text-[#5c3317]">
+                                        <i className={`ph-bold ${tpl?.icon || 'ph-paw-print'} text-sm`}></i>
+                                      </div>
+                                    }
+                                  />
+                                  {!lockClassProfile && !isPlayerView && (
+                                    <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1a3a6b] text-[#f2e0b6] flex items-center justify-center shadow text-[9px] opacity-85 group-hover:opacity-100">
+                                      <i className="ph-bold ph-camera"></i>
+                                    </span>
+                                  )}
+                                </button>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {!lockClassProfile && !isPlayerView ? (
+                                      <input
+                                        type="text"
+                                        value={comp.name ?? preview.name}
+                                        onChange={e => {
+                                          const newName = e.target.value;
+                                          const updatedList = companionsList.map(c =>
+                                            c.id === comp.id ? { ...c, name: newName } : c
+                                          );
+                                          onUpdate(creature.id, { companions: updatedList });
+                                          if (activeInCombat) {
+                                            onUpdate(activeInCombat.id, { name: newName || preview.name });
+                                          }
+                                        }}
+                                        placeholder="Nombre del compañero..."
+                                        title="Haz clic para renombrar al compañero"
+                                        className="font-bold text-xs text-[#2c1a0e] bg-transparent border-b border-transparent hover:border-[#8b6914]/45 focus:border-[#1a3a6b] focus:outline-none max-w-[160px]"
+                                      />
+                                    ) : (
+                                      <span className="font-bold text-xs text-[#2c1a0e]">{preview.name}</span>
+                                    )}
+                                    <span className="text-[10px] font-bold text-[#7a1c1c]">♥ {preview.maxHp}</span>
+                                    <span className="text-[10px] font-bold text-[#1a3a6b]">🛡 {preview.ac}</span>
+                                    <span className="text-[10px] text-[#6b4c2a]">⚡ {preview.speed} ft</span>
+                                    {preview.cr && (
+                                      <span className="text-[9.5px] font-bold text-[#8b6914]">CR {preview.cr}</span>
+                                    )}
+                                    {activeInCombat && (
+                                      <span
+                                        className="text-[9px] font-bold uppercase px-1.5 py-px rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35"
+                                        title={`En bloque con ${creature.name} y controlable por el jugador en el mapa y su hoja`}
+                                      >
+                                        En bloque · Controlable
+                                      </span>
+                                    )}
+                                  </div>
+                                  {preview.weapons.length > 0 && (
+                                    <div className="text-[10px] text-[#5c3317] flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
+                                      {preview.weapons.map((w, wi) => (
+                                        <span key={wi}>
+                                          {w.name}: <strong>{w.hit}</strong> ({w.dmg})
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {!lockClassProfile && !isPlayerView ? (
+                                    <input
+                                      type="text"
+                                      value={comp.notes || ''}
+                                      onChange={e => {
+                                        const newNotes = e.target.value;
+                                        const updatedList = companionsList.map(c =>
+                                          c.id === comp.id ? { ...c, notes: newNotes } : c
+                                        );
+                                        onUpdate(creature.id, { companions: updatedList });
+                                        if (activeInCombat) {
+                                          onUpdate(activeInCombat.id, { actionDescription: newNotes });
+                                        }
+                                      }}
+                                      placeholder="Multiataque / rasgos (ej. Multiataque: 1 Pico + 1 Garras)..."
+                                      className="w-full mt-0.5 text-[10px] text-[#6b4c2a] bg-transparent border-b border-transparent hover:border-[#8b6914]/35 focus:border-[#1a3a6b] focus:outline-none placeholder:text-[#a08060]/70"
+                                    />
+                                  ) : (
+                                    preview.actionDescription && (
+                                      <div className="text-[10px] text-[#6b4c2a] truncate mt-0.5">{preview.actionDescription}</div>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+
+                              {!isPlayerView && onSummonCompanion && (
+                                <div className="flex items-center gap-1 flex-shrink-0">
+                                  {!lockClassProfile && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingCompanionToken({
+                                        ...comp,
+                                        token: effectiveToken,
+                                        tokenFrame: effectiveFrame,
+                                        tokenMode: effectiveMode,
+                                        activeId: activeInCombat?.id || null,
+                                      })}
+                                      title="Configurar peana e imagen"
+                                      className="px-2 py-0.5 rounded bg-[#8b6914]/15 hover:bg-[#8b6914]/25 text-[#5c3317] text-[10px] font-bold transition-colors flex items-center gap-1"
+                                    >
+                                      <i className="ph-bold ph-image text-[10px]"></i>
+                                      Peana
+                                    </button>
+                                  )}
+                                  {activeInCombat ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => onSummonCompanion(creature.id, comp)}
+                                        title="Recalcular PG, CA y ataque al nivel actual del PJ"
+                                        className="px-2 py-0.5 rounded bg-[#1a3a6b]/15 hover:bg-[#1a3a6b]/25 text-[#1a3a6b] text-[10px] font-bold transition-colors"
+                                      >
+                                        ↻ Nv.{creature.characterLevel || 1}
+                                      </button>
+                                      {onDismissCompanion && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onDismissCompanion(creature.id, comp.id)}
+                                          className="px-2 py-0.5 rounded bg-[#7a1c1c]/12 hover:bg-[#7a1c1c]/25 text-[#7a1c1c] text-[10px] font-bold transition-colors"
+                                        >
+                                          Retirar
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => onSummonCompanion(creature.id, comp)}
+                                      className="px-2.5 py-1 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] text-[10px] font-bold transition-colors flex items-center gap-1"
+                                    >
+                                      <i className="ph-bold ph-swords text-[10px]"></i>
+                                      Sacar en bloque
+                                    </button>
+                                  )}
+                                  {!lockClassProfile && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCompanion(comp)}
+                                      className="p-1 text-[#a08060] hover:text-[#7a1c1c] transition-colors"
+                                      title="Eliminar compañero"
+                                    >
+                                      <i className="ph-bold ph-trash text-xs"></i>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {editingCompanionToken && (
+                      <Suspense fallback={null}>
+                        <TokenEditorModal
+                          creatureName={editingCompanionToken.name || 'Compañero'}
+                          creatureType="neutral"
+                          initialToken={editingCompanionToken.token || ''}
+                          initialFrame={editingCompanionToken.tokenFrame || 'auto'}
+                          initialMode={editingCompanionToken.tokenMode || 'circle'}
+                          onSave={({ token, tokenFrame, tokenMode }) => {
+                            const updatedList = companionsList.map(c =>
+                              c.id === editingCompanionToken.id
+                                ? { ...c, token, tokenFrame, tokenMode }
+                                : c
+                            );
+                            onUpdate(creature.id, { companions: updatedList });
+                            if (editingCompanionToken.activeId) {
+                              onUpdate(editingCompanionToken.activeId, { token, tokenFrame, tokenMode });
+                            }
+                            setEditingCompanionToken(null);
+                          }}
+                          onClose={() => setEditingCompanionToken(null)}
+                        />
+                      </Suspense>
+                    )}
+
+                    {showCompanionMonsterPicker && (
+                      <Suspense fallback={null}>
+                        <MonsterPickerModal
+                          onSelect={(monster) => {
+                            const entry = {
+                              id: `comp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                              templateId: 'monster',
+                              name: monster.name || 'Compañero',
+                              token: monster.token || '',
+                              tokenFrame: monster.tokenFrame || 'auto',
+                              tokenMode: monster.tokenMode || 'circle',
+                              monsterTemplate: {
+                                name: monster.name,
+                                ac: monster.ac,
+                                maxHp: monster.maxHp ?? monster.hp,
+                                speed: monster.speed,
+                                cr: monster.cr,
+                                monsterType: monster.monsterType,
+                                stats: monster.stats ? { ...monster.stats } : null,
+                                weapons: Array.isArray(monster.weapons) ? monster.weapons.map(w => ({ ...w })) : [],
+                                spells: Array.isArray(monster.spells) ? [...monster.spells] : [],
+                                resistances: Array.isArray(monster.resistances) ? [...monster.resistances] : [],
+                                immunities: Array.isArray(monster.immunities) ? [...monster.immunities] : [],
+                                vulnerabilities: Array.isArray(monster.vulnerabilities) ? [...monster.vulnerabilities] : [],
+                                savingThrowProfs: monster.savingThrowProfs ? { ...monster.savingThrowProfs } : null,
+                                actionDescription: monster.actionDescription || '',
+                                token: monster.token || '',
+                                tokenFrame: monster.tokenFrame || 'auto',
+                                tokenMode: monster.tokenMode || 'circle',
+                              },
+                            };
+                            onUpdate(creature.id, { companions: [...companionsList, entry] });
+                            setShowCompanionMonsterPicker(false);
+                          }}
+                          onClose={() => setShowCompanionMonsterPicker(false)}
+                        />
+                      </Suspense>
                     )}
                   </div>
                 );

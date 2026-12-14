@@ -117,6 +117,9 @@ export default function CreatureInspector({
   onUpdateClassResourceMax,
   onSyncClassResources,
   onCleanEmptyWeapons,
+  allCreatures = [],
+  onSummonCompanion = null,
+  onDismissCompanion = null,
   onSetConditionDuration,
   onApplyRest,
   onToggleSavingThrowProf,
@@ -1155,6 +1158,9 @@ export default function CreatureInspector({
           onUpdateClassResourceMax={onUpdateClassResourceMax}
           onSyncClassResources={onSyncClassResources}
           onCleanEmptyWeapons={onCleanEmptyWeapons}
+          allCreatures={allCreatures}
+          onSummonCompanion={onSummonCompanion}
+          onDismissCompanion={onDismissCompanion}
           onApplyRest={onApplyRest}
           onAddItem={onAddItem}
           onRemoveItem={onRemoveItem}

@@ -6,6 +6,8 @@ import {
   measureMovementWithTerrain,
   measureWaypointPathWithTerrain,
   isPointInSpellArea,
+  checkPathAgainstWalls,
+  findPathAroundWalls,
   formatScaleLabel,
   fitRectToBounds,
   getTokenDiameterPx,
@@ -19,6 +21,7 @@ import {
   AREA_TOOLS,
   TacticalCellLayersSvg,
   TacticalTerrainLegend,
+  TacticalWallsOverlaySvg,
   SpellAreaOverlaySvg,
   TokenAurasOverlaySvg,
   PinnedAreasOverlaySvg,
@@ -460,6 +463,11 @@ export default function PlayerTacticalMapPanel({
     e.preventDefault();
     e.stopPropagation();
     if (draggingSelf) return; // Right-click during drag drops a Waypoint
+    if (tool !== 'move') {
+      setTool('move');
+      setOpenMenu(null);
+      return;
+    }
     const p = clientToNorm(e.clientX, e.clientY);
     const vpRect = viewportRef.current?.getBoundingClientRect();
     const relX = vpRect ? e.clientX - vpRect.left : e.clientX;
@@ -505,6 +513,14 @@ export default function PlayerTacticalMapPanel({
       });
       return;
     }
+    // Right-click with any active measurement tool cancels back to Move mode
+    if (e.button === 2 && tool !== 'move') {
+      e.preventDefault();
+      e.stopPropagation();
+      setTool('move');
+      setOpenMenu(null);
+      return;
+    }
     if (e.button === 1 || (e.button === 0 && spacePressed)) {
       e.preventDefault();
       e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -544,16 +560,71 @@ export default function PlayerTacticalMapPanel({
     }
   };
 
-  const dragMeasure = useMemo(() => {
-    if (!draggingSelf) return null;
-    const pts = [
+  const dragPathPoints = useMemo(() => {
+    if (!draggingSelf) return [];
+    return [
       { x: draggingSelf.startX, y: draggingSelf.startY },
       ...(draggingSelf.waypoints || []),
       { x: draggingSelf.curX, y: draggingSelf.curY },
     ];
+  }, [draggingSelf]);
+
+  const boardWalls = useMemo(
+    () => (Array.isArray(tacticalBoard?.walls) ? tacticalBoard.walls : []),
+    [tacticalBoard?.walls]
+  );
+  const showWallsToPlayers = Boolean(tacticalBoard?.showWallsToPlayers);
+
+  const directWallCheck = useMemo(() => {
+    if (!draggingSelf || dragPathPoints.length < 2 || boardWalls.length === 0) {
+      return { blocked: false, blockedBy: null, climbCrossings: 0, hitWallIds: [], climbWallIds: [] };
+    }
+    return checkPathAgainstWalls(dragPathPoints, boardWalls);
+  }, [draggingSelf, dragPathPoints, boardWalls]);
+
+  // If the direct line hits a blocking wall/closed door (and player didn't place manual waypoints),
+  // automatically compute the shortest legal path around the wall using A*!
+  const autoDetour = useMemo(() => {
+    if (!draggingSelf || !directWallCheck.blocked || (draggingSelf.waypoints && draggingSelf.waypoints.length > 0)) {
+      return null;
+    }
+    if (cfg.grid.type === 'none') return null;
+    return findPathAroundWalls(
+      { x: draggingSelf.startX, y: draggingSelf.startY },
+      { x: draggingSelf.curX, y: draggingSelf.curY },
+      cfg.grid,
+      refW,
+      refH,
+      cellLayers,
+      boardWalls,
+      draggingSelf.size || 1
+    );
+  }, [draggingSelf, directWallCheck.blocked, cfg.grid, refW, refH, cellLayers, boardWalls]);
+
+  const effectiveDragPath = (autoDetour && autoDetour.found) ? autoDetour.path : dragPathPoints;
+
+  const dragWallCheck = useMemo(() => {
+    if (autoDetour && autoDetour.found) {
+      return {
+        blocked: false,
+        blockedBy: null,
+        routed: true,
+        climbCrossings: autoDetour.climbCrossings || 0,
+        hitWallIds: [],
+        climbWallIds: autoDetour.climbWallIds || [],
+      };
+    }
+    return { ...directWallCheck, routed: false };
+  }, [autoDetour, directWallCheck]);
+
+  const dragMeasure = useMemo(() => {
+    if (!draggingSelf) return null;
     if (Math.hypot(draggingSelf.curX - draggingSelf.startX, draggingSelf.curY - draggingSelf.startY) < 0.004 && (!draggingSelf.waypoints || draggingSelf.waypoints.length === 0)) return null;
-    return measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingSelf.size || 1);
-  }, [draggingSelf, cfg.grid, refW, refH, cellLayers]);
+    if (autoDetour && autoDetour.found) {
+      return autoDetour;
+    }
+    return measureWaypointPathWithTerrain(dragPathPoints, cfg.grid, refW, refH, cellLayers, draggingSelf.size || 1);
+  }, [draggingSelf, autoDetour, dragPathPoints, cfg.grid, refW, refH, cellLayers]);
 
   // Auto-detect visible creatures inside the player's active Spell AoE template
   const aoeAffectedVisible = useMemo(() => {
@@ -561,7 +632,11 @@ export default function PlayerTacticalMapPanel({
     return visibleTokens.filter(({ pos }) => isPointInSpellArea({ x: pos.x, y: pos.y }, ruler, cfg.grid, refW, refH));
   }, [ruler, visibleTokens, cfg.grid, refW, refH]);
 
-  const dragDistFt = useMemo(() => measureToFeet(dragMeasure, cfg.grid), [dragMeasure, cfg.grid]);
+  const climbExtraFt = (autoDetour && autoDetour.found) ? 0 : dragWallCheck.climbCrossings * 5;
+  const dragDistFt = useMemo(() => {
+    const base = measureToFeet(dragMeasure, cfg.grid);
+    return base !== null ? base + climbExtraFt : null;
+  }, [dragMeasure, cfg.grid, climbExtraFt]);
   const draggedTokenInfo = useMemo(() => {
     if (!draggingSelf) return null;
     const found = visibleTokens.find(t => t.id === draggingSelf.tokenId);
@@ -575,6 +650,7 @@ export default function PlayerTacticalMapPanel({
   const dragExceedsSpeed = Boolean(
     inCombat && isTacticalScale && dragDistFt !== null && dragDistFt > activeRemainingFt + 0.5
   );
+  const dragBlocked = dragExceedsSpeed || dragWallCheck.blocked;
 
   const handleViewportPointerUp = (e) => {
     if (draggingSelf) {
@@ -584,7 +660,7 @@ export default function PlayerTacticalMapPanel({
       );
       if (movedPx < 5 && onClickMyToken) {
         onClickMyToken(draggingSelf.tokenId);
-      } else if (!dragExceedsSpeed && movedPx >= 5) {
+      } else if (!dragBlocked && movedPx >= 5) {
         const dest = { x: draggingSelf.curX, y: draggingSelf.curY };
         const tid = draggingSelf.tokenId;
         const distNorm = Math.hypot(dest.x - draggingSelf.startX, dest.y - draggingSelf.startY);
@@ -775,6 +851,12 @@ export default function PlayerTacticalMapPanel({
               </span>
             ) : (
               <div className="inline-flex items-center gap-1.5 flex-wrap">
+                {inCombat && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-cinzel font-black px-2.5 py-0.5 rounded-full bg-[#facc15] text-[#1a0e05] shadow-sm animate-pulse">
+                    <i className="ph-bold ph-swords text-[10px]"></i>
+                    <span>¡ES TU TURNO!</span>
+                  </span>
+                )}
                 <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   toolbarMoveInfo.remFt > 0 || !inCombat || !isTacticalScale
                     ? 'bg-[#1a3a6b] text-[#e0f2fe] border-[#38bdf8]/45'
@@ -788,17 +870,36 @@ export default function PlayerTacticalMapPanel({
                     ? `Mov. ${formatDistances(`${toolbarMoveInfo.remFt} ft`, distanceUnit)} / ${formatDistances(`${toolbarMoveInfo.maxFt} ft`, distanceUnit)}`
                     : 'Puedes mover tus peanas'}
                 </span>
-                {inCombat && isTacticalScale && !toolbarMoveInfo.dashed && toolbarMoveInfo.baseFt > 0 && activeControlledToken && (
-                  <button
-                    type="button"
-                    onClick={() => setDashedByToken(prev => ({ ...prev, [activeControlledToken.id]: true }))}
-                    title="Acción Correr (Dash): duplica la velocidad este turno"
-                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#d4a84b]/20 hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] border border-[#d4a84b]/45 transition-colors"
-                  >
-                    <i className="ph-bold ph-lightning text-[10px]"></i>
-                    Correr (+{formatDistances(`${toolbarMoveInfo.baseFt} ft`, distanceUnit)})
-                  </button>
-                )}
+                {inCombat && isTacticalScale && toolbarMoveInfo.baseFt > 0 && activeControlledToken && (() => {
+                  const cannotUndash = toolbarMoveInfo.dashed && toolbarMoveInfo.usedFt > toolbarMoveInfo.baseFt + 0.5;
+                  return (
+                    <button
+                      type="button"
+                      disabled={cannotUndash}
+                      onClick={() => setDashedByToken(prev => ({
+                        ...prev,
+                        [activeControlledToken.id]: !prev[activeControlledToken.id],
+                      }))}
+                      title={
+                        toolbarMoveInfo.dashed
+                          ? (cannotUndash
+                            ? 'Ya gastaste más de tu velocidad base — deshaz movimiento antes de quitar Correr'
+                            : 'Correr activo (×2 velocidad) — clic para desactivar')
+                          : 'Acción Correr (Dash): duplica la velocidad este turno'
+                      }
+                      className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                        toolbarMoveInfo.dashed
+                          ? 'bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] border-[#facc15]'
+                          : 'bg-[#d4a84b]/20 hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] border-[#d4a84b]/45'
+                      }`}
+                    >
+                      <i className="ph-bold ph-lightning text-[10px]"></i>
+                      {toolbarMoveInfo.dashed
+                        ? <><span>Corriendo ×2</span><i className="ph-bold ph-x text-[9px] ml-0.5"></i></>
+                        : <span>Correr (+{formatDistances(`${toolbarMoveInfo.baseFt} ft`, distanceUnit)})</span>}
+                    </button>
+                  );
+                })()}
                 {activeControlledToken && (moveHistoryByToken[activeControlledToken.id]?.length || 0) > 0 && (
                   <>
                     <button
@@ -1327,6 +1428,17 @@ export default function PlayerTacticalMapPanel({
             {/* Shared Animated Ping Beacon */}
             <MapPingOverlaySvg ping={activePing} vw={refW} vh={refH} />
 
+            {/* Tactical Walls, Doors & Climbable Barriers */}
+            <TacticalWallsOverlaySvg
+              walls={boardWalls}
+              vw={refW}
+              vh={refH}
+              isDm={false}
+              showWallsToPlayers={showWallsToPlayers}
+              hitWallIds={dragWallCheck.hitWallIds}
+              climbWallIds={dragWallCheck.climbWallIds}
+            />
+
             {/* Opaque Fog of War (above tokens, hides unexplored areas completely) */}
             <TacticalCellLayersSvg
               cellLayers={cellLayers}
@@ -1387,21 +1499,28 @@ export default function PlayerTacticalMapPanel({
                 className="absolute inset-0 w-full h-full pointer-events-none z-[25]"
               >
                 {(() => {
-                  const pts = [
-                    { x: draggingSelf.startX * refW, y: draggingSelf.startY * refH },
-                    ...(draggingSelf.waypoints || []).map(w => ({ x: w.x * refW, y: w.y * refH })),
-                    { x: draggingSelf.curX * refW, y: draggingSelf.curY * refH },
-                  ];
+                  const pts = effectiveDragPath.map(p => ({ x: p.x * refW, y: p.y * refH }));
+                  if (pts.length < 2) return null;
                   const polyStr = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
                   const lastA = pts[pts.length - 2];
                   const lastB = pts[pts.length - 1];
                   const mx = (lastA.x + lastB.x) / 2;
                   const my = (lastA.y + lastB.y) / 2;
-                  const strokeColor = dragExceedsSpeed ? '#ef4444' : (dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15');
-                  const textFill = dragExceedsSpeed ? '#fecaca' : '#fef08a';
-                  const boxLabel = dragExceedsSpeed
-                    ? `${dragMeasure.label} (máx. ${formatDistances(`${activeRemainingFt} ft`, distanceUnit)})`
-                    : dragMeasure.label;
+                  const strokeColor = dragBlocked ? '#ef4444' : (dragWallCheck.climbCrossings > 0 ? '#34d399' : (dragWallCheck.routed ? '#38bdf8' : (dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15')));
+                  const textFill = dragBlocked ? '#fecaca' : (dragWallCheck.climbCrossings > 0 ? '#a7f3d0' : (dragWallCheck.routed ? '#bae6fd' : '#fef08a'));
+                  const boxLabel = dragWallCheck.blocked
+                    ? (dragWallCheck.blockedBy === 'door'
+                      ? 'Sin camino · Puerta cerrada'
+                      : dragWallCheck.blockedBy === 'climbable'
+                        ? 'Sin camino · Requiere permiso DM para escalar'
+                        : 'Sin camino · Bloqueado por muro')
+                    : dragExceedsSpeed
+                      ? `${dragMeasure.label} (máx. ${formatDistances(`${activeRemainingFt} ft`, distanceUnit)})`
+                      : dragWallCheck.routed
+                        ? `Rodeo · ${dragMeasure.label}`
+                        : dragWallCheck.climbCrossings > 0
+                          ? `${dragMeasure.label} · Escalar (+${formatDistances(`${climbExtraFt} ft`, distanceUnit)})`
+                          : dragMeasure.label;
                   const boxW = Math.max(122, boxLabel.length * 7.1 + 18);
                   return (
                     <g>
@@ -1433,8 +1552,8 @@ export default function PlayerTacticalMapPanel({
                     height: `${ghostD}px`,
                     transform: 'translate(-50%, -50%)',
                     zIndex: 18,
-                    border: dragExceedsSpeed ? '2px dashed rgba(239, 68, 68, 0.9)' : '2px dashed rgba(250, 204, 21, 0.85)',
-                    backgroundColor: dragExceedsSpeed ? 'rgba(239, 68, 68, 0.18)' : 'rgba(250, 204, 21, 0.14)',
+                    border: dragBlocked ? '2px dashed rgba(239, 68, 68, 0.9)' : '2px dashed rgba(250, 204, 21, 0.85)',
+                    backgroundColor: dragBlocked ? 'rgba(239, 68, 68, 0.18)' : 'rgba(250, 204, 21, 0.14)',
                     transition: 'left 110ms cubic-bezier(0.22, 1, 0.36, 1), top 110ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 />

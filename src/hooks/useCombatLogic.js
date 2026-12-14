@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { generateId } from '../utils/index.jsx';
 import { getClassResources, CLASS_PROF_DEFAULTS, CLASS_SAVE_PROFS, CLASS_SPELL_ABILITY, PROF_BONUS, BACKGROUND_SKILL_PROFS, RACE_SKILL_PROFS, RACES } from '../constants/index.js';
+import { getHomebrewClassByName, getHomebrewClassResources } from '../utils/homebrewStore.js';
+import { buildCompanionCreaturePayload } from '../data/companions.js';
 import { findZeroHpPassiveTrait, computeSyncedClassResources, isWeaponEntryEmpty } from '../utils/combatHelpers.js';
 
 const load = (key, fallback) => {
@@ -232,6 +234,17 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       weapons: formWeapons, spells: formSpells, spellcastingAbility: formSpellAbility,
       actionDescription: formActionDesc,
       token: formToken, tokenFrame: formTokenFrame, tokenMode: formTokenMode,
+      skillProfs: formSkillProfs,
+      feats: formFeats,
+      fightingStyles: formFightingStyles,
+      items: formItems,
+      gold: formGold, silver: formSilver, electrum: formElectrum, copper: formCopper,
+      backgroundLore: formBackgroundLore,
+      notes: formNotes,
+      armorProf: formArmorProf,
+      weaponProf: formWeaponProf,
+      savingThrowProfs: formSavingThrowProfs,
+      resistances: formResistances,
     } = form;
     if (!name) return;
     const maxHp        = Math.max(0, parseInt(hp, 10)          || 0);
@@ -264,9 +277,13 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
 
     const make = (i) => {
       const raceData = RACES.find(r => r.id === (race || ''));
-      const classResources = cls
-        ? Object.fromEntries(Object.entries(getClassResources(cls, lv)).map(([k, v]) => [k, { ...v }]))
+      const hbClass = cls ? getHomebrewClassByName(cls) : null;
+      const rawClassRes = cls
+        ? (hbClass ? getHomebrewClassResources(hbClass, lv) : getClassResources(cls, lv))
         : {};
+      const classResources = Object.fromEntries(
+        Object.entries(rawClassRes).map(([k, v]) => [k, { ...v }])
+      );
       const hasFormStats = formStats && Object.values(formStats).some(v => v !== '' && v !== undefined && v !== null);
       const hasFormWeapons = Array.isArray(formWeapons) && formWeapons.length > 0;
       const hasFormSpells = Array.isArray(formSpells) && formSpells.length > 0;
@@ -283,7 +300,9 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         speed:      !Number.isNaN(parsedFormSpeed) ? parsedFormSpeed : (raceData?.speed ?? 30),
         // Reinforcements added during an active combat enter combat immediately
         inCombat:   viewMode === 'combat',
-        conditions: [], resistances: [], immunities: [], vulnerabilities: [],
+        conditions: [],
+        resistances: Array.isArray(formResistances) ? [...formResistances] : [],
+        immunities: [], vulnerabilities: [],
         legRes: Array(legResTotal).fill(true),
         legAct: Array(legActTotal).fill(true),
         deathSaves: { successes: 0, failures: 0 },
@@ -299,8 +318,8 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         token:           formToken || template?.token || '',
         tokenFrame:      formTokenFrame || template?.tokenFrame || 'auto',
         tokenMode:       formTokenMode || template?.tokenMode || 'circle',
-        backgroundLore:  '',
-        notes:           [],
+        backgroundLore:  formBackgroundLore || '',
+        notes:           Array.isArray(formNotes) ? deepClone(formNotes) : [],
         customMechanics: Array.isArray(form.customMechanics)
           ? deepClone(form.customMechanics)
           : (Array.isArray(template?.customMechanics) ? deepClone(template.customMechanics) : []),
@@ -311,18 +330,29 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           ? { specialFacet: { ...form.specialFacet } }
           : (template?.specialFacet ? { specialFacet: { ...template.specialFacet } } : {})),
         ...classProfs,
+        ...(Array.isArray(formArmorProf) ? { armorProf: [...formArmorProf] } : {}),
+        ...(Array.isArray(formWeaponProf) ? { weaponProf: [...formWeaponProf] } : {}),
         characterClass: cls,
         characterLevel: lv,
         characterSubclass: formSubclass || '',
         classResources,
-        savingThrowProfs: { ...classSaveProfs },
-        skillProfs: { ...initialSkillProfs },
+        savingThrowProfs: formSavingThrowProfs && typeof formSavingThrowProfs === 'object'
+          ? { ...classSaveProfs, ...formSavingThrowProfs }
+          : { ...classSaveProfs },
+        skillProfs: formSkillProfs && typeof formSkillProfs === 'object'
+          ? { ...initialSkillProfs, ...formSkillProfs }
+          : { ...initialSkillProfs },
         profBonus: PROF_BONUS[lv - 1] ?? 2,
         spellcastingAbility: formSpellAbility || spellAbility,
         race: race || '',
         background: background || '',
-        items: [],
-        gold: 0, silver: 0, electrum: 0, copper: 0,
+        feats: Array.isArray(formFeats) ? deepClone(formFeats) : [],
+        fightingStyles: Array.isArray(formFightingStyles) ? [...formFightingStyles] : [],
+        items: Array.isArray(formItems) ? deepClone(formItems) : [],
+        gold: Number(formGold) || 0,
+        silver: Number(formSilver) || 0,
+        electrum: Number(formElectrum) || 0,
+        copper: Number(formCopper) || 0,
         monsterType: formMonsterType || '',
         cr: formCr ? String(formCr) : '',
       };
@@ -547,8 +577,30 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
   };
 
   const updateCreature = (id, updates) =>
-    setCreatures(prev => prev.map(c => {
-      if (c.id !== id) return c;
+    setCreatures(prev => {
+      const target = prev.find(c => c.id === id);
+      const syncCompanionToken = Boolean(
+        target?.companionOf &&
+        target?.companionEntryId &&
+        ('token' in updates || 'tokenFrame' in updates || 'tokenMode' in updates)
+      );
+      return prev.map(c => {
+        if (syncCompanionToken && c.id === target.companionOf && Array.isArray(c.companions)) {
+          return {
+            ...c,
+            companions: c.companions.map(comp =>
+              comp.id === target.companionEntryId
+                ? {
+                    ...comp,
+                    ...('token' in updates ? { token: updates.token } : {}),
+                    ...('tokenFrame' in updates ? { tokenFrame: updates.tokenFrame } : {}),
+                    ...('tokenMode' in updates ? { tokenMode: updates.tokenMode } : {}),
+                  }
+                : comp
+            ),
+          };
+        }
+        if (c.id !== id) return c;
       let extra = {};
       if ('race' in updates || 'background' in updates) {
         const newRace = 'race' in updates ? updates.race : c.race;
@@ -569,7 +621,8 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         }
       }
       return { ...c, ...updates, ...extra };
-    }));
+      });
+    });
 
   const toggleSkillProf = (id, skillKey) =>
     setCreatures(prev => prev.map(c => {
@@ -1646,6 +1699,131 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     });
   };
 
+  // ── Companion / Familiar / Summon in block with owner PJ ──────────────────
+  const summonCompanion = (ownerId, companionDef) => {
+    if (!ownerId || !companionDef) return;
+    setCreatures(prev => {
+      const owner = prev.find(c => c.id === ownerId);
+      if (!owner) return prev;
+      const payload = buildCompanionCreaturePayload(companionDef, owner);
+      const existing = prev.find(
+        c => c.companionOf === ownerId && c.companionEntryId === companionDef.id
+      );
+      if (existing) {
+        // Sync/update existing companion stats to owner's current level
+        const hpDelta = payload.maxHp - (existing.maxHp || 0);
+        const nextCurrent = Math.max(0, Math.min(payload.maxHp, (existing.currentHp ?? payload.maxHp) + Math.max(0, hpDelta)));
+        return prev.map(c => c.id === existing.id ? {
+          ...c,
+          name: payload.name,
+          ac: payload.ac,
+          maxHp: payload.maxHp,
+          currentHp: nextCurrent,
+          speed: payload.speed,
+          monsterType: payload.monsterType,
+          stats: { ...payload.stats },
+          weapons: deepClone(payload.weapons),
+          actionDescription: payload.actionDescription,
+          initiative: owner.initiative ?? c.initiative,
+          controlledBy: owner.id,
+          ...(companionDef.token !== undefined ? { token: companionDef.token } : {}),
+          ...(companionDef.tokenFrame !== undefined ? { tokenFrame: companionDef.tokenFrame } : {}),
+          ...(companionDef.tokenMode !== undefined ? { tokenMode: companionDef.tokenMode } : {}),
+        } : c);
+      }
+
+      const groupId = owner.groupId || generateId();
+      const groupName = owner.groupName || owner.name;
+      const companionCreature = {
+        id: generateId(),
+        name: payload.name,
+        type: 'neutral',
+        groupId,
+        groupName,
+        initiative: owner.initiative ?? 0,
+        maxHp: payload.maxHp,
+        currentHp: payload.maxHp,
+        tempHp: 0,
+        ac: payload.ac,
+        speed: payload.speed,
+        inCombat: viewMode === 'combat' || Boolean(owner.inCombat),
+        conditions: [],
+        resistances: Array.isArray(payload.resistances) ? [...payload.resistances] : [],
+        immunities: Array.isArray(payload.immunities) ? [...payload.immunities] : [],
+        vulnerabilities: Array.isArray(payload.vulnerabilities) ? [...payload.vulnerabilities] : [],
+        legRes: [],
+        legAct: [],
+        deathSaves: { successes: 0, failures: 0 },
+        stats: { ...payload.stats },
+        weapons: deepClone(payload.weapons),
+        spells: Array.isArray(payload.spells) ? [...payload.spells] : [],
+        actionDescription: payload.actionDescription,
+        showDetails: false,
+        showSpells: false,
+        legendaryActionsText: '',
+        lairActionsText: '',
+        photoUrl: '',
+        token: companionDef.token ?? payload.token ?? '',
+        tokenFrame: companionDef.tokenFrame ?? payload.tokenFrame ?? 'auto',
+        tokenMode: companionDef.tokenMode ?? payload.tokenMode ?? 'circle',
+        backgroundLore: `Compañero de ${owner.name}`,
+        notes: [],
+        customMechanics: [],
+        characterClass: '',
+        characterLevel: owner.characterLevel || 1,
+        characterSubclass: '',
+        classResources: {},
+        savingThrowProfs: payload.savingThrowProfs
+          ? { str: false, dex: false, con: false, int: false, wis: false, cha: false, ...payload.savingThrowProfs }
+          : { str: false, dex: false, con: false, int: false, wis: false, cha: false },
+        skillProfs: {},
+        profBonus: owner.profBonus ?? 2,
+        spellcastingAbility: '',
+        race: '',
+        background: '',
+        feats: [],
+        fightingStyles: [],
+        items: [],
+        gold: 0, silver: 0, electrum: 0, copper: 0,
+        monsterType: payload.monsterType,
+        cr: payload.cr || '',
+        controlledBy: owner.id,
+        companionOf: owner.id,
+        companionEntryId: companionDef.id,
+      };
+
+      const withGroup = prev.map(c =>
+        c.id === ownerId ? { ...c, groupId, groupName } : c
+      );
+
+      // Insert right after the last member of this owner's group
+      let insertIdx = withGroup.findIndex(c => c.id === ownerId);
+      for (let i = insertIdx + 1; i < withGroup.length; i++) {
+        if (withGroup[i].groupId === groupId) insertIdx = i;
+      }
+      const next = [...withGroup];
+      next.splice(insertIdx + 1, 0, companionCreature);
+      return next;
+    });
+  };
+
+  const dismissCompanion = (ownerId, companionEntryId) => {
+    setCreatures(prev => {
+      const target = prev.find(
+        c => c.companionOf === ownerId && c.companionEntryId === companionEntryId
+      );
+      if (!target) return prev;
+      const targetGroupId = target.groupId;
+      const filtered = prev.filter(c => c.id !== target.id);
+      if (!targetGroupId) return filtered;
+      const remainingInGroup = filtered.filter(c => c.groupId === targetGroupId);
+      if (remainingInGroup.length <= 1) {
+        return filtered.map(c => c.groupId === targetGroupId ? { ...c, groupId: null, groupName: null } : c);
+      }
+      return filtered;
+    });
+  };
+
   // nextCreatureIndex in full creatures array (respecting grouped turns & skipDefeated)
   const nextCreatureIndex = (() => {
     if (turnUnits.length === 0 || turnIndex < 0) return -1;
@@ -1693,6 +1871,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     // View mode handlers
     enterCombat, exitCombat, toggleInCombat,
     // Utility handlers
+    summonCompanion, dismissCompanion,
     sortInitiative, startOrReorderCombat, reorderPrepItems, linkCreaturesIntoGroup, unlinkGroup, unlinkCreatureFromGroup, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,
   };
 }

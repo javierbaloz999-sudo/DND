@@ -70,6 +70,30 @@ export default function CombatList({
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [anchorKey, setAnchorKey] = useState(null);
   const [linkNameDraft, setLinkNameDraft] = useState('');
+  const [initRollMenuOpen, setInitRollMenuOpen] = useState(false);
+
+  const rollEncounterInitiatives = (includePlayers = false) => {
+    const rollD20 = () => Math.floor(Math.random() * 20) + 1;
+    const getDexMod = (c) => {
+      const dex = parseInt(c?.stats?.dex, 10);
+      return Number.isNaN(dex) ? 0 : Math.floor((dex - 10) / 2);
+    };
+    const seenGroups = new Set();
+    for (const c of creatures) {
+      if (!c.inCombat) continue;
+      if (!includePlayers && c.type === 'player') continue;
+      if (c.groupId) {
+        if (seenGroups.has(c.groupId)) continue;
+        seenGroups.add(c.groupId);
+        const total = rollD20() + getDexMod(c);
+        onUpdateGroupInitiative?.(c.groupId, total);
+      } else {
+        const total = rollD20() + getDexMod(c);
+        onUpdate?.(c.id, { initiative: total });
+      }
+    }
+    setInitRollMenuOpen(false);
+  };
 
   useEffect(() => {
     activeCreatureRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -261,6 +285,40 @@ export default function CombatList({
                     D. Largo
                   </button>
                 </>
+              )}
+              {inCombatCount > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setInitRollMenuOpen(v => !v)}
+                    title="Lanzar iniciativas automáticamente (1d20 + mod DES) para el encuentro"
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#d4a84b]/25 hover:bg-[#d4a84b]/40 text-[#5c3317] border border-[#8b6914]/45 transition-colors"
+                  >
+                    <i className="ph-bold ph-dice-five text-[10px]"></i>
+                    Iniciativas
+                    <i className="ph-bold ph-caret-down text-[9px] opacity-75"></i>
+                  </button>
+                  {initRollMenuOpen && (
+                    <div className="absolute right-0 top-full mt-1 w-48 rounded-lg bg-[#faf4e8] border border-[#8b6914]/50 shadow-xl p-1 z-30 text-[11px] space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => rollEncounterInitiatives(false)}
+                        className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#e8d4a8] text-[#2c1a0e] font-bold text-left"
+                      >
+                        <i className="ph-bold ph-skull text-xs text-[#7a1c1c]"></i>
+                        <span>Solo enemigos / PNJs</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => rollEncounterInitiatives(true)}
+                        className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded hover:bg-[#e8d4a8] text-[#2c1a0e] font-bold text-left"
+                      >
+                        <i className="ph-bold ph-users-three text-xs text-[#1a3a6b]"></i>
+                        <span>Todos (incluye PJs)</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
               {anyHurt && onRestoreAllHp && (
                 <button

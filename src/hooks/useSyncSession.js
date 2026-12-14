@@ -16,6 +16,7 @@ import {
   updateTacticalBoardTokens,
   updateTacticalBoardLayers,
   updateTacticalBoardPinnedAreas,
+  updateTacticalBoardWalls,
   sendTacticalBoardPing,
   updateTacticalBoardSettings,
   stopTacticalBoard,
@@ -412,6 +413,12 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     catch (e) { console.error('[sync] syncBoardPinnedAreas error', e); }
   }, [active, sessionId]);
 
+  const syncBoardWalls = useCallback(async (walls) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardWalls(sessionId, walls); }
+    catch (e) { console.error('[sync] syncBoardWalls error', e); }
+  }, [active, sessionId]);
+
   const sendBoardPing = useCallback(async (ping) => {
     if (!active || !sessionId || !ping) return;
     try { await sendTacticalBoardPing(sessionId, ping); }
@@ -452,6 +459,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     syncBoardTokens,
     syncBoardLayers,
     syncBoardPinnedAreas,
+    syncBoardWalls,
     sendBoardPing,
     setBoardSettings,
     stopBoard,

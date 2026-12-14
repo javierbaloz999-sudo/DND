@@ -643,3 +643,253 @@ export function MapPingOverlaySvg({ ping, vw, vh }) {
     </svg>
   );
 }
+
+export const WALL_TOOLS = [
+  { id: 'wall',        label: 'Muro sólido', icon: 'ph-wall',       color: '#fb923c', desc: 'Bloquea completamente el paso de jugadores' },
+  { id: 'door',        label: 'Puerta',      icon: 'ph-door',       color: '#38bdf8', desc: 'Cerrada bloquea · clic para abrir/cerrar en vivo' },
+  { id: 'climbable',   label: 'Escalable',   icon: 'ph-ladder',     color: '#34d399', desc: 'Almena o valla · requiere permiso DM (clic para habilitar, ×2 mov.)' },
+  { id: 'wall-eraser', label: 'Borrar muro', icon: 'ph-eraser',     color: '#f87171', desc: 'Haz clic sobre cualquier línea para quitarla' },
+];
+
+/**
+ * Renders tactical barrier lines (walls, doors, climbable walls) on both DM and Player maps.
+ * - DM sees all walls, can click door/climbable badges to toggle open/closed, or click segments in wall-eraser mode.
+ * - Players see doors/climbables (and solid walls only if `showWallsToPlayers` is true, or briefly highlighted in red when colliding).
+ */
+export function TacticalWallsOverlaySvg({
+  walls = [],
+  draftWall = null,       // { x1, y1, x2, y2, kind }
+  vw,
+  vh,
+  isDm = false,
+  showWallsToPlayers = false,
+  eraserActive = false,
+  hitWallIds = [],
+  climbWallIds = [],
+  onToggleWallOpen = null,
+  onDeleteWall = null,
+  onWallContextMenu = null,
+}) {
+  const hitSet = useMemo(() => new Set(hitWallIds || []), [hitWallIds]);
+  const climbSet = useMemo(() => new Set(climbWallIds || []), [climbWallIds]);
+
+  if ((!walls || walls.length === 0) && !draftWall) return null;
+
+  return (
+    <svg
+      viewBox={`0 0 ${vw} ${vh}`}
+      preserveAspectRatio="xMidYMid meet"
+      className="absolute inset-0 w-full h-full pointer-events-none z-[14]"
+    >
+      {(walls || []).map(w => {
+        if (!w) return null;
+        const kind = w.kind || 'wall';
+        const isHit = hitSet.has(w.id);
+        const isClimbHit = climbSet.has(w.id);
+
+        // On player view: hide solid walls unless showWallsToPlayers is enabled OR player is actively colliding with it
+        if (!isDm && kind === 'wall' && !showWallsToPlayers && !isHit) {
+          return null;
+        }
+
+        const x1 = w.x1 * vw;
+        const y1 = w.y1 * vh;
+        const x2 = w.x2 * vw;
+        const y2 = w.y2 * vh;
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+
+        let stroke = '#f97316';
+        let dash = undefined;
+        let opacity = isDm ? 0.92 : 0.78;
+        let width = isDm ? 5 : 4;
+
+        if (kind === 'wall') {
+          stroke = isHit ? '#ef4444' : '#f97316';
+        } else if (kind === 'door') {
+          stroke = w.open ? '#4ade80' : (isHit ? '#ef4444' : '#38bdf8');
+          dash = w.open ? '6 6' : undefined;
+          opacity = w.open ? 0.65 : 0.95;
+        } else if (kind === 'climbable') {
+          stroke = w.open ? (isClimbHit ? '#fde047' : '#34d399') : (isHit ? '#ef4444' : '#f59e0b');
+          dash = '9 5';
+        }
+
+        const canToggle = isDm && !eraserActive && (kind === 'door' || kind === 'climbable') && Boolean(onToggleWallOpen);
+        const canDelete = isDm && eraserActive && Boolean(onDeleteWall);
+
+        return (
+          <g key={w.id}>
+            {/* Dark outer halo for contrast on bright/dark maps */}
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke="rgba(10, 8, 6, 0.85)"
+              strokeWidth={width + 3}
+              strokeLinecap="round"
+              strokeDasharray={dash}
+              opacity={opacity * 0.9}
+            />
+            {/* Main colored wall line */}
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke={stroke}
+              strokeWidth={isHit ? width + 2 : width}
+              strokeLinecap="round"
+              strokeDasharray={dash}
+              opacity={opacity}
+            />
+            {/* Endpoint anchors (DM only) */}
+            {isDm && (
+              <>
+                <circle cx={x1} cy={y1} r="3.5" fill={stroke} stroke="#0d0906" strokeWidth="1.2" />
+                <circle cx={x2} cy={y2} r="3.5" fill={stroke} stroke="#0d0906" strokeWidth="1.2" />
+              </>
+            )}
+
+            {/* Wide transparent hit target when wall-eraser is active, or for DM right-click menu on individual wall */}
+            {canDelete ? (
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="transparent"
+                strokeWidth="20"
+                strokeLinecap="round"
+                className="pointer-events-auto cursor-pointer"
+                onPointerDown={e => {
+                  e.stopPropagation();
+                  if (e.button === 0) onDeleteWall(w.id);
+                }}
+              >
+                <title>Clic para borrar esta línea</title>
+              </line>
+            ) : (isDm && onWallContextMenu) ? (
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="transparent"
+                strokeWidth="16"
+                strokeLinecap="round"
+                className="pointer-events-auto"
+                onContextMenu={e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onWallContextMenu(e, w.id);
+                }}
+              />
+            ) : null}
+
+            {/* Interactive center badge for Door / Climbable (DM sees Athletics DC on climbables) */}
+            {(kind === 'door' || kind === 'climbable') && (() => {
+              const showDc = isDm && kind === 'climbable' && Number(w.dc) > 0;
+              const badgeText = kind === 'door'
+                ? (w.open ? 'A' : 'C')
+                : showDc
+                  ? `${w.open ? '✓' : '▲'} CD ${w.dc}`
+                  : (w.open ? '✓' : '▲');
+              const pillW = showDc ? Math.max(46, badgeText.length * 6.4 + 10) : 0;
+              return (
+                <g
+                  className={canToggle ? 'pointer-events-auto cursor-pointer' : undefined}
+                  onPointerDown={canToggle ? (e => {
+                    if (e.button === 0) {
+                      e.stopPropagation();
+                      onToggleWallOpen(w.id);
+                    }
+                  }) : undefined}
+                  onContextMenu={(isDm && onWallContextMenu) ? (e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onWallContextMenu(e, w.id);
+                  }) : undefined}
+                >
+                  <title>
+                    {kind === 'door'
+                      ? (w.open
+                        ? (isDm ? 'Puerta abierta — clic para cerrar' : 'Puerta abierta')
+                        : (isDm ? 'Puerta cerrada — clic para abrir' : 'Puerta cerrada'))
+                      : (w.open
+                        ? (isDm
+                          ? `Escalable permitido (×2 mov.)${showDc ? ` · Atletismo CD ${w.dc}` : ''} — clic para bloquear`
+                          : 'Escalable permitido (×2 mov.)')
+                        : (isDm
+                          ? `Escalable bloqueado${showDc ? ` · Atletismo CD ${w.dc}` : ''} — clic para permitir a PJ`
+                          : 'Muro escalable (requiere permiso del DM)'))}
+                  </title>
+                  {showDc ? (
+                    <rect
+                      x={mx - pillW / 2}
+                      y={my - 10}
+                      width={pillW}
+                      height="20"
+                      rx="10"
+                      fill={w.open ? '#14532d' : '#78350f'}
+                      stroke={stroke}
+                      strokeWidth="1.8"
+                    />
+                  ) : (
+                    <circle
+                      cx={mx}
+                      cy={my}
+                      r={isDm ? 11 : 9.5}
+                      fill={w.open ? '#14532d' : (kind === 'door' ? '#0c4a6e' : '#78350f')}
+                      stroke={stroke}
+                      strokeWidth="2"
+                    />
+                  )}
+                  <text
+                    x={mx}
+                    y={my + 3.5}
+                    textAnchor="middle"
+                    fill="#f8fafc"
+                    fontSize={showDc ? '9' : (isDm ? '9.5' : '8.5')}
+                    fontWeight="900"
+                  >
+                    {badgeText}
+                  </text>
+                </g>
+              );
+            })()}
+          </g>
+        );
+      })}
+
+      {/* Live preview segment while DM is drawing a wall chain */}
+      {draftWall && (
+        <g>
+          <line
+            x1={draftWall.x1 * vw}
+            y1={draftWall.y1 * vh}
+            x2={draftWall.x2 * vw}
+            y2={draftWall.y2 * vh}
+            stroke="rgba(10, 8, 6, 0.8)"
+            strokeWidth="7"
+            strokeLinecap="round"
+            strokeDasharray="6 4"
+          />
+          <line
+            x1={draftWall.x1 * vw}
+            y1={draftWall.y1 * vh}
+            x2={draftWall.x2 * vw}
+            y2={draftWall.y2 * vh}
+            stroke={WALL_TOOLS.find(t => t.id === draftWall.kind)?.color || '#fb923c'}
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeDasharray="6 4"
+          />
+          <circle cx={draftWall.x1 * vw} cy={draftWall.y1 * vh} r="5" fill="#facc15" stroke="#0d0906" strokeWidth="1.5" />
+          <circle cx={draftWall.x2 * vw} cy={draftWall.y2 * vh} r="4.5" fill="#ffffff" stroke="#0d0906" strokeWidth="1.5" />
+        </g>
+      )}
+    </svg>
+  );
+}

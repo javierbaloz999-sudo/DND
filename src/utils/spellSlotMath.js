@@ -5,6 +5,7 @@ import {
   WARLOCK_SLOTS,
   CLASS_SPELL_ABILITY,
 } from '../constants/index.js';
+import { getHomebrewClassByName } from './homebrewStore.js';
 
 // D&D 2024: Clérigo, Druida, Paladín, Explorador y Artificiero preparan desde la lista completa de su clase
 export const PREPARED_SPELL_CLASSES = ['Clérigo', 'Druida', 'Paladín', 'Explorador', 'Artificiero'];
@@ -37,7 +38,9 @@ export const PREPARED_SPELLS_2024 = {
 const ABILITY_ES = { str: 'FUE', dex: 'DES', con: 'CON', int: 'INT', wis: 'SAB', cha: 'CAR' };
 
 export function isPreparedCasterClass(cls) {
-  return PREPARED_SPELL_CLASSES.includes(cls);
+  if (PREPARED_SPELL_CLASSES.includes(cls)) return true;
+  const hb = getHomebrewClassByName(cls);
+  return Boolean(hb && (hb.casterType === 'prepared_full' || hb.casterType === 'half'));
 }
 
 /**
@@ -54,6 +57,17 @@ export function getMaxCastableSpellLevel(cls, level) {
     row = ARTIFICER_SLOTS[idx];
   } else if (cls === 'Brujo') {
     return WARLOCK_SLOTS[idx]?.[1] ?? 0;
+  } else {
+    const hb = getHomebrewClassByName(cls);
+    if (hb) {
+      if (['wizard', 'prepared_full', 'known_full', 'full'].includes(hb.casterType)) {
+        row = FULL_CASTER_SLOTS[idx];
+      } else if (hb.casterType === 'half') {
+        row = HALF_CASTER_SLOTS[idx];
+      } else if (hb.casterType === 'pact') {
+        return WARLOCK_SLOTS[idx]?.[1] ?? 0;
+      }
+    }
   }
   if (!row) return 0;
   let maxLv = 0;
@@ -67,6 +81,7 @@ export function getMaxCastableSpellLevel(cls, level) {
  * D&D 2024 prepared spell cap:
  * - All 2024 core casters use their official fixed level table (`PREPARED_SPELLS_2024`).
  * - Artificer retains `max(1, INT mod + floor(level / 2))`.
+ * - Homebrew casters follow their chosen casting style table.
  */
 export function getPreparedSpellLimit(creature) {
   const cls = creature?.characterClass;
@@ -80,6 +95,12 @@ export function getPreparedSpellLimit(creature) {
     const score = parseInt(creature?.stats?.[ability], 10);
     const mod = Number.isNaN(score) ? 0 : Math.floor((score - 10) / 2);
     return Math.max(1, mod + Math.floor(lv / 2));
+  }
+  const hb = getHomebrewClassByName(cls);
+  if (hb && hb.casterType && hb.casterType !== 'none') {
+    if (hb.casterType === 'half') return HALF_PREPARED_2024[lv - 1];
+    if (hb.casterType === 'pact') return PREPARED_SPELLS_2024.Brujo[lv - 1];
+    return FULL_PREPARED_2024[lv - 1];
   }
   return null;
 }
@@ -118,6 +139,18 @@ export function getClassSpellLimits(creature) {
     limitLabel = 'Preparados';
     const abLabel = ABILITY_ES[ability] || 'INT';
     limitFormula = `⌊Nv.${lv}/2⌋ (${base}) + ${abLabel} (${mod >= 0 ? `+${mod}` : mod})`;
+  } else {
+    const hb = getHomebrewClassByName(cls);
+    if (hb && hb.casterType && hb.casterType !== 'none') {
+      mode = (hb.casterType === 'prepared_full' || hb.casterType === 'half') ? 'prepared' : 'known';
+      spellsLimit = hb.casterType === 'half'
+        ? HALF_PREPARED_2024[idx]
+        : hb.casterType === 'pact'
+          ? PREPARED_SPELLS_2024.Brujo[idx]
+          : FULL_PREPARED_2024[idx];
+      limitLabel = mode === 'prepared' ? 'Preparados' : 'Conocidos';
+      limitFormula = `Clase Homebrew ${cls} (Nv.${lv})`;
+    }
   }
 
   // Collect spell slots (slot1..slot9 + Warlock pactSlots) from classResources

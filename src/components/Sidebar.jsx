@@ -6,6 +6,7 @@ import { TYPE_STYLES } from '../constants/index.js';
 import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
 
 const AddCreatureModal = lazy(() => import('./AddCreatureModal.jsx'));
+const CharacterCreatorModal = lazy(() => import('./CharacterCreatorModal.jsx'));
 const EncounterIOModal = lazy(() => import('./EncounterIOModal.jsx'));
 
 function buildCombatEntries(list) {
@@ -101,6 +102,7 @@ export default function Sidebar({
   onOpenShop,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
+  const [showCharCreator,   setShowCharCreator]   = useState(false);
   const [showEncounterIO,   setShowEncounterIO]   = useState(false);
   const [utilitiesOpen,     setUtilitiesOpen]     = useState(false);
   const [showReorderDialog, setShowReorderDialog] = useState(false);
@@ -522,6 +524,7 @@ export default function Sidebar({
         {!isOpen && (
           <div className="hidden lg:flex flex-col items-center gap-2 pt-2">
             <button onClick={() => setShowAddModal(true)} title="Nueva Entidad" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-plus-circle text-lg"></i></button>
+            <button onClick={() => setShowCharCreator(true)} title="Crear PJ (Asistente)" className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-user-plus text-lg"></i></button>
             {viewMode === 'module' ? (
               <button onClick={openReorderDialog} title="Iniciar Combate" className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sword text-lg"></i></button>
             ) : (
@@ -554,6 +557,14 @@ export default function Sidebar({
                   <span className="btn-cta-add-shimmer" aria-hidden="true" />
                   <i className="ph-bold ph-plus-circle text-sm"></i>
                   Nueva Entidad
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCharCreator(true)}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] shadow-sm transition-colors"
+                >
+                  <i className="ph-bold ph-sparkle text-sm text-[#f2c96d]"></i>
+                  Crear PJ (Asistente)
                 </button>
                 {viewMode === 'module' ? (
                   <button
@@ -640,6 +651,18 @@ export default function Sidebar({
           <AddCreatureModal
             onAddCreature={onAddCreature}
             onClose={() => setShowAddModal(false)}
+          />
+        </Suspense>
+      )}
+      {showCharCreator && (
+        <Suspense fallback={null}>
+          <CharacterCreatorModal
+            onCreateCreature={onAddCreature}
+            onClose={() => setShowCharCreator(false)}
+            onSwitchToQuickForm={() => {
+              setShowCharCreator(false);
+              setShowAddModal(true);
+            }}
           />
         </Suspense>
       )}

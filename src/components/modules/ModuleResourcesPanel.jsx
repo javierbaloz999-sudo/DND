@@ -32,6 +32,8 @@ export default function ModuleResourcesPanel({
   onSetLocalImage,
   onClearLocalImage,
   onOpenTacticalMap = null,
+  allModules = [],
+  onLaunchEncounterToCombat = null,
 }) {
   const [filterType, setFilterType] = useState('all');
   const [sortBy, setSortBy] = useState('type'); // 'type' | 'recent' | 'alpha'
@@ -53,7 +55,27 @@ export default function ModuleResourcesPanel({
   const [uploadingImg, setUploadingImg] = useState(false);
   const [compressOnUpload, setCompressOnUpload] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [clearEnemiesOnLaunch, setClearEnemiesOnLaunch] = useState(false);
   const fileInputRef = useRef(null);
+
+  const availableMaps = useMemo(() => {
+    const srcModules = (allModules && allModules.length > 0) ? allModules : [module].filter(Boolean);
+    const list = [];
+    for (const mod of srcModules) {
+      for (const res of (mod?.resources || [])) {
+        if (res?.type === 'map' && (res.localImageId || res.imageId || res.imageUrl)) {
+          list.push({
+            id: res.id,
+            title: res.title || 'Mapa sin título',
+            moduleName: mod.name || 'Módulo',
+            sameModule: mod.id === module?.id,
+            resource: { ...res, moduleId: mod.id, moduleName: mod.name || 'Módulo' },
+          });
+        }
+      }
+    }
+    return list.sort((a, b) => (b.sameModule ? 1 : 0) - (a.sameModule ? 1 : 0));
+  }, [allModules, module]);
 
   const openNpcPicker = () => {
     if (!npcPickerOpen) {
@@ -629,6 +651,80 @@ export default function ModuleResourcesPanel({
                           </button>
                         </div>
                       ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Sync Encounter <-> Combat & Tactical Map */}
+              {selected.type === 'encounter' && (
+                <div className="bg-[#e8f0f8]/75 border border-[#1a3a6b]/30 rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-[9.5px] uppercase font-bold text-[#1a3a6b] tracking-wider flex items-center gap-1.5">
+                      <i className="ph-bold ph-map-trifold text-xs"></i>
+                      Mapa táctico y lanzamiento a Combate
+                    </label>
+                    {selected.linkedMapId && onOpenTacticalMap && (() => {
+                      const linked = availableMaps.find(m => m.id === selected.linkedMapId);
+                      return linked ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTacticalMap(linked.resource)}
+                          className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 text-[#1a3a6b] border border-[#1a3a6b]/30 transition-colors"
+                        >
+                          <i className="ph-bold ph-arrow-square-out text-[10px]"></i>
+                          Solo abrir mapa
+                        </button>
+                      ) : null;
+                    })()}
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <select
+                      value={selected.linkedMapId || ''}
+                      onChange={e => onUpdateResource(module.id, selected.id, { linkedMapId: e.target.value || '' })}
+                      className="flex-1 bg-white/90 border border-[#1a3a6b]/35 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b]"
+                    >
+                      <option value="">— Sin mapa táctico vinculado —</option>
+                      {availableMaps.map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.sameModule ? m.title : `${m.moduleName} · ${m.title}`}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5c3317] cursor-pointer select-none whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={clearEnemiesOnLaunch}
+                        onChange={e => setClearEnemiesOnLaunch(e.target.checked)}
+                        className="accent-[#7a1c1c]"
+                      />
+                      Reemplazar enemigos previos
+                    </label>
+                  </div>
+
+                  {onLaunchEncounterToCombat && (
+                    <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onLaunchEncounterToCombat(selected, { openMap: false, clearPrevEnemies: clearEnemiesOnLaunch })}
+                        disabled={(selected.enemies || []).filter(e => (e?.name || '').trim()).length === 0}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#7a1c1c] hover:bg-[#5e1414] text-[#faf4e8] text-xs font-bold transition-colors disabled:opacity-40 shadow-sm"
+                      >
+                        <i className="ph-bold ph-swords text-sm"></i>
+                        <span>Enviar a Combate</span>
+                      </button>
+                      {selected.linkedMapId && (
+                        <button
+                          type="button"
+                          onClick={() => onLaunchEncounterToCombat(selected, { openMap: true, clearPrevEnemies: clearEnemiesOnLaunch })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#144720] text-white text-xs font-bold transition-colors shadow-sm"
+                          title="Carga los enemigos en Combate, abre el mapa vinculado y coloca las peanas faltantes en el tablero"
+                        >
+                          <i className="ph-bold ph-map-trifold text-sm"></i>
+                          <span>Lanzar Combate + Mapa</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
