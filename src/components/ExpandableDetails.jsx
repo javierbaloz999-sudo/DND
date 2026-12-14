@@ -3790,40 +3790,62 @@ export default function ExpandableDetails({
       {activeTab === 'perfil' && (
         <div className="flex flex-col gap-4">
 
-          {/* Photo + Lore */}
-          <div className="flex gap-3 items-start">
-            <div className="flex flex-col items-center gap-1.5 flex-shrink-0">
-              {creature.photoUrl ? (
-                <img
-                  src={creature.photoUrl}
-                  alt={creature.name}
-                  className="w-16 h-16 rounded-full object-cover border-2 border-[#8b6914]/50 shadow"
-                  onError={e => { e.currentTarget.style.display = 'none'; }}
-                />
-              ) : (
-                <div className="w-16 h-16 rounded-full bg-[#e8d4a8] border-2 border-[#8b6914]/30 flex items-center justify-center">
-                  <i className="ph-bold ph-user text-[#8b6914] text-2xl"></i>
-                </div>
-              )}
-              {!isPlayerView && (
-                <input
-                  type="text"
-                  placeholder="URL foto..."
-                  value={creature.photoUrl || ''}
-                  onChange={e => onUpdate(creature.id, { photoUrl: e.target.value })}
-                  className="w-20 text-[9px] bg-[#faf4e8] border border-[#8b6914]/30 rounded px-1 py-0.5 text-[#6b4c2a] focus:outline-none focus:border-[#8b6914] truncate"
-                />
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">Trasfondo / Lore</label>
+          {/* Lore */}
+          <div>
+            <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">Trasfondo / Lore</label>
+            <textarea
+              value={creature.backgroundLore || ''}
+              onChange={e => onUpdate(creature.id, { backgroundLore: e.target.value })}
+              placeholder="Historia del personaje..."
+              className="w-full h-[72px] bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded p-1.5 text-[10px] text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none resize-none custom-scrollbar"
+            />
+          </div>
+
+          {/* Narrative fields integrated from Módulos: Descripción, Diálogos y Secretos (Solo DM) */}
+          <div className="flex flex-col gap-2.5">
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                Descripción
+              </label>
               <textarea
-                value={creature.backgroundLore || ''}
-                onChange={e => onUpdate(creature.id, { backgroundLore: e.target.value })}
-                placeholder="Historia del personaje, motivaciones, secretos..."
-                className="w-full h-[72px] bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded p-1.5 text-[10px] text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none resize-none custom-scrollbar"
+                value={creature.profileDescription || ''}
+                onChange={e => onUpdate(creature.id, { profileDescription: e.target.value })}
+                disabled={readOnly}
+                placeholder="Rasgos físicos, apariencia, personalidad y forma de hablar..."
+                rows={3}
+                className="w-full bg-[#faf4e8]/80 border border-[#8b6914]/30 rounded p-2 text-[11px] text-[#2c1a0e] focus:border-[#1a3a6b] focus:outline-none resize-y custom-scrollbar disabled:opacity-75"
               />
             </div>
+
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#4a1c6b] block mb-1 tracking-wider">
+                Diálogos o frases clave
+              </label>
+              <textarea
+                value={creature.keyDialogues || ''}
+                onChange={e => onUpdate(creature.id, { keyDialogues: e.target.value })}
+                disabled={readOnly}
+                placeholder='"Si cruzan el puente al anochecer, no miren hacia el barranco..."'
+                rows={2}
+                className="w-full bg-[#f5ead4]/80 border border-[#4a1c6b]/30 rounded p-2 text-[11px] text-[#2c1a0e] italic focus:border-[#4a1c6b] focus:outline-none resize-y custom-scrollbar disabled:opacity-75"
+              />
+            </div>
+
+            {!isPlayerView && (
+              <div>
+                <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-1 tracking-wider">
+                  <i className="ph-bold ph-lock-simple mr-1"></i>
+                  Secretos y Motivaciones (Solo DM)
+                </label>
+                <textarea
+                  value={creature.dmSecrets || ''}
+                  onChange={e => onUpdate(creature.id, { dmSecrets: e.target.value })}
+                  placeholder="Información privada que solo tú ves..."
+                  rows={3}
+                  className="w-full bg-[#7a1c1c]/8 border border-[#7a1c1c]/30 rounded p-2 text-[11px] text-[#2c1a0e] focus:border-[#7a1c1c] focus:outline-none resize-y custom-scrollbar"
+                />
+              </div>
+            )}
           </div>
 
           {/* ── Icon toolbar: Purse · Backpack · Scroll ── */}

@@ -1,10 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useModules } from '../../hooks/useModules.js';
 import { shareResourceToSession } from '../../firebase/sessionService.js';
 import { buildSharedResourcePayload } from './ResourceShareBar.jsx';
+import TokenAvatar from '../TokenAvatar.jsx';
 import ModuleSessionsPanel from './ModuleSessionsPanel.jsx';
 import ModuleResourcesPanel from './ModuleResourcesPanel.jsx';
 import ModulePlayersPanel from './ModulePlayersPanel.jsx';
+
+const AddCreatureModal = lazy(() => import('../AddCreatureModal.jsx'));
+const CharacterCreatorModal = lazy(() => import('../CharacterCreatorModal.jsx'));
 
 const ACTIVE_MODULE_KEY = 'dndTracker_ActiveModuleId';
 
@@ -43,6 +47,7 @@ export default function ModulesManager({
   sessionSharedResources = {},
   onOpenTacticalMap = null,
   onLaunchEncounterToCombat = null,
+  entityRosterView = null,
 }) {
   const {
     modules,
@@ -66,9 +71,23 @@ export default function ModulesManager({
   } = useModules();
 
   const [activeSubTab, setActiveSubTab] = useState('sessions');
+  const [showAddEntityModal, setShowAddEntityModal] = useState(false);
+  const [showCharCreatorModal, setShowCharCreatorModal] = useState(false);
   const autoSyncedSessionRef = useRef(null);
 
   const activeModule = pickInitialModule(modules);
+
+  const handleCreatedEntityOrPJ = (form) => {
+    if (!onCreateCombatPlayer) return;
+    const created = onCreateCombatPlayer(form);
+    if (activeModule && Array.isArray(created)) {
+      created.forEach(c => {
+        if (c && c.type === 'player') {
+          addPlayerFromCombat(activeModule.id, c);
+        }
+      });
+    }
+  };
 
   useEffect(() => {
     if (activeModule?.id) {
@@ -112,19 +131,66 @@ export default function ModulesManager({
           {/* Compact full-width Module header */}
           <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl p-3.5 md:p-4 shadow-sm">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                 <input
                   type="text"
                   value={activeModule.name}
                   onChange={e => updateModule(activeModule.id, { name: e.target.value })}
                   placeholder="Nombre del módulo (ej. La Mina Perdida de Phandelver)..."
-                  className="font-cinzel font-bold text-xl text-[#2c1a0e] bg-transparent border-b border-[#8b6914]/35 focus:outline-none focus:border-[#1a3a6b] pb-0.5 w-full"
+                  className="font-cinzel font-bold text-xl text-[#2c1a0e] bg-transparent border-b border-[#8b6914]/35 focus:outline-none focus:border-[#d4a84b] pb-0.5 w-full"
                 />
-                <div className="flex items-center gap-1.5 text-xs text-[#6b4c2a]">
-                  <i className="ph-bold ph-users-three text-[#8b6914] flex-shrink-0"></i>
-                  <span className="truncate" title={formatPlayersSubtitle(activeModule.players)}>
-                    {formatPlayersSubtitle(activeModule.players)}
-                  </span>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#6b4c2a]">
+                  {(activeModule.players || []).length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab('players')}
+                      className="inline-flex items-center gap-1.5 text-[11px] text-[#8b6914] hover:underline"
+                    >
+                      <i className="ph-bold ph-users-three"></i>
+                      <span>Sin jugadores asignados (clic para añadir grupo)</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubTab('players')}
+                      className="inline-flex flex-wrap items-center gap-1.5 group text-left"
+                      title={`Grupo del módulo: ${formatPlayersSubtitle(activeModule.players)}`}
+                    >
+                      {(activeModule.players || []).map(p => {
+                        const combatMatch = combatPlayers.find(c => c.id === p.combatCreatureId);
+                        const initials = (p.name || '?').slice(0, 2).toUpperCase();
+                        return (
+                          <span
+                            key={p.id}
+                            className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-[#faf4e8] border border-[#8b6914]/30 group-hover:border-[#8b6914]/60 transition-colors"
+                          >
+                            {combatMatch?.token ? (
+                              <TokenAvatar
+                                token={combatMatch.token}
+                                tokenFrame={combatMatch.tokenFrame}
+                                tokenMode={combatMatch.tokenMode}
+                                creatureType="player"
+                                name={p.name}
+                                size="badge"
+                              />
+                            ) : (
+                              <span className="w-5 h-5 rounded-full bg-[#1a3a6b] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                                {initials}
+                              </span>
+                            )}
+                            <span className="text-[11px] font-semibold text-[#2c1a0e] leading-none">
+                              {p.name}
+                            </span>
+                            {p.playerName && (
+                              <span className="text-[10px] text-[#6b4c2a] leading-none">
+                                ({p.playerName})
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -135,7 +201,7 @@ export default function ModulesManager({
                     tab.id === 'sessions'
                       ? (activeModule.sessions || []).length
                       : tab.id === 'resources'
-                      ? (activeModule.resources || []).length
+                      ? (activeModule.resources || []).filter(r => r.type !== 'character').length
                       : (activeModule.players || []).length;
                   const active = activeSubTab === tab.id;
                   return (
@@ -143,10 +209,10 @@ export default function ModulesManager({
                       key={tab.id}
                       type="button"
                       onClick={() => setActiveSubTab(tab.id)}
-                      className={`flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg transition-colors ${
+                      className={`flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg transition-colors border ${
                         active
-                          ? 'bg-[#2c1a0e] text-[#f2e0b6] shadow-sm'
-                          : 'bg-[#faf4e8] text-[#6b4c2a] border border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/60 shadow-sm'
+                          : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
                       }`}
                     >
                       <i className={`ph-bold ${tab.icon} text-sm`}></i>
@@ -204,6 +270,9 @@ export default function ModulesManager({
               onOpenTacticalMap={onOpenTacticalMap}
               allModules={modules}
               onLaunchEncounterToCombat={onLaunchEncounterToCombat}
+              entityRosterView={entityRosterView}
+              onOpenAddEntity={onCreateCombatPlayer ? () => setShowAddEntityModal(true) : null}
+              onOpenCharCreator={onCreateCombatPlayer ? () => setShowCharCreatorModal(true) : null}
             />
           )}
 
@@ -219,6 +288,28 @@ export default function ModulesManager({
           )}
         </div>
       </section>
+
+      {showAddEntityModal && (
+        <Suspense fallback={null}>
+          <AddCreatureModal
+            onAddCreature={handleCreatedEntityOrPJ}
+            onClose={() => setShowAddEntityModal(false)}
+          />
+        </Suspense>
+      )}
+
+      {showCharCreatorModal && (
+        <Suspense fallback={null}>
+          <CharacterCreatorModal
+            onCreateCreature={handleCreatedEntityOrPJ}
+            onClose={() => setShowCharCreatorModal(false)}
+            onSwitchToQuickForm={() => {
+              setShowCharCreatorModal(false);
+              setShowAddEntityModal(true);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

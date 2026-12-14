@@ -283,6 +283,7 @@ export default function TacticalMapModal({
   onAddCreature = null,
   onSelectCreature = null,
   combatActions = null, // { onApplyHpChange, onToggleCondition, onUpdate, onUpdateWeapon, ... }
+  onNavigateView = null,
   onSwitchToCombat = null,
   onClose,
 }) {
@@ -1970,27 +1971,45 @@ export default function TacticalMapModal({
       {/* ── Top Command Bar ── */}
       <div className="px-3 py-2 bg-[#1c120a] border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          {/* Quick DM Switcher: Combate <-> Mapa (shortcut M) */}
+          {/* Unified DM Navigation Switcher: Módulos · Mapa · PNJs · Ajustes */}
           <div className="flex items-center gap-0.5 bg-[#2c1a0e] border border-[#8b6914]/55 rounded-lg p-0.5">
             <button
               type="button"
-              onClick={() => (onSwitchToCombat ? onSwitchToCombat() : onClose?.())}
-              title="Cambiar a la vista de Combate e Iniciativa (atajo: M)"
+              onClick={() => (onNavigateView ? onNavigateView('modules') : onClose?.())}
+              title="Ir a Módulos (Inicio)"
               className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
             >
-              <i className="ph-bold ph-swords text-xs"></i>
-              <span className="hidden sm:inline">Combate</span>
-              {altPressed && (
-                <span className="ml-0.5 px-1 py-px rounded bg-[#facc15] text-[#1a0e05] font-mono text-[9px] font-black leading-none shadow">M</span>
-              )}
+              <i className="ph-bold ph-books text-xs"></i>
+              <span className="hidden sm:inline">Módulos</span>
             </button>
             <div
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#d4a84b] text-[#1a0e05] shadow-sm"
-              title="Estás en el Tablero Táctico (pulsa M para volver a Combate)"
+              title="Estás en el Tablero Táctico (VTT)"
             >
               <i className="ph-bold ph-map-trifold text-xs"></i>
               <span className="hidden sm:inline">Mapa</span>
             </div>
+            <button
+              type="button"
+              onClick={() => (onNavigateView ? onNavigateView('npcs') : onClose?.())}
+              title="Ir a PNJs"
+              className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
+            >
+              <i className="ph-bold ph-users text-xs"></i>
+              <span className="hidden md:inline">PNJs</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => (onNavigateView ? onNavigateView('combat') : onSwitchToCombat?.())}
+              title="Ir a Ajustes y Sesión Online (atajo: M)"
+              className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
+            >
+              <i className="ph-bold ph-sliders-horizontal text-xs"></i>
+              <span className="hidden md:inline">Ajustes</span>
+              {altPressed && (
+                <span className="ml-0.5 px-1 py-px rounded bg-[#facc15] text-[#1a0e05] font-mono text-[9px] font-black leading-none shadow">M</span>
+              )}
+            </button>
           </div>
 
           {/* Map switcher */}
@@ -4777,6 +4796,7 @@ export default function TacticalMapModal({
                 onDeployModuleEncounter={onAddCreature ? handleDeployModuleEncounter : null}
                 onOpenDescription={(desc) => setVttPreviewResourceId(desc.id)}
                 onSelectAreaTool={(nextTool) => setTool(nextTool)}
+                onStartCombatFromMap={combatActions?.onStartCombatFromMap ? handleRollNonPlayerInitiatives : null}
                 onSwitchToLegacyView={() => setRightTab('groups')}
               />
             )}

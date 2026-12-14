@@ -291,7 +291,7 @@ export default function ResourceShareBar({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[10px] text-[#6b4c2a]">
               {!sessionActive
-                ? 'Inicia la Sesión Online en Combate para enviarlo a sus celulares.'
+                ? 'Inicia la Sesión Online en Ajustes para enviarlo a sus celulares.'
                 : isLive && !hasPendingChanges
                 ? 'Sincronizado con los celulares marcados (las notas secretas nunca se envían).'
                 : selectedLiveCreatureIds.length > 0

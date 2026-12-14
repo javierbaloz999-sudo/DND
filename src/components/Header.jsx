@@ -87,10 +87,10 @@ export default function Header({
           {onViewChange && (
             <div className="flex items-center gap-0.5 bg-[#3d2512]/30 rounded-lg p-0.5">
               {[
-                { id: 'combat',  label: 'Combate', icon: 'ph-swords',      title: 'Vista de Combate e Iniciativa (atajo: M alterna con Mapa)' },
-                { id: 'map',     label: 'Mapa',    icon: 'ph-map-trifold', title: 'Tablero Táctico Interactivo (atajo: M)', live: tacticalMapLive },
-                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',       title: 'Gestión de PNJs' },
-                { id: 'modules', label: 'Módulos', icon: 'ph-books',       title: 'Módulos, mapas y recursos' },
+                { id: 'modules', label: 'Módulos', icon: 'ph-books',              title: 'Inicio · Módulos, sesiones, personajes y recursos' },
+                { id: 'map',     label: 'Mapa',    icon: 'ph-map-trifold',        title: 'Tablero Táctico Interactivo VTT (atajo: M)', live: tacticalMapLive },
+                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',              title: 'Gestión de PNJs' },
+                { id: 'combat',  label: 'Ajustes', icon: 'ph-sliders-horizontal', title: 'Ajustes, sesión online, iniciativa e importar/exportar (atajo: M alterna con Mapa)' },
               ].map(v => (
                 <button
                   key={v.id}

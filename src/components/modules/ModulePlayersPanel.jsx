@@ -1,5 +1,6 @@
 import { useState, lazy, Suspense } from 'react';
 import AddCreatureModal from '../AddCreatureModal.jsx';
+import TokenAvatar from '../TokenAvatar.jsx';
 
 const CharacterCreatorModal = lazy(() => import('../CharacterCreatorModal.jsx'));
 
@@ -103,12 +104,31 @@ export default function ModulePlayersPanel({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {assigned.map(p => (
+            {assigned.map(p => {
+              const combatMatch = (combatPlayers || []).find(c => c.id === p.combatCreatureId);
+              const initials = (p.name || '?').slice(0, 2).toUpperCase();
+              return (
               <div
                 key={p.id}
                 className="bg-[#faf4e8] border border-[#8b6914]/30 rounded-xl p-3 flex flex-col gap-2 shadow-sm"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex-shrink-0 pt-0.5">
+                    {combatMatch?.token ? (
+                      <TokenAvatar
+                        token={combatMatch.token}
+                        tokenFrame={combatMatch.tokenFrame}
+                        tokenMode={combatMatch.tokenMode}
+                        creatureType="player"
+                        name={p.name}
+                        size="sm"
+                      />
+                    ) : (
+                      <span className="w-9 h-9 rounded-full bg-[#1a3a6b] text-[#f2e0b6] text-xs font-bold inline-flex items-center justify-center border border-[#d4a84b]/40">
+                        {initials}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex-1 min-w-0">
                     <input
                       type="text"
@@ -171,7 +191,8 @@ export default function ModulePlayersPanel({
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

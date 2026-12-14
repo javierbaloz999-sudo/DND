@@ -79,6 +79,7 @@ function buildCombatEntries(list) {
 }
 
 export default function Sidebar({
+  fullPage = false,
   isOpen,
   creatures,
   round,
@@ -556,17 +557,134 @@ export default function Sidebar({
         </div>
       )}
 
+      {fullPage ? (
+        <div className="flex-1 w-full max-w-6xl mx-auto overflow-y-auto custom-scrollbar pb-6">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-cinzel font-black text-xl text-[#f2e0b6] flex items-center gap-2">
+                <i className="ph-bold ph-sliders-horizontal text-[#d4a84b]"></i>
+                Ajustes y Control de Sesión
+              </h2>
+              <p className="text-xs text-[#a08060] mt-0.5">
+                Administra la sesión online con tus jugadores, respaldos completos, importación y utilidades de mesa.
+              </p>
+            </div>
+            {viewMode !== 'module' && (
+              <button
+                type="button"
+                onClick={onExitCombat}
+                className="util-btn util-btn-sort !w-auto px-4"
+              >
+                <i className="ph-bold ph-arrow-u-up-left text-base"></i>
+                Finalizar Combate
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left/Main column: Session Online */}
+            <div className="lg:col-span-7 flex flex-col gap-4">
+              <SessionSharePanel
+                creatures={creatures}
+                active={sessionActive}
+                playerUrls={sessionPlayerUrls}
+                permissions={sessionPermissions}
+                syncing={sessionSyncing}
+                onStartSession={onStartSession}
+                onStopSession={onStopSession}
+                onSetPermission={onSetPlayerPermission}
+              />
+            </div>
+
+            {/* Right column: Data & Backups + Utilities */}
+            <div className="lg:col-span-5 flex flex-col gap-4">
+              <div className="sidebar-panel rounded-xl overflow-hidden">
+                <div className="sidebar-panel-header px-4 py-3">
+                  <div className="sidebar-chapter-heading">
+                    <i className="ph-bold ph-database text-[#1a3a6b] text-base flex-shrink-0"></i>
+                    Gestión de Datos y Respaldos
+                  </div>
+                </div>
+                <div className="p-4 flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowEncounterIO(true)}
+                    className="util-btn util-btn-export w-full"
+                  >
+                    <i className="ph-bold ph-file-xls text-base"></i>
+                    Importar / Exportar (Módulo, Excel, JSON e IA)
+                  </button>
+
+                  <div className="pt-2 border-t border-[#8b6914]/25">
+                    <div className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a] mb-2 flex items-center gap-1.5">
+                      <i className="ph-bold ph-floppy-disk text-xs"></i>
+                      Respaldo Completo de la App
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={handleExportFullBackup}
+                        title="Exportar TODO (criaturas, módulos, mapas, muros, niebla, NPCs, sesiones, homebrew e imágenes)"
+                        className="util-btn util-btn-export justify-center disabled:opacity-50"
+                      >
+                        <i className="ph-bold ph-download-simple text-sm"></i>
+                        Exportar Todo
+                      </button>
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={() => fullBackupInputRef.current?.click()}
+                        title="Importar un respaldo completo sin pisar tu conexión de Spotify"
+                        className="util-btn util-btn-sort justify-center disabled:opacity-50"
+                      >
+                        <i className="ph-bold ph-upload-simple text-sm"></i>
+                        Restaurar Todo
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="sidebar-panel rounded-xl overflow-hidden">
+                <div className="sidebar-panel-header px-4 py-3">
+                  <div className="sidebar-chapter-heading">
+                    <i className="ph-bold ph-gear text-[#6b4c2a] text-base flex-shrink-0"></i>
+                    Utilidades de Mesa
+                  </div>
+                </div>
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button onClick={openReorderDialog} className="util-btn util-btn-sort">
+                    <i className="ph-bold ph-sort-ascending text-base"></i>
+                    Iniciativas y Grupos
+                  </button>
+                  <button onClick={onClear} className="util-btn util-btn-clear">
+                    <i className="ph-bold ph-broom text-base"></i>
+                    Limpiar Enemigos / PNJs
+                  </button>
+                  <button onClick={() => onOpenShop && onOpenShop()} className="util-btn util-btn-sort">
+                    <i className="ph-bold ph-storefront text-base"></i>
+                    Tienda
+                  </button>
+                  {onOpenMusic && (
+                    <button onClick={() => onOpenMusic()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-music-notes text-base text-[#1a5c2a]"></i>
+                      Música / Spotify
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
       <aside className={`flex-shrink-0 flex flex-col gap-3 transition-all duration-300 lg:overflow-y-auto custom-scrollbar lg:pr-0.5 ${isOpen ? 'sidebar-open' : 'sidebar-closed overflow-hidden'}`}>
 
         {/* Collapsed — icon buttons only */}
         {!isOpen && (
           <div className="hidden lg:flex flex-col items-center gap-2 pt-2">
-            <button onClick={() => setShowAddModal(true)} title="Nueva Entidad" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-plus-circle text-lg"></i></button>
-            <button onClick={() => setShowCharCreator(true)} title="Crear PJ (Asistente)" className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-user-plus text-lg"></i></button>
-            {viewMode === 'module' ? (
-              <button onClick={openReorderDialog} title="Iniciar Combate" className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sword text-lg"></i></button>
-            ) : (
-              <button onClick={onExitCombat} title="Volver al Módulo" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-arrow-u-up-left text-lg"></i></button>
+            {viewMode !== 'module' && (
+              <button onClick={onExitCombat} title="Finalizar Combate" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-arrow-u-up-left text-lg"></i></button>
             )}
             <button onClick={openReorderDialog} title="Iniciativas y Grupos" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sort-ascending text-lg"></i></button>
             <button onClick={() => onOpenShop && onOpenShop()} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
@@ -581,49 +699,23 @@ export default function Sidebar({
         {/* Expanded */}
         {isOpen && (
           <>
-            {/* ── Add creature panel ── */}
+            {/* ── Data & Combat adjustments panel ── */}
             <div className="sidebar-panel rounded-xl overflow-hidden">
               <div className="sidebar-panel-header px-4 py-3">
                 <div className="sidebar-chapter-heading">
-                  <i className="ph-bold ph-plus-circle text-[#1a5c2a] text-base flex-shrink-0"></i>
-                  Añadir Entidad
+                  <i className="ph-bold ph-sliders-horizontal text-[#1a3a6b] text-base flex-shrink-0"></i>
+                  Gestión y Datos
                 </div>
               </div>
               <div className="p-3 flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(true)}
-                  className="btn-cta-add w-full"
-                >
-                  <span className="btn-cta-add-shimmer" aria-hidden="true" />
-                  <i className="ph-bold ph-plus-circle text-sm"></i>
-                  Nueva Entidad
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowCharCreator(true)}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] shadow-sm transition-colors"
-                >
-                  <i className="ph-bold ph-sparkle text-sm text-[#f2c96d]"></i>
-                  Crear PJ (Asistente)
-                </button>
-                {viewMode === 'module' ? (
-                  <button
-                    type="button"
-                    onClick={openReorderDialog}
-                    className="util-btn util-btn-sort w-full"
-                  >
-                    <i className="ph-bold ph-sword text-base"></i>
-                    Iniciar Combate
-                  </button>
-                ) : (
+                {viewMode !== 'module' && (
                   <button
                     type="button"
                     onClick={onExitCombat}
                     className="util-btn util-btn-sort w-full"
                   >
                     <i className="ph-bold ph-arrow-u-up-left text-base"></i>
-                    Volver al Módulo
+                    Finalizar Combate
                   </button>
                 )}
                 <button
@@ -720,6 +812,7 @@ export default function Sidebar({
           </>
         )}
       </aside>
+      )}
 
       {showAddModal && (
         <Suspense fallback={null}>

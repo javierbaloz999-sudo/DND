@@ -32,7 +32,7 @@ function PanelFallback({ label = 'Cargando…' }) {
 
 export default function DMApp({ isDark, onToggleTheme }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeView, setActiveView] = useState('combat');
+  const [activeView, setActiveView] = useState('modules');
   const [localRollLog, setLocalRollLog] = useState([]);
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
   const [inspectorTab, setInspectorTab] = useState('combate');
@@ -386,6 +386,105 @@ export default function DMApp({ isDark, onToggleTheme }) {
     await sync.resolveRequest(req.id, 'rejected');
   };
 
+  const prepRosterView = (
+    <div className="flex flex-col lg:flex-row gap-4 w-full min-h-[420px]">
+      <CombatList
+        creatures={combat.creatures}
+        turnIndex={combat.turnIndex}
+        nextCreatureIndex={combat.nextCreatureIndex}
+        hpFlash={combat.hpFlash}
+        viewMode={combat.viewMode}
+        selectedCreatureId={selectedCreature?.id || null}
+        selectedTab={inspectorTab}
+        onSelectCreature={handleSelectCreature}
+        onExitCombat={combat.exitCombat}
+        onToggleInCombat={combat.toggleInCombat}
+        onUpdate={handleCreatureUpdate}
+        onRemove={combat.removeCreature}
+        onDuplicate={combat.duplicateCreature}
+        onAddMemberToGroup={combat.addMemberToGroup}
+        onRemoveGroup={combat.removeGroup}
+        onUpdateGroupInitiative={combat.updateGroupInitiative}
+        onUpdateGroupName={combat.updateGroupName}
+        onToggleGroupInCombat={combat.toggleGroupInCombat}
+        onReorderPrepItems={combat.reorderPrepItems}
+        onLinkCreatures={combat.linkCreaturesIntoGroup}
+        onUnlinkGroup={combat.unlinkGroup}
+        onUnlinkCreatureFromGroup={combat.unlinkCreatureFromGroup}
+        onRestoreAllHp={() => {
+          queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions']);
+          combat.restoreAllHp();
+        }}
+        onPartyRest={(restType) => {
+          queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
+          combat.applyPartyRest(restType);
+        }}
+        skipDefeated={combat.skipDefeated}
+        onToggleSkipDefeated={() => combat.setSkipDefeated(v => !v)}
+        followTurn={followTurn}
+        onToggleFollowTurn={() => setFollowTurn(v => !v)}
+        onApplyHpChange={handleApplyHpChange}
+        onToggleCondition={handleToggleCondition}
+        onToggleResistance={combat.toggleResistance}
+        onToggleImmunity={combat.toggleImmunity}
+        onToggleVulnerability={combat.toggleVulnerability}
+        onToggleDeathSave={(id, kind) => {
+          queuePlayerSync(id, ['deathSaves', 'currentHp', 'conditions']);
+          combat.toggleDeathSave(id, kind);
+        }}
+        onToggleBossStat={combat.toggleBossStat}
+        partyTreasury={party.treasury}
+        onTransferPartyToPlayer={party.transferPartyToPlayer}
+        onTransferPlayerToParty={party.transferPlayerToParty}
+      />
+
+      {selectedCreature && (
+        <Suspense fallback={<PanelFallback label="Abriendo ficha…" />}>
+          <CreatureInspector
+            creature={selectedCreature}
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onClose={() => setSelectedCreatureId(null)}
+            isTurn={selectedIsTurn}
+            viewMode={combat.viewMode}
+            onUpdate={handleCreatureUpdate}
+            onToggleResistance={combat.toggleResistance}
+            onToggleImmunity={combat.toggleImmunity}
+            onToggleVulnerability={combat.toggleVulnerability}
+            onToggleArmorProf={(id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); }}
+            onToggleWeaponProf={(id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); }}
+            onUpdateStat={(id, stat, val) => { queuePlayerSync(id, ['stats']); combat.updateStat(id, stat, val); }}
+            onUpdateWeapon={(id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); }}
+            onAddWeapon={(id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); }}
+            onRemoveWeapon={(id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); }}
+            onAddSpell={(id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); }}
+            onAddSpells={(id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); }}
+            onRemoveSpell={(id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); }}
+            onSetCharacterClass={(id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); }}
+            onSetCreatureLevel={(id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); }}
+            onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
+            onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
+            onSyncClassResources={(id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); }}
+            onCleanEmptyWeapons={(id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); }}
+            allCreatures={combat.creatures}
+            onSummonCompanion={combat.summonCompanion}
+            onDismissCompanion={combat.dismissCompanion}
+            onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
+            onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
+            onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
+            onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
+            onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
+            onRemoveItem={(id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); }}
+            onUpdateItem={(id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); }}
+            onAddNote={(id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); }}
+            onRemoveNote={(id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); }}
+            onUpdateNote={(id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); }}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
 
@@ -526,8 +625,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 onSortInitiative: combat.sortInitiative,
                 onStartCombatFromMap: combat.startCombatFromMap,
               }}
-              onSwitchToCombat={() => setActiveView('combat')}
-              onClose={() => setActiveView('combat')}
+              onNavigateView={setActiveView}
+              onSwitchToCombat={() => setActiveView('modules')}
+              onClose={() => setActiveView('modules')}
             />
           </Suspense>
         </div>
@@ -570,128 +670,32 @@ export default function DMApp({ isDark, onToggleTheme }) {
         }`}
       >
         {activeView === 'combat' && (
-          <>
-            <Sidebar
-              isOpen={sidebarOpen}
-              creatures={combat.creatures}
-              round={combat.round}
-              turnIndex={combat.turnIndex}
-              onAddCreature={combat.handleAddCreature}
-              onImportCreatures={combat.importEncounterCreatures}
-              onConfigureCombat={combat.startOrReorderCombat}
-              onClear={combat.clearNPCs}
-              onExport={combat.exportCombat}
-              onImport={combat.handleFileUpload}
-              fileInputRef={combat.fileInputRef}
-              viewMode={combat.viewMode}
-              onExitCombat={combat.exitCombat}
-              // Session sync props
-              sessionActive={sync.active}
-              sessionPlayerUrls={sync.playerUrls}
-              sessionPermissions={sync.permissions}
-              sessionSyncing={sync.syncing}
-              onStartSession={sync.startSession}
-              onStopSession={sync.stopSession}
-              onSetPlayerPermission={sync.setPermission}
-              onOpenShop={() => openShop(2, '')}
-              onOpenMusic={() => setMusicOpen(v => !v)}
-            />
-
-            <CombatList
-              creatures={combat.creatures}
-              turnIndex={combat.turnIndex}
-              nextCreatureIndex={combat.nextCreatureIndex}
-              hpFlash={combat.hpFlash}
-              viewMode={combat.viewMode}
-              selectedCreatureId={selectedCreature?.id || null}
-              selectedTab={inspectorTab}
-              onSelectCreature={handleSelectCreature}
-              onExitCombat={combat.exitCombat}
-              onToggleInCombat={combat.toggleInCombat}
-              onUpdate={handleCreatureUpdate}
-              onRemove={combat.removeCreature}
-              onDuplicate={combat.duplicateCreature}
-              onAddMemberToGroup={combat.addMemberToGroup}
-              onRemoveGroup={combat.removeGroup}
-              onUpdateGroupInitiative={combat.updateGroupInitiative}
-              onUpdateGroupName={combat.updateGroupName}
-              onToggleGroupInCombat={combat.toggleGroupInCombat}
-              onReorderPrepItems={combat.reorderPrepItems}
-              onLinkCreatures={combat.linkCreaturesIntoGroup}
-              onUnlinkGroup={combat.unlinkGroup}
-              onUnlinkCreatureFromGroup={combat.unlinkCreatureFromGroup}
-              onRestoreAllHp={() => {
-                queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions']);
-                combat.restoreAllHp();
-              }}
-              onPartyRest={(restType) => {
-                queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
-                combat.applyPartyRest(restType);
-              }}
-              skipDefeated={combat.skipDefeated}
-              onToggleSkipDefeated={() => combat.setSkipDefeated(v => !v)}
-              followTurn={followTurn}
-              onToggleFollowTurn={() => setFollowTurn(v => !v)}
-              onApplyHpChange={handleApplyHpChange}
-              onToggleCondition={handleToggleCondition}
-              onToggleResistance={combat.toggleResistance}
-              onToggleImmunity={combat.toggleImmunity}
-              onToggleVulnerability={combat.toggleVulnerability}
-              onToggleDeathSave={(id, kind) => {
-                queuePlayerSync(id, ['deathSaves', 'currentHp', 'conditions']);
-                combat.toggleDeathSave(id, kind);
-              }}
-              onToggleBossStat={combat.toggleBossStat}
-              partyTreasury={party.treasury}
-              onTransferPartyToPlayer={party.transferPartyToPlayer}
-              onTransferPlayerToParty={party.transferPlayerToParty}
-            />
-
-            {selectedCreature && (
-              <Suspense fallback={<PanelFallback label="Abriendo ficha…" />}>
-                <CreatureInspector
-                  creature={selectedCreature}
-                  activeTab={inspectorTab}
-                  onTabChange={setInspectorTab}
-                  onClose={() => setSelectedCreatureId(null)}
-                  isTurn={selectedIsTurn}
-                  viewMode={combat.viewMode}
-                  onUpdate={handleCreatureUpdate}
-                  onToggleResistance={combat.toggleResistance}
-                  onToggleImmunity={combat.toggleImmunity}
-                  onToggleVulnerability={combat.toggleVulnerability}
-                  onToggleArmorProf={(id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); }}
-                  onToggleWeaponProf={(id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); }}
-                  onUpdateStat={(id, stat, val) => { queuePlayerSync(id, ['stats']); combat.updateStat(id, stat, val); }}
-                  onUpdateWeapon={(id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); }}
-                  onAddWeapon={(id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); }}
-                  onRemoveWeapon={(id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); }}
-                  onAddSpell={(id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); }}
-                  onAddSpells={(id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); }}
-                  onRemoveSpell={(id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); }}
-                  onSetCharacterClass={(id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); }}
-                  onSetCreatureLevel={(id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); }}
-                  onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
-                  onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
-                  onSyncClassResources={(id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); }}
-                  onCleanEmptyWeapons={(id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); }}
-                  allCreatures={combat.creatures}
-                  onSummonCompanion={combat.summonCompanion}
-                  onDismissCompanion={combat.dismissCompanion}
-                  onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
-                  onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
-                  onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
-                  onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
-                  onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
-                  onRemoveItem={(id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); }}
-                  onUpdateItem={(id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); }}
-                  onAddNote={(id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); }}
-                  onRemoveNote={(id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); }}
-                  onUpdateNote={(id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); }}
-                />
-              </Suspense>
-            )}
-          </>
+          <Sidebar
+            fullPage={true}
+            isOpen={true}
+            creatures={combat.creatures}
+            round={combat.round}
+            turnIndex={combat.turnIndex}
+            onAddCreature={combat.handleAddCreature}
+            onImportCreatures={combat.importEncounterCreatures}
+            onConfigureCombat={combat.startOrReorderCombat}
+            onClear={combat.clearNPCs}
+            onExport={combat.exportCombat}
+            onImport={combat.handleFileUpload}
+            fileInputRef={combat.fileInputRef}
+            viewMode={combat.viewMode}
+            onExitCombat={combat.exitCombat}
+            // Session sync props
+            sessionActive={sync.active}
+            sessionPlayerUrls={sync.playerUrls}
+            sessionPermissions={sync.permissions}
+            sessionSyncing={sync.syncing}
+            onStartSession={sync.startSession}
+            onStopSession={sync.stopSession}
+            onSetPlayerPermission={sync.setPermission}
+            onOpenShop={() => openShop(2, '')}
+            onOpenMusic={() => setMusicOpen(v => !v)}
+          />
         )}
         {activeView === 'npcs' && (
           <Suspense fallback={<PanelFallback label="Cargando PNJs…" />}>
@@ -712,6 +716,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               sessionSharedResources={sync.sharedResources}
               onOpenTacticalMap={(resource, sessionId = null) => openTacticalMap({ mapId: resource?.id || null, resource: resource || null, sessionId })}
               onLaunchEncounterToCombat={handleLaunchEncounterToCombat}
+              entityRosterView={prepRosterView}
             />
           </Suspense>
         )}

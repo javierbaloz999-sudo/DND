@@ -1579,12 +1579,14 @@ html[data-theme="dark"] .card-active-boss    { background: linear-gradient(135de
 
 /* ── Parchment Tailwind utility remapping (exact class matches — no hover: false positives) ── */
 html[data-theme="dark"] :is(
-  .bg-\[\#f2e8d5\], .bg-\[\#f2e8d5\]\/60, .bg-\[\#f4ebd7\]
+  .bg-\[\#f2e8d5\], .bg-\[\#f2e8d5\]\/60, .bg-\[\#f4ebd7\],
+  .bg-\[\#f7efe0\], .bg-\[\#f7efe0\]\/70
 ) { background-color: #16100b !important; }
 
 html[data-theme="dark"] :is(
   .bg-\[\#f0e6cc\], .bg-\[\#f0e6cc\]\/90, .bg-\[\#f0e6cc\]\/85, .bg-\[\#f0e6cc\]\/80,
-  .bg-\[\#f0e6cc\]\/60, .bg-\[\#f0e6cc\]\/50, .bg-\[\#f0e6cc\]\/45, .bg-\[\#f0e6cc\]\/40
+  .bg-\[\#f0e6cc\]\/70, .bg-\[\#f0e6cc\]\/65, .bg-\[\#f0e6cc\]\/60, .bg-\[\#f0e6cc\]\/55,
+  .bg-\[\#f0e6cc\]\/50, .bg-\[\#f0e6cc\]\/45, .bg-\[\#f0e6cc\]\/40
 ) { background-color: #211811 !important; }
 
 html[data-theme="dark"] :is(
@@ -1599,13 +1601,18 @@ html[data-theme="dark"] :is(
   .bg-\[\#e8d4a8\]\/70, .bg-\[\#e8d4a8\]\/65, .bg-\[\#e8d4a8\]\/60, .bg-\[\#e8d4a8\]\/55,
   .bg-\[\#e8d4a8\]\/50, .bg-\[\#e8d4a8\]\/45, .bg-\[\#e8d4a8\]\/40, .bg-\[\#e8d4a8\]\/35,
   .bg-\[\#e8d4a8\]\/30, .bg-\[\#e8dcc8\]\/60, .bg-\[\#e8d8b9\],
-  .bg-\[\#e8d9b8\], .bg-\[\#e8d9be\], .bg-\[\#f0e2c6\]
+  .bg-\[\#e8d9b8\], .bg-\[\#e8d9be\], .bg-\[\#f0e2c6\],
+  .bg-\[\#f5ead4\], .bg-\[\#f5ead4\]\/70
 ) { background-color: #251b13 !important; }
 
 html[data-theme="dark"] :is(.bg-\[\#f7effc\]) { background-color: #261831 !important; }
-html[data-theme="dark"] :is(.bg-\[\#f0f7ee\]\/80) { background-color: rgba(26, 92, 42, 0.22) !important; }
+html[data-theme="dark"] :is(.bg-\[\#f0f7ee\]\/80, .bg-\[\#1a5c2a\]\/5) { background-color: rgba(26, 92, 42, 0.22) !important; }
+html[data-theme="dark"] :is(.bg-\[\#e8f0f8\]\/75, .bg-\[\#1a3a6b\]\/8, .bg-\[\#1a3a6b\]\/12) { background-color: rgba(30, 64, 128, 0.22) !important; }
+html[data-theme="dark"] :is(.bg-\[\#7a1c1c\]\/5) { background-color: rgba(168, 42, 42, 0.16) !important; }
+html[data-theme="dark"] :is(.bg-\[\#b45309\]\/15) { background-color: rgba(217, 119, 6, 0.22) !important; }
+html[data-theme="dark"] :is(.text-\[\#92400e\]) { color: #fbbf24 !important; }
 
-html[data-theme="dark"] :is(.bg-white, .bg-white\/80, .bg-white\/75) {
+html[data-theme="dark"] :is(.bg-white, .bg-white\/90, .bg-white\/80, .bg-white\/75, .bg-white\/70) {
   background-color: #1a130d !important;
 }
 

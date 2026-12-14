@@ -9,7 +9,7 @@ function loadActiveModuleResources() {
   try {
     const raw = localStorage.getItem(MODULES_STORAGE_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(list) || list.length === 0) return { characters: [], encounters: [] };
+    if (!Array.isArray(list) || list.length === 0) return { encounters: [], descriptions: [] };
     const activeId = localStorage.getItem(ACTIVE_MODULE_KEY);
     const mod =
       (activeId && list.find(m => m.id === activeId)) ||
@@ -17,12 +17,11 @@ function loadActiveModuleResources() {
       list[0];
     const resources = mod?.resources || [];
     return {
-      characters: resources.filter(r => r.type === 'character'),
       encounters: resources.filter(r => r.type === 'encounter'),
       descriptions: resources.filter(r => r.type === 'description'),
     };
   } catch {
-    return { characters: [], encounters: [], descriptions: [] };
+    return { encounters: [], descriptions: [] };
   }
 }
 
@@ -34,59 +33,96 @@ const SUBTYPE_LABELS = {
   other: 'Otro',
 };
 
+const ROLE_FOLDERS = [
+  {
+    key: 'player',
+    label: 'PJ',
+    subtitle: 'Jugadores',
+    icon: 'ph-shield-star',
+    accentBorder: 'border-l-[#38bdf8]',
+    iconCls: 'text-[#38bdf8]',
+    badgeCls: 'bg-[#0c4a6e]/60 text-[#bae6fd] border-[#38bdf8]/35',
+    btnCls: 'bg-[#1a3a6b] hover:bg-[#234d8c] text-[#e0f2fe]',
+    fallbackCls: 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]',
+  },
+  {
+    key: 'enemy',
+    label: 'Enemigos',
+    subtitle: 'Hostiles',
+    icon: 'ph-skull',
+    accentBorder: 'border-l-[#ef4444]',
+    iconCls: 'text-[#f87171]',
+    badgeCls: 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#ef4444]/35',
+    btnCls: 'bg-[#7a1c1c] hover:bg-[#991b1b] text-[#fecaca]',
+    fallbackCls: 'bg-[#7f1d1d] border-[#ef4444] text-[#fee2e2]',
+  },
+  {
+    key: 'neutral',
+    label: 'PNJ',
+    subtitle: 'Aliados / Neutrales',
+    icon: 'ph-person-simple',
+    accentBorder: 'border-l-[#4ade80]',
+    iconCls: 'text-[#4ade80]',
+    badgeCls: 'bg-[#14532d]/55 text-[#bbf7d0] border-[#4ade80]/35',
+    btnCls: 'bg-[#1a5c2a] hover:bg-[#1f6e33] text-[#dcfce7]',
+    fallbackCls: 'bg-[#14532d] border-[#4ade80] text-[#dcfce7]',
+  },
+  {
+    key: 'boss',
+    label: 'Jefes',
+    subtitle: 'Bosses',
+    icon: 'ph-crown-simple',
+    accentBorder: 'border-l-[#c084fc]',
+    iconCls: 'text-[#c084fc]',
+    badgeCls: 'bg-[#4c1d95]/55 text-[#e9d5ff] border-[#c084fc]/35',
+    btnCls: 'bg-[#4c1d95] hover:bg-[#6b21a8] text-[#f3e8ff]',
+    fallbackCls: 'bg-[#4c1d95] border-[#c084fc] text-[#f3e8ff]',
+  },
+];
+
 export default function VttTokensTab({
   creatures = [],
   placements = {},
   activeCreatureId = null,
   selectedCreatureId = null,
   activeTool = 'select',
-  activeSessionResourceIds = null, // null = all module resources, Set = only session resources
+  activeSessionResourceIds = null,
   onPlaceCreature,
   onPlaceMany,
   onSelectPlaced,
   onToggleHide,
   onRemovePlacement,
-  onSpawnModuleNpc,
   onDeployModuleEncounter,
   onOpenDescription,
   onSelectAreaTool,
+  onStartCombatFromMap = null,
   onSwitchToLegacyView,
 }) {
   const [search, setSearch] = useState('');
   const [openFolders, setOpenFolders] = useState({
-    players: true,
-    enemies: true,
-    npcs: false,
+    player: true,
+    enemy: true,
+    neutral: false,
+    boss: true,
     encounters: false,
-    descriptions: true,
+    descriptions: false,
     aoe: false,
   });
 
   const moduleData = useMemo(() => loadActiveModuleResources(), []);
-
-  const toggleFolder = (key) => {
-    setOpenFolders(prev => ({ ...prev, [key]: !prev[key] }));
-  };
+  const toggleFolder = (key) => setOpenFolders(prev => ({ ...prev, [key]: !prev[key] }));
 
   const q = search.trim().toLowerCase();
 
-  const players = useMemo(
-    () => creatures.filter(c => c.type === 'player' && (!q || (c.name || '').toLowerCase().includes(q))),
-    [creatures, q]
-  );
-
-  const enemiesAndNpcs = useMemo(
-    () => creatures.filter(c => c.type !== 'player' && (!q || (c.name || '').toLowerCase().includes(q))),
-    [creatures, q]
-  );
-
-  const moduleNpcs = useMemo(
-    () => moduleData.characters.filter(r =>
-      (!activeSessionResourceIds || activeSessionResourceIds.has(r.id)) &&
-      (!q || (r.title || '').toLowerCase().includes(q) || (r.role || '').toLowerCase().includes(q))
-    ),
-    [moduleData.characters, activeSessionResourceIds, q]
-  );
+  const creaturesByRole = useMemo(() => {
+    const groups = { player: [], enemy: [], neutral: [], boss: [] };
+    creatures.forEach(c => {
+      if (q && !(c.name || '').toLowerCase().includes(q)) return;
+      const roleKey = groups[c.type] ? c.type : 'enemy';
+      groups[roleKey].push(c);
+    });
+    return groups;
+  }, [creatures, q]);
 
   const moduleEncounters = useMemo(
     () => moduleData.encounters.filter(r =>
@@ -104,34 +140,65 @@ export default function VttTokensTab({
     [moduleData.descriptions, activeSessionResourceIds, q]
   );
 
-  const renderCreatureRow = (c) => {
+  const renderCreatureRow = (c, fallbackCls) => {
     const entry = placements[c.id];
     const isPlaced = Boolean(entry);
     const isActive = c.id === activeCreatureId;
     const isSelected = c.id === selectedCreatureId;
+    const isDead = (c.currentHp ?? 1) <= 0;
+    const initials = String(c.name || '?')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map(p => p[0])
+      .join('')
+      .toUpperCase();
 
     return (
       <div
         key={c.id}
         onClick={() => (isPlaced ? onSelectPlaced?.(c.id) : onPlaceCreature?.(c.id))}
-        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+        className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border cursor-pointer transition-all ${
           isSelected
-            ? 'bg-[#3d2512] border-[#d4a84b]'
+            ? 'bg-[#3d2512] border-[#d4a84b] shadow-sm'
             : isPlaced
-            ? 'bg-[#22160c] border-[#8b6914]/40 hover:border-[#d4a84b]/60'
-            : 'bg-[#160f09]/80 border-[#8b6914]/20 hover:bg-[#22160c]'
+            ? 'bg-[#24180d] border-[#8b6914]/45 hover:border-[#d4a84b]/70'
+            : 'bg-[#150e08]/90 border-[#8b6914]/20 hover:bg-[#22160c] hover:border-[#8b6914]/40'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <TokenAvatar creature={c} size={24} />
+          {c.token ? (
+            <TokenAvatar
+              token={c.token}
+              tokenFrame={c.tokenFrame}
+              tokenMode={c.tokenMode}
+              creatureType={c.type}
+              name={c.name}
+              size="sm"
+              isTurn={isActive}
+              isDead={isDead}
+            />
+          ) : (
+            <div
+              className={`w-8 h-8 rounded-full border-2 flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${fallbackCls} ${isDead ? 'grayscale opacity-60' : ''}`}
+            >
+              {initials}
+            </div>
+          )}
           <div className="min-w-0">
             <div className="text-[11px] font-bold text-[#f2e0b6] truncate flex items-center gap-1">
-              {isActive && <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80] flex-shrink-0" />}
-              <span className="truncate">{c.name}</span>
+              {isActive && <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80] animate-pulse flex-shrink-0" />}
+              <span className={`truncate ${isDead ? 'line-through opacity-60' : ''}`}>{c.name}</span>
             </div>
-            <div className="text-[9.5px] text-[#a08060] flex items-center gap-1.5">
-              <span>PV {c.currentHp}/{c.maxHp}</span>
-              <span>CA {c.ac}</span>
+            <div className="text-[9.5px] text-[#a08060] flex items-center gap-2 mt-0.5">
+              <span className="inline-flex items-center gap-0.5">
+                <i className="ph-bold ph-heart text-[#4ade80] text-[9px]"></i>
+                {c.currentHp}/{c.maxHp}
+              </span>
+              <span className="inline-flex items-center gap-0.5">
+                <i className="ph-bold ph-shield text-[#d4a84b] text-[9px]"></i>
+                {c.ac}
+              </span>
             </div>
           </div>
         </div>
@@ -145,8 +212,8 @@ export default function VttTokensTab({
                 title={entry.hidden ? 'Mostrar a jugadores' : 'Ocultar a jugadores'}
                 className={`p-1 rounded text-xs transition-colors ${
                   entry.hidden
-                    ? 'bg-[#7a1c1c]/40 text-[#fca5a5]'
-                    : 'text-[#a08060] hover:text-[#f2e0b6]'
+                    ? 'bg-[#7a1c1c]/45 text-[#fca5a5]'
+                    : 'text-[#a08060] hover:text-[#f2e0b6] hover:bg-[#3d2512]'
                 }`}
               >
                 <i className={`ph-bold ${entry.hidden ? 'ph-eye-slash' : 'ph-eye'}`}></i>
@@ -155,7 +222,7 @@ export default function VttTokensTab({
                 type="button"
                 onClick={() => onRemovePlacement?.(c.id)}
                 title="Quitar del mapa"
-                className="p-1 rounded text-xs text-[#a08060] hover:text-[#ef4444] transition-colors"
+                className="p-1 rounded text-xs text-[#a08060] hover:text-[#ef4444] hover:bg-[#7a1c1c]/25 transition-colors"
               >
                 <i className="ph-bold ph-x"></i>
               </button>
@@ -165,7 +232,7 @@ export default function VttTokensTab({
               type="button"
               onClick={() => onPlaceCreature?.(c.id)}
               title="Colocar en el mapa"
-              className="px-2 py-0.5 rounded bg-[#d4a84b]/20 hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] text-[10px] font-bold transition-colors"
+              className="px-2 py-0.5 rounded-md bg-[#d4a84b]/20 hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] text-[10px] font-bold transition-colors"
             >
               + Mapa
             </button>
@@ -183,16 +250,29 @@ export default function VttTokensTab({
           <i className="ph-bold ph-user-circle text-[#d4a84b] text-sm"></i>
           <span className="font-cinzel font-bold text-xs text-[#f2e0b6]">Tokens</span>
         </div>
-        {onSwitchToLegacyView && (
-          <button
-            type="button"
-            onClick={onSwitchToLegacyView}
-            className="text-[10px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] bg-[#2c1a0e] border border-[#8b6914]/40 px-2 py-0.5 rounded transition-colors"
-            title="Cambiar a vista de encuentro y vinculación de grupos"
-          >
-            Vista grupos
-          </button>
-        )}
+        <div className="flex items-center gap-1">
+          {onStartCombatFromMap && creatures.length > 0 && (
+            <button
+              type="button"
+              onClick={onStartCombatFromMap}
+              title="Iniciar Combate con las peanas del mapa y tirar iniciativa (1d20 + DES) a todos excepto PJs"
+              className="px-2 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#5c1010] border border-[#d4a84b]/60 text-[#f2e0b6] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap shadow-sm"
+            >
+              <i className="ph-bold ph-swords text-xs"></i>
+              <span>Iniciar Combate</span>
+            </button>
+          )}
+          {onSwitchToLegacyView && (
+            <button
+              type="button"
+              onClick={onSwitchToLegacyView}
+              className="text-[10px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] bg-[#2c1a0e] border border-[#8b6914]/40 px-2 py-0.5 rounded transition-colors"
+              title="Cambiar a vista de encuentro y vinculación de grupos"
+            >
+              Grupos
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Search */}
@@ -203,139 +283,97 @@ export default function VttTokensTab({
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Buscar tokens..."
+            placeholder="Buscar tokens, encuentros..."
             className="w-full bg-[#22160c] border border-[#8b6914]/40 rounded-lg pl-7 pr-2.5 py-1.5 text-xs text-[#f2e0b6] placeholder-[#8b6914] focus:outline-none focus:border-[#d4a84b]"
           />
         </div>
       </div>
 
-      {/* Folders list */}
+      {/* Role folders + Module folders */}
       <div className="flex-1 overflow-y-auto custom-scrollbar p-2.5 space-y-2 min-h-0">
-        {/* Folder 1: Players */}
-        <div className="rounded-xl border border-[#8b6914]/35 bg-[#1a1109]/90 overflow-hidden">
-          <div className="flex items-center justify-between px-2.5 py-2 hover:bg-[#2a1c10]/60 transition-colors">
-            <button
-              type="button"
-              onClick={() => toggleFolder('players')}
-              className="flex items-center gap-2 flex-1 text-left min-w-0"
-            >
-              <i className={`ph-bold ${openFolders.players ? 'ph-folder-open' : 'ph-folder'} text-[#eab308] text-base`}></i>
-              <span className="font-bold text-xs text-[#f2e0b6] truncate">Jugadores (PJ)</span>
-              <span className="text-[10px] text-[#a08060]">({players.length})</span>
-            </button>
-            {players.some(p => !placements[p.id]) && (
-              <button
-                type="button"
-                onClick={() => onPlaceMany?.(players.filter(p => !placements[p.id]).map(p => p.id))}
-                className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#234d8c] text-[#e0f2fe] transition-colors"
-                title="Colocar todos los PJ en el mapa"
-              >
-                + Todos
-              </button>
-            )}
-          </div>
-          {openFolders.players && (
-            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2">
-              {players.length === 0 ? (
-                <p className="text-[10px] text-[#8b6914] italic px-1">Sin jugadores en el tablero.</p>
-              ) : (
-                players.map(renderCreatureRow)
-              )}
-            </div>
-          )}
-        </div>
+        {/* 4 Role Folders: PJ, Enemigos, PNJ, Jefes */}
+        {ROLE_FOLDERS.map(folder => {
+          const list = creaturesByRole[folder.key] || [];
+          const placedCount = list.filter(c => Boolean(placements[c.id])).length;
+          const unplacedIds = list.filter(c => !placements[c.id]).map(c => c.id);
+          const isOpen = Boolean(openFolders[folder.key]);
 
-        {/* Folder 2: Enemies & Bosses in Combat */}
-        <div className="rounded-xl border border-[#8b6914]/35 bg-[#1a1109]/90 overflow-hidden">
-          <div className="flex items-center justify-between px-2.5 py-2 hover:bg-[#2a1c10]/60 transition-colors">
-            <button
-              type="button"
-              onClick={() => toggleFolder('enemies')}
-              className="flex items-center gap-2 flex-1 text-left min-w-0"
+          return (
+            <div
+              key={folder.key}
+              className={`rounded-xl border border-[#8b6914]/35 border-l-4 ${folder.accentBorder} bg-[#1c130b]/95 overflow-hidden shadow-sm`}
             >
-              <i className={`ph-bold ${openFolders.enemies ? 'ph-folder-open' : 'ph-folder'} text-[#eab308] text-base`}></i>
-              <span className="font-bold text-xs text-[#f2e0b6] truncate">Monstruos y PNJ activos</span>
-              <span className="text-[10px] text-[#a08060]">({enemiesAndNpcs.length})</span>
-            </button>
-            {enemiesAndNpcs.some(c => !placements[c.id]) && (
-              <button
-                type="button"
-                onClick={() => onPlaceMany?.(enemiesAndNpcs.filter(c => !placements[c.id]).map(c => c.id))}
-                className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#991b1b] text-[#fecaca] transition-colors"
-                title="Colocar todos los enemigos en el mapa"
-              >
-                + Todos
-              </button>
-            )}
-          </div>
-          {openFolders.enemies && (
-            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2">
-              {enemiesAndNpcs.length === 0 ? (
-                <p className="text-[10px] text-[#8b6914] italic px-1">Sin enemigos en Combate.</p>
-              ) : (
-                enemiesAndNpcs.map(renderCreatureRow)
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Folder 3: Module NPCs (Personajes from Módulos) */}
-        <div className="rounded-xl border border-[#8b6914]/35 bg-[#1a1109]/90 overflow-hidden">
-          <button
-            type="button"
-            onClick={() => toggleFolder('npcs')}
-            className="w-full flex items-center gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/60 transition-colors text-left"
-          >
-            <i className={`ph-bold ${openFolders.npcs ? 'ph-folder-open' : 'ph-folder'} text-[#eab308] text-base`}></i>
-            <span className="font-bold text-xs text-[#f2e0b6] truncate">Personajes del Módulo</span>
-            <span className="text-[10px] text-[#a08060]">({moduleNpcs.length})</span>
-          </button>
-          {openFolders.npcs && (
-            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2">
-              {moduleNpcs.length === 0 ? (
-                <p className="text-[10px] text-[#8b6914] italic px-1">
-                  Crea Personajes en Módulos &gt; Recursos para colocarlos rápido aquí.
-                </p>
-              ) : (
-                moduleNpcs.map(npc => (
-                  <div
-                    key={npc.id}
-                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#22160c] border border-[#8b6914]/30"
+              <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 hover:bg-[#2a1c10]/70 transition-colors">
+                <button
+                  type="button"
+                  onClick={() => toggleFolder(folder.key)}
+                  className="flex items-center gap-2 flex-1 text-left min-w-0"
+                >
+                  <i className={`ph-bold ${folder.icon} ${folder.iconCls} text-sm flex-shrink-0`}></i>
+                  <span className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">{folder.label}</span>
+                  <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full border ${folder.badgeCls}`}>
+                    {placedCount}/{list.length}
+                  </span>
+                </button>
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  {unplacedIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onPlaceMany?.(unplacedIds)}
+                      className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md transition-colors ${folder.btnCls}`}
+                      title={`Colocar todos los ${folder.label} en el mapa`}
+                    >
+                      + Todos
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => toggleFolder(folder.key)}
+                    className="p-0.5 text-[#a08060] hover:text-[#f2e0b6]"
                   >
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-bold text-[#f2e0b6] truncate">{npc.title || 'PNJ'}</div>
-                      {npc.role && <div className="text-[9.5px] text-[#c084fc] truncate">{npc.role}</div>}
-                    </div>
-                    {onSpawnModuleNpc && (
-                      <button
-                        type="button"
-                        onClick={() => onSpawnModuleNpc(npc)}
-                        className="px-2 py-0.5 rounded bg-[#4a1c6b] hover:bg-[#6b21a8] text-[#f3e8ff] text-[10px] font-bold flex-shrink-0 transition-colors"
-                        title="Añadir al combate y colocar en el mapa"
-                      >
-                        + Mapa
-                      </button>
-                    )}
-                  </div>
-                ))
+                    <i className={`ph-bold ${isOpen ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
+                  </button>
+                </div>
+              </div>
+
+              {isOpen && (
+                <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2 bg-[#140d07]/50">
+                  {list.length === 0 ? (
+                    <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
+                      Sin {folder.label.toLowerCase()} registrados.
+                    </p>
+                  ) : (
+                    list.map(c => renderCreatureRow(c, folder.fallbackCls))
+                  )}
+                </div>
               )}
             </div>
-          )}
+          );
+        })}
+
+        {/* Divider for Module Resources */}
+        <div className="pt-1 pb-0.5 px-1 text-[9px] uppercase font-bold tracking-wider text-[#8b6914]">
+          Recursos de la sesión / módulo
         </div>
 
-        {/* Folder 4: Module Encounters (Encuentros from Módulos) */}
-        <div className="rounded-xl border border-[#8b6914]/35 bg-[#1a1109]/90 overflow-hidden">
+        {/* Folder: Module Encounters */}
+        <div className="rounded-xl border border-[#8b6914]/35 border-l-4 border-l-[#d4a84b] bg-[#1c130b]/95 overflow-hidden shadow-sm">
           <button
             type="button"
             onClick={() => toggleFolder('encounters')}
-            className="w-full flex items-center gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/60 transition-colors text-left"
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/70 transition-colors text-left"
           >
-            <i className={`ph-bold ${openFolders.encounters ? 'ph-folder-open' : 'ph-folder'} text-[#eab308] text-base`}></i>
-            <span className="font-bold text-xs text-[#f2e0b6] truncate">Encuentros del Módulo</span>
-            <span className="text-[10px] text-[#a08060]">({moduleEncounters.length})</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <i className="ph-bold ph-swords text-[#d4a84b] text-sm"></i>
+              <span className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">Encuentros</span>
+              <span className="text-[9px] font-bold px-1.5 rounded-full bg-[#8b6914]/25 text-[#f2d08b]">
+                {moduleEncounters.length}
+              </span>
+            </div>
+            <i className={`ph-bold ${openFolders.encounters ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#a08060]`}></i>
           </button>
           {openFolders.encounters && (
-            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2">
+            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2 bg-[#140d07]/50">
               {moduleEncounters.length === 0 ? (
                 <p className="text-[10px] text-[#8b6914] italic px-1">
                   Prepara Encuentros en Módulos &gt; Recursos para desplegarlos en 1 clic.
@@ -373,19 +411,24 @@ export default function VttTokensTab({
           )}
         </div>
 
-        {/* Folder 5: Module Descriptions (Quick read-aloud & live share to phones) */}
-        <div className="rounded-xl border border-[#8b6914]/35 bg-[#1a1109]/90 overflow-hidden">
+        {/* Folder: Module Descriptions */}
+        <div className="rounded-xl border border-[#8b6914]/35 border-l-4 border-l-[#60a5fa] bg-[#1c130b]/95 overflow-hidden shadow-sm">
           <button
             type="button"
             onClick={() => toggleFolder('descriptions')}
-            className="w-full flex items-center gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/60 transition-colors text-left"
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/70 transition-colors text-left"
           >
-            <i className={`ph-bold ${openFolders.descriptions ? 'ph-folder-open' : 'ph-folder'} text-[#eab308] text-base`}></i>
-            <span className="font-bold text-xs text-[#f2e0b6] truncate">Descripciones</span>
-            <span className="text-[10px] text-[#a08060]">({moduleDescriptions.length})</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <i className="ph-bold ph-scroll text-[#60a5fa] text-sm"></i>
+              <span className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">Descripciones</span>
+              <span className="text-[9px] font-bold px-1.5 rounded-full bg-[#1a3a6b]/45 text-[#93c5fd]">
+                {moduleDescriptions.length}
+              </span>
+            </div>
+            <i className={`ph-bold ${openFolders.descriptions ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#a08060]`}></i>
           </button>
           {openFolders.descriptions && (
-            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2">
+            <div className="px-2 pb-2 space-y-1.5 border-t border-[#8b6914]/20 pt-2 bg-[#140d07]/50">
               {moduleDescriptions.length === 0 ? (
                 <p className="text-[10px] text-[#8b6914] italic px-1">
                   {activeSessionResourceIds
@@ -417,19 +460,24 @@ export default function VttTokensTab({
           )}
         </div>
 
-        {/* Folder 6: Area of Effects (AoE) */}
-        <div className="rounded-xl border border-[#8b6914]/35 bg-[#1a1109]/90 overflow-hidden">
+        {/* Folder: Area of Effects (AoE) */}
+        <div className="rounded-xl border border-[#8b6914]/35 border-l-4 border-l-[#f59e0b] bg-[#1c130b]/95 overflow-hidden shadow-sm">
           <button
             type="button"
             onClick={() => toggleFolder('aoe')}
-            className="w-full flex items-center gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/60 transition-colors text-left"
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/70 transition-colors text-left"
           >
-            <i className={`ph-bold ${openFolders.aoe ? 'ph-folder-open' : 'ph-folder'} text-[#eab308] text-base`}></i>
-            <span className="font-bold text-xs text-[#f2e0b6] truncate">Áreas de Efecto (AoE)</span>
-            <span className="text-[10px] text-[#a08060]">({AREA_TOOLS.length})</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <i className="ph-bold ph-fire text-[#f59e0b] text-sm"></i>
+              <span className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">Áreas de Efecto (AoE)</span>
+              <span className="text-[9px] font-bold px-1.5 rounded-full bg-[#8b6914]/25 text-[#f2d08b]">
+                {AREA_TOOLS.length}
+              </span>
+            </div>
+            <i className={`ph-bold ${openFolders.aoe ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#a08060]`}></i>
           </button>
           {openFolders.aoe && (
-            <div className="px-2 pb-2 grid grid-cols-2 gap-1.5 border-t border-[#8b6914]/20 pt-2">
+            <div className="px-2 pb-2 grid grid-cols-2 gap-1.5 border-t border-[#8b6914]/20 pt-2 bg-[#140d07]/50">
               {AREA_TOOLS.map(a => {
                 const active = activeTool === a.id;
                 return (

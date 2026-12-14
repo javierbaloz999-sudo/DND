@@ -39,6 +39,7 @@ export function sanitizeCreatureForSession(creature) {
 
   if (creature.type === 'player' || Boolean(creature.controlledBy)) {
     const safe = cleanUndefined(creature);
+    delete safe.dmSecrets;
     if (Array.isArray(safe.customMechanics)) {
       safe.customMechanics = safe.customMechanics.filter(m => !m?.dmOnly);
     }

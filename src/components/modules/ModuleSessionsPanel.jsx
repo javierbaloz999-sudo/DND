@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { getLocalImage } from '../../utils/moduleImageStore.js';
+import { useState, useEffect, useMemo } from 'react';
+import { getLocalImage, getLocalImagesMap } from '../../utils/moduleImageStore.js';
 import ResourceShareBar from './ResourceShareBar.jsx';
 import {
   RESOURCE_TYPES,
@@ -33,10 +33,37 @@ export default function ModuleSessionsPanel({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewResourceId, setPreviewResourceId] = useState(null);
   const [previewLocalSrc, setPreviewLocalSrc] = useState('');
+  const [localThumbs, setLocalThumbs] = useState({});
 
   const sessions = module.sessions || [];
   const resources = module.resources || [];
+  const linkableResources = resources.filter(r => r.type !== 'character');
   const previewResource = resources.find(r => r.id === previewResourceId) || null;
+
+  const localImageIdsKey = useMemo(
+    () => resources.map(r => r.localImageId).filter(Boolean).sort().join(','),
+    [resources]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const ids = localImageIdsKey ? localImageIdsKey.split(',') : [];
+    if (ids.length === 0) {
+      setLocalThumbs({});
+      return;
+    }
+    getLocalImagesMap(ids)
+      .then(map => {
+        if (cancelled) return;
+        const next = {};
+        for (const [id, entry] of Object.entries(map || {})) {
+          if (entry?.dataUrl) next[id] = entry.dataUrl;
+        }
+        setLocalThumbs(next);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [localImageIdsKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -229,13 +256,13 @@ export default function ModuleSessionsPanel({
 
               {pickerOpen && (
                 <div className="mb-3 p-2.5 bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg">
-                  {resources.length === 0 ? (
+                  {linkableResources.length === 0 ? (
                     <p className="text-[11px] text-[#8b6914] italic">
-                      Primero crea mapas, descripciones, diálogos o notas en la subpestaña Recursos.
+                      Primero crea mapas, descripciones o encuentros en la subpestaña Recursos.
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {resources.map(r => {
+                      {linkableResources.map(r => {
                         const meta = TYPE_META[r.type] || TYPE_META.description;
                         const isLinked = (selected.linkedResourceIds || []).includes(r.id);
                         return (
@@ -261,14 +288,180 @@ export default function ModuleSessionsPanel({
 
               {linkedResources.length === 0 ? (
                 <p className="text-[11px] text-[#8b6914] italic">
-                  Sin recursos vinculados. Vincula escenas (mapas), encuentros, personajes o descripciones para precargarlos en el VTT.
+                  Sin recursos vinculados. Vincula escenas (mapas), encuentros o descripciones para precargarlos en el VTT.
                 </p>
               ) : (
-                <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-3.5">
                   {RESOURCE_TYPES.map(rt => {
                     const group = linkedResources.filter(r => r.type === rt.id);
                     if (group.length === 0) return null;
                     const groupLabel = rt.id === 'map' ? 'Escenas (Mapas / Planos)' : rt.label;
+
+                    // Visual Scene Cards for Maps
+                    if (rt.id === 'map') {
+                      return (
+                        <div key={rt.id} className="space-y-1.5">
+                          <div className="text-[9px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
+                            <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
+                            <span>{groupLabel} ({group.length})</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {group.map(r => {
+                              const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
+                              const liveCount = sessionActive
+                                ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
+                                : 0;
+                              return (
+                                <div
+                                  key={r.id}
+                                  className="bg-[#faf4e8] border border-[#8b6914]/35 rounded-xl overflow-hidden shadow-sm flex flex-col"
+                                >
+                                  <div className="relative h-24 bg-[#2c1a0e]/15 overflow-hidden">
+                                    {thumbSrc ? (
+                                      <img
+                                        src={thumbSrc}
+                                        alt={r.title || 'Mapa'}
+                                        className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform duration-300"
+                                        onClick={() => setPreviewResourceId(r.id)}
+                                      />
+                                    ) : (
+                                      <div
+                                        onClick={() => setPreviewResourceId(r.id)}
+                                        className="w-full h-full flex items-center justify-center text-[#8b6914]/45 cursor-pointer"
+                                      >
+                                        <i className="ph-bold ph-map-trifold text-3xl"></i>
+                                      </div>
+                                    )}
+                                    {liveCount > 0 && (
+                                      <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#1a5c2a] text-[#faf4e8] shadow">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-[#86efac]"></span>
+                                        En celular ({liveCount})
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => onToggleLinkedResource(module.id, selected.id, r.id)}
+                                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/55 hover:bg-[#7a1c1c] text-white flex items-center justify-center transition-colors"
+                                      title="Desvincular de esta sesión"
+                                    >
+                                      <i className="ph-bold ph-x text-[10px]"></i>
+                                    </button>
+                                  </div>
+                                  <div className="p-2 flex items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewResourceId(r.id)}
+                                      className="font-cinzel font-bold text-xs text-[#2c1a0e] hover:text-[#1a3a6b] truncate text-left"
+                                      title={r.title || 'Mapa sin título'}
+                                    >
+                                      {r.title || 'Mapa sin título'}
+                                    </button>
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewResourceId(r.id)}
+                                        className="text-[10px] font-bold px-2 py-1 rounded-lg bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#1a3a6b] border border-[#8b6914]/30 transition-colors"
+                                        title="Ver o enviar a celulares"
+                                      >
+                                        <i className="ph-bold ph-device-mobile"></i>
+                                      </button>
+                                      {onOpenTacticalSession && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenTacticalSession(selected, r)}
+                                          className="text-[10px] font-bold px-2 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] transition-colors flex items-center gap-1"
+                                          title="Abrir esta escena directamente en el VTT"
+                                        >
+                                          <i className="ph-bold ph-map-trifold"></i>
+                                          <span>VTT</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // Compact Interactive Cards for Descriptions
+                    if (rt.id === 'description') {
+                      return (
+                        <div key={rt.id} className="space-y-1.5">
+                          <div className="text-[9px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
+                            <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
+                            <span>{groupLabel} ({group.length})</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {group.map(r => {
+                              const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
+                              const liveCount = sessionActive
+                                ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
+                                : 0;
+                              return (
+                                <div
+                                  key={r.id}
+                                  className="bg-[#faf4e8] border border-[#8b6914]/30 rounded-xl p-2 shadow-sm flex items-start gap-2"
+                                >
+                                  {thumbSrc && (
+                                    <img
+                                      src={thumbSrc}
+                                      alt={r.title || 'Descripción'}
+                                      className="w-10 h-10 rounded-lg object-cover flex-shrink-0 border border-[#8b6914]/25 cursor-pointer"
+                                      onClick={() => setPreviewResourceId(r.id)}
+                                    />
+                                  )}
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewResourceId(r.id)}
+                                        className="font-cinzel font-bold text-xs text-[#2c1a0e] hover:text-[#1a3a6b] truncate text-left"
+                                      >
+                                        {r.title || 'Sin título'}
+                                      </button>
+                                      {liveCount > 0 && (
+                                        <span
+                                          className="w-2 h-2 rounded-full bg-[#22c55e] flex-shrink-0"
+                                          title={`En celular (${liveCount})`}
+                                        ></span>
+                                      )}
+                                    </div>
+                                    {r.content && (
+                                      <p className="text-[10px] text-[#6b4c2a] line-clamp-1 mt-0.5">
+                                        {r.content}
+                                      </p>
+                                    )}
+                                    <div className="flex items-center justify-between gap-1 mt-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewResourceId(r.id)}
+                                        className="text-[10px] font-bold text-[#1a3a6b] hover:underline flex items-center gap-1"
+                                      >
+                                        <i className="ph-bold ph-paper-plane-tilt text-[10px]"></i>
+                                        <span>Ver / Enviar</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onToggleLinkedResource(module.id, selected.id, r.id)}
+                                        className="text-[#a08060] hover:text-[#7a1c1c] p-0.5"
+                                        title="Desvincular de esta sesión"
+                                      >
+                                        <i className="ph-bold ph-x text-[10px]"></i>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // Encounters & other linked resources
                     return (
                       <div key={rt.id} className="space-y-1">
                         <div className="text-[9px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
@@ -288,6 +481,11 @@ export default function ModuleSessionsPanel({
                               >
                                 <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
                                 <span>{r.title || 'Sin título'}</span>
+                                {r.type === 'encounter' && (r.enemies || []).length > 0 && (
+                                  <span className="text-[9.5px] text-[#7a1c1c] font-normal">
+                                    ({(r.enemies || []).reduce((sum, e) => sum + (Number(e.count) || 1), 0)} enemigos)
+                                  </span>
+                                )}
                               </button>
                               <button
                                 type="button"
