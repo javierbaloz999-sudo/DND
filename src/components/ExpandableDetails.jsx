@@ -13,6 +13,7 @@ const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 const MonsterPickerModal = lazy(() => import('./MonsterPickerModal.jsx'));
 import FeatPickerModal from './FeatPickerModal.jsx';
 import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
+import CreatureThemeSongEditor from './CreatureThemeSongEditor.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
@@ -2458,6 +2459,14 @@ export default function ExpandableDetails({
                 )}
               </div>
             </div>
+          )}
+
+          {/* Spotify Theme Song (ideal para Bosses y enemigos memorables) */}
+          {creature.type !== 'player' && (
+            <CreatureThemeSongEditor
+              creature={creature}
+              onSave={(nextTheme) => onUpdate(creature.id, { themeSong: nextTheme })}
+            />
           )}
         </div>
         );

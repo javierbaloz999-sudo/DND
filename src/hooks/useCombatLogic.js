@@ -1248,6 +1248,44 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
 
   // ── Utility actions ──────────────────────────────────────────────────────
 
+  const startCombatFromMap = (placedIds = []) => {
+    const placedSet = new Set(Array.isArray(placedIds) ? placedIds : []);
+    setCreatures(prev => {
+      const usePlaced = placedSet.size > 0;
+      const playerGroupIds = new Set(
+        prev.filter(c => c.type === 'player' && c.groupId).map(c => c.groupId)
+      );
+      const groupRolls = new Map();
+
+      const updated = prev.map(c => {
+        const isInMap = usePlaced ? placedSet.has(c.id) : true;
+        if (!isInMap) {
+          return { ...c, inCombat: false };
+        }
+        // Keep player initiative (and player-led companion blocks) untouched
+        if (c.type === 'player' || (c.groupId && playerGroupIds.has(c.groupId))) {
+          return { ...c, inCombat: true };
+        }
+        if (c.groupId) {
+          if (!groupRolls.has(c.groupId)) {
+            groupRolls.set(c.groupId, rollQuickInitiative(c.stats));
+          }
+          return { ...c, inCombat: true, initiative: groupRolls.get(c.groupId) };
+        }
+        return { ...c, inCombat: true, initiative: rollQuickInitiative(c.stats) };
+      });
+
+      return updated.sort((a, b) => {
+        if (a.inCombat && !b.inCombat) return -1;
+        if (!a.inCombat && b.inCombat) return 1;
+        return (Number(b.initiative) || 0) - (Number(a.initiative) || 0);
+      });
+    });
+    setViewMode('combat');
+    setRound(r => (viewMode === 'combat' ? r : 1));
+    setTurnIndex(0);
+  };
+
   const sortInitiative = () => {
     setCreatures(prev => [...prev].sort((a, b) => (Number(b.initiative) || 0) - (Number(a.initiative) || 0)));
     setTurnIndex(-1);
@@ -1869,7 +1907,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     // Turn handlers
     nextTurn, prevTurn,
     // View mode handlers
-    enterCombat, exitCombat, toggleInCombat,
+    enterCombat, exitCombat, toggleInCombat, startCombatFromMap,
     // Utility handlers
     summonCompanion, dismissCompanion,
     sortInitiative, startOrReorderCombat, reorderPrepItems, linkCreaturesIntoGroup, unlinkGroup, unlinkCreatureFromGroup, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,

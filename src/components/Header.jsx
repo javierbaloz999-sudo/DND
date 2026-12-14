@@ -17,6 +17,8 @@ export default function Header({
   partyTreasury,
   onOpenTreasury,
   onOpenShop,
+  musicOpen = false,
+  onToggleMusic = null,
   tacticalMapLive = false,
   sessionActive = false,
   sessionSyncing = false,
@@ -145,6 +147,21 @@ export default function Header({
             >
               <i className="ph-bold ph-storefront text-[#d4a84b] text-sm"></i>
               <span className="hidden xl:inline">Tienda</span>
+            </button>
+          )}
+          {onToggleMusic && (
+            <button
+              type="button"
+              onClick={() => onToggleMusic()}
+              title="DJ del DM · Música de ambiente y combate (Spotify)"
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border transition-colors shadow-sm text-xs font-bold ${
+                musicOpen
+                  ? 'bg-[#1db954]/25 border-[#1db954]/70 text-[#86efac]'
+                  : 'bg-[#5c3317]/45 hover:bg-[#5c3317] border-[#d4a84b]/35 text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-music-notes text-[#1db954] text-sm"></i>
+              <span className="hidden xl:inline">Música</span>
             </button>
           )}
 

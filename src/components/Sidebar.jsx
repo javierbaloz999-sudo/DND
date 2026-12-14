@@ -1,9 +1,10 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import SessionSharePanel from './SessionSharePanel.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { TYPE_STYLES } from '../constants/index.js';
 import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
+import { exportFullBackup, importFullBackup } from '../utils/fullBackup.js';
 
 const AddCreatureModal = lazy(() => import('./AddCreatureModal.jsx'));
 const CharacterCreatorModal = lazy(() => import('./CharacterCreatorModal.jsx'));
@@ -100,6 +101,7 @@ export default function Sidebar({
   onStopSession,
   onSetPlayerPermission,
   onOpenShop,
+  onOpenMusic,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showCharCreator,   setShowCharCreator]   = useState(false);
@@ -107,6 +109,41 @@ export default function Sidebar({
   const [utilitiesOpen,     setUtilitiesOpen]     = useState(false);
   const [showReorderDialog, setShowReorderDialog] = useState(false);
   const [draftConfig,       setDraftConfig]       = useState({});
+  const [backupBusy,        setBackupBusy]        = useState(false);
+  const fullBackupInputRef = useRef(null);
+
+  const handleExportFullBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const info = await exportFullBackup();
+      alert(`Respaldo completo descargado (${info.filename}).\n• ${info.keyCount} bloques de datos\n• ${info.imageCount} imágenes de mapas/recursos\n• Tamaño: ${info.sizeLabel}`);
+    } catch (err) {
+      alert(err?.message || 'No se pudo exportar el respaldo completo.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportFullBackup = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ok = window.confirm(
+      '¿Restaurar respaldo completo?\n\nEsto cargará tus criaturas, módulos, mapas tácticos, muros, niebla, NPCs, sesiones, tesorería, homebrew e imágenes.\n\n(Tu conexión de Spotify en este navegador se mantendrá intacta.)'
+    );
+    if (!ok) return;
+    setBackupBusy(true);
+    try {
+      const info = await importFullBackup(file, { preserveExistingSpotify: true });
+      alert(`Respaldo restaurado correctamente (${info.keyCount} bloques de datos y ${info.imageCount} imágenes). Se recargará la página para aplicar todo.`);
+      window.location.reload();
+    } catch (err) {
+      alert(err?.message || 'No se pudo importar el respaldo completo.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
 
   const combatEntries = buildCombatEntries(creatures);
 
@@ -256,6 +293,7 @@ export default function Sidebar({
     <>
       {/* Hidden file input always mounted so Import works even when Sidebar is collapsed */}
       <input type="file" accept=".json" style={{ display: 'none' }} ref={fileInputRef} onChange={onImport} />
+      <input type="file" accept=".json" style={{ display: 'none' }} ref={fullBackupInputRef} onChange={handleImportFullBackup} />
 
       {/* ── Start Combat / Configure Initiatives & Groups Dialog ── */}
       {showReorderDialog && (
@@ -532,6 +570,9 @@ export default function Sidebar({
             )}
             <button onClick={openReorderDialog} title="Iniciativas y Grupos" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sort-ascending text-lg"></i></button>
             <button onClick={() => onOpenShop && onOpenShop()} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
+            {onOpenMusic && (
+              <button onClick={() => onOpenMusic()} title="Música / Spotify" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-music-notes text-lg"></i></button>
+            )}
             <button onClick={() => setShowEncounterIO(true)} title="Importar / Exportar (Excel / IA)" className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-file-xls text-lg"></i></button>
             <button onClick={onClear}           title="Limpiar Enemigos/PNJs"  className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-broom text-lg"></i></button>
           </div>
@@ -627,6 +668,40 @@ export default function Sidebar({
                     <i className="ph-bold ph-storefront text-base"></i>
                     Tienda
                   </button>
+                  {onOpenMusic && (
+                    <button onClick={() => onOpenMusic()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-music-notes text-base text-[#1a5c2a]"></i>
+                      Música / Spotify
+                    </button>
+                  )}
+                  <div className="pt-1.5 mt-1 border-t border-[#8b6914]/25">
+                    <div className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a] mb-1.5 flex items-center gap-1">
+                      <i className="ph-bold ph-floppy-disk text-xs"></i>
+                      Respaldo Completo
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={handleExportFullBackup}
+                        title="Exportar TODO (criaturas, módulos, mapas, muros, niebla, NPCs, sesiones, homebrew e imágenes)"
+                        className="util-btn util-btn-export !px-2 !py-1.5 !text-[11px] justify-center disabled:opacity-50"
+                      >
+                        <i className="ph-bold ph-download-simple text-sm"></i>
+                        Exportar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={() => fullBackupInputRef.current?.click()}
+                        title="Importar un respaldo completo sin pisar tu conexión de Spotify"
+                        className="util-btn util-btn-sort !px-2 !py-1.5 !text-[11px] justify-center disabled:opacity-50"
+                      >
+                        <i className="ph-bold ph-upload-simple text-sm"></i>
+                        Importar
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

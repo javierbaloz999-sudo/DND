@@ -218,6 +218,23 @@ export async function getLocalImagesMap(ids = []) {
   return result;
 }
 
+export async function getAllLocalImages() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => {
+      const list = Array.isArray(req.result) ? req.result : [];
+      const map = {};
+      for (const item of list) {
+        if (item?.id) map[item.id] = item;
+      }
+      resolve(map);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function saveLocalImagesBatch(imagesMap = {}) {
   const entries = Object.entries(imagesMap);
   if (entries.length === 0) return;

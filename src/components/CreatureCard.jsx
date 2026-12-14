@@ -322,6 +322,25 @@ export default function CreatureCard({
                 <h3 className="font-cinzel font-bold text-sm leading-snug text-[#2c1a0e] truncate">
                   {creature.name}
                 </h3>
+                {creature.themeSong?.url && (
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      window.dispatchEvent(new CustomEvent('dnd-play-spotify-theme', {
+                        detail: {
+                          themeSong: creature.themeSong,
+                          creatureName: creature.name,
+                          isBoss: creature.type === 'boss',
+                        },
+                      }));
+                    }}
+                    title={`Reproducir tema de ${creature.name}${creature.themeSong.name ? `: ${creature.themeSong.name}` : ''}`}
+                    className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#1db954]/20 hover:bg-[#1db954] text-[#15803d] hover:text-[#0b1f12] border border-[#1db954]/50 transition-colors flex-shrink-0"
+                  >
+                    <i className="ph-bold ph-music-notes text-[11px]"></i>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={startEditName}
@@ -426,6 +445,26 @@ export default function CreatureCard({
             <h3 className={`font-cinzel font-bold text-sm leading-snug break-words ${isDead ? 'line-through text-[#8a6d50]' : 'text-[#2c1a0e]'}`}>
               {creature.name}
             </h3>
+
+            {creature.themeSong?.url && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  window.dispatchEvent(new CustomEvent('dnd-play-spotify-theme', {
+                    detail: {
+                      themeSong: creature.themeSong,
+                      creatureName: creature.name,
+                      isBoss: creature.type === 'boss',
+                    },
+                  }));
+                }}
+                title={`Reproducir tema de ${creature.name}${creature.themeSong.name ? `: ${creature.themeSong.name}` : ''}`}
+                className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#1db954]/20 hover:bg-[#1db954] text-[#15803d] hover:text-[#0b1f12] border border-[#1db954]/50 transition-colors flex-shrink-0"
+              >
+                <i className="ph-bold ph-music-notes text-[11px]"></i>
+              </button>
+            )}
 
             {/* Compact AC pill */}
             <span

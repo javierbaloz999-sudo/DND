@@ -19,6 +19,7 @@ const ModulesManager     = lazy(() => import('./modules/ModulesManager.jsx'));
 const PartyTreasuryModal = lazy(() => import('./PartyTreasuryModal.jsx'));
 const ShopModal          = lazy(() => import('./ShopModal.jsx'));
 const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
+const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -39,6 +40,14 @@ export default function DMApp({ isDark, onToggleTheme }) {
     try { return JSON.parse(localStorage.getItem('dndTracker_FollowTurn') || 'true'); } catch { return true; }
   });
   const [treasuryOpen, setTreasuryOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return Boolean(p.get('code') && !p.get('session'));
+    } catch {
+      return false;
+    }
+  });
   const [requestsOpen, setRequestsOpen] = useState(false);
   const [tacticalMapMounted, setTacticalMapMounted] = useState(false);
   const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
@@ -491,6 +500,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 onLinkGroup: combat.linkCreaturesIntoGroup,
                 onUnlinkGroup: combat.unlinkGroup,
                 onUnlinkFromGroup: combat.unlinkCreatureFromGroup,
+                onUpdateGroupInitiative: combat.updateGroupInitiative,
+                onSortInitiative: combat.sortInitiative,
+                onStartCombatFromMap: combat.startCombatFromMap,
               }}
               onSwitchToCombat={() => setActiveView('combat')}
               onClose={() => setActiveView('combat')}
@@ -512,6 +524,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
         partyTreasury={party.treasury}
         onOpenTreasury={() => setTreasuryOpen(true)}
         onOpenShop={() => openShop(2, '')}
+        musicOpen={musicOpen}
+        onToggleMusic={() => setMusicOpen(v => !v)}
         tacticalMapLive={Boolean(sync.active && sync.tacticalBoard?.active)}
         sessionActive={sync.active}
         sessionSyncing={sync.syncing}
@@ -558,6 +572,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onStopSession={sync.stopSession}
               onSetPlayerPermission={sync.setPermission}
               onOpenShop={() => openShop(2, '')}
+              onOpenMusic={() => setMusicOpen(v => !v)}
             />
 
             <CombatList
@@ -678,6 +693,18 @@ export default function DMApp({ isDark, onToggleTheme }) {
           </Suspense>
         )}
       </main>
+
+      {/* Persistent DM DJ / Spotify Music Player (stays mounted across tabs) */}
+      <Suspense fallback={null}>
+        <MusicPlayerPanel
+          isOpen={musicOpen}
+          onOpen={() => setMusicOpen(true)}
+          onClose={() => setMusicOpen(false)}
+          viewMode={combat.viewMode}
+          hasBossInCombat={combat.combatCreatures.some(c => c.type === 'boss')}
+          combatCreatures={combat.combatCreatures}
+        />
+      </Suspense>
     </div>
   );
 }

@@ -25,6 +25,7 @@ import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import { getLocalImage, compressDataUrlForShare } from '../utils/moduleImageStore.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import HealthOrb from './HealthOrb.jsx';
+import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
 import TokenAvatar from './TokenAvatar.jsx';
 import {
   AREA_TOOLS,
@@ -583,6 +584,49 @@ export default function TacticalMapModal({
   const [linkSelectedIds, setLinkSelectedIds] = useState([]);
   const [linkAnchorId, setLinkAnchorId] = useState(null);
   const [linkGroupName, setLinkGroupName] = useState('');
+  const [initRollToast, setInitRollToast] = useState('');
+
+  const handleRollNonPlayerInitiatives = () => {
+    const placedIds = placedCreatures.map(c => c.id);
+    if (combatActions?.onStartCombatFromMap) {
+      combatActions.onStartCombatFromMap(placedIds);
+      const nonPlayers = (placedIds.length > 0 ? placedCreatures : creatures)
+        .filter(c => c.type !== 'player').length;
+      setInitRollToast(
+        placedIds.length > 0
+          ? `⚔️ Combate iniciado con ${placedIds.length} peanas (${nonPlayers} iniciativas tiradas)`
+          : `⚔️ Combate iniciado (${nonPlayers} iniciativas tiradas)`
+      );
+      window.setTimeout(() => setInitRollToast(''), 3000);
+      return;
+    }
+    if (!combatActions?.onUpdate) return;
+    const playerGroupIds = new Set(
+      creatures.filter(c => c.type === 'player' && c.groupId).map(c => c.groupId)
+    );
+    const rolledGroups = new Set();
+    let count = 0;
+
+    for (const c of creatures) {
+      if (c.type === 'player') continue;
+      if (c.groupId && playerGroupIds.has(c.groupId)) continue;
+      if (c.groupId) {
+        if (rolledGroups.has(c.groupId)) continue;
+        rolledGroups.add(c.groupId);
+        const val = rollQuickInitiative(c.stats);
+        combatActions.onUpdateGroupInitiative?.(c.groupId, val);
+        count += 1;
+      } else {
+        combatActions.onUpdate(c.id, { initiative: rollQuickInitiative(c.stats) });
+        count += 1;
+      }
+    }
+
+    if (count > 0) {
+      setInitRollToast(`🎲 Iniciativas tiradas (${count})`);
+      window.setTimeout(() => setInitRollToast(''), 2500);
+    }
+  };
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const [distanceUnit] = useDistanceUnit();
 
@@ -4487,6 +4531,17 @@ export default function TacticalMapModal({
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
+                  {combatActions?.onStartCombatFromMap && creatures.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRollNonPlayerInitiatives}
+                      title="Iniciar Combate con las peanas del mapa y tirar iniciativa (1d20 + DES) a todos excepto PJs"
+                      className="px-2 py-1 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1010] border border-[#d4a84b]/60 text-[#f2e0b6] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap shadow-sm"
+                    >
+                      <i className="ph-bold ph-swords text-xs text-[#f2c96d]"></i>
+                      Iniciar
+                    </button>
+                  )}
                   {combatActions?.onLinkGroup && creatures.length >= 2 && (
                     <button
                       type="button"
@@ -4517,6 +4572,12 @@ export default function TacticalMapModal({
                   )}
                 </div>
               </div>
+
+              {initRollToast && (
+                <div className="text-[10px] font-bold text-[#86efac] bg-[#1a5c2a]/25 border border-[#4ade80]/35 rounded-lg px-2 py-1 text-center">
+                  {initRollToast}
+                </div>
+              )}
 
               {(linkMode || linkSelectedIds.length > 0) && (
                 <div className="rounded-lg bg-[#22160c] border border-[#38bdf8]/40 p-2 space-y-1.5">
