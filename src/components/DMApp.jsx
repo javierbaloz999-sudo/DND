@@ -481,6 +481,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               sessionActive={sync.active}
               sessionId={sync.sessionId}
               sessionPlayerUrls={sync.playerUrls}
+              sessionSharedResources={sync.sharedResources}
             />
           </Suspense>
         )}

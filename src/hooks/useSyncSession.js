@@ -44,6 +44,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const [permissions, setPermissions] = useState({});   // { creatureId: canEdit bool }
   const [syncing,     setSyncing]     = useState(false);
   const [rollLog,     setRollLog]     = useState([]);   // sorted roll entries
+  const [sharedResources, setSharedResources] = useState({}); // { resourceId: payload }
 
   // Tracks the last Firestore value seen for each PLAYER_EDITABLE_FIELD of each editable creature.
   const lastFirestoreValues = useRef({});  // { [creatureId]: { [field]: value } }
@@ -156,12 +157,16 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
         setRollLog([]);
       }
 
+      // Shared DM resources map
+      setSharedResources(data.sharedResources || {});
+
       // Handle session ended remotely
       if (!data.active) {
         setActive(false);
         setSessionId(null);
         setPlayerLinks({});
         setPermissions({});
+        setSharedResources({});
         permissionsRef.current = {};
         lastFirestoreValues.current = {};
         syncedCreatureIdsRef.current = new Set();
@@ -340,6 +345,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     permissions,     // { creatureId: canEdit bool }
     syncing,
     rollLog,         // sorted array of roll entries
+    sharedResources, // { resourceId: payload }
     startSession,
     stopSession,
     setPermission,

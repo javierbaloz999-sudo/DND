@@ -414,27 +414,37 @@ export function parseAIPasteOrJson(text) {
   let encounterName = '';
   let round = 1;
   let turnIndex = -1;
+  let moduleData = null;
 
   if (Array.isArray(data)) {
     list = data;
   } else if (data && typeof data === 'object') {
-    encounterName = String(data.encounterName ?? data.nombre ?? data.name ?? data.titulo ?? '').trim();
-    list = data.creatures ?? data.criaturas ?? data.monsters ?? data.monstruos ?? data.entities ?? null;
-    if (typeof data.round === 'number') round = data.round;
-    if (typeof data.turnIndex === 'number') turnIndex = data.turnIndex;
-    // Allow pasting a single creature object directly
-    if (!list && (data.name || data.nombre)) {
-      list = [data];
+    if (data.format === 'dnd-module-v1' && data.module) {
+      moduleData = data;
+      encounterName = String(data.module.name || '').trim();
+      list = [];
+    } else {
+      encounterName = String(data.encounterName ?? data.nombre ?? data.name ?? data.titulo ?? '').trim();
+      list = data.creatures ?? data.criaturas ?? data.monsters ?? data.monstruos ?? data.entities ?? null;
+      if (typeof data.round === 'number') round = data.round;
+      if (typeof data.turnIndex === 'number') turnIndex = data.turnIndex;
+      if (data.moduleData && data.moduleData.module) {
+        moduleData = data.moduleData;
+      }
+      // Allow pasting a single creature object directly
+      if (!list && !moduleData && (data.name || data.nombre)) {
+        list = [data];
+      }
     }
   }
 
-  if (!Array.isArray(list) || list.length === 0) {
+  if ((!Array.isArray(list) || list.length === 0) && !moduleData) {
     throw new Error('No se encontró una lista válida de criaturas ("creatures" o array).');
   }
 
   const creatures = [];
   const warnings = [];
-  list.forEach((item, idx) => {
+  (list || []).forEach((item, idx) => {
     const normalized = normalizeImportedCreature(item);
     if (normalized) {
       creatures.push(normalized);
@@ -443,11 +453,11 @@ export function parseAIPasteOrJson(text) {
     }
   });
 
-  if (creatures.length === 0) {
+  if (creatures.length === 0 && !moduleData) {
     throw new Error('Ninguna criatura tenía un nombre válido para importar.');
   }
 
-  return { encounterName, creatures, warnings, round, turnIndex };
+  return { encounterName, creatures, warnings, round, turnIndex, moduleData };
 }
 
 /**
@@ -798,13 +808,17 @@ export async function exportEncounterXlsx(creatures, { includePlayers = false, f
   XLSX.writeFile(wb, filename);
 }
 
-export function exportEncounterJson(creatures, { includePlayers = true, round = 1, turnIndex = -1, filename = 'encuentro_dnd5e.json' } = {}) {
+export function exportEncounterJson(creatures, { includePlayers = true, round = 1, turnIndex = -1, moduleData = null, filename = 'encuentro_dnd5e.json' } = {}) {
   const list = includePlayers ? creatures : creatures.filter(c => c.type !== 'player');
-  if (list.length === 0) throw new Error('No hay criaturas para exportar con los filtros seleccionados.');
+  if (list.length === 0 && !moduleData) throw new Error('No hay criaturas ni módulo para exportar con los filtros seleccionados.');
 
   const payload = includePlayers
     ? { creatures: list, round, turnIndex }
     : { encounterName: filename.replace(/\.json$/i, ''), creatures: list };
+
+  if (moduleData) {
+    payload.moduleData = moduleData;
+  }
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);

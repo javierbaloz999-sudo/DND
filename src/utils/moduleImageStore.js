@@ -28,6 +28,49 @@ export function formatBytes(bytes) {
 }
 
 /**
+ * Re-compresses an existing dataUrl into a mobile-friendly payload (~100-180 KB)
+ * so multiple shared images fit comfortably inside a single Firestore session doc.
+ */
+export function compressDataUrlForShare(dataUrl, { maxDimension = 1200, quality = 0.72 } = {}) {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return Promise.resolve(dataUrl || '');
+  if (estimateDataUrlBytes(dataUrl) <= 150 * 1024) return Promise.resolve(dataUrl);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(dataUrl);
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxDimension || height > maxDimension) {
+        if (width >= height) {
+          height = Math.round((height * maxDimension) / width);
+          width = maxDimension;
+        } else {
+          width = Math.round((width * maxDimension) / height);
+          height = maxDimension;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, width, height);
+
+      let mimeType = 'image/webp';
+      let out = canvas.toDataURL(mimeType, quality);
+      if (!out.startsWith('data:image/webp')) {
+        mimeType = 'image/jpeg';
+        out = canvas.toDataURL(mimeType, quality);
+      }
+      if (estimateDataUrlBytes(out) > 220 * 1024) {
+        out = canvas.toDataURL(mimeType, 0.58);
+      }
+      resolve(out);
+    };
+    img.src = dataUrl;
+  });
+}
+
+/**
  * Compresses an uploaded image File using an offscreen canvas.
  * Targets WebP (fallback JPEG), max 1600px on longest side, aiming for <= 450 KB.
  */

@@ -22,6 +22,7 @@ export default function ModuleResourcesPanel({
   sessionActive = false,
   sessionId = null,
   sessionPlayerUrls = {},
+  sessionSharedResources = {},
   onAddResource,
   onImportNpc,
   onUpdateResource,
@@ -538,6 +539,7 @@ export default function ModuleResourcesPanel({
                 sessionActive={sessionActive}
                 sessionId={sessionId}
                 sessionPlayerUrls={sessionPlayerUrls}
+                sessionSharedResources={sessionSharedResources}
                 onUpdateResource={onUpdateResource}
               />
 

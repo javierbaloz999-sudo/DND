@@ -9,6 +9,8 @@ import {
 } from '../utils/moduleImageStore.js';
 
 const STORAGE_KEY = 'dndTracker_Modules';
+const ACTIVE_MODULE_KEY = 'dndTracker_ActiveModuleId';
+const MODULES_UPDATED_EVENT = 'dnd-modules-updated';
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -128,22 +130,126 @@ function createEmptySession(sessionNumber) {
   };
 }
 
+function readStoredModules() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map(m => ({
+          ...m,
+          resources: (m.resources || []).map(normalizeResource),
+        }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function pickActiveModule(list) {
+  if (!list || list.length === 0) return null;
+  const savedId = localStorage.getItem(ACTIVE_MODULE_KEY);
+  if (savedId) {
+    const found = list.find(m => m.id === savedId);
+    if (found) return found;
+  }
+  // Prefer a module that already has players or resources
+  const populated = list.find(
+    m => (m.players || []).length > 0 || (m.resources || []).length > 0
+  );
+  return populated || list[0];
+}
+
+/**
+ * Reads the active module + all its local IndexedDB images for unified JSON export
+ * from Combate's Importar/Exportar modal.
+ */
+export async function getActiveModuleExportBundle() {
+  const list = readStoredModules();
+  const active = pickActiveModule(list);
+  if (!active) return null;
+  const imageIds = (active.resources || []).map(r => r.localImageId).filter(Boolean);
+  const images = await getLocalImagesMap(imageIds);
+  return {
+    format: 'dnd-module-v1',
+    module: active,
+    images,
+  };
+}
+
+/**
+ * Restores a module + its local IndexedDB images from an imported JSON bundle,
+ * making it the active module across the app.
+ */
+export async function restoreModuleFromBundle(bundle) {
+  if (!bundle || !bundle.module) return null;
+  const src = bundle.module;
+  const srcImages = bundle.images || {};
+
+  // Clean up previous active module's local images if replacing
+  const existing = readStoredModules();
+  existing.forEach(m => {
+    (m.resources || []).forEach(r => {
+      if (r.localImageId) deleteLocalImage(r.localImageId).catch(() => {});
+    });
+  });
+
+  const imageIdMap = {};
+  const remappedImages = {};
+  Object.entries(srcImages).forEach(([oldId, payload]) => {
+    const newId = `img_${generateId()}`;
+    imageIdMap[oldId] = newId;
+    remappedImages[newId] = { ...payload, id: newId };
+  });
+
+  await saveLocalImagesBatch(remappedImages);
+
+  const now = Date.now();
+  const importedMod = {
+    ...src,
+    id: src.id || generateId(),
+    resources: (src.resources || []).map(r => {
+      const normalized = normalizeResource(r);
+      return {
+        ...normalized,
+        localImageId: normalized.localImageId
+          ? (imageIdMap[normalized.localImageId] || null)
+          : null,
+      };
+    }),
+    createdAt: src.createdAt || now,
+    updatedAt: now,
+  };
+
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([importedMod]));
+  localStorage.setItem(ACTIVE_MODULE_KEY, importedMod.id);
+  window.dispatchEvent(new CustomEvent(MODULES_UPDATED_EVENT));
+
+  return {
+    moduleId: importedMod.id,
+    name: importedMod.name || 'Módulo importado',
+    resourceCount: (importedMod.resources || []).length,
+    sessionCount: (importedMod.sessions || []).length,
+    imageCount: Object.keys(remappedImages).length,
+  };
+}
+
 export function useModules() {
   const [modules, setModules] = useState(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? parsed.map(m => ({
-            ...m,
-            resources: (m.resources || []).map(normalizeResource),
-          }))
-        : [];
-    } catch {
-      return [];
-    }
+    const loaded = readStoredModules();
+    if (loaded.length > 0) return loaded;
+    return [createEmptyModule('Mi Módulo')];
   });
+
+  // Refresh state if a module was imported from Combate's Importar/Exportar modal
+  useEffect(() => {
+    const onUpdated = () => {
+      const loaded = readStoredModules();
+      setModules(loaded.length > 0 ? loaded : [createEmptyModule('Mi Módulo')]);
+    };
+    window.addEventListener(MODULES_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(MODULES_UPDATED_EVENT, onUpdated);
+  }, []);
 
   useEffect(() => {
     try {

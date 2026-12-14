@@ -18,6 +18,7 @@ export default function ModuleSessionsPanel({
   sessionActive = false,
   sessionId = null,
   sessionPlayerUrls = {},
+  sessionSharedResources = {},
   onUpdateResource,
   onAddSession,
   onUpdateSession,
@@ -421,6 +422,7 @@ export default function ModuleSessionsPanel({
                 sessionActive={sessionActive}
                 sessionId={sessionId}
                 sessionPlayerUrls={sessionPlayerUrls}
+                sessionSharedResources={sessionSharedResources}
                 onUpdateResource={onUpdateResource}
               />
             )}

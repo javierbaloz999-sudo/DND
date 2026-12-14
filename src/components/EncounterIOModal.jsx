@@ -16,6 +16,7 @@ import {
   getLastCompendiumDest,
 } from '../utils/customMonsters.js';
 import { getEntryKind } from '../utils/combatActions.js';
+import { getActiveModuleExportBundle, restoreModuleFromBundle } from '../hooks/useModules.js';
 import TokenAvatar from './TokenAvatar.jsx';
 
 const TYPE_BADGE = {
@@ -56,8 +57,10 @@ export default function EncounterIOModal({
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
 
-  // Export state (includePlayers checked by default so full board + PC tokens are backed up)
+  // Export state (includePlayers & includeModule checked by default so full board + module are backed up)
   const [includePlayers, setIncludePlayers] = useState(true);
+  const [includeModule, setIncludeModule] = useState(true);
+  const [importModuleResources, setImportModuleResources] = useState(true);
   const [exportFilename, setExportFilename] = useState('encuentro_dnd5e');
 
   // Feedback / drag state
@@ -82,6 +85,7 @@ export default function EncounterIOModal({
     setParsed(res);
     setSelectedIdx(new Set(res.creatures.map((_, i) => i)));
     setExpandedIdx(null);
+    setImportModuleResources(Boolean(res.moduleData));
     setError('');
     setSuccessMsg('');
     if (res.encounterName && !newFolderName) {
@@ -137,15 +141,36 @@ export default function EncounterIOModal({
     });
   };
 
-  const handleConfirmImport = () => {
+  const handleConfirmImport = async () => {
     if (!parsed) return;
     const chosen = parsed.creatures.filter((_, i) => selectedIdx.has(i));
-    if (chosen.length === 0) {
-      setError('Selecciona al menos una criatura para importar.');
+    const willImportModule = Boolean(parsed.moduleData && importModuleResources);
+    if (chosen.length === 0 && !willImportModule) {
+      setError('Selecciona al menos una criatura o el módulo para importar.');
       return;
     }
 
     setError('');
+
+    let moduleSummary = '';
+    if (willImportModule) {
+      try {
+        const resMod = await restoreModuleFromBundle(parsed.moduleData);
+        if (resMod) {
+          moduleSummary = ` Módulo "${resMod.name}" cargado (${resMod.resourceCount} recursos, ${resMod.imageCount} imágenes).`;
+        }
+      } catch (err) {
+        setError(err.message || 'No se pudo restaurar el módulo y sus recursos.');
+        return;
+      }
+    }
+
+    if (chosen.length === 0) {
+      setSuccessMsg(`¡Importación completada!${moduleSummary}`);
+      setParsed(null);
+      setAiText('');
+      return;
+    }
 
     if (destination === 'module') {
       let targetModId = selectedModuleId;
@@ -170,7 +195,7 @@ export default function EncounterIOModal({
       setModules(loadModuleCompendiums());
       setSelectedModuleId(targetModId);
       setCreatingFolder(false);
-      setSuccessMsg(`¡${savedCount} criatura(s) guardada(s) en la carpeta "${targetModName}" del Compendio!`);
+      setSuccessMsg(`¡${savedCount} criatura(s) guardada(s) en la carpeta "${targetModName}" del Compendio!${moduleSummary}`);
       setParsed(null);
       return;
     }
@@ -191,9 +216,9 @@ export default function EncounterIOModal({
     });
 
     setSuccessMsg(
-      destination === 'replace'
+      (destination === 'replace'
         ? `Tablero reemplazado con ${addedTotal} entidad(es).`
-        : `¡${addedTotal} entidad(es) añadida(s) al tablero sin tocar tus PJ!`
+        : `¡${addedTotal} entidad(es) añadida(s) al tablero sin tocar tus PJ!`) + moduleSummary
     );
     setParsed(null);
     setAiText('');
@@ -214,18 +239,23 @@ export default function EncounterIOModal({
     }
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     setError('');
     setSuccessMsg('');
     try {
       const cleanName = (exportFilename || 'encuentro_dnd5e').replace(/\.(xlsx|json)$/i, '');
+      const moduleData = includeModule ? await getActiveModuleExportBundle() : null;
       exportEncounterJson(creatures, {
         includePlayers,
         round,
         turnIndex,
+        moduleData,
         filename: `${cleanName}.json`,
       });
-      setSuccessMsg(`Archivo "${cleanName}.json" descargado.`);
+      const modInfo = moduleData?.module
+        ? ` (incluye módulo "${moduleData.module.name}" y ${Object.keys(moduleData.images || {}).length} imágenes)`
+        : '';
+      setSuccessMsg(`Archivo "${cleanName}.json" descargado${modInfo}.`);
     } catch (err) {
       setError(err.message || 'No se pudo exportar a JSON.');
     }
@@ -679,6 +709,28 @@ export default function EncounterIOModal({
                 )}
               </div>
 
+              {/* Module + Resources bundle detected inside JSON */}
+              {parsed.moduleData?.module && (
+                <div className="rounded-xl bg-[#1a3a6b]/10 border border-[#1a3a6b]/30 p-3 flex items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    id="import-module-bundle"
+                    checked={importModuleResources}
+                    onChange={e => setImportModuleResources(e.target.checked)}
+                    className="mt-0.5 accent-[#1a3a6b] cursor-pointer"
+                  />
+                  <label htmlFor="import-module-bundle" className="text-xs text-[#2c1a0e] cursor-pointer">
+                    <div className="font-cinzel font-bold text-[#1a3a6b] flex items-center gap-1.5">
+                      <i className="ph-bold ph-books text-sm"></i>
+                      Cargar Módulo: {parsed.moduleData.module.name || 'Módulo importado'}
+                    </div>
+                    <div className="text-[11px] text-[#6b4c2a] mt-0.5">
+                      Incluye {(parsed.moduleData.module.sessions || []).length} sesiones, {(parsed.moduleData.module.resources || []).length} recursos y {Object.keys(parsed.moduleData.images || {}).length} imágenes locales (reemplaza el módulo activo actual).
+                    </div>
+                  </label>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -690,7 +742,7 @@ export default function EncounterIOModal({
                 <button
                   type="button"
                   onClick={handleConfirmImport}
-                  disabled={selectedIdx.size === 0}
+                  disabled={selectedIdx.size === 0 && !(parsed.moduleData && importModuleResources)}
                   className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-45 ${
                     destination === 'replace'
                       ? 'bg-[#7a1c1c] hover:bg-[#5c1010] text-[#f2e0b6]'
@@ -698,11 +750,13 @@ export default function EncounterIOModal({
                   }`}
                 >
                   <i className="ph-bold ph-check text-xs"></i>
-                  {destination === 'module'
-                    ? `Guardar ${selectedIdx.size} en Compendio`
-                    : destination === 'replace'
-                      ? `Reemplazar con ${selectedCount}`
-                      : `Añadir ${selectedCount} al tablero`}
+                  {selectedIdx.size === 0 && parsed.moduleData && importModuleResources
+                    ? 'Cargar Módulo y Recursos'
+                    : destination === 'module'
+                      ? `Guardar ${selectedIdx.size} en Compendio`
+                      : destination === 'replace'
+                        ? `Reemplazar con ${selectedCount}`
+                        : `Añadir ${selectedCount} al tablero`}
                 </button>
               </div>
             </div>
@@ -752,15 +806,26 @@ export default function EncounterIOModal({
                       className="w-full bg-[#f0e6cc]/60 border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-xs text-[#2c1a0e] focus:bg-white focus:border-[#8b6914] focus:outline-none"
                     />
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-[#2c1a0e] font-semibold cursor-pointer py-1.5">
-                    <input
-                      type="checkbox"
-                      checked={includePlayers}
-                      onChange={e => setIncludePlayers(e.target.checked)}
-                      className="accent-[#1a3a6b] cursor-pointer"
-                    />
-                    Incluir PJ ({playerCount}) además de enemigos/PNJ ({nonPlayerCount})
-                  </label>
+                  <div className="flex flex-col gap-1.5 py-1">
+                    <label className="flex items-center gap-2 text-xs text-[#2c1a0e] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includePlayers}
+                        onChange={e => setIncludePlayers(e.target.checked)}
+                        className="accent-[#1a3a6b] cursor-pointer"
+                      />
+                      Incluir PJ ({playerCount}) además de enemigos/PNJ ({nonPlayerCount})
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-[#2c1a0e] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeModule}
+                        onChange={e => setIncludeModule(e.target.checked)}
+                        className="accent-[#1a3a6b] cursor-pointer"
+                      />
+                      Incluir Módulo y Recursos (sesiones, mapas e imágenes en JSON)
+                    </label>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap pt-1">
@@ -776,15 +841,15 @@ export default function EncounterIOModal({
                   <button
                     type="button"
                     onClick={handleExportJson}
-                    disabled={exportableList.length === 0}
+                    disabled={exportableList.length === 0 && !includeModule}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1a3a6b] hover:bg-[#122a4f] disabled:opacity-45 text-[#f2e0b6] text-xs font-bold transition-colors"
                   >
                     <i className="ph-bold ph-brackets-curly text-sm"></i>
-                    Exportar JSON (.json · {exportTokenCount > 0 ? `${exportTokenCount} ${exportTokenCount === 1 ? 'peana' : 'peanas'}` : 'sin peanas'})
+                    Exportar JSON (.json · {exportTokenCount > 0 ? `${exportTokenCount} ${exportTokenCount === 1 ? 'peana' : 'peanas'}` : 'sin peanas'}{includeModule ? ' + Módulo' : ''})
                   </button>
                 </div>
                 <p className="text-[10px] text-[#6b4c2a]">
-                  <strong>JSON</strong> conserva todo completo (incluidas las peanas, colores de contorno y recursos). <strong>Excel (.xlsx)</strong> exporta solo los datos editables en tabla.
+                  <strong>JSON</strong> conserva todo completo (peanas, Módulo activo, sesiones, recursos e imágenes locales) para cambiar de módulo o llevarlo a otra PC. <strong>Excel (.xlsx)</strong> exporta solo los datos editables en tabla.
                 </p>
               </div>
             </div>

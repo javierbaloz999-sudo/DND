@@ -281,33 +281,20 @@ export async function clearRollLog(sessionId) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared Module Resources
-// Stored in subcollection sessions/{sessionId}/sharedResources/{resourceId}
-// so each resource gets its own 1 MB Firestore document budget and private DM
-// notes are never written to the cloud.
+// Stored as a map field `sharedResources.{resourceId}` inside the active
+// `sessions/{sessionId}` document so it works with existing Firestore rules
+// without requiring subcollection rule changes. Private DM notes are never sent.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function shareResourceToSession(sessionId, resourcePayload) {
   if (!sessionId || !resourcePayload?.id) return;
-  await setDoc(
-    doc(db, 'sessions', sessionId, 'sharedResources', resourcePayload.id),
-    cleanUndefined(resourcePayload)
-  );
+  await updateDoc(doc(db, 'sessions', sessionId), {
+    [`sharedResources.${resourcePayload.id}`]: cleanUndefined(resourcePayload),
+  });
 }
 
 export async function unshareResourceFromSession(sessionId, resourceId) {
   if (!sessionId || !resourceId) return;
-  await deleteDoc(doc(db, 'sessions', sessionId, 'sharedResources', resourceId));
-}
-
-export function subscribeToSharedResources(sessionId, callback) {
-  if (!sessionId) return () => {};
-  return onSnapshot(
-    collection(db, 'sessions', sessionId, 'sharedResources'),
-    snapshot => {
-      const items = snapshot.docs.map(d => d.data());
-      callback(items);
-    },
-    err => {
-      console.error('[sharedResources] listener error', err);
-    }
-  );
+  await updateDoc(doc(db, 'sessions', sessionId), {
+    [`sharedResources.${resourceId}`]: deleteField(),
+  });
 }

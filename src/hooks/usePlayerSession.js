@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   resolvePlayerCreature,
   subscribeToSession,
-  subscribeToSharedResources,
   updateSingleCreature,
   appendRollEntry,
 } from '../firebase/sessionService.js';
@@ -40,7 +39,6 @@ export function usePlayerSession(sessionId, shareToken) {
   const creatureIdRef  = useRef(null);
   const canEditRef     = useRef(false);
   const unsubscribeRef = useRef(null);
-  const unsubscribeResourcesRef = useRef(null);
 
   // ── Resolve shareToken → creatureId on mount ────────────────────────────
   useEffect(() => {
@@ -64,14 +62,6 @@ export function usePlayerSession(sessionId, shareToken) {
       canEditRef.current = Boolean(result.canEdit);
       setCanEdit(Boolean(result.canEdit));
 
-      // Subscribe to DM-shared resources targeted to this player
-      unsubscribeResourcesRef.current = subscribeToSharedResources(sessionId, items => {
-        const mine = (items || [])
-          .filter(item => Array.isArray(item.targetCreatureIds) && item.targetCreatureIds.includes(result.creatureId))
-          .sort((a, b) => (b.sharedAt || 0) - (a.sharedAt || 0));
-        setSharedResources(mine);
-      });
-
       // Subscribe to the live session
       unsubscribeRef.current = subscribeToSession(sessionId, data => {
         if (!data) return;
@@ -85,6 +75,13 @@ export function usePlayerSession(sessionId, shareToken) {
         const liveCanEdit = Boolean(data.players?.[result.creatureId]?.canEdit);
         canEditRef.current = liveCanEdit;
         setCanEdit(liveCanEdit);
+
+        // Shared DM resources targeted to this player
+        const rawShared = data.sharedResources || {};
+        const myShared = Object.values(rawShared)
+          .filter(item => item && Array.isArray(item.targetCreatureIds) && item.targetCreatureIds.includes(result.creatureId))
+          .sort((a, b) => (b.sharedAt || 0) - (a.sharedAt || 0));
+        setSharedResources(myShared);
 
         const creatures = data.creatures || {};
         const rawMine = creatures[result.creatureId];
@@ -185,7 +182,6 @@ export function usePlayerSession(sessionId, shareToken) {
     return () => {
       cancelled = true;
       if (unsubscribeRef.current) unsubscribeRef.current();
-      if (unsubscribeResourcesRef.current) unsubscribeResourcesRef.current();
     };
   }, [sessionId, shareToken]);
 
