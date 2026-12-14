@@ -180,6 +180,9 @@ export default function ModulesManager({
               onUpdateScene={updateScene}
               onRemoveScene={removeScene}
               onToggleLinkedResource={toggleLinkedResource}
+              onOpenTacticalSession={(sessionObj, firstMap) =>
+                onOpenTacticalMap?.(firstMap || null, sessionObj?.id || null)
+              }
             />
           )}
 
@@ -196,6 +199,7 @@ export default function ModulesManager({
               onRemoveResource={removeResource}
               onSetLocalImage={setResourceLocalImage}
               onClearLocalImage={clearResourceLocalImage}
+              onToggleLinkedResource={toggleLinkedResource}
               onOpenTacticalMap={onOpenTacticalMap}
             />
           )}

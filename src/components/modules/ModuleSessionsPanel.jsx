@@ -27,6 +27,7 @@ export default function ModuleSessionsPanel({
   onUpdateScene,
   onRemoveScene,
   onToggleLinkedResource,
+  onOpenTacticalSession = null,
 }) {
   const [selectedId, setSelectedId] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -169,14 +170,30 @@ export default function ModuleSessionsPanel({
                   className="font-cinzel font-bold text-lg bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] w-full pb-1"
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => handleRemoveSession(selected.id)}
-                className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1"
-                title="Eliminar sesión"
-              >
-                <i className="ph-bold ph-trash text-base"></i>
-              </button>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {onOpenTacticalSession && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstMap = linkedResources.find(r => r.type === 'map') || null;
+                      onOpenTacticalSession(selected, firstMap);
+                    }}
+                    className="text-[11px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
+                    title="Abrir el Tablero Táctico precargado con las escenas, personajes, encuentros y descripciones de esta sesión"
+                  >
+                    <i className="ph-bold ph-map-trifold text-xs"></i>
+                    <span>Abrir en VTT</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleRemoveSession(selected.id)}
+                  className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1"
+                  title="Eliminar sesión"
+                >
+                  <i className="ph-bold ph-trash text-base"></i>
+                </button>
+              </div>
             </div>
 
             {/* Objective / hook */}
@@ -244,33 +261,45 @@ export default function ModuleSessionsPanel({
 
               {linkedResources.length === 0 ? (
                 <p className="text-[11px] text-[#8b6914] italic">
-                  Sin recursos vinculados. Vincula mapas, descripciones o diálogos para abrirlos rápido durante la partida.
+                  Sin recursos vinculados. Vincula escenas (mapas), encuentros, personajes o descripciones para precargarlos en el VTT.
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  {linkedResources.map(r => {
-                    const meta = TYPE_META[r.type] || TYPE_META.description;
+                <div className="flex flex-col gap-2.5">
+                  {RESOURCE_TYPES.map(rt => {
+                    const group = linkedResources.filter(r => r.type === rt.id);
+                    if (group.length === 0) return null;
+                    const groupLabel = rt.id === 'map' ? 'Escenas (Mapas / Planos)' : rt.label;
                     return (
-                      <div
-                        key={r.id}
-                        className="flex items-center gap-1 bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg pl-2.5 pr-1 py-1 shadow-sm"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setPreviewResourceId(r.id)}
-                          className="flex items-center gap-1.5 text-xs font-semibold text-[#2c1a0e] hover:text-[#1a3a6b] transition-colors"
-                        >
-                          <i className={`ph-bold ${meta.icon} text-[#8b6914]`}></i>
-                          <span>{r.title || 'Sin título'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onToggleLinkedResource(module.id, selected.id, r.id)}
-                          className="text-[#a08060] hover:text-[#7a1c1c] p-0.5 ml-1"
-                          title="Desvincular de esta sesión"
-                        >
-                          <i className="ph-bold ph-x text-[10px]"></i>
-                        </button>
+                      <div key={rt.id} className="space-y-1">
+                        <div className="text-[9px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
+                          <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
+                          <span>{groupLabel} ({group.length})</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.map(r => (
+                            <div
+                              key={r.id}
+                              className="flex items-center gap-1 bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg pl-2.5 pr-1 py-1 shadow-sm"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setPreviewResourceId(r.id)}
+                                className="flex items-center gap-1.5 text-xs font-semibold text-[#2c1a0e] hover:text-[#1a3a6b] transition-colors"
+                              >
+                                <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
+                                <span>{r.title || 'Sin título'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleLinkedResource(module.id, selected.id, r.id)}
+                                className="text-[#a08060] hover:text-[#7a1c1c] p-0.5 ml-1"
+                                title="Desvincular de esta sesión"
+                              >
+                                <i className="ph-bold ph-x text-[10px]"></i>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     );
                   })}

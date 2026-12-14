@@ -32,9 +32,11 @@ export default function ModuleResourcesPanel({
   onRemoveResource,
   onSetLocalImage,
   onClearLocalImage,
+  onToggleLinkedResource = null,
   onOpenTacticalMap = null,
 }) {
   const [filterType, setFilterType] = useState('all');
+  const [filterSessionId, setFilterSessionId] = useState('all'); // 'all' | 'unassigned' | sessionId
   const [sortBy, setSortBy] = useState('type'); // 'type' | 'recent' | 'alpha'
   const [listSide, setListSide] = useState(() => {
     try {
@@ -87,10 +89,28 @@ export default function ModuleResourcesPanel({
   }, [listSide]);
 
   const resources = module.resources || [];
+  const sessions = module.sessions || [];
+
+  const resourceSessionsMap = useMemo(() => {
+    const map = new Map();
+    sessions.forEach(s => {
+      (s.linkedResourceIds || []).forEach(rid => {
+        if (!map.has(rid)) map.set(rid, []);
+        map.get(rid).push(s);
+      });
+    });
+    return map;
+  }, [sessions]);
 
   const sortedAndFiltered = useMemo(() => {
     const filtered = resources.filter(r => {
       if (filterType !== 'all' && r.type !== filterType) return false;
+      if (filterSessionId === 'unassigned') {
+        if ((resourceSessionsMap.get(r.id) || []).length > 0) return false;
+      } else if (filterSessionId !== 'all') {
+        const assignedSessions = resourceSessionsMap.get(r.id) || [];
+        if (!assignedSessions.some(s => s.id === filterSessionId)) return false;
+      }
       if (!search.trim()) return true;
       const q = search.toLowerCase();
       return (
@@ -113,7 +133,7 @@ export default function ModuleResourcesPanel({
       }
       return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
     });
-  }, [resources, filterType, search, sortBy]);
+  }, [resources, filterType, filterSessionId, resourceSessionsMap, search, sortBy]);
 
   const selected = resources.find(r => r.id === selectedId) || null;
 
@@ -329,6 +349,25 @@ export default function ModuleResourcesPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {sessions.length > 0 && (
+              <label className="flex items-center gap-1.5 text-[10px] font-bold text-[#6b4c2a]">
+                <span>Sesión:</span>
+                <select
+                  value={filterSessionId}
+                  onChange={e => setFilterSessionId(e.target.value)}
+                  className="text-[11px] font-semibold bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] cursor-pointer max-w-[160px]"
+                >
+                  <option value="all">Todas</option>
+                  {sessions.map(s => (
+                    <option key={s.id} value={s.id}>
+                      #{s.sessionNumber} {s.title || `Sesión ${s.sessionNumber}`}
+                    </option>
+                  ))}
+                  <option value="unassigned">Sin asignar</option>
+                </select>
+              </label>
+            )}
+
             <label className="flex items-center gap-1.5 text-[10px] font-bold text-[#6b4c2a]">
               <span>Ordenar:</span>
               <select
@@ -548,6 +587,47 @@ export default function ModuleResourcesPanel({
                 sessionSharedResources={sessionSharedResources}
                 onUpdateResource={onUpdateResource}
               />
+
+              {/* Assign to one or more Sessions */}
+              {onToggleLinkedResource && (
+                <div className="bg-[#f0e6cc]/65 border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
+                      <i className="ph-bold ph-calendar-check text-[#8b6914] text-xs"></i>
+                      Asignar a sesiones (precarga en el VTT)
+                    </span>
+                    <span className="text-[9.5px] text-[#8b6914]">
+                      {(resourceSessionsMap.get(selected.id) || []).length} asignadas
+                    </span>
+                  </div>
+                  {sessions.length === 0 ? (
+                    <p className="text-[11px] text-[#8b6914] italic">
+                      Crea una sesión en la subpestaña <strong>Sesiones</strong> para agrupar este recurso en un día de juego.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {sessions.map(s => {
+                        const isLinked = (s.linkedResourceIds || []).includes(selected.id);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => onToggleLinkedResource(module.id, s.id, selected.id)}
+                            className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1.5 ${
+                              isLinked
+                                ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914] font-bold'
+                                : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                            }`}
+                          >
+                            <i className={`ph-bold ${isLinked ? 'ph-check-square' : 'ph-square'} text-xs`}></i>
+                            <span>#{s.sessionNumber} {s.title || `Sesión ${s.sessionNumber}`}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Character role / faction */}
               {selected.type === 'character' && (

@@ -8,15 +8,17 @@ import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
 import { PlayerRequestModal } from './PlayerRequestModal.jsx';
 import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
+import VttGameLogTab from './vtt/VttGameLogTab.jsx';
 
 const DETAIL_TABS = [
-  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
-  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
-  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
-  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'    },
-  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'            },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'       },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'   },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'             },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'          },
+  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'      },
+  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'           },
+  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
 ];
 
 function LoadingScreen() {
@@ -59,7 +61,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const {
     loading, error, ended,
     myCreature, canEdit,
-    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, myRequests, tacticalBoard,
+    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, rollLog, myRequests, tacticalBoard,
     updateMyCreature,
     appendRoll,
     submitRequest,
@@ -684,6 +686,15 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   resources={sharedResources}
                   onOpenResource={setOpenResource}
                 />
+              ) : activeTab === 'chat' ? (
+                <div className="h-[420px] rounded-xl overflow-hidden border border-[#8b6914]/30 mt-2">
+                  <VttGameLogTab
+                    entries={rollLog}
+                    senderName={myCreature.name}
+                    isPlayer={true}
+                    onSendEntry={appendRoll}
+                  />
+                </div>
               ) : activeTab === 'mapa' ? (
                 <PlayerTacticalMapPanel
                   tacticalBoard={tacticalBoard}

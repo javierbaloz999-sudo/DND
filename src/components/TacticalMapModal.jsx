@@ -38,6 +38,10 @@ import {
 import { CONDITIONS, CONDITION_ICONS, PROF_BONUS } from '../constants/index.js';
 import { rollDice } from '../utils/dice.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
+import VttGameLogTab from './vtt/VttGameLogTab.jsx';
+import VttTokensTab from './vtt/VttTokensTab.jsx';
+import VttScenesTab from './vtt/VttScenesTab.jsx';
+import ResourceShareBar from './modules/ResourceShareBar.jsx';
 
 const DRAWER_TABS = [
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword' },
@@ -233,7 +237,11 @@ export default function TacticalMapModal({
   onPrevTurn = null,
   initialMapId = null,
   initialResource = null, // optional direct resource object when opened from Modules
+  initialSessionId = null, // optional pre-selected session from Modules > Sesiones
   sessionActive = false,
+  sessionId = null,
+  sessionPlayerUrls = {},
+  sessionSharedResources = {},
   tacticalBoard = null,
   onPublishBoard = null,
   onSyncBoardTokens = null,
@@ -242,6 +250,10 @@ export default function TacticalMapModal({
   onSendBoardPing = null,
   onSetBoardSettings = null,
   onStopBoard = null,
+  rollLog = [],
+  onSendLogEntry = null,
+  onClearRolls = null,
+  onAddCreature = null,
   onSelectCreature = null,
   combatActions = null, // { onApplyHpChange, onToggleCondition, onUpdate, onUpdateWeapon, ... }
   onClose,
@@ -478,6 +490,90 @@ export default function TacticalMapModal({
     }
   };
 
+  // AboveVTT-style scene toggle: project ANY map from Módulos to players without forcing the DM off their current scene
+  const handleTogglePlayersMap = async (targetMap) => {
+    if (!targetMap || !sessionActive || !onPublishBoard || publishing) return;
+    if (tacticalBoard?.active && tacticalBoard?.mapId === targetMap.id) {
+      onStopBoard?.();
+      return;
+    }
+    setPublishing(true);
+    setPublishError('');
+    try {
+      let src = targetMap.imageUrl || '';
+      if (targetMap.imageId) {
+        const localImg = await getLocalImage(targetMap.imageId);
+        if (localImg?.dataUrl) src = localImg.dataUrl;
+      }
+      if (!src) {
+        setPublishError('Esa escena no tiene imagen cargada.');
+        return;
+      }
+      const cloudImageUrl = src.startsWith('data:image/')
+        ? await compressDataUrlForShare(src, { maxDimension: 1400, maxBytes: 520 * 1024 })
+        : src;
+      const targetPlacements = boardsStore[targetMap.id] || {};
+      const targetLayers = layersStore[targetMap.id] || {};
+      const targetPinned = pinnedAreasStore[targetMap.id] || [];
+      const res = await onPublishBoard({
+        mapId: targetMap.id,
+        title: targetMap.title,
+        imageUrl: cloudImageUrl,
+        mapConfig: targetMap.mapConfig || null,
+        allowPlayerMove: tacticalBoard?.allowPlayerMove !== undefined ? Boolean(tacticalBoard.allowPlayerMove) : true,
+        tokens: buildPublicTokens(targetPlacements, creatures),
+        cellLayers: targetLayers,
+        pinnedAreas: targetPinned,
+      });
+      if (res && res.ok === false) {
+        setPublishError(res.error || 'No se pudo proyectar el mapa.');
+      }
+    } catch (err) {
+      setPublishError(err?.message || 'Error al proyectar el mapa.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleSpawnModuleNpc = (npc) => {
+    if (!onAddCreature) return;
+    const created = onAddCreature({
+      name: npc.title || 'PNJ',
+      type: 'neutral',
+      hp: '10',
+      ac: '10',
+      initiative: '0',
+      quantity: '1',
+      actionDescription: [npc.role, npc.content].filter(Boolean).join(' — '),
+    });
+    if (Array.isArray(created) && created[0]) {
+      placeCreature(created[0].id);
+    }
+  };
+
+  const handleDeployModuleEncounter = (enc) => {
+    if (!onAddCreature || !Array.isArray(enc.enemies)) return;
+    const newIds = [];
+    for (const enemy of enc.enemies) {
+      const name = (enemy.name || '').trim();
+      if (!name) continue;
+      const created = onAddCreature({
+        name,
+        type: 'enemy',
+        hp: String(enemy.hp || '10'),
+        ac: String(enemy.ac || '12'),
+        initiative: '0',
+        quantity: String(enemy.count || 1),
+      });
+      if (Array.isArray(created)) {
+        created.forEach(c => newIds.push(c.id));
+      }
+    }
+    if (newIds.length > 0) {
+      placeCreatureGroup(newIds);
+    }
+  };
+
   // Map & viewport geometry
   const cfg = useMemo(() => normalizeMapConfig(activeMap?.mapConfig), [activeMap?.mapConfig]);
   const [natSize, setNatSize] = useState({ w: 0, h: 0 });
@@ -507,6 +603,89 @@ export default function TacticalMapModal({
   const [drawerTab, setDrawerTab] = useState('combate');
   const [drawerHpInput, setDrawerHpInput] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [rightTab, setRightTab] = useState('tokens'); // 'log' | 'tokens' | 'scenes' | 'groups'
+  const [selectedSessionId, setSelectedSessionId] = useState(initialSessionId || 'all');
+  const [activeModuleSnap, setActiveModuleSnap] = useState(() => {
+    try {
+      const list = JSON.parse(localStorage.getItem(MODULES_STORAGE_KEY) || '[]');
+      const savedId = localStorage.getItem('dndTracker_ActiveModuleId');
+      return (
+        (savedId && list.find(m => m.id === savedId)) ||
+        list.find(m => (m.players || []).length > 0 || (m.resources || []).length > 0) ||
+        list[0] ||
+        null
+      );
+    } catch {
+      return null;
+    }
+  });
+  const [vttPreviewResourceId, setVttPreviewResourceId] = useState(null);
+  const [vttPreviewLocalSrc, setVttPreviewLocalSrc] = useState('');
+
+  const moduleSessions = activeModuleSnap?.sessions || [];
+  const selectedModuleSession = useMemo(
+    () => (selectedSessionId === 'all' ? null : moduleSessions.find(s => s.id === selectedSessionId) || null),
+    [selectedSessionId, moduleSessions]
+  );
+
+  const activeSessionResourceIds = useMemo(() => {
+    if (!selectedModuleSession) return null;
+    return new Set(selectedModuleSession.linkedResourceIds || []);
+  }, [selectedModuleSession]);
+
+  const visibleMaps = useMemo(() => {
+    if (!activeSessionResourceIds) return allMaps;
+    return allMaps.filter(m => activeSessionResourceIds.has(m.id));
+  }, [allMaps, activeSessionResourceIds]);
+
+  const vttPreviewResource = useMemo(
+    () => (activeModuleSnap?.resources || []).find(r => r.id === vttPreviewResourceId) || null,
+    [activeModuleSnap, vttPreviewResourceId]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!vttPreviewResource?.localImageId) {
+      setVttPreviewLocalSrc('');
+      return;
+    }
+    getLocalImage(vttPreviewResource.localImageId)
+      .then(data => { if (!cancelled) setVttPreviewLocalSrc(data?.dataUrl || ''); })
+      .catch(() => { if (!cancelled) setVttPreviewLocalSrc(''); });
+    return () => { cancelled = true; };
+  }, [vttPreviewResource?.id, vttPreviewResource?.localImageId]);
+
+  const handleUpdateVttModuleResource = useCallback((modId, resId, fields) => {
+    setActiveModuleSnap(prev => {
+      if (!prev || prev.id !== modId) return prev;
+      const nextMod = {
+        ...prev,
+        resources: (prev.resources || []).map(r => (r.id !== resId ? r : { ...r, ...fields, updatedAt: Date.now() })),
+        updatedAt: Date.now(),
+      };
+      try {
+        const list = JSON.parse(localStorage.getItem(MODULES_STORAGE_KEY) || '[]');
+        const updatedList = list.map(m => (m.id === modId ? nextMod : m));
+        localStorage.setItem(MODULES_STORAGE_KEY, JSON.stringify(updatedList));
+        window.dispatchEvent(new CustomEvent('dnd-modules-updated'));
+      } catch {
+        // ignore storage errors
+      }
+      return nextMod;
+    });
+  }, []);
+
+  const handleSessionFilterChange = (nextId) => {
+    setSelectedSessionId(nextId);
+    if (nextId !== 'all') {
+      const targetSess = moduleSessions.find(s => s.id === nextId);
+      const linkedIds = new Set(targetSess?.linkedResourceIds || []);
+      const sessMaps = allMaps.filter(m => linkedIds.has(m.id));
+      if (sessMaps.length > 0 && !sessMaps.some(m => m.id === selectedMapId)) {
+        setSelectedMapId(sessMaps[0].id);
+      }
+    }
+  };
   const [linkMode, setLinkMode] = useState(false);
   const [linkSelectedIds, setLinkSelectedIds] = useState([]);
   const [linkAnchorId, setLinkAnchorId] = useState(null);
@@ -3238,13 +3417,121 @@ export default function TacticalMapModal({
           })()}
         </div>
 
-        {/* ── Right Sidebar: Encounter Tokens ── */}
+        {/* ── Right Sidebar: AboveVTT 3-Tab Panel (Game Log / Tokens / Escenas) ── */}
         {sidebarOpen && (
-          <aside className="w-72 flex-shrink-0 bg-[#181009] border-l border-[#8b6914]/40 flex flex-col overflow-hidden">
+          <aside className="w-80 flex-shrink-0 bg-[#181009] border-l border-[#8b6914]/40 flex flex-col overflow-hidden">
+            {/* Session preloader selector */}
+            {moduleSessions.length > 0 && (
+              <div className="px-2.5 py-2 border-b border-[#8b6914]/30 bg-[#160f09] flex items-center gap-2 flex-shrink-0">
+                <i className="ph-bold ph-calendar-check text-[#d4a84b] text-xs flex-shrink-0" title="Filtrar escenas y recursos por sesión"></i>
+                <select
+                  value={selectedSessionId}
+                  onChange={e => handleSessionFilterChange(e.target.value)}
+                  className="flex-1 min-w-0 bg-[#22160c] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[11px] font-bold text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
+                >
+                  <option value="all">Todo el módulo</option>
+                  {moduleSessions.map(s => (
+                    <option key={s.id} value={s.id}>
+                      Sesión #{s.sessionNumber}: {s.title || `Sesión ${s.sessionNumber}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Top 3-tab icon switcher */}
+            <div className="grid grid-cols-3 border-b border-[#8b6914]/35 bg-[#120b06] flex-shrink-0">
+              {[
+                { id: 'log',    label: 'Log',     icon: 'ph-chat-circle-text', badge: rollLog.length || null },
+                { id: 'tokens', label: 'Tokens',  icon: 'ph-user-circle',      badge: placedCreatures.length || null },
+                { id: 'scenes', label: 'Escenas', icon: 'ph-images',           badge: visibleMaps.length || null },
+              ].map(t => {
+                const isActive = rightTab === t.id || (t.id === 'tokens' && rightTab === 'groups');
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setRightTab(t.id)}
+                    className={`py-2 px-2 flex items-center justify-center gap-1.5 text-[11px] font-bold border-b-2 transition-colors ${
+                      isActive
+                        ? 'border-[#b91c1c] bg-[#22160c] text-[#f2e0b6]'
+                        : 'border-transparent text-[#a08060] hover:text-[#f2e0b6] hover:bg-[#1c120a]'
+                    }`}
+                  >
+                    <i className={`ph-bold ${t.icon} text-sm`}></i>
+                    <span>{t.label}</span>
+                    {t.badge != null && (
+                      <span className="text-[9px] px-1.5 rounded-full bg-[#8b6914]/25 text-[#d4a84b]">
+                        {t.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tab 1: Game Log & Chat */}
+            {rightTab === 'log' && (
+              <VttGameLogTab
+                entries={rollLog}
+                senderName="DM"
+                isPlayer={false}
+                onSendEntry={onSendLogEntry}
+                onClear={onClearRolls}
+              />
+            )}
+
+            {/* Tab 2: Tokens organized by folders */}
+            {rightTab === 'tokens' && (
+              <VttTokensTab
+                creatures={creatures}
+                placements={placements}
+                activeCreatureId={activeCreatureId}
+                selectedCreatureId={selectedCreatureId}
+                activeTool={tool}
+                activeSessionResourceIds={activeSessionResourceIds}
+                onPlaceCreature={(id) => placeCreature(id)}
+                onPlaceMany={(ids) => placeCreatureGroup(ids)}
+                onSelectPlaced={(id) => openCombatDrawer(id)}
+                onToggleHide={(id) => toggleTokenHidden(id)}
+                onRemovePlacement={(id) => removeFromBoard(id)}
+                onSpawnModuleNpc={onAddCreature ? handleSpawnModuleNpc : null}
+                onDeployModuleEncounter={onAddCreature ? handleDeployModuleEncounter : null}
+                onOpenDescription={(desc) => setVttPreviewResourceId(desc.id)}
+                onSelectAreaTool={(nextTool) => setTool(nextTool)}
+                onSwitchToLegacyView={() => setRightTab('groups')}
+              />
+            )}
+
+            {/* Tab 3: Scenes (DM vs Players visibility) */}
+            {rightTab === 'scenes' && (
+              <VttScenesTab
+                allMaps={visibleMaps}
+                selectedMapId={activeMap?.id || null}
+                liveMapId={tacticalBoard?.active ? tacticalBoard?.mapId : null}
+                sessionActive={sessionActive}
+                publishing={publishing}
+                onSelectDmMap={(id) => setSelectedMapId(id)}
+                onTogglePlayersMap={handleTogglePlayersMap}
+              />
+            )}
+
+            {/* Legacy encounter groups & linking view */}
+            {rightTab === 'groups' && (
+              <>
             <div className="p-3 border-b border-[#8b6914]/30 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="font-cinzel font-bold text-xs text-[#f2e0b6]">Peanas del Encuentro</div>
+                  <div className="font-cinzel font-bold text-xs text-[#f2e0b6] flex items-center gap-2">
+                    <span>Peanas del Encuentro</span>
+                    <button
+                      type="button"
+                      onClick={() => setRightTab('tokens')}
+                      className="text-[9.5px] font-sans font-bold text-[#d4a84b] hover:underline"
+                    >
+                      Volver a carpetas
+                    </button>
+                  </div>
                   <div className="text-[10px] text-[#a08060]">
                     {placedCreatures.length} en el mapa · {unplacedCreatures.length} sin colocar
                     {combatActions?.onLinkGroup && creatures.length >= 2 && (
@@ -3615,9 +3902,76 @@ export default function TacticalMapModal({
                 )}
               </div>
             </div>
+              </>
+            )}
           </aside>
         )}
       </div>
+
+      {/* Quick Description / Resource viewer & live share modal inside VTT */}
+      {vttPreviewResource && activeModuleSnap && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-4 select-text"
+          onClick={() => setVttPreviewResourceId(null)}
+        >
+          <div
+            className="bg-[#faf4e8] text-[#2c1a0e] border-2 border-[#8b6914] rounded-xl max-w-2xl w-full max-h-[88vh] overflow-y-auto custom-scrollbar p-5 shadow-2xl flex flex-col gap-3"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#8b6914]/25 pb-2">
+              <div>
+                <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35 inline-flex items-center gap-1">
+                  <i className="ph-bold ph-scroll"></i>
+                  Descripción
+                </span>
+                <h3 className="font-cinzel font-bold text-lg text-[#2c1a0e] mt-1">
+                  {vttPreviewResource.title || 'Sin título'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVttPreviewResourceId(null)}
+                className="text-[#6b4c2a] hover:text-[#2c1a0e] p-1"
+              >
+                <i className="ph-bold ph-x text-lg"></i>
+              </button>
+            </div>
+
+            <ResourceShareBar
+              module={activeModuleSnap}
+              resource={vttPreviewResource}
+              sessionActive={sessionActive}
+              sessionId={sessionId}
+              sessionPlayerUrls={sessionPlayerUrls}
+              sessionSharedResources={sessionSharedResources}
+              onUpdateResource={handleUpdateVttModuleResource}
+            />
+
+            {(vttPreviewLocalSrc || vttPreviewResource.imageUrl) && (
+              <img
+                src={vttPreviewLocalSrc || vttPreviewResource.imageUrl}
+                alt={vttPreviewResource.title || 'Recurso'}
+                className="w-full max-h-80 object-contain rounded-lg border border-[#8b6914]/30 bg-[#1a120b]/10"
+              />
+            )}
+
+            {vttPreviewResource.content && (
+              <div className="p-3.5 rounded-lg bg-[#f5ead4] border-l-4 border-[#8b6914] text-sm text-[#2c1a0e] italic whitespace-pre-wrap leading-relaxed">
+                {vttPreviewResource.content}
+              </div>
+            )}
+
+            {vttPreviewResource.dmNotes && (
+              <div className="p-3 rounded-lg bg-[#7a1c1c]/5 border border-[#7a1c1c]/25 text-xs text-[#2c1a0e] whitespace-pre-wrap">
+                <div className="text-[9px] uppercase font-bold text-[#7a1c1c] mb-1">
+                  <i className="ph-bold ph-lock-simple mr-1"></i> Notas secretas del DM
+                </div>
+                {vttPreviewResource.dmNotes}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

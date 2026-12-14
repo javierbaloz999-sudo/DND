@@ -217,7 +217,7 @@ export default function RollLog({ entries = [], onClear }) {
                         {nat20 && ' ✦ ¡20 natural!'}
                         {nat1  && ' ✦ ¡Pifia!'}
                       </div>
-                      {e.breakdown ? (
+                      {Array.isArray(e.breakdown) ? (
                         <div>
                           {e.label && (
                             <div style={{
@@ -229,10 +229,10 @@ export default function RollLog({ entries = [], onClear }) {
                             </div>
                           )}
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 .35rem', marginTop: '.1rem' }}>
-                          {e.breakdown.map(({ type, total: t }) => {
+                          {e.breakdown.map(({ type, total: t }, bi) => {
                             const s = type ? DAMAGE_TYPE_STYLES[type] : null;
                             return (
-                              <span key={type || '_none_'} style={{
+                              <span key={`${type || '_none_'}_${bi}`} style={{
                                 display: 'inline-flex', alignItems: 'center', gap: '.18rem',
                                 fontSize: '.58rem', fontWeight: 700,
                                 color: s?.color || 'rgba(180,140,60,.7)',
@@ -244,6 +244,13 @@ export default function RollLog({ entries = [], onClear }) {
                             );
                           })}
                           </div>
+                        </div>
+                      ) : e.kind === 'chat' || (e.text && e.total == null) ? (
+                        <div style={{
+                          fontSize: '.6rem', color: 'rgba(242,224,182,.85)',
+                          whiteSpace: 'pre-wrap',
+                        }}>
+                          {e.text}
                         </div>
                       ) : (
                         <div style={{

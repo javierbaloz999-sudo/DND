@@ -42,6 +42,7 @@ export function usePlayerSession(sessionId, shareToken) {
   const [enemies,    setEnemies]    = useState([]);
   const [controlledCreatures, setControlledCreatures] = useState([]);
   const [sharedResources, setSharedResources] = useState([]);
+  const [rollLog, setRollLog] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
   const [tacticalBoard, setTacticalBoard] = useState(null);
 
@@ -107,6 +108,13 @@ export function usePlayerSession(sessionId, shareToken) {
           .filter(item => item && Array.isArray(item.targetCreatureIds) && item.targetCreatureIds.includes(result.creatureId))
           .sort((a, b) => (b.sharedAt || 0) - (a.sharedAt || 0));
         setSharedResources(myShared);
+
+        // Public roll log & chat messages (never show dmOnly / secret entries)
+        const rawLog = data.rollLog || {};
+        const publicLog = Object.values(rawLog)
+          .filter(entry => entry && !entry.dmOnly && !entry.secret)
+          .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        setRollLog(publicLog);
 
         const creatures = data.creatures || {};
         const rawMine = creatures[result.creatureId];
@@ -300,6 +308,7 @@ export function usePlayerSession(sessionId, shareToken) {
     enemies,
     controlledCreatures,
     sharedResources,
+    rollLog,
     myRequests,
     tacticalBoard,
     updateMyCreature,

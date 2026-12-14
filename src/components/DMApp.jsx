@@ -109,10 +109,24 @@ export default function DMApp({ isDark, onToggleTheme }) {
     return () => window.removeEventListener('dnd-roll-result', handler);
   }, [sync.active, sync.appendRoll]);
 
-  // Merge: when session active include DM secret rolls locally alongside Firebase rolls
+  // Merge: when session active include DM secret/dmOnly entries locally alongside Firebase entries
   const rollLog = sync.active
-    ? [...sync.rollLog, ...localRollLog.filter(r => r.secret)].sort((a, b) => (a.ts || 0) - (b.ts || 0))
+    ? [...sync.rollLog, ...localRollLog.filter(r => r.secret || r.dmOnly)].sort((a, b) => (a.ts || 0) - (b.ts || 0))
     : localRollLog;
+
+  const handleSendLogEntry = useCallback((entry) => {
+    const normalized = {
+      ...entry,
+      secret: Boolean(entry.secret || entry.dmOnly),
+      dmOnly: Boolean(entry.dmOnly || entry.secret),
+      ts: entry.ts || Date.now(),
+    };
+    setLocalRollLog(prev => [...prev, normalized].slice(-120));
+    if (sync.active && !normalized.dmOnly) {
+      sync.appendRoll(normalized);
+    }
+  }, [sync.active, sync.appendRoll]);
+
   const handleClearRolls = () => {
     setLocalRollLog([]);
     if (sync.active) sync.clearRolls();
@@ -369,7 +383,11 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onPrevTurn={combat.prevTurn}
             initialMapId={tacticalMapState.mapId || null}
             initialResource={tacticalMapState.resource || null}
+            initialSessionId={tacticalMapState.sessionId || null}
             sessionActive={sync.active}
+            sessionId={sync.sessionId}
+            sessionPlayerUrls={sync.playerUrls}
+            sessionSharedResources={sync.sharedResources}
             tacticalBoard={sync.tacticalBoard}
             onPublishBoard={sync.publishBoard}
             onSyncBoardTokens={sync.syncBoardTokens}
@@ -378,6 +396,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onSendBoardPing={sync.sendBoardPing}
             onSetBoardSettings={sync.setBoardSettings}
             onStopBoard={sync.stopBoard}
+            rollLog={rollLog}
+            onSendLogEntry={handleSendLogEntry}
+            onClearRolls={handleClearRolls}
+            onAddCreature={combat.handleAddCreature}
             onSelectCreature={(id) => { setSelectedCreatureId(id); setInspectorTab('combate'); }}
             combatActions={{
               onApplyHpChange: handleApplyHpChange,
@@ -588,7 +610,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               sessionId={sync.sessionId}
               sessionPlayerUrls={sync.playerUrls}
               sessionSharedResources={sync.sharedResources}
-              onOpenTacticalMap={(resource) => setTacticalMapState({ mapId: resource?.id || null, resource: resource || null })}
+              onOpenTacticalMap={(resource, sessionId = null) => setTacticalMapState({ mapId: resource?.id || null, resource: resource || null, sessionId })}
             />
           </Suspense>
         )}
