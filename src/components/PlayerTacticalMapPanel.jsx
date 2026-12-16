@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   normalizeMapConfig,
   buildGridGeometry,
+  getGridStrokeDasharray,
   measureMapDistance,
   measureMovementWithTerrain,
   measureWaypointPathWithTerrain,
@@ -1367,6 +1368,8 @@ export default function PlayerTacticalMapPanel({
                   stroke={cfg.grid.color}
                   strokeOpacity={cfg.grid.opacity}
                   strokeWidth={cfg.grid.lineWidth}
+                  strokeDasharray={getGridStrokeDasharray(cfg.grid)}
+                  strokeLinecap={cfg.grid.lineStyle === 'dotted' ? 'round' : undefined}
                   vectorEffect="non-scaling-stroke"
                 />
                 {gridGeom.labels.map((lbl, i) => (

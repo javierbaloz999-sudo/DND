@@ -22,8 +22,10 @@ import {
   stopTacticalBoard,
   appendRollEntry,
   clearRollLog,
+  updateSessionJournal,
   PLAYER_EDITABLE_FIELDS,
 } from '../firebase/sessionService.js';
+import { buildJournalEntriesMap } from '../utils/journalUtils.js';
 
 const DM_ID_KEY          = 'dndTracker_DmId';
 const SESSION_KEY        = 'dndTracker_ActiveSession';
@@ -257,6 +259,22 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [creatures, active, sessionId]);
 
+  const lastJournalFingerprintRef = useRef('');
+
+  useEffect(() => {
+    if (!active || !sessionId) {
+      lastJournalFingerprintRef.current = '';
+      return;
+    }
+    const map = buildJournalEntriesMap(creatures);
+    const fp = JSON.stringify(map);
+    if (fp === lastJournalFingerprintRef.current) return;
+    lastJournalFingerprintRef.current = fp;
+    updateSessionJournal(sessionId, map).catch(e => {
+      console.error('[sync] updateSessionJournal error', e);
+    });
+  }, [creatures, active, sessionId]);
+
   // ── Cleanup on unmount ───────────────────────────────────────────────────
   useEffect(() => {
     return () => {
@@ -272,13 +290,16 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const startSession = useCallback(async (playerCreatureIds) => {
     try {
       setSyncing(true);
+      const initialJournal = buildJournalEntriesMap(creatures);
       const { sessionId: sid, playerLinks: links } = await createSession(
         dmId.current,
         creatures,
         round,
         turnIndex,
         playerCreatureIds,
+        initialJournal,
       );
+      lastJournalFingerprintRef.current = JSON.stringify(initialJournal);
 
       const perms = {};
       playerCreatureIds.forEach(id => { perms[id] = true; });

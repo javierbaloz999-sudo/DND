@@ -103,6 +103,7 @@ export default function Sidebar({
   onSetPlayerPermission,
   onOpenShop,
   onOpenMusic,
+  onOpenTokenPrint,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showCharCreator,   setShowCharCreator]   = useState(false);
@@ -672,6 +673,12 @@ export default function Sidebar({
                       Música / Spotify
                     </button>
                   )}
+                  {onOpenTokenPrint && (
+                    <button onClick={() => onOpenTokenPrint()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-printer text-base text-[#1a5c2a]"></i>
+                      Imprimir Peanas (1:1)
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -690,6 +697,9 @@ export default function Sidebar({
             <button onClick={() => onOpenShop && onOpenShop()} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
             {onOpenMusic && (
               <button onClick={() => onOpenMusic()} title="Música / Spotify" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-music-notes text-lg"></i></button>
+            )}
+            {onOpenTokenPrint && (
+              <button onClick={() => onOpenTokenPrint()} title="Imprimir Peanas (1:1)" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-printer text-lg"></i></button>
             )}
             <button onClick={() => setShowEncounterIO(true)} title="Importar / Exportar (Excel / IA)" className="p-2 text-[#1a3a6b] hover:text-[#0f2548] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-file-xls text-lg"></i></button>
             <button onClick={onClear}           title="Limpiar Enemigos/PNJs"  className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-broom text-lg"></i></button>
@@ -764,6 +774,12 @@ export default function Sidebar({
                     <button onClick={() => onOpenMusic()} className="util-btn util-btn-sort">
                       <i className="ph-bold ph-music-notes text-base text-[#1a5c2a]"></i>
                       Música / Spotify
+                    </button>
+                  )}
+                  {onOpenTokenPrint && (
+                    <button onClick={() => onOpenTokenPrint()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-printer text-base text-[#1a5c2a]"></i>
+                      Imprimir Peanas (1:1)
                     </button>
                   )}
                   <div className="pt-1.5 mt-1 border-t border-[#8b6914]/25">

@@ -4,6 +4,8 @@ import {
   COORD_STYLES,
   SCALE_UNITS,
   GRID_COLOR_PRESETS,
+  GRID_LINE_STYLES,
+  getGridStrokeDasharray,
   DEFAULT_CROP,
   DEFAULT_MAP_CONFIG,
   normalizeMapConfig,
@@ -13,6 +15,14 @@ import {
   fitRectToBounds,
 } from '../../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './MapCanvasView.jsx';
+import {
+  PRINT_PAPER_SIZES,
+  PHYSICAL_CELL_PRESETS,
+  PRINT_MARGIN_PRESETS,
+  computePrintLayout,
+  sheetCode,
+  openPrintPosterWindow,
+} from '../../utils/mapPrintPoster.js';
 
 const ASPECT_PRESETS = [
   { id: 'free',     label: 'Libre',    ratio: null },
@@ -41,9 +51,15 @@ export default function MapEditorModal({
   onClose,
 }) {
   const [cfg, setCfg] = useState(() => normalizeMapConfig(initialConfig));
-  const [tab, setTab] = useState(() =>
-    normalizeMapConfig(initialConfig).grid.type !== 'none' ? 'grid' : 'crop'
-  );
+  const [tab, setTab] = useState('grid');
+  const [showFineGrid, setShowFineGrid] = useState(false);
+  const [showPrintPanel, setShowPrintPanel] = useState(false);
+  const [printPaperId, setPrintPaperId] = useState('letter');
+  const [printOrientation, setPrintOrientation] = useState('auto');
+  const [printCellMm, setPrintCellMm] = useState(25.4);
+  const [printMarginMm, setPrintMarginMm] = useState(10);
+  const [showPrintOverlay, setShowPrintOverlay] = useState(false);
+  const [printingPoster, setPrintingPoster] = useState(false);
   const [aspectLock, setAspectLock] = useState('free');
   const [natSize, setNatSize] = useState({ w: 0, h: 0 });
   const [previewZoom, setPreviewZoom] = useState(1);
@@ -109,6 +125,36 @@ export default function MapEditorModal({
     () => (cfg.grid.type !== 'none' ? buildGridGeometry(cfg.grid, refW, refH) : null),
     [cfg.grid, refW, refH]
   );
+
+  const printLayout = useMemo(
+    () => (cfg.grid.type !== 'none'
+      ? computePrintLayout(cfg.grid, croppedMetrics.aspect, {
+          paperId: printPaperId,
+          orientation: printOrientation,
+          cellSizeMm: printCellMm,
+          marginMm: printMarginMm,
+        })
+      : null),
+    [cfg.grid, croppedMetrics.aspect, printPaperId, printOrientation, printCellMm, printMarginMm]
+  );
+
+  const handleOpenPrintPoster = async () => {
+    setPrintingPoster(true);
+    setExportErr('');
+    try {
+      await openPrintPosterWindow(imageSrc, cfg, title, {
+        paperId: printPaperId,
+        orientation: printOrientation,
+        cellSizeMm: printCellMm,
+        marginMm: printMarginMm,
+        includeGuide: false,
+      });
+    } catch (err) {
+      setExportErr(err?.message || 'No se pudo generar el imprimible.');
+    } finally {
+      setPrintingPoster(false);
+    }
+  };
 
   const updateCrop = (patch) => {
     setCfg(prev => {
@@ -379,13 +425,43 @@ export default function MapEditorModal({
                       boxShadow: '0 0 0 1px rgba(0,0,0,0.65) inset',
                     }}
                   >
-                    {/* Rule-of-thirds subtle guides */}
-                    <div className="absolute inset-0 pointer-events-none">
-                      <div className="absolute top-1/3 left-0 right-0 border-t border-white/25" />
-                      <div className="absolute top-2/3 left-0 right-0 border-t border-white/25" />
-                      <div className="absolute left-1/3 top-0 bottom-0 border-l border-white/25" />
-                      <div className="absolute left-2/3 top-0 bottom-0 border-l border-white/25" />
-                    </div>
+                    {/* Live Print Sheet Cuts overlay inside Crop Box (or rule-of-thirds when off) */}
+                    {showPrintOverlay && printLayout ? (
+                      <div className="absolute inset-0 pointer-events-none overflow-hidden">
+                        {Array.from({ length: printLayout.rowsPages }, (_, r) =>
+                          Array.from({ length: printLayout.colsPages }, (_, c) => {
+                            const leftPct = ((c * printLayout.printableWidthMm) / printLayout.mapWidthMm) * 100;
+                            const topPct = ((r * printLayout.printableHeightMm) / printLayout.mapHeightMm) * 100;
+                            const wPct = (Math.min(printLayout.printableWidthMm, printLayout.mapWidthMm - c * printLayout.printableWidthMm) / printLayout.mapWidthMm) * 100;
+                            const hPct = (Math.min(printLayout.printableHeightMm, printLayout.mapHeightMm - r * printLayout.printableHeightMm) / printLayout.mapHeightMm) * 100;
+                            return (
+                              <div
+                                key={`${r}_${c}`}
+                                style={{
+                                  position: 'absolute',
+                                  left: `${leftPct}%`,
+                                  top: `${topPct}%`,
+                                  width: `${wPct}%`,
+                                  height: `${hPct}%`,
+                                }}
+                                className="border-2 border-dashed border-[#38bdf8]/90 bg-[#0284c7]/10 flex items-start justify-start p-1"
+                              >
+                                <span className="px-1.5 py-0.5 rounded bg-[#0c4a6e]/90 text-[#e0f2fe] text-[10px] font-mono font-black shadow">
+                                  {sheetCode(r, c)}
+                                </span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    ) : (
+                      <div className="absolute inset-0 pointer-events-none">
+                        <div className="absolute top-1/3 left-0 right-0 border-t border-white/25" />
+                        <div className="absolute top-2/3 left-0 right-0 border-t border-white/25" />
+                        <div className="absolute left-1/3 top-0 bottom-0 border-l border-white/25" />
+                        <div className="absolute left-2/3 top-0 bottom-0 border-l border-white/25" />
+                      </div>
+                    )}
 
                     {/* 4 single-axis edge handles (crop ONLY vertical or ONLY horizontal) */}
                     {[
@@ -490,6 +566,8 @@ export default function MapEditorModal({
                             stroke={cfg.grid.color}
                             strokeOpacity={cfg.grid.opacity}
                             strokeWidth={cfg.grid.lineWidth}
+                            strokeDasharray={getGridStrokeDasharray(cfg.grid)}
+                            strokeLinecap={cfg.grid.lineStyle === 'dotted' ? 'round' : undefined}
                             vectorEffect="non-scaling-stroke"
                           />
                         )}
@@ -514,6 +592,37 @@ export default function MapEditorModal({
                       </svg>
                     )}
 
+                    {/* Optional live Sheet-Cut Print Preview Overlay (A1, A2, B1...) */}
+                    {showPrintOverlay && printLayout && (
+                      <div className="absolute inset-0 pointer-events-none">
+                        {Array.from({ length: printLayout.rowsPages }, (_, r) =>
+                          Array.from({ length: printLayout.colsPages }, (_, c) => {
+                            const leftPct = ((c * printLayout.printableWidthMm) / printLayout.mapWidthMm) * 100;
+                            const topPct = ((r * printLayout.printableHeightMm) / printLayout.mapHeightMm) * 100;
+                            const wPct = (Math.min(printLayout.printableWidthMm, printLayout.mapWidthMm - c * printLayout.printableWidthMm) / printLayout.mapWidthMm) * 100;
+                            const hPct = (Math.min(printLayout.printableHeightMm, printLayout.mapHeightMm - r * printLayout.printableHeightMm) / printLayout.mapHeightMm) * 100;
+                            return (
+                              <div
+                                key={`${r}_${c}`}
+                                style={{
+                                  position: 'absolute',
+                                  left: `${leftPct}%`,
+                                  top: `${topPct}%`,
+                                  width: `${wPct}%`,
+                                  height: `${hPct}%`,
+                                }}
+                                className="border-2 border-dashed border-[#38bdf8]/85 bg-[#0284c7]/10 flex items-start justify-start p-1"
+                              >
+                                <span className="px-1.5 py-0.5 rounded bg-[#0c4a6e]/90 text-[#e0f2fe] text-[10px] font-mono font-black shadow">
+                                  {sheetCode(r, c)}
+                                </span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+
                     {scaleLabel && (
                       <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/75 border border-[#8b6914]/45 text-[#f2e0b6] text-[10px] font-mono font-bold pointer-events-none">
                         {scaleLabel}
@@ -527,8 +636,23 @@ export default function MapEditorModal({
 
           {/* RIGHT: Controls sidebar */}
           <div className="w-full lg:w-80 xl:w-96 flex-shrink-0 border-t lg:border-t-0 lg:border-l border-[#8b6914]/35 bg-[#f0e6cc]/70 flex flex-col overflow-hidden">
-            {/* Control tabs */}
+            {/* Control tabs: Cuadrícula first (primary), Encuadre second */}
             <div className="grid grid-cols-2 gap-1 p-2 bg-[#e8d4a8]/60 border-b border-[#8b6914]/30 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setTab('grid')}
+                className={`py-1.5 px-3 rounded-lg text-xs font-cinzel font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  tab === 'grid'
+                    ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
+                    : 'text-[#6b4c2a] hover:bg-[#d4a84b]/20'
+                }`}
+              >
+                <i className="ph-bold ph-grid-four text-sm"></i>
+                <span>Cuadrícula</span>
+                {cfg.grid.type !== 'none' && (
+                  <span className="w-2 h-2 rounded-full bg-[#4ade80]" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setTab('crop')}
@@ -541,27 +665,36 @@ export default function MapEditorModal({
                 <i className="ph-bold ph-crop text-sm"></i>
                 <span>Encuadre</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setTab('grid')}
-                className={`py-1.5 px-3 rounded-lg text-xs font-cinzel font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                  tab === 'grid'
-                    ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
-                    : 'text-[#6b4c2a] hover:bg-[#d4a84b]/20'
-                }`}
-              >
-                <i className="ph-bold ph-hexagon text-sm"></i>
-                <span>Cuadrícula</span>
-                {cfg.grid.type !== 'none' && (
-                  <span className="w-2 h-2 rounded-full bg-[#4ade80]" />
-                )}
-              </button>
             </div>
 
             {/* Scrollable control content */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-3.5 flex flex-col gap-4">
               {tab === 'crop' ? (
                 <>
+                  {/* Live Print Sheet Cuts toggle inside Crop tab */}
+                  {printLayout && (
+                    <div className="bg-[#faf4e8] border border-[#0284c7]/45 rounded-xl p-2.5 space-y-1.5 flex-shrink-0">
+                      <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#2c1a0e] cursor-pointer">
+                        <span className="inline-flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={showPrintOverlay}
+                            onChange={e => setShowPrintOverlay(e.target.checked)}
+                            className="accent-[#0284c7]"
+                          />
+                          <span>Ver cortes de impresión (A1, A2…)</span>
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#0c4a6e] text-[#e0f2fe] text-[9.5px] font-mono">
+                          {printLayout.colsPages}×{printLayout.rowsPages} = {printLayout.totalPages} {printLayout.paperLabel}
+                        </span>
+                      </label>
+                      <div className="text-[10px] text-[#6b4c2a] flex items-center justify-between">
+                        <span>Tamaño real: {printLayout.mapWidthCm.toFixed(1)} × {printLayout.mapHeightCm.toFixed(1)} cm</span>
+                        <span>1 casilla = {printLayout.cellSizeMm.toFixed(1)} mm</span>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Aspect ratio presets */}
                   <div>
                     <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1.5">
@@ -744,8 +877,9 @@ export default function MapEditorModal({
 
                   {cfg.grid.type !== 'none' && (
                     <>
-                      {/* Columns & Cell Size */}
+                      {/* Essential Grid Controls: Size, Line Style, Color & Opacity */}
                       <div className="bg-[#faf4e8] border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-3">
+                        {/* Columns (Cell Size) */}
                         <div>
                           <div className="flex items-center justify-between mb-1">
                             <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
@@ -791,83 +925,72 @@ export default function MapEditorModal({
                           />
                         </div>
 
-                        {/* Offset X / Y */}
-                        <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#8b6914]/15">
-                          <div>
-                            <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
-                              <span className="font-bold">Desplaz. X</span>
-                              <span className="font-mono">{cfg.grid.offsetX}%</span>
-                            </div>
-                            <input
-                              type="range"
-                              min="-100"
-                              max="100"
-                              step="1"
-                              value={cfg.grid.offsetX}
-                              onChange={e => updateGrid({ offsetX: Number(e.target.value) })}
-                              className="w-full accent-[#8b6914]"
-                            />
-                          </div>
-                          <div>
-                            <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
-                              <span className="font-bold">Desplaz. Y</span>
-                              <span className="font-mono">{cfg.grid.offsetY}%</span>
-                            </div>
-                            <input
-                              type="range"
-                              min="-100"
-                              max="100"
-                              step="1"
-                              value={cfg.grid.offsetY}
-                              onChange={e => updateGrid({ offsetY: Number(e.target.value) })}
-                              className="w-full accent-[#8b6914]"
-                            />
-                          </div>
-                        </div>
-
-                        {(cfg.grid.offsetX !== 0 || cfg.grid.offsetY !== 0) && (
-                          <button
-                            type="button"
-                            onClick={() => updateGrid({ offsetX: 0, offsetY: 0 })}
-                            className="text-[10px] font-bold text-[#8b6914] hover:text-[#2c1a0e] self-end underline"
-                          >
-                            Centrar desplazamiento (0, 0)
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Color, Opacity, Line Width */}
-                      <div className="bg-[#faf4e8] border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2.5">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
-                            Color de línea
+                        {/* Line Style: Sólida / Guiones / Punteada */}
+                        <div className="pt-2 border-t border-[#8b6914]/15">
+                          <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1.5">
+                            Estilo de línea
                           </label>
-                          <div className="flex items-center gap-1.5">
-                            {GRID_COLOR_PRESETS.map(c => (
+                          <div className="grid grid-cols-3 gap-1">
+                            {GRID_LINE_STYLES.map(ls => (
                               <button
-                                key={c.hex}
+                                key={ls.id}
                                 type="button"
-                                onClick={() => updateGrid({ color: c.hex })}
-                                title={c.label}
-                                className={`w-5 h-5 rounded-full border-2 transition-transform ${
-                                  cfg.grid.color.toLowerCase() === c.hex
-                                    ? 'border-[#1a3a6b] scale-110 shadow'
-                                    : 'border-[#8b6914]/40 hover:scale-105'
+                                onClick={() => updateGrid({ lineStyle: ls.id })}
+                                className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold border flex flex-col items-center gap-1 transition-colors ${
+                                  (cfg.grid.lineStyle || 'solid') === ls.id
+                                    ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                                    : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
                                 }`}
-                                style={{ backgroundColor: c.hex }}
-                              />
+                              >
+                                <svg width="34" height="6" viewBox="0 0 34 6" className="overflow-visible">
+                                  <line
+                                    x1="1"
+                                    y1="3"
+                                    x2="33"
+                                    y2="3"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeDasharray={ls.id === 'dashed' ? '6 4' : ls.id === 'dotted' ? '1.5 4.5' : undefined}
+                                    strokeLinecap={ls.id === 'dotted' ? 'round' : undefined}
+                                  />
+                                </svg>
+                                <span>{ls.label}</span>
+                              </button>
                             ))}
-                            <input
-                              type="color"
-                              value={cfg.grid.color}
-                              onChange={e => updateGrid({ color: e.target.value })}
-                              title="Color personalizado"
-                              className="w-5 h-5 rounded cursor-pointer border-0 p-0 bg-transparent"
-                            />
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5">
+                        {/* Color & Opacity */}
+                        <div className="pt-2 border-t border-[#8b6914]/15 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                              Color
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              {GRID_COLOR_PRESETS.map(c => (
+                                <button
+                                  key={c.hex}
+                                  type="button"
+                                  onClick={() => updateGrid({ color: c.hex })}
+                                  title={c.label}
+                                  className={`w-5 h-5 rounded-full border-2 transition-transform ${
+                                    cfg.grid.color.toLowerCase() === c.hex
+                                      ? 'border-[#1a3a6b] scale-110 shadow'
+                                      : 'border-[#8b6914]/40 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: c.hex }}
+                                />
+                              ))}
+                              <input
+                                type="color"
+                                value={cfg.grid.color}
+                                onChange={e => updateGrid({ color: e.target.value })}
+                                title="Color personalizado"
+                                className="w-5 h-5 rounded cursor-pointer border-0 p-0 bg-transparent"
+                              />
+                            </div>
+                          </div>
+
                           <div>
                             <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
                               <span className="font-bold">Opacidad</span>
@@ -883,91 +1006,302 @@ export default function MapEditorModal({
                               className="w-full accent-[#8b6914]"
                             />
                           </div>
-                          <div>
-                            <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
-                              <span className="font-bold">Grosor</span>
-                              <span className="font-mono">{cfg.grid.lineWidth.toFixed(1)}</span>
-                            </div>
-                            <input
-                              type="range"
-                              min="0.5"
-                              max="4"
-                              step="0.1"
-                              value={cfg.grid.lineWidth}
-                              onChange={e => updateGrid({ lineWidth: Number(e.target.value) })}
-                              className="w-full accent-[#8b6914]"
-                            />
-                          </div>
                         </div>
                       </div>
 
-                      {/* Coordinates & Scale */}
-                      <div className="bg-[#faf4e8] border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-3">
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1.5">
-                            Coordenadas en casillas
+                      {/* Quick Scale */}
+                      <div className="bg-[#faf4e8] border border-[#8b6914]/25 rounded-xl p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                            Escala
                           </label>
-                          <div className="grid grid-cols-3 gap-1">
-                            {COORD_STYLES.map(cs => (
-                              <button
-                                key={cs.id}
-                                type="button"
-                                onClick={() => updateGrid({ coords: cs.id })}
-                                className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition-colors ${
-                                  cfg.grid.coords === cs.id
-                                    ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
-                                    : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                                }`}
-                              >
-                                {cs.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="pt-2 border-t border-[#8b6914]/15">
-                          <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1.5">
-                            Escala (para etiqueta y regla)
-                          </label>
-                          <div className="flex items-center gap-1.5 mb-2">
-                            <span className="text-[11px] text-[#6b4c2a] whitespace-nowrap">
-                              1 {cfg.grid.type === 'square' ? 'casilla' : 'hex'} =
-                            </span>
-                            <input
-                              type="number"
-                              min="0.1"
-                              step="0.5"
-                              value={cfg.grid.scaleValue}
-                              onChange={e => {
-                                const v = parseFloat(e.target.value);
-                                if (!Number.isNaN(v) && v > 0) updateGrid({ scaleValue: v });
-                              }}
-                              className="w-16 text-center text-xs font-mono font-bold bg-white border border-[#8b6914]/35 rounded px-1.5 py-1 text-[#2c1a0e]"
-                            />
-                            <select
-                              value={cfg.grid.scaleUnit}
-                              onChange={e => updateGrid({ scaleUnit: e.target.value })}
-                              className="flex-1 text-xs font-bold bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e] cursor-pointer"
-                            >
-                              {SCALE_UNITS.map(u => (
-                                <option key={u.id} value={u.id}>{u.label}</option>
-                              ))}
-                            </select>
-                          </div>
                           <div className="flex flex-wrap gap-1">
                             {SCALE_PRESETS.map(sp => (
                               <button
                                 key={sp.label}
                                 type="button"
                                 onClick={() => updateGrid({ scaleValue: sp.value, scaleUnit: sp.unit })}
-                                className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/25"
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${
+                                  cfg.grid.scaleValue === sp.value && cfg.grid.scaleUnit === sp.unit
+                                    ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                                    : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#6b4c2a] border-[#8b6914]/25'
+                                }`}
                               >
                                 {sp.label}
                               </button>
                             ))}
                           </div>
                         </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-[#6b4c2a] whitespace-nowrap">
+                            1 {cfg.grid.type === 'square' ? 'casilla' : 'hex'} =
+                          </span>
+                          <input
+                            type="number"
+                            min="0.1"
+                            step="0.5"
+                            value={cfg.grid.scaleValue}
+                            onChange={e => {
+                              const v = parseFloat(e.target.value);
+                              if (!Number.isNaN(v) && v > 0) updateGrid({ scaleValue: v });
+                            }}
+                            className="w-16 text-center text-xs font-mono font-bold bg-white border border-[#8b6914]/35 rounded px-1.5 py-1 text-[#2c1a0e]"
+                          />
+                          <select
+                            value={cfg.grid.scaleUnit}
+                            onChange={e => updateGrid({ scaleUnit: e.target.value })}
+                            className="flex-1 text-xs font-bold bg-white border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e] cursor-pointer"
+                          >
+                            {SCALE_UNITS.map(u => (
+                              <option key={u.id} value={u.id}>{u.label}</option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
+
+                      {/* Collapsible Fine Tuning: Offset X/Y, Line Width & Coordinates */}
+                      <div className="bg-[#faf4e8] border border-[#8b6914]/25 rounded-xl overflow-hidden flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowFineGrid(v => !v)}
+                          className="w-full px-3 py-2 flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider text-[#5c3317] hover:bg-[#e8d4a8]/50 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <i className="ph-bold ph-sliders-horizontal text-xs text-[#8b6914]"></i>
+                            <span>Ajuste fino y coordenadas</span>
+                          </span>
+                          <i className={`ph-bold ${showFineGrid ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
+                        </button>
+
+                        {showFineGrid && (
+                          <div className="px-3 pb-3 pt-1.5 border-t border-[#8b6914]/15 flex flex-col gap-3">
+                            {/* Offset X / Y */}
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div>
+                                <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
+                                  <span className="font-bold">Desplaz. X</span>
+                                  <span className="font-mono">{cfg.grid.offsetX}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="-100"
+                                  max="100"
+                                  step="1"
+                                  value={cfg.grid.offsetX}
+                                  onChange={e => updateGrid({ offsetX: Number(e.target.value) })}
+                                  className="w-full accent-[#8b6914]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
+                                  <span className="font-bold">Desplaz. Y</span>
+                                  <span className="font-mono">{cfg.grid.offsetY}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="-100"
+                                  max="100"
+                                  step="1"
+                                  value={cfg.grid.offsetY}
+                                  onChange={e => updateGrid({ offsetY: Number(e.target.value) })}
+                                  className="w-full accent-[#8b6914]"
+                                />
+                              </div>
+                            </div>
+
+                            {(cfg.grid.offsetX !== 0 || cfg.grid.offsetY !== 0) && (
+                              <button
+                                type="button"
+                                onClick={() => updateGrid({ offsetX: 0, offsetY: 0 })}
+                                className="text-[10px] font-bold text-[#8b6914] hover:text-[#2c1a0e] self-end underline"
+                              >
+                                Centrar desplazamiento (0, 0)
+                              </button>
+                            )}
+
+                            {/* Line Width */}
+                            <div>
+                              <div className="flex items-center justify-between text-[10px] text-[#6b4c2a] mb-0.5">
+                                <span className="font-bold">Grosor de línea</span>
+                                <span className="font-mono">{cfg.grid.lineWidth.toFixed(1)}</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="0.5"
+                                max="4"
+                                step="0.1"
+                                value={cfg.grid.lineWidth}
+                                onChange={e => updateGrid({ lineWidth: Number(e.target.value) })}
+                                className="w-full accent-[#8b6914]"
+                              />
+                            </div>
+
+                            {/* Coordinates */}
+                            <div className="pt-2 border-t border-[#8b6914]/15">
+                              <label className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider block mb-1.5">
+                                Coordenadas en casillas
+                              </label>
+                              <div className="grid grid-cols-3 gap-1">
+                                {COORD_STYLES.map(cs => (
+                                  <button
+                                    key={cs.id}
+                                    type="button"
+                                    onClick={() => updateGrid({ coords: cs.id })}
+                                    className={`py-1.5 px-1.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                                      cfg.grid.coords === cs.id
+                                        ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                                        : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                                    }`}
+                                  >
+                                    {cs.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* ── AJUSTAR PARA IMPRESIÓN 1:1 (Hojas Carta / A4 con márgenes y guías) ── */}
+                      {printLayout && (
+                        <div className="bg-[#faf4e8] border-2 border-[#16a34a]/55 rounded-xl overflow-hidden flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setShowPrintPanel(v => !v)}
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[10.5px] font-bold uppercase tracking-wider text-[#2c1a0e] bg-[#16a34a]/15 hover:bg-[#16a34a]/25 transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <i className="ph-bold ph-printer text-sm text-[#16a34a]"></i>
+                              <span>Ajustar para Impresión (1:1)</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded-full bg-[#1a5c2a] text-white text-[9.5px] font-mono">
+                                {printLayout.totalPages} {printLayout.paperLabel}
+                              </span>
+                              <i className={`ph-bold ${showPrintPanel ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
+                            </span>
+                          </button>
+
+                          {showPrintPanel && (
+                            <div className="p-3 space-y-2.5 border-t border-[#16a34a]/25 text-[11px]">
+                              {/* Live physical dimensions summary */}
+                              <div className="rounded-lg bg-[#e8d4a8]/65 border border-[#16a34a]/45 px-2.5 py-2 text-[#2c1a0e] space-y-0.5">
+                                <div className="font-bold flex items-center justify-between">
+                                  <span>Tamaño real: {printLayout.mapWidthCm.toFixed(1)} × {printLayout.mapHeightCm.toFixed(1)} cm</span>
+                                  <span className="font-mono text-[10px] text-[#6b4c2a]">
+                                    {printLayout.mapWidthIn.toFixed(1)}" × {printLayout.mapHeightIn.toFixed(1)}"
+                                  </span>
+                                </div>
+                                <div className="text-[10.5px] text-[#5c3317]">
+                                  <strong>{printLayout.colsPages} × {printLayout.rowsPages} = {printLayout.totalPages} hojas {printLayout.paperLabel}</strong> ({printLayout.orientation === 'landscape' ? 'Horizontal' : 'Vertical'} · margen {printLayout.marginMm} mm)
+                                </div>
+                              </div>
+
+                              {/* Physical cell size */}
+                              <div>
+                                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#6b4c2a] mb-1">
+                                  <span>Tamaño físico por {cfg.grid.type === 'square' ? 'casilla' : 'hex'}</span>
+                                  <span className="font-mono text-[#2c1a0e]">{printCellMm.toFixed(1)} mm</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {PHYSICAL_CELL_PRESETS.map(p => (
+                                    <button
+                                      key={p.label}
+                                      type="button"
+                                      onClick={() => setPrintCellMm(p.mm)}
+                                      className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                                        Math.abs(printCellMm - p.mm) < 0.05
+                                          ? 'bg-[#1a5c2a] text-white border-[#1a5c2a]'
+                                          : 'bg-[#f0e6cc] text-[#2c1a0e] border-[#8b6914]/35 hover:bg-[#e8d4a8]'
+                                      }`}
+                                    >
+                                      {p.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Paper & Orientation */}
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#6b4c2a] mb-1">
+                                    Hoja
+                                  </label>
+                                  <select
+                                    value={printPaperId}
+                                    onChange={e => setPrintPaperId(e.target.value)}
+                                    className="w-full text-xs font-bold bg-[#f0e6cc] border border-[#8b6914]/40 rounded-lg px-2 py-1 text-[#2c1a0e]"
+                                  >
+                                    {PRINT_PAPER_SIZES.map(p => (
+                                      <option key={p.id} value={p.id}>{p.label}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#6b4c2a] mb-1">
+                                    Orientación
+                                  </label>
+                                  <select
+                                    value={printOrientation}
+                                    onChange={e => setPrintOrientation(e.target.value)}
+                                    className="w-full text-xs font-bold bg-[#f0e6cc] border border-[#8b6914]/40 rounded-lg px-2 py-1 text-[#2c1a0e]"
+                                  >
+                                    <option value="auto">Auto (menos hojas)</option>
+                                    <option value="portrait">Vertical</option>
+                                    <option value="landscape">Horizontal</option>
+                                  </select>
+                                </div>
+                              </div>
+
+                              {/* Margin selector */}
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase tracking-wider text-[#6b4c2a] mb-1">
+                                  Margen para guías y corte
+                                </label>
+                                <div className="grid grid-cols-3 gap-1">
+                                  {PRINT_MARGIN_PRESETS.map(mp => (
+                                    <button
+                                      key={mp.mm}
+                                      type="button"
+                                      onClick={() => setPrintMarginMm(mp.mm)}
+                                      className={`py-1 rounded-lg text-[10px] font-bold border transition-colors ${
+                                        printMarginMm === mp.mm
+                                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                                          : 'bg-[#f0e6cc] text-[#2c1a0e] border-[#8b6914]/35 hover:bg-[#e8d4a8]'
+                                      }`}
+                                    >
+                                      {mp.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Toggle sheet overlay */}
+                              <div className="pt-1">
+                                <label className="flex items-center gap-2 text-[10.5px] text-[#2c1a0e] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={showPrintOverlay}
+                                    onChange={e => setShowPrintOverlay(e.target.checked)}
+                                    className="accent-[#0284c7]"
+                                  />
+                                  <span>Ver cortes de hojas (A1, A2…) sobre el mapa</span>
+                                </label>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={printingPoster}
+                                onClick={handleOpenPrintPoster}
+                                className="w-full py-2 px-3 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                              >
+                                <i className={`ph-bold ${printingPoster ? 'ph-spinner animate-spin' : 'ph-printer'} text-sm`}></i>
+                                <span>{printingPoster ? 'Preparando hojas…' : 'Generar Imprimible / PDF (1:1)'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                 </>
@@ -988,6 +1322,18 @@ export default function MapEditorModal({
               <i className={`ph-bold ${exporting ? 'ph-spinner animate-spin' : 'ph-download-simple'}`}></i>
               <span>{exporting ? 'Exportando…' : 'Descargar PNG'}</span>
             </button>
+            {printLayout && (
+              <button
+                type="button"
+                disabled={printingPoster}
+                onClick={handleOpenPrintPoster}
+                title={`Imprimir o guardar PDF en ${printLayout.totalPages} hojas ${printLayout.paperLabel} a escala exacta 1:1`}
+                className="text-xs font-bold bg-[#0c4a6e] hover:bg-[#075985] disabled:opacity-50 text-[#e0f2fe] px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shadow-sm"
+              >
+                <i className={`ph-bold ${printingPoster ? 'ph-spinner animate-spin' : 'ph-printer'}`}></i>
+                <span>{printingPoster ? 'Preparando…' : `Imprimir / PDF (${printLayout.totalPages} ${printLayout.paperLabel})`}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleResetAll}

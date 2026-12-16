@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { diceIcons, combatIcons } from '../icons/index.js';
-import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
 import { useDistanceUnit } from '../utils/distanceUnits.js';
 import { useAutoDice } from '../utils/dice.js';
 
@@ -14,11 +13,8 @@ export default function Header({
   onPrevTurn,
   onReset,
   onViewChange,
-  partyTreasury,
-  onOpenTreasury,
   onOpenShop,
-  musicOpen = false,
-  onToggleMusic = null,
+  onOpenTokenPrint = null,
   tacticalMapLive = false,
   sessionActive = false,
   sessionSyncing = false,
@@ -88,9 +84,9 @@ export default function Header({
             <div className="flex items-center gap-0.5 bg-[#3d2512]/30 rounded-lg p-0.5">
               {[
                 { id: 'modules', label: 'Módulos', icon: 'ph-books',              title: 'Inicio · Módulos, sesiones, personajes y recursos' },
-                { id: 'map',     label: 'Mapa',    icon: 'ph-map-trifold',        title: 'Tablero Táctico Interactivo VTT (atajo: M)', live: tacticalMapLive },
+                { id: 'map',     label: 'VTT',     icon: 'ph-map-trifold',        title: 'Tablero Táctico Interactivo VTT (atajo: M)', live: tacticalMapLive },
                 { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',              title: 'Gestión de PNJs' },
-                { id: 'combat',  label: 'Ajustes', icon: 'ph-sliders-horizontal', title: 'Ajustes, sesión online, iniciativa e importar/exportar (atajo: M alterna con Mapa)' },
+                { id: 'combat',  label: 'Ajustes', icon: 'ph-sliders-horizontal', title: 'Ajustes, sesión online, iniciativa e importar/exportar (atajo: M alterna con VTT)' },
               ].map(v => (
                 <button
                   key={v.id}
@@ -118,26 +114,7 @@ export default function Header({
             </div>
           )}
 
-          {/* Party Treasury + Shop quick buttons (always visible across tabs) */}
-          {partyTreasury && onOpenTreasury && (
-            <button
-              type="button"
-              onClick={onOpenTreasury}
-              title="Bolsa de la Party (oro compartido, transferencias y mochila del grupo)"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/60 hover:bg-[#5c3317] border border-[#d4a84b]/50 text-[#f2e0b6] transition-colors shadow-sm"
-            >
-              <i className="ph-bold ph-coins text-[#d4a84b] text-sm"></i>
-              <span className="font-mono font-bold text-xs text-[#f2d08b] whitespace-nowrap">
-                {formatCoinsSummary(partyTreasury)}
-              </span>
-              {(partyTreasury.items?.length || 0) > 0 && (
-                <span className="hidden sm:inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#d4a84b]/20 text-[#f2e0b6]">
-                  <i className="ph-bold ph-backpack text-[10px]"></i>
-                  {partyTreasury.items.length}
-                </span>
-              )}
-            </button>
-          )}
+          {/* Shop quick button (always visible across tabs) */}
           {onOpenShop && (
             <button
               type="button"
@@ -149,19 +126,15 @@ export default function Header({
               <span className="hidden xl:inline">Tienda</span>
             </button>
           )}
-          {onToggleMusic && (
+          {onOpenTokenPrint && (
             <button
               type="button"
-              onClick={() => onToggleMusic()}
-              title="DJ del DM · Música de ambiente y combate (Spotify)"
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border transition-colors shadow-sm text-xs font-bold ${
-                musicOpen
-                  ? 'bg-[#1db954]/25 border-[#1db954]/70 text-[#86efac]'
-                  : 'bg-[#5c3317]/45 hover:bg-[#5c3317] border-[#d4a84b]/35 text-[#f2e0b6]'
-              }`}
+              onClick={() => onOpenTokenPrint()}
+              title="Impresor de Peanas a escala real 1:1 (Carta / A4)"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2e0b6] transition-colors shadow-sm text-xs font-bold"
             >
-              <i className="ph-bold ph-music-notes text-[#1db954] text-sm"></i>
-              <span className="hidden xl:inline">Música</span>
+              <i className="ph-bold ph-printer text-[#4ade80] text-sm"></i>
+              <span className="hidden xl:inline">Peanas</span>
             </button>
           )}
 

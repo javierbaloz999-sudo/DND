@@ -42,6 +42,7 @@ export function usePlayerSession(sessionId, shareToken) {
   const [enemies,    setEnemies]    = useState([]);
   const [controlledCreatures, setControlledCreatures] = useState([]);
   const [sharedResources, setSharedResources] = useState([]);
+  const [journalEntries, setJournalEntries] = useState([]);
   const [rollLog, setRollLog] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
   const [tacticalBoard, setTacticalBoard] = useState(null);
@@ -108,6 +109,19 @@ export function usePlayerSession(sessionId, shareToken) {
           .filter(item => item && Array.isArray(item.targetCreatureIds) && item.targetCreatureIds.includes(result.creatureId))
           .sort((a, b) => (b.sharedAt || 0) - (a.sharedAt || 0));
         setSharedResources(myShared);
+
+        // Revealed BG3-style story journal entries visible to this player
+        const rawJournal = data.journalEntries || {};
+        const myJournal = Object.values(rawJournal)
+          .filter(entry =>
+            entry && (
+              !Array.isArray(entry.targetPlayerIds)
+              || entry.targetPlayerIds.length === 0
+              || entry.targetPlayerIds.includes(result.creatureId)
+            )
+          )
+          .sort((a, b) => (b.revealedAt || 0) - (a.revealedAt || 0));
+        setJournalEntries(myJournal);
 
         // Public roll log & chat messages (never show dmOnly / secret entries)
         const rawLog = data.rollLog || {};
@@ -308,6 +322,7 @@ export function usePlayerSession(sessionId, shareToken) {
     enemies,
     controlledCreatures,
     sharedResources,
+    journalEntries,
     rollLog,
     myRequests,
     tacticalBoard,

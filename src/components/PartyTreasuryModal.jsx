@@ -210,7 +210,7 @@ export default function PartyTreasuryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2c1a0e]/60 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#2c1a0e]/60 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Bolsa de la Party"

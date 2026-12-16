@@ -1018,41 +1018,19 @@ export default function ModuleResourcesPanel({
                     )}
 
                     {activeImageSrc && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setMapEditorOpen(true)}
-                          className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors border ${
-                            hasCustomMapConfig(selected.mapConfig)
-                              ? 'bg-[#8b6914] hover:bg-[#6b4c2a] text-[#faf4e8] border-[#8b6914]'
-                              : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/45'
-                          }`}
-                          title="Ajustar encuadre, recorte, rotación y cuadrícula (cuadrados o hexágonos)"
-                        >
-                          <i className="ph-bold ph-hexagon"></i>
-                          <span>Encuadre y Grid</span>
-                        </button>
-                        {onOpenTacticalMap && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenTacticalMap({ ...selected, moduleId: module?.id, moduleName: module?.name })}
-                            className="text-[10px] font-bold bg-[#7a3c10] hover:bg-[#5c2c0a] text-[#faf4e8] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
-                            title="Abrir este mapa en el Tablero Táctico con las peanas del encuentro"
-                          >
-                            <i className="ph-bold ph-users-three"></i>
-                            <span>Peanas</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setZoomImageUrl(activeImageSrc)}
-                          className="text-[10px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
-                          title="Abrir visor interactivo (zoom, arrastre y regla)"
-                        >
-                          <i className="ph-bold ph-magnifying-glass-plus"></i>
-                          Ampliar
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => setMapEditorOpen(true)}
+                        className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors border ${
+                          hasCustomMapConfig(selected.mapConfig)
+                            ? 'bg-[#8b6914] hover:bg-[#6b4c2a] text-[#faf4e8] border-[#8b6914]'
+                            : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/45'
+                        }`}
+                        title="Configurar cuadrícula (cuadrados o hexágonos) y encuadre"
+                      >
+                        <i className="ph-bold ph-grid-four"></i>
+                        <span>Grid y Encuadre</span>
+                      </button>
                     )}
                   </div>
                 </div>

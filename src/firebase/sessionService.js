@@ -15,6 +15,7 @@ export const PLAYER_EDITABLE_FIELDS = [
   'weapons', 'spells', 'preparedSpells', 'spellSlotsUsed',
   'customMechanics',
   'backgroundLore',
+  'personalJournal',
 ];
 
 // Generate a short session/token id
@@ -40,6 +41,7 @@ export function sanitizeCreatureForSession(creature) {
   if (creature.type === 'player' || Boolean(creature.controlledBy)) {
     const safe = cleanUndefined(creature);
     delete safe.dmSecrets;
+    delete safe.clues;
     if (Array.isArray(safe.customMechanics)) {
       safe.customMechanics = safe.customMechanics.filter(m => !m?.dmOnly);
     }
@@ -85,7 +87,7 @@ function deriveCombatMeta(creatures, turnIndex) {
 // Creates a new Firestore session document.
 // Returns { sessionId, playerLinks: { [creatureId]: shareToken } }
 // ─────────────────────────────────────────────────────────────────────────────
-export async function createSession(dmId, creatures, round, turnIndex, playerCreatureIds) {
+export async function createSession(dmId, creatures, round, turnIndex, playerCreatureIds, journalEntries = {}) {
   const sessionId = shortId();
 
   // Build sanitized creatures map (keyed by id)
@@ -112,6 +114,7 @@ export async function createSession(dmId, creatures, round, turnIndex, playerCre
     creatureOrder,
     creatures: creaturesMap,
     players,
+    journalEntries: journalEntries || {},
     createdAt: Date.now(),
   });
 
@@ -547,4 +550,14 @@ export function subscribeToTacticalBoard(sessionId, callback) {
     unsubscribed = true;
     unsub();
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// updateSessionJournal — Syncs revealed BG3-style story journal entries to players
+// ─────────────────────────────────────────────────────────────────────────────
+export async function updateSessionJournal(sessionId, journalEntries = {}) {
+  if (!sessionId) return;
+  await updateDoc(doc(db, 'sessions', sessionId), {
+    journalEntries: journalEntries || {},
+  });
 }

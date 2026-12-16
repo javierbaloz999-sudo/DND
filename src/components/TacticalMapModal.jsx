@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   normalizeMapConfig,
   buildGridGeometry,
+  getGridStrokeDasharray,
   measureMapDistance,
   measureMovementWithTerrain,
   measureWaypointPathWithTerrain,
@@ -47,7 +48,68 @@ import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
 import VttTokensTab from './vtt/VttTokensTab.jsx';
 import VttScenesTab from './vtt/VttScenesTab.jsx';
+import {
+  VttPinEditorModal,
+  VttPinPlayPopover,
+  PIN_KIND_MAP,
+  loadMapPinsStore,
+  saveMapPinsStore,
+} from './vtt/VttPinEditorModal.jsx';
 import ResourceShareBar from './modules/ResourceShareBar.jsx';
+import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
+
+function carveWallsForDoor(existingWalls, door) {
+  const result = [];
+  const tol = 0.015;
+  const minPiece = 0.004;
+  for (const w of existingWalls || []) {
+    if (!w || w.kind === 'door') {
+      result.push(w);
+      continue;
+    }
+    const dx = w.x2 - w.x1;
+    const dy = w.y2 - w.y1;
+    const L = Math.hypot(dx, dy);
+    if (L <= minPiece) {
+      result.push(w);
+      continue;
+    }
+    const ux = dx / L;
+    const uy = dy / L;
+    const dist1 = Math.abs((door.x1 - w.x1) * (-uy) + (door.y1 - w.y1) * ux);
+    const dist2 = Math.abs((door.x2 - w.x1) * (-uy) + (door.y2 - w.y1) * ux);
+    if (dist1 > tol || dist2 > tol) {
+      result.push(w);
+      continue;
+    }
+    const t1 = ((door.x1 - w.x1) * ux + (door.y1 - w.y1) * uy) / L;
+    const t2 = ((door.x2 - w.x1) * ux + (door.y2 - w.y1) * uy) / L;
+    const ovStart = Math.max(0, Math.min(t1, t2));
+    const ovEnd = Math.min(1, Math.max(t1, t2));
+    if (ovEnd - ovStart <= 0.002) {
+      result.push(w);
+      continue;
+    }
+    if (ovStart * L > minPiece) {
+      result.push({
+        ...w,
+        id: `${w.id}_a_${Math.random().toString(36).slice(2, 5)}`,
+        x2: w.x1 + dx * ovStart,
+        y2: w.y1 + dy * ovStart,
+      });
+    }
+    if ((1 - ovEnd) * L > minPiece) {
+      result.push({
+        ...w,
+        id: `${w.id}_b_${Math.random().toString(36).slice(2, 5)}`,
+        x1: w.x1 + dx * ovEnd,
+        y1: w.y1 + dy * ovEnd,
+      });
+    }
+  }
+  result.push(door);
+  return result;
+}
 
 const DRAWER_TABS = [
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword' },
@@ -55,6 +117,7 @@ const DRAWER_TABS = [
   { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
   { id: 'perfil',   label: 'Perfil',   icon: 'ph-user' },
   { id: 'especial', label: 'Especial', icon: 'ph-sparkle' },
+  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
 ];
 
 const SAVE_STATS = [
@@ -286,6 +349,10 @@ export default function TacticalMapModal({
   onNavigateView = null,
   onSwitchToCombat = null,
   onClose,
+  partyTreasury = null,
+  onOpenTreasury = null,
+  musicOpen = false,
+  onToggleMusic = null,
 }) {
   const allMaps = useMemo(() => {
     const list = loadAllModuleMaps();
@@ -374,6 +441,41 @@ export default function TacticalMapModal({
   const [auraEditorOpen, setAuraEditorOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState(null); // { x, y, normX, normY, creatureId, cellK, coord }
   const [ctxHpInput, setCtxHpInput] = useState('');
+  const [ctxSubmenu, setCtxSubmenu] = useState(null); // null | 'conditions' | 'clues'
+  const [vttMode, setVttMode] = useState('play'); // 'play' | 'design'
+  const [mapPinsStore, setMapPinsStore] = useState(() => loadMapPinsStore());
+  const [editingPin, setEditingPin] = useState(null); // pin draft for VttPinEditorModal
+  const [activePlayPin, setActivePlayPin] = useState(null); // pin open in VttPinPlayPopover
+  const [draggingPin, setDraggingPin] = useState(null); // { id, startClientX, startClientY, curX, curY, moved }
+  const [pickingSpawnForPin, setPickingSpawnForPin] = useState(null); // { sourceMapId, pinDraft }
+  const [portalToast, setPortalToast] = useState('');
+  const mapPins = useMemo(
+    () => (activeMap?.id ? (mapPinsStore[activeMap.id] || []) : []),
+    [mapPinsStore, activeMap?.id]
+  );
+
+  const updateMapPins = useCallback((updater, mapIdOverride = null) => {
+    const mid = mapIdOverride || activeMap?.id;
+    if (!mid) return;
+    setMapPinsStore(prev => {
+      const cur = prev[mid] || [];
+      const nextList = typeof updater === 'function' ? updater(cur) : updater;
+      const nextStore = { ...prev, [mid]: nextList };
+      saveMapPinsStore(nextStore);
+      return nextStore;
+    });
+  }, [activeMap?.id]);
+
+  const handleSwitchVttMode = useCallback((nextMode) => {
+    setVttMode(nextMode);
+    setOpenFlyout(null);
+    setContextMenu(null);
+    if (nextMode === 'play') {
+      setDraftWall(null);
+      setPickingSpawnForPin(null);
+      setTool(cur => (['move', 'measure', 'ping', 'fog', 'cone', 'circle', 'line', 'cube'].includes(cur) ? cur : 'move'));
+    }
+  }, []);
   const placements = useMemo(
     () => (activeMap?.id ? (boardsStore[activeMap.id] || {}) : {}),
     [boardsStore, activeMap?.id]
@@ -601,6 +703,124 @@ export default function TacticalMapModal({
       setPublishing(false);
     }
   };
+
+  // Execute a Portal pin in Play mode: move PJs to destination spawn, switch DM scene, and project if session is active
+  const handleActivatePortal = async (pin) => {
+    const targetMap = allMaps.find(m => m.id === pin?.targetMapId);
+    if (!targetMap) {
+      setPortalToast('La escena destino ya no existe.');
+      setTimeout(() => setPortalToast(''), 3000);
+      return;
+    }
+
+    let updatedTargetPlacements = { ...(boardsStore[targetMap.id] || {}) };
+    let movedCount = 0;
+
+    if (pin.autoMovePlayers !== false) {
+      const currentPlacements = boardsStore[activeMap?.id] || {};
+      const playerCreatures = creatures.filter(c => c.type === 'player');
+      const activePlayers = playerCreatures.filter(c => Boolean(currentPlacements[c.id]));
+      const toMove = activePlayers.length > 0 ? activePlayers : playerCreatures;
+      const baseX = typeof pin.spawnX === 'number' ? pin.spawnX : 0.5;
+      const baseY = typeof pin.spawnY === 'number' ? pin.spawnY : 0.5;
+      const offsets = [
+        [0, 0], [0.045, 0], [-0.045, 0], [0, 0.045], [0, -0.045],
+        [0.045, 0.045], [-0.045, 0.045], [0.045, -0.045], [-0.045, -0.045],
+      ];
+      toMove.forEach((pj, idx) => {
+        const [ox, oy] = offsets[idx % offsets.length];
+        const prevTok = currentPlacements[pj.id] || updatedTargetPlacements[pj.id] || {};
+        updatedTargetPlacements[pj.id] = {
+          ...prevTok,
+          x: Math.max(0.04, Math.min(0.96, baseX + ox)),
+          y: Math.max(0.04, Math.min(0.96, baseY + oy)),
+          size: prevTok.size || 1,
+          hidden: false,
+        };
+        movedCount += 1;
+      });
+
+      if (movedCount > 0) {
+        setBoardsStore(prev => {
+          const nextStore = { ...prev, [targetMap.id]: updatedTargetPlacements };
+          saveBoardsStore(nextStore);
+          return nextStore;
+        });
+      }
+    }
+
+    setSelectedMapId(targetMap.id);
+    setPortalToast(
+      movedCount > 0
+        ? `Entrando a ${targetMap.title} (${movedCount} PJ${movedCount > 1 ? 's' : ''} movidos)`
+        : `Cambiando a ${targetMap.title}`
+    );
+    setTimeout(() => setPortalToast(''), 3500);
+
+    if (sessionActive && pin.autoProjectPlayers !== false && onPublishBoard && !publishing) {
+      setPublishing(true);
+      setPublishError('');
+      try {
+        let src = targetMap.imageUrl || '';
+        if (targetMap.imageId) {
+          const localImg = await getLocalImage(targetMap.imageId);
+          if (localImg?.dataUrl) src = localImg.dataUrl;
+        }
+        if (src) {
+          const cloudImageUrl = src.startsWith('data:image/')
+            ? await compressDataUrlForShare(src, { maxDimension: 1400, maxBytes: 520 * 1024 })
+            : src;
+          const targetLayers = layersStore[targetMap.id] || {};
+          const targetPinned = pinnedAreasStore[targetMap.id] || [];
+          await onPublishBoard({
+            mapId: targetMap.id,
+            title: targetMap.title,
+            imageUrl: cloudImageUrl,
+            mapConfig: targetMap.mapConfig || null,
+            allowPlayerMove: tacticalBoard?.allowPlayerMove !== undefined ? Boolean(tacticalBoard.allowPlayerMove) : true,
+            tokens: buildPublicTokens(updatedTargetPlacements, creatures),
+            cellLayers: targetLayers,
+            pinnedAreas: targetPinned,
+          });
+        }
+      } catch (err) {
+        setPublishError(err?.message || 'Error al proyectar la escena destino.');
+      } finally {
+        setPublishing(false);
+      }
+    }
+  };
+
+  // Drag-to-reposition pins in Design mode
+  useEffect(() => {
+    if (!draggingPin) return;
+    const onMove = (ev) => {
+      const p = clientToNorm(ev.clientX, ev.clientY);
+      if (!p) return;
+      const dist = Math.hypot(ev.clientX - draggingPin.startClientX, ev.clientY - draggingPin.startClientY);
+      setDraggingPin(prev => (prev ? { ...prev, curX: p.x, curY: p.y, moved: prev.moved || dist > 5 } : null));
+    };
+    const onUp = () => {
+      setDraggingPin(prev => {
+        if (!prev) return null;
+        if (prev.moved) {
+          updateMapPins(list => list.map(item => (
+            item.id === prev.id ? { ...item, x: prev.curX, y: prev.curY } : item
+          )));
+        } else {
+          const found = mapPins.find(item => item.id === prev.id);
+          if (found) setEditingPin(found);
+        }
+        return null;
+      });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [draggingPin, clientToNorm, updateMapPins, mapPins]);
 
   const handleSpawnModuleNpc = (npc) => {
     if (!onAddCreature) return;
@@ -1496,6 +1716,7 @@ export default function TacticalMapModal({
     setOpenMenu(null);
     setOpenFlyout(null);
     setCtxHpInput('');
+    setCtxSubmenu(null);
     setContextMenu({
       x,
       y,
@@ -1576,6 +1797,23 @@ export default function TacticalMapModal({
       return;
     }
     if (e.button !== 0) return;
+    // Picking spawn point in destination scene for a Portal pin
+    if (pickingSpawnForPin) {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p) return;
+      const { sourceMapId, pinDraft } = pickingSpawnForPin;
+      setPickingSpawnForPin(null);
+      setSelectedMapId(sourceMapId);
+      setEditingPin({ ...pinDraft, spawnX: p.x, spawnY: p.y });
+      return;
+    }
+    // Placing a new Interactive Pin in Design mode
+    if (vttMode === 'design' && tool === 'pin') {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (!p) return;
+      setEditingPin({ x: p.x, y: p.y, kind: 'portal', icon: 'ph-door-open' });
+      return;
+    }
     if (isWallDrawTool) {
       const rawP = clientToNorm(e.clientX, e.clientY);
       if (!rawP) return;
@@ -1598,7 +1836,10 @@ export default function TacticalMapModal({
             ...(tool === 'climbable' && climbDc > 0 ? { dc: climbDc } : {}),
           };
           pushDmUndo({ kind: 'walls', prevWalls: [...(wallsRef.current || [])] });
-          updateWalls(cur => [...cur, newWall], { syncNow: true });
+          updateWalls(
+            cur => (tool === 'door' ? carveWallsForDoor(cur, newWall) : [...cur, newWall]),
+            { syncNow: true }
+          );
         }
         // Doors are single segments; walls & climbables chain continuously
         if (tool === 'door') {
@@ -1971,7 +2212,7 @@ export default function TacticalMapModal({
       {/* ── Top Command Bar ── */}
       <div className="px-3 py-2 bg-[#1c120a] border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          {/* Unified DM Navigation Switcher: Módulos · Mapa · PNJs · Ajustes */}
+          {/* Unified DM Navigation Switcher: Módulos · VTT · PNJs · Ajustes */}
           <div className="flex items-center gap-0.5 bg-[#2c1a0e] border border-[#8b6914]/55 rounded-lg p-0.5">
             <button
               type="button"
@@ -1987,7 +2228,7 @@ export default function TacticalMapModal({
               title="Estás en el Tablero Táctico (VTT)"
             >
               <i className="ph-bold ph-map-trifold text-xs"></i>
-              <span className="hidden sm:inline">Mapa</span>
+              <span className="hidden sm:inline">VTT</span>
             </div>
             <button
               type="button"
@@ -2033,6 +2274,36 @@ export default function TacticalMapModal({
               {scaleText}
             </span>
           )}
+
+          {/* VTT Mode Switch: Jugar vs Diseño (Planeación) */}
+          <div className="inline-flex items-center rounded-lg border border-[#8b6914]/55 bg-[#120b05] p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => handleSwitchVttMode('play')}
+              title="Modo Jugar: activa portales y puntos interactivos con 1 clic, paleta limpia para dirigir"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition-colors ${
+                vttMode === 'play'
+                  ? 'bg-[#1a5c2a] text-white shadow-sm'
+                  : 'text-[#c9a96e] hover:text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-play-circle text-xs"></i>
+              <span>Jugar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchVttMode('design')}
+              title="Modo Diseño: construye muros, terrenos y coloca portales/objetos interactivos sin dispararlos"
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md transition-colors ${
+                vttMode === 'design'
+                  ? 'bg-[#b45309] text-[#fef3c7] shadow-sm'
+                  : 'text-[#c9a96e] hover:text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-wrench text-xs"></i>
+              <span>Diseño</span>
+            </button>
+          </div>
         </div>
 
         {/* Center: live turn bar */}
@@ -2078,6 +2349,42 @@ export default function TacticalMapModal({
 
         {/* Right: organized dropdown menus & key 1-click actions */}
         <div ref={menuBarRef} className="flex items-center gap-1.5 flex-wrap relative">
+          {/* Party Treasury (Monedero) & Music quick buttons */}
+          {partyTreasury && onOpenTreasury && (
+            <button
+              type="button"
+              onClick={onOpenTreasury}
+              title="Bolsa de la Party (oro compartido, transferencias y mochila del grupo)"
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#d4a84b]/50 text-[#f2e0b6] transition-colors text-[11px] font-bold"
+            >
+              <i className="ph-bold ph-coins text-[#d4a84b] text-xs"></i>
+              <span className="font-mono font-bold text-[11px] text-[#f2d08b] whitespace-nowrap">
+                {formatCoinsSummary(partyTreasury)}
+              </span>
+              {(partyTreasury.items?.length || 0) > 0 && (
+                <span className="hidden sm:inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0 rounded-full bg-[#d4a84b]/20 text-[#f2e0b6]">
+                  <i className="ph-bold ph-backpack text-[10px]"></i>
+                  {partyTreasury.items.length}
+                </span>
+              )}
+            </button>
+          )}
+          {onToggleMusic && (
+            <button
+              type="button"
+              onClick={() => onToggleMusic()}
+              title="DJ del DM · Música de ambiente y combate (Spotify)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border transition-colors text-[11px] font-bold ${
+                musicOpen
+                  ? 'bg-[#1db954]/25 border-[#1db954]/70 text-[#86efac]'
+                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-music-notes text-[#1db954] text-xs"></i>
+              <span className="hidden xl:inline">Música</span>
+            </button>
+          )}
+
           {/* 1. Live Projection Menu / Button */}
           {sessionActive && activeMap && imageSrc && (
             <div className="relative">
@@ -2610,8 +2917,8 @@ export default function TacticalMapModal({
                 </select>
               </div>
 
-              {/* Row 5: Drawer tabs (Combate / Magia / Clase / Perfil / Especial) */}
-              <div className="grid grid-cols-5 gap-1 pt-0.5">
+              {/* Row 5: Drawer tabs (Combate / Magia / Clase / Perfil / Especial / Diario) */}
+              <div className="grid grid-cols-3 gap-1 pt-0.5">
                 {DRAWER_TABS.map(t => (
                   <button
                     key={t.id}
@@ -2637,6 +2944,7 @@ export default function TacticalMapModal({
                 inInspector
                 narrow
                 creature={drawerCreature}
+                allCreatures={creatures}
                 activeTab={drawerTab}
                 onUpdate={combatActions.onUpdate}
                 onToggleResistance={combatActions.onToggleResistance}
@@ -2933,8 +3241,8 @@ export default function TacticalMapModal({
                   </div>
                 )}
 
-                {/* 4. Tactical Terrain group (T): Difficult, Cover ½, Cover ¾, Elevation, Eraser */}
-                {hasGrid && (
+                {/* 4. Tactical Terrain group (T): Design mode only */}
+                {vttMode === 'design' && hasGrid && (
                   <div className="relative">
                     <button
                       type="button"
@@ -3049,8 +3357,8 @@ export default function TacticalMapModal({
                   </div>
                 )}
 
-                {/* 5. Walls, Doors & Climbable Barriers group (B) */}
-                {(() => {
+                {/* 5. Walls, Doors & Climbable Barriers group (B): Design mode only */}
+                {vttMode === 'design' && (() => {
                   const activeWallMeta = WALL_TOOLS.find(w => w.id === tool) || WALL_TOOLS.find(w => w.id === lastWallTool) || WALL_TOOLS[0];
                   return (
                     <div className="relative">
@@ -3167,6 +3475,28 @@ export default function TacticalMapModal({
                     </div>
                   );
                 })()}
+
+                {/* 5.5. Interactive Pins / Portals / Objects (I): Design mode only */}
+                {vttMode === 'design' && (
+                  <button
+                    type="button"
+                    onClick={() => selectTool(tool === 'pin' ? 'move' : 'pin')}
+                    title="Colocar Portal de Escena, Objeto/Trampa o Nota DM (clic en el mapa para añadir)"
+                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                      tool === 'pin'
+                        ? 'bg-[#0369a1] text-[#e0f2fe] shadow-md ring-1 ring-[#38bdf8]/80'
+                        : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className="ph-bold ph-map-pin-plus text-lg"></i>
+                    <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>I</span>
+                    {mapPins.length > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#0284c7] text-white text-[9px] font-black flex items-center justify-center">
+                        {mapPins.length}
+                      </span>
+                    )}
+                  </button>
+                )}
 
                 {/* 6. Ping / Señalar (Alt + clic) */}
                 <button
@@ -3645,6 +3975,8 @@ export default function TacticalMapModal({
                       stroke={cfg.grid.color}
                       strokeOpacity={cfg.grid.opacity}
                       strokeWidth={cfg.grid.lineWidth}
+                      strokeDasharray={getGridStrokeDasharray(cfg.grid)}
+                      strokeLinecap={cfg.grid.lineStyle === 'dotted' ? 'round' : undefined}
                       vectorEffect="non-scaling-stroke"
                     />
                     {gridGeom.labels.map((lbl, i) => (
@@ -3833,6 +4165,85 @@ export default function TacticalMapModal({
                     })()}
                   </svg>
                 ) : null}
+
+                {/* DM-Only Interactive Map Pins (Portals, Objects/Traps, Narrative Notes) */}
+                {mapPins.map(pin => {
+                  const meta = PIN_KIND_MAP[pin.kind] || PIN_KIND_MAP.note;
+                  const isDraggingThis = draggingPin?.id === pin.id;
+                  const px = isDraggingThis ? draggingPin.curX : pin.x;
+                  const py = isDraggingThis ? draggingPin.curY : pin.y;
+                  const targetMapTitle = pin.kind === 'portal'
+                    ? (allMaps.find(m => m.id === pin.targetMapId)?.title || 'Escena')
+                    : '';
+
+                  return (
+                    <div
+                      key={pin.id}
+                      style={{
+                        position: 'absolute',
+                        left: `${px * 100}%`,
+                        top: `${py * 100}%`,
+                        transform: 'translate(-50%, -50%)',
+                        zIndex: isDraggingThis ? 29 : 19,
+                      }}
+                      className="group/pin select-none"
+                      onPointerDown={e => {
+                        if (e.button !== 0) return;
+                        e.stopPropagation();
+                        if (vttMode === 'design') {
+                          setDraggingPin({
+                            id: pin.id,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            curX: pin.x,
+                            curY: pin.y,
+                            moved: false,
+                          });
+                        } else if (pin.kind === 'portal') {
+                          handleActivatePortal(pin);
+                        } else {
+                          setActivePlayPin(pin);
+                        }
+                      }}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditingPin(pin);
+                      }}
+                      title={
+                        vttMode === 'design'
+                          ? `${pin.label} · Arrastra para mover · Clic para editar`
+                          : pin.kind === 'portal'
+                            ? `Clic para entrar a: ${targetMapTitle}${pin.autoMovePlayers !== false ? ' (mueve a los PJs)' : ''}`
+                            : `${pin.label} · Clic para abrir`
+                      }
+                    >
+                      <div
+                        className={`relative flex items-center gap-1 px-2 py-1 rounded-full border-2 shadow-lg transition-transform cursor-pointer ${
+                          vttMode === 'design'
+                            ? 'ring-2 ring-[#f59e0b]/70 hover:scale-105'
+                            : 'hover:scale-110'
+                        } ${pin.triggered ? 'opacity-55' : ''}`}
+                        style={{
+                          backgroundColor: 'rgba(20, 13, 7, 0.92)',
+                          borderColor: meta.color,
+                          color: '#f2e0b6',
+                        }}
+                      >
+                        <i className={`ph-bold ${pin.icon || meta.icon} text-xs flex-shrink-0`} style={{ color: meta.color }}></i>
+                        <span className="text-[10px] font-cinzel font-bold whitespace-nowrap max-w-[130px] truncate">
+                          {pin.label}
+                        </span>
+                        {pin.kind === 'portal' && (
+                          <i className="ph-bold ph-arrow-right text-[10px] opacity-80" style={{ color: meta.color }}></i>
+                        )}
+                        {pin.triggered && (
+                          <i className="ph-bold ph-check-circle text-[11px] text-[#4ade80]"></i>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
 
                 {/* Snap destination ghost ring while dragging a token */}
                 {draggingToken && draggingToken.moved && snapEnabled && cfg.grid.type !== 'none' && (() => {
@@ -4211,61 +4622,108 @@ export default function TacticalMapModal({
                       </div>
                     )}
 
-                    {/* 2. Quick Conditions + Concentration */}
+                    {/* 2. Submenu: Estados (compact toggle + active pills inline) */}
                     {combatActions?.onToggleCondition && (
                       <div className="space-y-1 pt-0.5">
-                        <div className="grid grid-cols-2 gap-1">
-                          {QUICK_CONDS.map(cond => {
-                            const active = targetConds.includes(cond);
-                            const isConc = cond === 'Concentración';
-                            return (
-                              <button
-                                key={cond}
-                                type="button"
-                                onClick={() => combatActions.onToggleCondition(targetC.id, cond)}
-                                className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10.5px] font-bold text-left transition-colors truncate ${
-                                  active
-                                    ? isConc
-                                      ? 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]'
-                                      : 'bg-[#7c2d12] border-[#f59e0b] text-[#fef3c7]'
-                                    : 'bg-[#2c1a0e]/85 border-[#8b6914]/35 text-[#d4b895] hover:bg-[#3d2512] hover:text-[#f2e0b6]'
-                                }`}
-                              >
-                                <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[11px] flex-shrink-0`}></i>
-                                <span className="truncate">{cond}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {/* Extra active conditions outside the quick 8 */}
-                        {targetConds.filter(c => !QUICK_CONDS.includes(c)).length > 0 && (
-                          <div className="flex flex-wrap gap-1 pt-0.5">
-                            {targetConds.filter(c => !QUICK_CONDS.includes(c)).map(cond => (
+                        <button
+                          type="button"
+                          onClick={() => setCtxSubmenu(s => (s === 'conditions' ? null : 'conditions'))}
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                            ctxSubmenu === 'conditions'
+                              ? 'bg-[#3d2512] border-[#d4a84b] text-[#f2d08b]'
+                              : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#f2e0b6]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <i className="ph-bold ph-sparkle text-xs text-[#f59e0b]"></i>
+                            <span>Estados</span>
+                            {targetConds.length > 0 && (
+                              <span className="px-1.5 py-0 rounded-full text-[9.5px] font-mono bg-[#7c2d12] text-[#fef3c7] border border-[#f59e0b]/60">
+                                {targetConds.length}
+                              </span>
+                            )}
+                          </span>
+                          <i className={`ph-bold ${ctxSubmenu === 'conditions' ? 'ph-caret-down' : 'ph-caret-right'} text-xs text-[#c9a96e]`}></i>
+                        </button>
+
+                        {/* Always show active condition chips compactly so DM sees them at a glance */}
+                        {ctxSubmenu !== 'conditions' && targetConds.length > 0 && (
+                          <div className="flex flex-wrap gap-1 px-0.5">
+                            {targetConds.map(cond => (
                               <button
                                 key={cond}
                                 type="button"
                                 onClick={() => combatActions.onToggleCondition(targetC.id, cond)}
                                 title={`Quitar ${cond}`}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#7c2d12] border border-[#f59e0b]/70 text-[#fef3c7] text-[9.5px] font-bold"
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${
+                                  cond === 'Concentración'
+                                    ? 'bg-[#0c4a6e] border-[#38bdf8]/70 text-[#e0f2fe]'
+                                    : 'bg-[#7c2d12] border-[#f59e0b]/70 text-[#fef3c7]'
+                                }`}
                               >
+                                <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[9px]`}></i>
                                 <span>{cond}</span>
-                                <i className="ph-bold ph-x text-[8px]"></i>
+                                <i className="ph-bold ph-x text-[8px] opacity-80"></i>
                               </button>
                             ))}
                           </div>
                         )}
-                        <select
-                          value=""
-                          onChange={e => {
-                            if (e.target.value) combatActions.onToggleCondition(targetC.id, e.target.value);
-                          }}
-                          className="w-full bg-[#2c1a0e] border border-[#8b6914]/40 rounded-md px-2 py-1 text-[10.5px] font-bold text-[#c9a96e] focus:outline-none focus:border-[#d4a84b]"
-                        >
-                          <option value="">+ Otro estado…</option>
-                          {CONDITIONS.filter(c => !QUICK_CONDS.includes(c) && !targetConds.includes(c)).map(c => (
-                            <option key={c} value={c} className="bg-[#1c120a] text-[#f2e0b6]">{c}</option>
-                          ))}
-                        </select>
+
+                        {ctxSubmenu === 'conditions' && (
+                          <div className="space-y-1 p-1.5 rounded-lg bg-[#140d07]/85 border border-[#8b6914]/35">
+                            <div className="grid grid-cols-2 gap-1">
+                              {QUICK_CONDS.map(cond => {
+                                const active = targetConds.includes(cond);
+                                const isConc = cond === 'Concentración';
+                                return (
+                                  <button
+                                    key={cond}
+                                    type="button"
+                                    onClick={() => combatActions.onToggleCondition(targetC.id, cond)}
+                                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10.5px] font-bold text-left transition-colors truncate ${
+                                      active
+                                        ? isConc
+                                          ? 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]'
+                                          : 'bg-[#7c2d12] border-[#f59e0b] text-[#fef3c7]'
+                                        : 'bg-[#2c1a0e]/85 border-[#8b6914]/35 text-[#d4b895] hover:bg-[#3d2512] hover:text-[#f2e0b6]'
+                                    }`}
+                                  >
+                                    <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[11px] flex-shrink-0`}></i>
+                                    <span className="truncate">{cond}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {targetConds.filter(c => !QUICK_CONDS.includes(c)).length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {targetConds.filter(c => !QUICK_CONDS.includes(c)).map(cond => (
+                                  <button
+                                    key={cond}
+                                    type="button"
+                                    onClick={() => combatActions.onToggleCondition(targetC.id, cond)}
+                                    title={`Quitar ${cond}`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#7c2d12] border border-[#f59e0b]/70 text-[#fef3c7] text-[9.5px] font-bold"
+                                  >
+                                    <span>{cond}</span>
+                                    <i className="ph-bold ph-x text-[8px]"></i>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <select
+                              value=""
+                              onChange={e => {
+                                if (e.target.value) combatActions.onToggleCondition(targetC.id, e.target.value);
+                              }}
+                              className="w-full bg-[#2c1a0e] border border-[#8b6914]/40 rounded-md px-2 py-1 text-[10.5px] font-bold text-[#c9a96e] focus:outline-none focus:border-[#d4a84b]"
+                            >
+                              <option value="">+ Otro estado…</option>
+                              {CONDITIONS.filter(c => !QUICK_CONDS.includes(c) && !targetConds.includes(c)).map(c => (
+                                <option key={c} value={c} className="bg-[#1c120a] text-[#f2e0b6]">{c}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -4308,13 +4766,93 @@ export default function TacticalMapModal({
                       </div>
                     </div>
 
+                    {/* 3.5. Submenu: Pistas del PNJ (spacious scrollable list when expanded) */}
+                    {targetC.type !== 'player' && Array.isArray(targetC.clues) && targetC.clues.length > 0 && (
+                      <div className="pt-1 border-t border-[#8b6914]/30 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => setCtxSubmenu(s => (s === 'clues' ? null : 'clues'))}
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                            ctxSubmenu === 'clues'
+                              ? 'bg-[#3d2512] border-[#4ade80] text-[#dcfce7]'
+                              : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#f2e0b6]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <i className="ph-bold ph-book-open-text text-xs text-[#4ade80]"></i>
+                            <span>Pistas</span>
+                            <span className="px-1.5 py-0 rounded-full text-[9.5px] font-mono bg-[#14532d]/80 text-[#dcfce7] border border-[#4ade80]/50">
+                              {targetC.clues.filter(cl => cl?.revealed).length}/{targetC.clues.length}
+                            </span>
+                          </span>
+                          <i className={`ph-bold ${ctxSubmenu === 'clues' ? 'ph-caret-down' : 'ph-caret-right'} text-xs text-[#c9a96e]`}></i>
+                        </button>
+
+                        {ctxSubmenu === 'clues' && (
+                          <div className="p-1.5 rounded-lg bg-[#140d07]/85 border border-[#8b6914]/35 space-y-1.5">
+                            <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-1 pr-0.5">
+                              {targetC.clues.map(clue => {
+                                const isRev = Boolean(clue.revealed);
+                                return (
+                                  <button
+                                    key={clue.id}
+                                    type="button"
+                                    onClick={() => {
+                                      const next = targetC.clues.map(cl =>
+                                        cl.id === clue.id
+                                          ? { ...cl, revealed: !isRev, revealedAt: !isRev ? (cl.revealedAt || Date.now()) : null }
+                                          : cl
+                                      );
+                                      combatActions.onUpdate?.(targetC.id, { clues: next });
+                                    }}
+                                    title={
+                                      `${clue.title}${clue.detail ? `\n${clue.detail}` : ''}\n\nClic para ${isRev ? 'ocultar' : 'revelar al Diario de los jugadores'}`
+                                    }
+                                    className={`w-full flex items-start gap-1.5 px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                                      isRev
+                                        ? 'bg-[#14532d]/65 hover:bg-[#166534]/80 border-[#4ade80]/45 text-[#dcfce7]'
+                                        : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#f2e0b6]'
+                                    }`}
+                                  >
+                                    <i className={`ph-bold ${isRev ? 'ph-check-circle text-[#4ade80]' : 'ph-lock-simple text-[#d4a84b]'} text-xs mt-0.5 flex-shrink-0`}></i>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-[10.5px] font-bold truncate flex-1">{clue.title}</span>
+                                        {clue.dcCheck && (
+                                          <span className="text-[8.5px] font-mono px-1 rounded bg-black/35 text-[#d4a84b] flex-shrink-0">
+                                            {clue.dcCheck}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {clue.detail && (
+                                        <div className="text-[9.5px] opacity-75 line-clamp-2 leading-snug mt-0.5">
+                                          {clue.detail}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => { openCombatDrawer(targetC.id, 'diario'); setContextMenu(null); }}
+                              className="w-full text-center py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/35 text-[10px] font-bold text-[#d4a84b]"
+                            >
+                              Gestionar / Añadir pistas en Diario →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* 4. Compact Token & Sheet Actions */}
                     <div className="pt-1 border-t border-[#8b6914]/30 space-y-1">
-                      <div className="grid grid-cols-2 gap-1">
+                      <div className="grid grid-cols-3 gap-1">
                         <button
                           type="button"
                           onClick={() => { openCombatDrawer(targetC.id, 'combate'); setContextMenu(null); }}
-                          className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[11px]"
+                          className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[10.5px]"
                         >
                           <i className="ph-bold ph-sword text-xs text-[#d4a84b]"></i>
                           <span>Combate</span>
@@ -4322,10 +4860,18 @@ export default function TacticalMapModal({
                         <button
                           type="button"
                           onClick={() => { openCombatDrawer(targetC.id, 'magia'); setContextMenu(null); }}
-                          className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[11px]"
+                          className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[10.5px]"
                         >
                           <i className="ph-bold ph-magic-wand text-xs text-[#c084fc]"></i>
                           <span>Magia</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { openCombatDrawer(targetC.id, 'diario'); setContextMenu(null); }}
+                          className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 font-bold text-[10.5px]"
+                        >
+                          <i className="ph-bold ph-book-open-text text-xs text-[#4ade80]"></i>
+                          <span>Diario</span>
                         </button>
                       </div>
 
@@ -5286,6 +5832,98 @@ export default function TacticalMapModal({
             )}
           </div>
         </div>
+      )}
+      {/* Floating mode / spawn-picker / portal transition banners */}
+      {pickingSpawnForPin && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-3 px-4 py-2 rounded-xl bg-[#0c4a6e]/95 border-2 border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-xs font-bold">
+          <i className="ph-bold ph-crosshair text-base text-[#38bdf8] animate-pulse"></i>
+          <span>Haz clic en el mapa para fijar el punto de entrada de los PJs</span>
+          <button
+            type="button"
+            onClick={() => {
+              const src = pickingSpawnForPin.sourceMapId;
+              const draft = pickingSpawnForPin.pinDraft;
+              setPickingSpawnForPin(null);
+              setSelectedMapId(src);
+              setEditingPin(draft);
+            }}
+            className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[11px]"
+          >
+            Cancelar
+          </button>
+        </div>
+      )}
+
+      {!pickingSpawnForPin && vttMode === 'design' && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#78350f]/92 border border-[#f59e0b]/75 text-[#fef3c7] shadow-xl text-[11px] font-bold">
+          <i className="ph-bold ph-wrench text-xs text-[#fbbf24]"></i>
+          <span>Modo Diseño · Usa 📍 (I) para colocar Portales/Objetos · Arrastra para moverlos</span>
+        </div>
+      )}
+
+      {portalToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0c4a6e]/95 border border-[#38bdf8]/75 text-[#e0f2fe] shadow-2xl text-xs font-bold">
+          <i className="ph-bold ph-door-open text-base text-[#38bdf8]"></i>
+          <span>{portalToast}</span>
+        </div>
+      )}
+
+      {/* Interactive Pin Editor Modal (Design Mode) */}
+      {editingPin && (
+        <VttPinEditorModal
+          pin={editingPin}
+          allMaps={allMaps}
+          currentMapId={activeMap?.id || null}
+          onSave={(savedPin) => {
+            if (savedPin.id) {
+              updateMapPins(list => list.map(p => (p.id === savedPin.id ? savedPin : p)));
+            } else {
+              const created = {
+                ...savedPin,
+                id: `pin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                triggered: false,
+              };
+              updateMapPins(list => [...list, created]);
+            }
+            setEditingPin(null);
+            setTool('move');
+          }}
+          onDelete={(pinId) => {
+            updateMapPins(list => list.filter(p => p.id !== pinId));
+            setEditingPin(null);
+          }}
+          onPickSpawnPoint={(pinDraft) => {
+            if (!pinDraft.targetMapId || !activeMap?.id) return;
+            setEditingPin(null);
+            setPickingSpawnForPin({ sourceMapId: activeMap.id, pinDraft });
+            setSelectedMapId(pinDraft.targetMapId);
+          }}
+          onClose={() => setEditingPin(null)}
+        />
+      )}
+
+      {/* Interactive Pin Play Popover (Play Mode) */}
+      {activePlayPin && (
+        <VttPinPlayPopover
+          pin={mapPins.find(p => p.id === activePlayPin.id) || activePlayPin}
+          onToggleTriggered={(pinId) => {
+            updateMapPins(list => list.map(p => (p.id === pinId ? { ...p, triggered: !p.triggered } : p)));
+          }}
+          onSendToChat={onSendLogEntry ? ((pin) => {
+            onSendLogEntry({
+              id: `pinlog_${Date.now()}`,
+              type: 'chat',
+              sender: 'DM',
+              text: `${pin.label}: ${pin.description}`,
+              ts: Date.now(),
+            });
+          }) : null}
+          onEdit={(pin) => {
+            setActivePlayPin(null);
+            setEditingPin(pin);
+          }}
+          onClose={() => setActivePlayPin(null)}
+        />
       )}
     </div>
   );

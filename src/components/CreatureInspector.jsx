@@ -50,11 +50,12 @@ const STAT_DEFS = [
 ];
 
 const DETAIL_TABS = [
-  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'       },
-  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'  },
-  { id: 'clase',    label: 'Clase',    icon: 'ph-shield-star' },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'        },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'     },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-shield-star'    },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
+  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
 ];
 
 const TYPE_LABELS = {
@@ -118,6 +119,7 @@ export default function CreatureInspector({
   onSyncClassResources,
   onCleanEmptyWeapons,
   allCreatures = [],
+  defaultSessionLabel = '',
   onSummonCompanion = null,
   onDismissCompanion = null,
   onSetConditionDuration,
@@ -868,10 +870,16 @@ export default function CreatureInspector({
         </div>
 
         {/* Row 3: Inspector Detail Tabs */}
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
           {DETAIL_TABS.map(tab => {
             const isActive = activeTab === tab.id;
-            const mechCount = tab.id === 'especial' ? (creature.customMechanics?.length || 0) : 0;
+            const mechCount = tab.id === 'especial'
+              ? (creature.customMechanics?.length || 0)
+              : tab.id === 'diario'
+                ? (creature.type === 'player'
+                    ? (allCreatures || []).reduce((acc, c) => acc + (c.clues || []).filter(cl => cl?.revealed && (!cl.targetPlayerIds?.length || cl.targetPlayerIds.includes(creature.id))).length, 0)
+                    : (creature.clues?.length || 0))
+                : 0;
             return (
               <button
                 key={tab.id}
@@ -1159,6 +1167,7 @@ export default function CreatureInspector({
           onSyncClassResources={onSyncClassResources}
           onCleanEmptyWeapons={onCleanEmptyWeapons}
           allCreatures={allCreatures}
+          defaultSessionLabel={defaultSessionLabel}
           onSummonCompanion={onSummonCompanion}
           onDismissCompanion={onDismissCompanion}
           onApplyRest={onApplyRest}

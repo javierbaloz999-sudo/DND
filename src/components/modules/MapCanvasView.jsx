@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   normalizeMapConfig,
   buildGridGeometry,
+  getGridStrokeDasharray,
   measureMapDistance,
   formatScaleLabel,
   exportMapToPng,
@@ -287,6 +288,8 @@ export default function MapCanvasView({
               stroke={cfg.grid.color}
               strokeOpacity={cfg.grid.opacity}
               strokeWidth={cfg.grid.lineWidth}
+              strokeDasharray={getGridStrokeDasharray(cfg.grid)}
+              strokeLinecap={cfg.grid.lineStyle === 'dotted' ? 'round' : undefined}
               vectorEffect="non-scaling-stroke"
             />
           )}

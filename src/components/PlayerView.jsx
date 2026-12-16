@@ -16,6 +16,7 @@ const DETAIL_TABS = [
   { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'   },
   { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'             },
   { id: 'especial', label: 'Especial', icon: 'ph-sparkle'          },
+  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text'   },
   { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'      },
   { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'           },
   { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
@@ -61,7 +62,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const {
     loading, error, ended,
     myCreature, canEdit,
-    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, rollLog, myRequests, tacticalBoard,
+    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, journalEntries, rollLog, myRequests, tacticalBoard,
     updateMyCreature,
     appendRoll,
     submitRequest,
@@ -82,11 +83,15 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [openResource, setOpenResource] = useState(null);
   const [resourceToast, setResourceToast] = useState(null);
   const [hasUnreadResources, setHasUnreadResources] = useState(false);
+  const [journalToast, setJournalToast] = useState(null);
+  const [hasUnreadJournal, setHasUnreadJournal] = useState(false);
   const [requestModal, setRequestModal] = useState(null); // null | { kind, data }
   const [requestToast, setRequestToast] = useState(null); // { tone, text }
   const [turnBanner, setTurnBanner] = useState(null); // { name, isSelf }
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
+  const seenJournalIdsRef = useRef(null);
+  const journalToastTimerRef = useRef(null);
   const prevRequestStatusRef = useRef(null);
   const requestToastTimerRef = useRef(null);
   const prevBoardKeyRef = useRef('');
@@ -153,6 +158,25 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       resourceToastTimerRef.current = setTimeout(() => setResourceToast(null), 6500);
     }
   }, [sharedResources, activeTab]);
+
+  // Detect when the DM reveals a new BG3-style Journal entry — show toast + unread badge
+  useEffect(() => {
+    const currentIds = new Set((journalEntries || []).map(e => `${e.id}:${e.revealedAt || 0}`));
+    if (seenJournalIdsRef.current === null) {
+      seenJournalIdsRef.current = currentIds;
+      return;
+    }
+    const newest = (journalEntries || []).find(
+      e => !seenJournalIdsRef.current.has(`${e.id}:${e.revealedAt || 0}`)
+    );
+    seenJournalIdsRef.current = currentIds;
+    if (newest) {
+      clearTimeout(journalToastTimerRef.current);
+      setJournalToast(newest);
+      if (activeTab !== 'diario' && drawerTab !== 'diario') setHasUnreadJournal(true);
+      journalToastTimerRef.current = setTimeout(() => setJournalToast(null), 6500);
+    }
+  }, [journalEntries, activeTab, drawerTab]);
 
   // Notify player when DM approves or rejects one of their requests
   useEffect(() => {
@@ -257,6 +281,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       <ExpandableDetails
         creature={targetCreature}
         activeTab={tabKey}
+        journalEntries={journalEntries}
         readOnly={!allowEditTarget}
         isPlayerView={true}
         lockClassProfile={true}
@@ -374,6 +399,41 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           <button
             type="button"
             onClick={() => setResourceToast(null)}
+            className="opacity-70 hover:opacity-100 flex-shrink-0"
+          >
+            <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        </div>
+      )}
+
+      {journalToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-[#24160b] text-[#f2e0b6] border-2 border-[#d4a84b]/75 px-4 py-3 rounded-xl shadow-2xl text-xs sm:text-sm font-bold max-w-[92vw]">
+          <i className="ph-bold ph-book-open-text text-lg text-[#d4a84b] flex-shrink-0"></i>
+          <div className="min-w-0">
+            <div className="text-[10px] font-cinzel uppercase tracking-wider text-[#d4a84b]">
+              Diario actualizado{journalToast.quest ? ` · ${journalToast.quest}` : ''}
+            </div>
+            <div className="truncate">{journalToast.title}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (isMapProjectedMode) {
+                setSheetDrawerOpen(true);
+                setDrawerTab('diario');
+              } else {
+                setActiveTab('diario');
+              }
+              setJournalToast(null);
+              setHasUnreadJournal(false);
+            }}
+            className="bg-[#d4a84b] text-[#1a0e05] px-2.5 py-1 rounded-lg text-xs font-bold flex-shrink-0 hover:bg-[#e5bd62] transition-colors"
+          >
+            Abrir
+          </button>
+          <button
+            type="button"
+            onClick={() => setJournalToast(null)}
             className="opacity-70 hover:opacity-100 flex-shrink-0"
           >
             <i className="ph-bold ph-x text-xs"></i>
@@ -499,6 +559,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                       { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
                       { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
                       { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
+                      { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
                       { id: 'grupo',    label: 'Grupo',    icon: 'ph-users-three'    },
                       { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
                     ].map(tab => (
@@ -508,6 +569,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                         onClick={() => {
                           setDrawerTab(tab.id);
                           if (tab.id === 'recursos') setHasUnreadResources(false);
+                          if (tab.id === 'diario') setHasUnreadJournal(false);
                         }}
                         className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-cinzel font-bold transition-colors ${
                           drawerTab === tab.id
@@ -520,6 +582,11 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                         {tab.id === 'recursos' && (sharedResources || []).length > 0 && (
                           <span className={`text-[9px] px-1 rounded-full ${hasUnreadResources ? 'bg-[#7a1c1c] text-white animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
                             {sharedResources.length}
+                          </span>
+                        )}
+                        {tab.id === 'diario' && (journalEntries || []).length > 0 && (
+                          <span className={`text-[9px] px-1 rounded-full ${hasUnreadJournal ? 'bg-[#d4a84b] text-[#1a0e05] animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
+                            {journalEntries.length}
                           </span>
                         )}
                       </button>
@@ -673,6 +740,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                 onClick={() => {
                   setActiveTab(prev => prev === tab.id ? null : tab.id);
                   if (tab.id === 'recursos') setHasUnreadResources(false);
+                  if (tab.id === 'diario') setHasUnreadJournal(false);
                 }}
                 className={`flex items-center gap-1 px-3 py-1.5 rounded text-xs font-cinzel font-bold transition-colors ${
                   activeTab === tab.id
@@ -696,6 +764,19 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     }`}
                   >
                     {sharedResources.length}
+                  </span>
+                )}
+                {tab.id === 'diario' && (journalEntries || []).length > 0 && (
+                  <span
+                    className={`ml-0.5 text-[10px] px-1.5 rounded-full ${
+                      hasUnreadJournal
+                        ? 'bg-[#d4a84b] text-[#1a0e05] animate-pulse'
+                        : activeTab === tab.id
+                        ? 'bg-[#d4a84b]/30 text-[#f2e0b6]'
+                        : 'bg-[#8b6914]/20 text-[#6b4c2a]'
+                    }`}
+                  >
+                    {journalEntries.length}
                   </span>
                 )}
               </button>

@@ -554,7 +554,7 @@ export default function MusicPlayerPanel({
     <>
       {/* Discreet minimized Now-Playing pill */}
       {!isOpen && isConnected && playback?.trackName && (
-        <div className="fixed bottom-4 left-4 z-40 flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#1a120b]/95 border border-[#1db954]/60 text-[#f2e0b6] shadow-xl backdrop-blur-md max-w-[300px]">
+        <div className="fixed bottom-4 left-4 z-[55] flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#1a120b]/95 border border-[#1db954]/60 text-[#f2e0b6] shadow-xl backdrop-blur-md max-w-[300px]">
           <button
             type="button"
             onClick={() => onOpen?.()}
@@ -589,7 +589,7 @@ export default function MusicPlayerPanel({
       )}
 
       <div
-        className={`fixed bottom-4 left-4 z-40 w-[355px] max-w-[calc(100vw-2rem)] rounded-2xl border-2 border-[#8b6914]/70 bg-[#1a120b]/96 text-[#f2e0b6] shadow-2xl backdrop-blur-md transition-all duration-200 ${
+        className={`fixed bottom-4 left-4 z-[55] w-[355px] max-w-[calc(100vw-2rem)] rounded-2xl border-2 border-[#8b6914]/70 bg-[#1a120b]/96 text-[#f2e0b6] shadow-2xl backdrop-blur-md transition-all duration-200 ${
           isOpen ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 translate-y-4 pointer-events-none scale-95'
         }`}
         style={{ maxHeight: '82vh', display: 'flex', flexDirection: 'column' }}

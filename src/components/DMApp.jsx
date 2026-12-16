@@ -20,6 +20,7 @@ const PartyTreasuryModal = lazy(() => import('./PartyTreasuryModal.jsx'));
 const ShopModal          = lazy(() => import('./ShopModal.jsx'));
 const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
 const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
+const TokenPrintModal    = lazy(() => import('./TokenPrintModal.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -52,6 +53,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [tacticalMapMounted, setTacticalMapMounted] = useState(false);
   const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
+  const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
 
   const openTacticalMap = useCallback((opts = null) => {
     setTacticalMapMounted(true);
@@ -544,6 +546,15 @@ export default function DMApp({ isDark, onToggleTheme }) {
         </Suspense>
       )}
 
+      {tokenPrintOpen && (
+        <Suspense fallback={null}>
+          <TokenPrintModal
+            creatures={combat.creatures}
+            onClose={() => setTokenPrintOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {requestsOpen && (
         <DMRequestsInboxModal
           requests={sync.playerRequests || []}
@@ -628,6 +639,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onNavigateView={setActiveView}
               onSwitchToCombat={() => setActiveView('modules')}
               onClose={() => setActiveView('modules')}
+              partyTreasury={party.treasury}
+              onOpenTreasury={() => setTreasuryOpen(true)}
+              musicOpen={musicOpen}
+              onToggleMusic={() => setMusicOpen(v => !v)}
             />
           </Suspense>
         </div>
@@ -643,11 +658,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onPrevTurn={combat.prevTurn}
         onReset={combat.resetCombat}
         onViewChange={handleViewChange}
-        partyTreasury={party.treasury}
-        onOpenTreasury={() => setTreasuryOpen(true)}
         onOpenShop={() => openShop(2, '')}
-        musicOpen={musicOpen}
-        onToggleMusic={() => setMusicOpen(v => !v)}
+        onOpenTokenPrint={() => setTokenPrintOpen(true)}
         tacticalMapLive={Boolean(sync.active && sync.tacticalBoard?.active)}
         sessionActive={sync.active}
         sessionSyncing={sync.syncing}
@@ -695,6 +707,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onSetPlayerPermission={sync.setPermission}
             onOpenShop={() => openShop(2, '')}
             onOpenMusic={() => setMusicOpen(v => !v)}
+            onOpenTokenPrint={() => setTokenPrintOpen(true)}
           />
         )}
         {activeView === 'npcs' && (

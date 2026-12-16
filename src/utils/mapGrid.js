@@ -41,6 +41,19 @@ export const GRID_COLOR_PRESETS = [
   { hex: '#4ade80', label: 'Verde' },
 ];
 
+export const GRID_LINE_STYLES = [
+  { id: 'solid',  label: 'Sólida'   },
+  { id: 'dashed', label: 'Guiones'  },
+  { id: 'dotted', label: 'Punteada' },
+];
+
+export function getGridStrokeDasharray(grid) {
+  const style = grid?.lineStyle || 'solid';
+  if (style === 'dashed') return '6 5';
+  if (style === 'dotted') return '1.5 5';
+  return undefined;
+}
+
 export const DEFAULT_CROP = { x: 0, y: 0, w: 100, h: 100 };
 
 export const DEFAULT_GRID = {
@@ -51,6 +64,7 @@ export const DEFAULT_GRID = {
   color: '#ffffff',
   opacity: 0.45,       // 0.05..1
   lineWidth: 1.2,      // 0.5..4 (in reference px for 1000px wide viewport)
+  lineStyle: 'solid',  // 'solid' | 'dashed' | 'dotted'
   coords: 'none',      // 'none' | 'alnum' | 'hexnum'
   scaleValue: 5,       // e.g. 5 ft, 1.5 m, 6 mi
   scaleUnit: 'ft',     // 'ft' | 'm' | 'mi' | 'km' | 'casillas'
@@ -102,6 +116,7 @@ export function normalizeMapConfig(raw) {
   const validType = GRID_TYPES.some(t => t.id === g.type) ? g.type : 'none';
   const validCoord = COORD_STYLES.some(s => s.id === g.coords) ? g.coords : 'none';
   const validUnit = SCALE_UNITS.some(u => u.id === g.scaleUnit) ? g.scaleUnit : 'ft';
+  const validLineStyle = GRID_LINE_STYLES.some(s => s.id === g.lineStyle) ? g.lineStyle : 'solid';
 
   return {
     crop: { x, y, w, h },
@@ -114,6 +129,7 @@ export function normalizeMapConfig(raw) {
       color: typeof g.color === 'string' && g.color ? g.color : '#ffffff',
       opacity: clamp(g.opacity !== undefined ? Number(g.opacity) : 0.45, 0.05, 1),
       lineWidth: clamp(Number(g.lineWidth) || 1.2, 0.5, 4),
+      lineStyle: validLineStyle,
       coords: validCoord,
       scaleValue: Number(g.scaleValue) > 0 ? Number(g.scaleValue) : 5,
       scaleUnit: validUnit,
@@ -484,10 +500,17 @@ export async function exportMapToPng(imageSrc, rawConfig, title = 'mapa') {
     ctx.globalAlpha = cfg.grid.opacity;
     ctx.strokeStyle = cfg.grid.color;
     ctx.lineWidth = cfg.grid.lineWidth;
+    if (cfg.grid.lineStyle === 'dashed') {
+      ctx.setLineDash([6, 5]);
+    } else if (cfg.grid.lineStyle === 'dotted') {
+      ctx.setLineDash([1.5, 5]);
+      ctx.lineCap = 'round';
+    }
     if (pathD) {
       const p2d = new Path2D(pathD);
       ctx.stroke(p2d);
     }
+    ctx.setLineDash([]);
 
     if (labels.length > 0) {
       ctx.globalAlpha = Math.min(1, cfg.grid.opacity + 0.35);

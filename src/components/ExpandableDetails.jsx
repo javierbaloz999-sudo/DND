@@ -14,6 +14,7 @@ const MonsterPickerModal = lazy(() => import('./MonsterPickerModal.jsx'));
 import FeatPickerModal from './FeatPickerModal.jsx';
 import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import CreatureThemeSongEditor from './CreatureThemeSongEditor.jsx';
+import CreatureJournalTab from './CreatureJournalTab.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
@@ -328,6 +329,8 @@ export default function ExpandableDetails({
   onAddNote, onRemoveNote, onUpdateNote,
   onRequestDM = null,
   allCreatures = [],
+  journalEntries = null,
+  defaultSessionLabel = '',
   onSummonCompanion = null,
   onDismissCompanion = null,
 }) {
@@ -4381,6 +4384,19 @@ export default function ExpandableDetails({
           onApplyRest={onApplyRest}
           readOnly={readOnly}
           isPlayerView={isPlayerView}
+        />
+      )}
+
+      {/* ── DIARIO TAB (Pistas PNJ / Diario estilo Baldur's Gate 3 + Notas libres) ── */}
+      {activeTab === 'diario' && (
+        <CreatureJournalTab
+          creature={creature}
+          allCreatures={allCreatures}
+          journalEntries={journalEntries}
+          isPlayerView={isPlayerView}
+          canEdit={!readOnly}
+          defaultSessionLabel={defaultSessionLabel}
+          onUpdate={onUpdate}
         />
       )}
 
