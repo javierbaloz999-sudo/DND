@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CLUE_CATEGORIES } from '../../utils/journalUtils.js';
 
 export const MAP_PINS_STORAGE_KEY = 'dndTracker_TacticalMapPins';
 
@@ -48,6 +49,7 @@ export function VttPinEditorModal({
   pin,
   allMaps = [],
   currentMapId = null,
+  knownQuests = [],
   onSave,
   onDelete,
   onPickSpawnPoint,
@@ -64,8 +66,11 @@ export function VttPinEditorModal({
   const [spawnY, setSpawnY] = useState(typeof pin?.spawnY === 'number' ? pin.spawnY : 0.5);
   const [autoMovePlayers, setAutoMovePlayers] = useState(pin?.autoMovePlayers !== false);
   const [autoProjectPlayers, setAutoProjectPlayers] = useState(pin?.autoProjectPlayers !== false);
+  const [createReturnPortal, setCreateReturnPortal] = useState(isNew);
   const [description, setDescription] = useState(pin?.description || '');
   const [dcCheck, setDcCheck] = useState(pin?.dcCheck || '');
+  const [quest, setQuest] = useState(pin?.quest || '');
+  const [category, setCategory] = useState(pin?.category || 'clue');
 
   const otherMaps = allMaps.filter(m => m.id !== currentMapId);
   const targetMap = allMaps.find(m => m.id === targetMapId) || null;
@@ -87,8 +92,11 @@ export function VttPinEditorModal({
     spawnY: kind === 'portal' ? spawnY : 0.5,
     autoMovePlayers: kind === 'portal' ? autoMovePlayers : false,
     autoProjectPlayers: kind === 'portal' ? autoProjectPlayers : false,
+    createReturnPortal: kind === 'portal' && isNew ? createReturnPortal : false,
     description: description.trim(),
     dcCheck: dcCheck.trim(),
+    quest: kind !== 'portal' ? quest.trim() : '',
+    category: kind !== 'portal' ? category : 'clue',
   });
 
   const handleSubmit = (e) => {
@@ -251,6 +259,18 @@ export function VttPinEditorModal({
                 />
                 <span>Proyectar la nueva escena a los jugadores (si hay sesión online)</span>
               </label>
+
+              {isNew && targetMapId && (
+                <label className="flex items-center gap-2 text-[11px] text-[#fef3c7] cursor-pointer pt-1 border-t border-[#38bdf8]/25">
+                  <input
+                    type="checkbox"
+                    checked={createReturnPortal}
+                    onChange={e => setCreateReturnPortal(e.target.checked)}
+                    className="accent-[#f59e0b]"
+                  />
+                  <span>Crear también puerta de regreso en la escena destino</span>
+                </label>
+              )}
             </div>
           )}
 
@@ -287,6 +307,41 @@ export function VttPinEditorModal({
                   }
                   className="w-full px-2.5 py-1.5 rounded-lg bg-[#120b05] border border-[#8b6914]/50 text-xs text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b] resize-y"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#c9a96e] mb-1">
+                    Trama / Misión (Diario BG3)
+                  </label>
+                  <input
+                    type="text"
+                    list="vtt-pin-quests-list"
+                    value={quest}
+                    onChange={e => setQuest(e.target.value)}
+                    placeholder="Opcional (ej. Culto del Dragón)"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#120b05] border border-[#8b6914]/50 text-xs text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b]"
+                  />
+                  <datalist id="vtt-pin-quests-list">
+                    {knownQuests.map(q => <option key={q} value={q} />)}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#c9a96e] mb-1">
+                    Categoría de Diario
+                  </label>
+                  <select
+                    value={category}
+                    onChange={e => setCategory(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#120b05] border border-[#8b6914]/50 text-xs font-bold text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b]"
+                  >
+                    {CLUE_CATEGORIES.map(c => (
+                      <option key={c.id} value={c.id} className="bg-[#1c120a] text-[#f2e0b6]">
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </>
           )}
@@ -334,7 +389,9 @@ export function VttPinEditorModal({
  */
 export function VttPinPlayPopover({
   pin,
+  inJournal = false,
   onToggleTriggered,
+  onSendToJournal,
   onSendToChat,
   onEdit,
   onClose,
@@ -406,6 +463,22 @@ export function VttPinPlayPopover({
               <i className={`ph-bold ${pin.triggered ? 'ph-check-circle text-[#4ade80]' : 'ph-circle'} text-xs`}></i>
               <span>{pin.triggered ? 'Completado' : 'Marcar usado'}</span>
             </button>
+
+            {onSendToJournal && (
+              <button
+                type="button"
+                onClick={() => onSendToJournal(pin)}
+                title={inJournal ? 'Quitar esta entrada del Diario BG3 de los jugadores' : 'Enviar esta pista/descubrimiento al Diario BG3 de todos los jugadores'}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                  inJournal
+                    ? 'bg-[#78350f]/80 border-[#f59e0b]/60 text-[#fef3c7]'
+                    : 'bg-[#5c3317] hover:bg-[#7c431d] border-[#d4a84b]/55 text-[#f2d08b]'
+                }`}
+              >
+                <i className={`ph-bold ${inJournal ? 'ph-check-circle text-[#fbbf24]' : 'ph-book-open-text'} text-xs`}></i>
+                <span>{inJournal ? 'En Diario' : 'Al Diario'}</span>
+              </button>
+            )}
 
             {pin.description && onSendToChat && (
               <button

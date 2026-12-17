@@ -25,7 +25,7 @@ import {
   updateSessionJournal,
   PLAYER_EDITABLE_FIELDS,
 } from '../firebase/sessionService.js';
-import { buildJournalEntriesMap } from '../utils/journalUtils.js';
+import { buildJournalEntriesMap, JOURNAL_UPDATED_EVENT } from '../utils/journalUtils.js';
 
 const DM_ID_KEY          = 'dndTracker_DmId';
 const SESSION_KEY        = 'dndTracker_ActiveSession';
@@ -260,6 +260,13 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   }, [creatures, active, sessionId]);
 
   const lastJournalFingerprintRef = useRef('');
+  const [journalTick, setJournalTick] = useState(0);
+
+  useEffect(() => {
+    const onUpdated = () => setJournalTick(t => t + 1);
+    window.addEventListener(JOURNAL_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(JOURNAL_UPDATED_EVENT, onUpdated);
+  }, []);
 
   useEffect(() => {
     if (!active || !sessionId) {
@@ -273,7 +280,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     updateSessionJournal(sessionId, map).catch(e => {
       console.error('[sync] updateSessionJournal error', e);
     });
-  }, [creatures, active, sessionId]);
+  }, [creatures, active, sessionId, journalTick]);
 
   // ── Cleanup on unmount ───────────────────────────────────────────────────
   useEffect(() => {

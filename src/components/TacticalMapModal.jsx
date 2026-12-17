@@ -57,6 +57,12 @@ import {
 } from './vtt/VttPinEditorModal.jsx';
 import ResourceShareBar from './modules/ResourceShareBar.jsx';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
+import {
+  collectKnownQuests,
+  loadMapJournalEntries,
+  upsertMapJournalEntry,
+  removeMapJournalEntry,
+} from '../utils/journalUtils.js';
 
 function carveWallsForDoor(existingWalls, door) {
   const result = [];
@@ -449,6 +455,10 @@ export default function TacticalMapModal({
   const [draggingPin, setDraggingPin] = useState(null); // { id, startClientX, startClientY, curX, curY, moved }
   const [pickingSpawnForPin, setPickingSpawnForPin] = useState(null); // { sourceMapId, pinDraft }
   const [portalToast, setPortalToast] = useState('');
+  const [showPinsInPlay, setShowPinsInPlay] = useState(true);
+  const [lastPortalOrigin, setLastPortalOrigin] = useState(null); // { mapId, title, spawnX, spawnY }
+  const [mapJournalIds, setMapJournalIds] = useState(() => new Set(loadMapJournalEntries().map(e => e.id)));
+  const knownQuests = useMemo(() => collectKnownQuests(creatures), [creatures, mapJournalIds]);
   const mapPins = useMemo(
     () => (activeMap?.id ? (mapPinsStore[activeMap.id] || []) : []),
     [mapPinsStore, activeMap?.id]
@@ -705,12 +715,23 @@ export default function TacticalMapModal({
   };
 
   // Execute a Portal pin in Play mode: move PJs to destination spawn, switch DM scene, and project if session is active
-  const handleActivatePortal = async (pin) => {
+  const handleActivatePortal = async (pin, { isReturnJump = false } = {}) => {
     const targetMap = allMaps.find(m => m.id === pin?.targetMapId);
     if (!targetMap) {
       setPortalToast('La escena destino ya no existe.');
       setTimeout(() => setPortalToast(''), 3000);
       return;
+    }
+
+    if (!isReturnJump && activeMap?.id && activeMap.id !== targetMap.id) {
+      setLastPortalOrigin({
+        mapId: activeMap.id,
+        title: activeMap.title || 'Escena anterior',
+        spawnX: typeof pin.x === 'number' ? pin.x : 0.5,
+        spawnY: typeof pin.y === 'number' ? pin.y : 0.5,
+      });
+    } else if (isReturnJump) {
+      setLastPortalOrigin(null);
     }
 
     let updatedTargetPlacements = { ...(boardsStore[targetMap.id] || {}) };
@@ -2304,6 +2325,42 @@ export default function TacticalMapModal({
               <span>Diseño</span>
             </button>
           </div>
+
+          {/* Quick Return to previous scene after crossing a Portal */}
+          {vttMode === 'play' && lastPortalOrigin && lastPortalOrigin.mapId !== activeMap?.id && (
+            <button
+              type="button"
+              onClick={() => handleActivatePortal({
+                targetMapId: lastPortalOrigin.mapId,
+                spawnX: lastPortalOrigin.spawnX,
+                spawnY: lastPortalOrigin.spawnY,
+                autoMovePlayers: true,
+                autoProjectPlayers: true,
+              }, { isReturnJump: true })}
+              title={`Volver a ${lastPortalOrigin.title} con los PJs`}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0c4a6e] hover:bg-[#075985] border border-[#38bdf8]/55 text-[#e0f2fe] text-[10.5px] font-bold transition-colors max-w-[165px]"
+            >
+              <i className="ph-bold ph-arrow-u-up-left text-xs flex-shrink-0"></i>
+              <span className="truncate">{lastPortalOrigin.title}</span>
+            </button>
+          )}
+
+          {/* Quick toggle to hide/show DM Pins in Play Mode */}
+          {vttMode === 'play' && mapPins.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowPinsInPlay(v => !v)}
+              title={showPinsInPlay ? 'Ocultar marcadores/portales DM en el mapa' : 'Mostrar marcadores/portales DM en el mapa'}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-bold transition-colors ${
+                showPinsInPlay
+                  ? 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#38bdf8]/45 text-[#bae6fd]'
+                  : 'bg-[#1a1109] hover:bg-[#2c1a0e] border-[#8b6914]/35 text-[#a08060]'
+              }`}
+            >
+              <i className={`ph-bold ${showPinsInPlay ? 'ph-map-pin' : 'ph-eye-slash'} text-xs`}></i>
+              <span className="hidden xl:inline">{showPinsInPlay ? `Pins (${mapPins.length})` : 'Ocultos'}</span>
+            </button>
+          )}
         </div>
 
         {/* Center: live turn bar */}
@@ -4167,7 +4224,7 @@ export default function TacticalMapModal({
                 ) : null}
 
                 {/* DM-Only Interactive Map Pins (Portals, Objects/Traps, Narrative Notes) */}
-                {mapPins.map(pin => {
+                {(vttMode === 'design' || showPinsInPlay) && mapPins.map(pin => {
                   const meta = PIN_KIND_MAP[pin.kind] || PIN_KIND_MAP.note;
                   const isDraggingThis = draggingPin?.id === pin.id;
                   const px = isDraggingThis ? draggingPin.curX : pin.x;
@@ -5874,22 +5931,49 @@ export default function TacticalMapModal({
           pin={editingPin}
           allMaps={allMaps}
           currentMapId={activeMap?.id || null}
+          knownQuests={knownQuests}
           onSave={(savedPin) => {
-            if (savedPin.id) {
-              updateMapPins(list => list.map(p => (p.id === savedPin.id ? savedPin : p)));
+            const { createReturnPortal, ...cleanPin } = savedPin;
+            if (cleanPin.id) {
+              updateMapPins(list => list.map(p => (p.id === cleanPin.id ? cleanPin : p)));
             } else {
               const created = {
-                ...savedPin,
+                ...cleanPin,
                 id: `pin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 triggered: false,
               };
               updateMapPins(list => [...list, created]);
+
+              // Auto-create paired return portal in destination scene if requested
+              if (createReturnPortal && created.kind === 'portal' && created.targetMapId && activeMap?.id) {
+                const returnPin = {
+                  id: `pin_${Date.now()}_ret_${Math.random().toString(36).slice(2, 5)}`,
+                  kind: 'portal',
+                  label: `Salir a ${activeMap.title || 'escena anterior'}`,
+                  icon: 'ph-door-open',
+                  x: typeof created.spawnX === 'number' ? created.spawnX : 0.5,
+                  y: typeof created.spawnY === 'number' ? created.spawnY : 0.5,
+                  targetMapId: activeMap.id,
+                  spawnX: created.x,
+                  spawnY: created.y,
+                  autoMovePlayers: created.autoMovePlayers !== false,
+                  autoProjectPlayers: created.autoProjectPlayers !== false,
+                  description: '',
+                  dcCheck: '',
+                  triggered: false,
+                };
+                updateMapPins(list => [...list, returnPin], created.targetMapId);
+                setPortalToast('Portal de ida y vuelta creado en ambas escenas');
+                setTimeout(() => setPortalToast(''), 3000);
+              }
             }
             setEditingPin(null);
             setTool('move');
           }}
           onDelete={(pinId) => {
             updateMapPins(list => list.filter(p => p.id !== pinId));
+            removeMapJournalEntry(`mappin_${pinId}`);
+            setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
             setEditingPin(null);
           }}
           onPickSpawnPoint={(pinDraft) => {
@@ -5903,28 +5987,59 @@ export default function TacticalMapModal({
       )}
 
       {/* Interactive Pin Play Popover (Play Mode) */}
-      {activePlayPin && (
-        <VttPinPlayPopover
-          pin={mapPins.find(p => p.id === activePlayPin.id) || activePlayPin}
-          onToggleTriggered={(pinId) => {
-            updateMapPins(list => list.map(p => (p.id === pinId ? { ...p, triggered: !p.triggered } : p)));
-          }}
-          onSendToChat={onSendLogEntry ? ((pin) => {
-            onSendLogEntry({
-              id: `pinlog_${Date.now()}`,
-              type: 'chat',
-              sender: 'DM',
-              text: `${pin.label}: ${pin.description}`,
-              ts: Date.now(),
-            });
-          }) : null}
-          onEdit={(pin) => {
-            setActivePlayPin(null);
-            setEditingPin(pin);
-          }}
-          onClose={() => setActivePlayPin(null)}
-        />
-      )}
+      {activePlayPin && (() => {
+        const livePin = mapPins.find(p => p.id === activePlayPin.id) || activePlayPin;
+        const journalEntryId = `mappin_${livePin.id}`;
+        const isInJournal = mapJournalIds.has(journalEntryId);
+        return (
+          <VttPinPlayPopover
+            pin={livePin}
+            inJournal={isInJournal}
+            onToggleTriggered={(pinId) => {
+              updateMapPins(list => list.map(p => (p.id === pinId ? { ...p, triggered: !p.triggered } : p)));
+            }}
+            onSendToJournal={(pin) => {
+              const eid = `mappin_${pin.id}`;
+              if (mapJournalIds.has(eid)) {
+                removeMapJournalEntry(eid);
+                setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
+                setPortalToast('Quitado del Diario BG3 de los jugadores');
+                setTimeout(() => setPortalToast(''), 2500);
+              } else {
+                upsertMapJournalEntry({
+                  id: eid,
+                  title: pin.label || 'Descubrimiento',
+                  detail: pin.description || '',
+                  category: pin.category || 'clue',
+                  quest: pin.quest || '',
+                  sourceId: activeMap?.id || 'map',
+                  sourceName: activeMap?.title || 'Mapa',
+                  revealedAt: Date.now(),
+                  sessionLabel: '',
+                  targetPlayerIds: [],
+                });
+                setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
+                setPortalToast(`📖 Añadido al Diario BG3: ${pin.label}`);
+                setTimeout(() => setPortalToast(''), 3000);
+              }
+            }}
+            onSendToChat={onSendLogEntry ? ((pin) => {
+              onSendLogEntry({
+                id: `pinlog_${Date.now()}`,
+                type: 'chat',
+                sender: 'DM',
+                text: `${pin.label}: ${pin.description}`,
+                ts: Date.now(),
+              });
+            }) : null}
+            onEdit={(pin) => {
+              setActivePlayPin(null);
+              setEditingPin(pin);
+            }}
+            onClose={() => setActivePlayPin(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

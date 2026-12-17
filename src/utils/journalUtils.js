@@ -24,8 +24,52 @@ export function formatJournalDate(ts) {
   }
 }
 
+export const MAP_JOURNAL_STORAGE_KEY = 'dndTracker_MapJournalClues';
+export const JOURNAL_UPDATED_EVENT = 'dnd-journal-updated';
+
+export function loadMapJournalEntries() {
+  try {
+    const raw = localStorage.getItem(MAP_JOURNAL_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function upsertMapJournalEntry(entry) {
+  if (!entry || !entry.id) return [];
+  const cur = loadMapJournalEntries();
+  const exists = cur.some(e => e.id === entry.id);
+  const next = exists
+    ? cur.map(e => (e.id === entry.id ? { ...e, ...entry } : e))
+    : [entry, ...cur];
+  try {
+    localStorage.setItem(MAP_JOURNAL_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(JOURNAL_UPDATED_EVENT));
+  }
+  return next;
+}
+
+export function removeMapJournalEntry(entryId) {
+  const next = loadMapJournalEntries().filter(e => e.id !== entryId);
+  try {
+    localStorage.setItem(MAP_JOURNAL_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(JOURNAL_UPDATED_EVENT));
+  }
+  return next;
+}
+
 /**
- * Collects all unique Quest / Trama names across all creatures' clues for autocomplete.
+ * Collects all unique Quest / Trama names across all creatures' clues and map journal entries for autocomplete.
  */
 export function collectKnownQuests(creatures = []) {
   const set = new Set();
@@ -34,6 +78,10 @@ export function collectKnownQuests(creatures = []) {
       const q = String(clue?.quest || '').trim();
       if (q) set.add(q);
     }
+  }
+  for (const e of loadMapJournalEntries()) {
+    const q = String(e?.quest || '').trim();
+    if (q) set.add(q);
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
 }
@@ -63,6 +111,24 @@ export function extractRevealedJournalEntries(creatures = []) {
         targetPlayerIds: Array.isArray(clue.targetPlayerIds) ? clue.targetPlayerIds.filter(Boolean) : [],
       });
     }
+  }
+  // Include map-pin entries revealed from the VTT
+  for (const me of loadMapJournalEntries()) {
+    if (!me || !me.id) continue;
+    entries.push({
+      id: me.id,
+      clueId: me.id,
+      title: String(me.title || 'Descubrimiento en el mapa').trim(),
+      detail: String(me.detail || '').trim(),
+      category: CLUE_CATEGORY_MAP[me.category] ? me.category : 'clue',
+      quest: String(me.quest || '').trim(),
+      sourceId: me.sourceId || 'map',
+      sourceName: me.sourceName || 'Mapa',
+      sourceType: 'map',
+      revealedAt: Number(me.revealedAt) || Date.now(),
+      sessionLabel: String(me.sessionLabel || '').trim(),
+      targetPlayerIds: Array.isArray(me.targetPlayerIds) ? me.targetPlayerIds.filter(Boolean) : [],
+    });
   }
   return entries.sort((a, b) => (b.revealedAt || 0) - (a.revealedAt || 0));
 }
