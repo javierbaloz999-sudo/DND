@@ -3,11 +3,12 @@ import { SHOP_ITEMS, SERVICES } from '../../data/shopItems.js';
 import { loadGeneralCollection, formatCopperPrice } from '../../utils/generalResourcesStore.js';
 
 const TYPE_LABELS = {
-  map:         { label: 'Mapa / Escenario',     icon: 'ph-map-trifold' },
-  description: { label: 'Descripción / Pista',  icon: 'ph-scroll'      },
-  item:        { label: 'Objeto / Menú / Ítem', icon: 'ph-backpack'    },
-  monster:     { label: 'Monstruo',             icon: 'ph-skull'       },
-  encounter:   { label: 'Encuentro',            icon: 'ph-swords'      },
+  map:         { label: 'Mapa / Escenario',  icon: 'ph-map-trifold'     },
+  item:        { label: 'Objeto / Tesoro',   icon: 'ph-backpack'        },
+  hazard:      { label: 'Peligro / Trampa',  icon: 'ph-warning-octagon' },
+  description: { label: 'Lore / Pista',      icon: 'ph-scroll'          },
+  encounter:   { label: 'Encuentro',         icon: 'ph-swords'          },
+  monster:     { label: 'Monstruo (Legado)', icon: 'ph-skull'           },
 };
 
 const PAGE_SIZE = 35;

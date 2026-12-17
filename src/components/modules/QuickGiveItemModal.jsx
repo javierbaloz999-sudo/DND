@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { generateId } from '../../utils/index.jsx';
 import { deductFromPurse, formatCoinsSummary } from '../../hooks/usePartyTreasury.js';
 import { rollDice } from '../../utils/dice.js';
+import { buildCreatureWeaponFromResource } from '../../utils/generalResourcesStore.js';
 import {
   DEFAULT_HAGGLE_TIERS,
   normalizeHaggleTiers,
@@ -247,10 +248,20 @@ export default function QuickGiveItemModal({
       notes: notesText,
     });
 
+    const weaponEntry = buildCreatureWeaponFromResource(itemResource);
+    let equippedWeapon = false;
+    if (weaponEntry && onUpdateCreature) {
+      const existingWeapons = player.weapons || [];
+      if (!existingWeapons.some(w => (w.name || '').toLowerCase() === (weaponEntry.name || '').toLowerCase())) {
+        onUpdateCreature(player.id, { weapons: [...existingWeapons, weaponEntry] });
+        equippedWeapon = true;
+      }
+    }
+
     setAskPartyPay(false);
     setFeedback({
       ok: true,
-      text: `Pagado con la Tesorería del Grupo (${formatCopperReadable(finalTotalCp)}) y entregado ${safeQty}x ${itemName} a ${player.name}.`,
+      text: `Pagado con la Tesorería del Grupo (${formatCopperReadable(finalTotalCp)}) y entregado ${safeQty}x ${itemName} a ${player.name}${equippedWeapon ? ' (equipada en Combate)' : ''}.`,
     });
     setTimeout(() => onClose?.(), 950);
   };
@@ -297,8 +308,9 @@ export default function QuickGiveItemModal({
       return;
     }
 
+    let nextPurse = null;
     if (!isFree && finalTotalCp > 0) {
-      const nextPurse = deductFromPurse(player, 'copper', finalTotalCp);
+      nextPurse = deductFromPurse(player, 'copper', finalTotalCp);
       if (!nextPurse) {
         const partyCanPay = Boolean(partyTreasury && onSpendPartyCoins && deductFromPurse(partyTreasury, 'copper', finalTotalCp));
         if (partyCanPay) {
@@ -311,7 +323,20 @@ export default function QuickGiveItemModal({
         });
         return;
       }
-      onUpdateCreature?.(player.id, nextPurse);
+    }
+
+    const weaponEntry = buildCreatureWeaponFromResource(itemResource);
+    let equippedWeapon = false;
+    const creatureUpdates = { ...(nextPurse || {}) };
+    if (weaponEntry) {
+      const existingWeapons = player.weapons || [];
+      if (!existingWeapons.some(w => (w.name || '').toLowerCase() === (weaponEntry.name || '').toLowerCase())) {
+        creatureUpdates.weapons = [...existingWeapons, weaponEntry];
+        equippedWeapon = true;
+      }
+    }
+    if (Object.keys(creatureUpdates).length > 0) {
+      onUpdateCreature?.(player.id, creatureUpdates);
     }
 
     onGiveItemToPlayer?.(player.id, {
@@ -324,8 +349,8 @@ export default function QuickGiveItemModal({
     setFeedback({
       ok: true,
       text: !isFree
-        ? `Entregado ${safeQty}x ${itemName} a ${player.name} (cobrado ${formatCopperReadable(finalTotalCp)}).`
-        : `Entregado ${safeQty}x ${itemName} gratis a ${player.name}.`,
+        ? `Entregado ${safeQty}x ${itemName} a ${player.name} (cobrado ${formatCopperReadable(finalTotalCp)})${equippedWeapon ? ' y equipada en Combate' : ''}.`
+        : `Entregado ${safeQty}x ${itemName} gratis a ${player.name}${equippedWeapon ? ' y equipada en Combate' : ''}.`,
     });
     setTimeout(() => onClose?.(), 850);
   };

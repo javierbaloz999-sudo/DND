@@ -1,55 +1,44 @@
 import { useState, useEffect, useMemo } from 'react';
 import { SHOP_ITEMS, SERVICES } from '../../data/shopItems.js';
-import { formatCopperPrice } from '../../utils/generalResourcesStore.js';
+import { formatCopperPrice, parseWeaponDataFromCatalog } from '../../utils/generalResourcesStore.js';
 
 const ALL_SHOP_ITEM_CATS = [...new Set(SHOP_ITEMS.map(i => i.category))];
 const ALL_SHOP_SERVICE_CATS = [...new Set(SERVICES.map(s => s.category))];
 
+// Unified 5 core categories (1:1 symmetry with Module & Session) + 2 General-only compendiums (Bestiario & Conjuros)
 const GENERAL_CATEGORIES = [
-  { id: 'monsters',     label: 'Monstruos',     icon: 'ph-skull'       },
-  { id: 'shop',         label: 'Tienda',        icon: 'ph-storefront'  },
-  { id: 'magic',        label: 'Mágicos',       icon: 'ph-sparkle'     },
-  { id: 'spells',       label: 'Conjuros',      icon: 'ph-magic-wand'  },
-  { id: 'maps',         label: 'Mapas',         icon: 'ph-map-trifold' },
-  { id: 'descriptions', label: 'Descripciones', icon: 'ph-scroll'      },
-  { id: 'encounters',   label: 'Encuentros',    icon: 'ph-swords'      },
+  { id: 'maps',         label: 'Mapas',        icon: 'ph-map-trifold'     },
+  { id: 'items',        label: 'Objetos',      icon: 'ph-backpack'        },
+  { id: 'hazards',      label: 'Peligros',     icon: 'ph-warning-octagon' },
+  { id: 'descriptions', label: 'Lore / Pistas',icon: 'ph-scroll'          },
+  { id: 'encounters',   label: 'Encuentros',   icon: 'ph-swords'          },
+  { id: 'monsters',     label: 'Bestiario',    icon: 'ph-skull',      compendium: true },
+  { id: 'spells',       label: 'Conjuros',     icon: 'ph-magic-wand', compendium: true },
 ];
 
 const CREATE_OPTIONS = [
-  { type: 'map',         label: 'Mapa',        icon: 'ph-map-trifold', targetCategory: 'maps'         },
-  { type: 'description', label: 'Descripción', icon: 'ph-scroll',      targetCategory: 'descriptions' },
-  { type: 'monster',     label: 'Monstruo',    icon: 'ph-skull',       targetCategory: 'monsters'     },
-  { type: 'item',        label: 'Objeto',      icon: 'ph-backpack',    targetCategory: 'shop'         },
-  { type: 'encounter',   label: 'Encuentro',   icon: 'ph-swords',      targetCategory: 'encounters'   },
+  { type: 'map',         label: 'Mapa',       icon: 'ph-map-trifold',     targetCategory: 'maps'         },
+  { type: 'item',        label: 'Objeto',     icon: 'ph-backpack',        targetCategory: 'items'        },
+  { type: 'hazard',      label: 'Peligro',    icon: 'ph-warning-octagon', targetCategory: 'hazards'      },
+  { type: 'description', label: 'Lore/Pista', icon: 'ph-scroll',          targetCategory: 'descriptions' },
+  { type: 'encounter',   label: 'Encuentro',  icon: 'ph-swords',          targetCategory: 'encounters'   },
 ];
 
 const PAGE_SIZE = 40;
-
-function formatMonsterSummary(m) {
-  const parts = [];
-  if (m.cr !== undefined && m.cr !== '') parts.push(`VD ${m.cr}`);
-  if (m.ac) parts.push(`CA ${m.ac}`);
-  if (m.hp) parts.push(`PV ${m.hp}`);
-  if (m.monsterType) parts.push(m.monsterType);
-  const attacks = (m.weapons || [])
-    .slice(0, 3)
-    .map(w => `${w.name}${w.hit ? ` (${w.hit})` : ''}${w.dmg ? `: ${w.dmg}` : ''}`)
-    .join(' · ');
-  return [parts.join(' · '), attacks].filter(Boolean).join('\n');
-}
 
 export default function GeneralResourcesColumn({
   moduleSourceIds,
   customCollection = [],
   localThumbs = {},
   onAddToModule,
+  onInstantiateMonster = null,
   onCreateGeneralResource,
   onEditGeneralResource,
   onRemoveFromCollection,
   onOpenShop = null,
 }) {
-  const [category, setCategory] = useState('monsters');
-  const [shopSection, setShopSection] = useState('items'); // 'items' | 'services'
+  const [category, setCategory] = useState('items');
+  const [itemSubTab, setItemSubTab] = useState('gear'); // 'gear' | 'services' | 'magic' | 'custom'
   const [shopSubcat, setShopSubcat] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -62,7 +51,7 @@ export default function GeneralResourcesColumn({
 
   useEffect(() => {
     setLimit(PAGE_SIZE);
-  }, [category, shopSection, shopSubcat, search]);
+  }, [category, itemSubTab, shopSubcat, search]);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,7 +73,7 @@ export default function GeneralResourcesColumn({
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    } else if (category === 'magic' && magicData === null) {
+    } else if (category === 'items' && itemSubTab === 'magic' && magicData === null) {
       setLoading(true);
       import('../../data/open5e_magicitems.json')
         .then(mod => {
@@ -116,13 +105,17 @@ export default function GeneralResourcesColumn({
         });
     }
     return () => { cancelled = true; };
-  }, [category, monstersData, magicData, spellsData]);
+  }, [category, itemSubTab, monstersData, magicData, spellsData]);
 
   const mapCustomEntryToCard = (r) => {
     const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
     const subline =
-      r.type === 'monster'
-        ? [r.cr ? `VD ${r.cr}` : '', r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : '', r.monsterType || ''].filter(Boolean).join(' · ')
+      r.type === 'hazard'
+        ? [
+            r.detectDc ? `Detectar CD ${r.detectDc}` : '',
+            r.disarmDc ? `Desarme/Salv. CD ${r.disarmDc}` : '',
+            r.damageOrEffect || '',
+          ].filter(Boolean).join(' · ')
         : r.type === 'item'
         ? [r.itemCategory, r.price, r.rarity].filter(Boolean).join(' · ')
         : r.type === 'encounter' && (r.enemies || []).length > 0
@@ -156,16 +149,13 @@ export default function GeneralResourcesColumn({
         (r.content || '').toLowerCase().includes(q) ||
         (r.tags || '').toLowerCase().includes(q) ||
         (r.itemCategory || '').toLowerCase().includes(q) ||
-        (r.monsterType || '').toLowerCase().includes(q)
+        (r.damageOrEffect || '').toLowerCase().includes(q)
       );
     };
 
+    // Option A: Bestiario (MM 2024) instantiates directly into real Enemigos / Jefes in Entidades
     if (category === 'monsters') {
-      const customMonsters = (customCollection || [])
-        .filter(r => r.type === 'monster' && matchesSearch(r))
-        .map(mapCustomEntryToCard);
-
-      const baseMonsters = (monstersData || [])
+      return (monstersData || [])
         .filter(m => {
           if (!q) return true;
           return (
@@ -177,28 +167,18 @@ export default function GeneralResourcesColumn({
         .map((m, idx) => ({
           key: `monster:${m.name}:${idx}`,
           sourceId: `monster:${m.name}`,
+          isMonster: true,
+          rawMonster: m,
           title: m.name || 'Monstruo',
           badge: m.cr !== undefined ? `VD ${m.cr}` : 'Monstruo',
           badgeCls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35',
           subline: `CA ${m.ac || 10} · PV ${m.hp || 1}${m.monsterType ? ` · ${m.monsterType}` : ''}`,
           preview: (m.weapons || []).slice(0, 2).map(w => w.name).filter(Boolean).join(', '),
-          toModuleResource: () => ({
-            type: 'monster',
-            title: m.name || 'Monstruo',
-            cr: m.cr !== undefined ? String(m.cr) : '',
-            ac: m.ac !== undefined ? String(m.ac) : '',
-            hp: m.hp !== undefined ? String(m.hp) : '',
-            monsterType: m.monsterType || '',
-            content: formatMonsterSummary(m),
-            tags: [m.monsterType, m.cr !== undefined ? `VD ${m.cr}` : ''].filter(Boolean).join(', '),
-            sourceCompendiumId: `monster:${m.name}`,
-          }),
         }));
-
-      return [...customMonsters, ...baseMonsters];
     }
 
-    if (category === 'shop') {
+    // Unified Objetos y Tesoros (Equipo / Servicios / Mágicos / Propios)
+    if (category === 'items') {
       const customItems = (customCollection || [])
         .filter(r => {
           if (r.type !== 'item' || !matchesSearch(r)) return false;
@@ -207,7 +187,44 @@ export default function GeneralResourcesColumn({
         })
         .map(mapCustomEntryToCard);
 
-      const sourceList = shopSection === 'services' ? SERVICES : SHOP_ITEMS;
+      if (itemSubTab === 'custom') return customItems;
+
+      if (itemSubTab === 'magic') {
+        const list = magicData || [];
+        return list
+          .filter(it => {
+            if (!q) return true;
+            return (
+              (it.name || '').toLowerCase().includes(q) ||
+              (it.type || '').toLowerCase().includes(q) ||
+              (it.rarity || '').toLowerCase().includes(q)
+            );
+          })
+          .map((it, idx) => ({
+            key: `magic:${it.slug || it.name}:${idx}`,
+            sourceId: `magic:${it.slug || it.name}`,
+            title: it.name || 'Objeto mágico',
+            badge: it.rarity || 'Mágico',
+            badgeCls: 'bg-[#4a1c6b]/15 text-[#4a1c6b] border-[#4a1c6b]/35',
+            subline: [it.type, it.requires_attunement ? 'Sintonización' : ''].filter(Boolean).join(' · '),
+            preview: (it.desc || '').slice(0, 120),
+            toModuleResource: () => ({
+              type: 'item',
+              subtype: 'magic',
+              title: it.name || 'Objeto mágico',
+              itemCategory: it.type || 'Objeto mágico',
+              rarity: it.rarity || '',
+              attunement: Boolean(it.requires_attunement),
+              price: it.cost || '',
+              content: it.desc || '',
+              tags: [it.type, it.rarity].filter(Boolean).join(', '),
+              sourceCompendiumId: `magic:${it.slug || it.name}`,
+              ...parseWeaponDataFromCatalog(it),
+            }),
+          }));
+      }
+
+      const sourceList = itemSubTab === 'services' ? SERVICES : SHOP_ITEMS;
       const baseShop = sourceList
         .filter(it => {
           if (shopSubcat && it.category !== shopSubcat) return false;
@@ -220,7 +237,7 @@ export default function GeneralResourcesColumn({
         })
         .map((it, idx) => {
           const priceStr = formatCopperPrice(it.basePrice);
-          const prefix = shopSection === 'services' ? 'service' : 'shop';
+          const prefix = itemSubTab === 'services' ? 'service' : 'shop';
           return {
             key: `${prefix}:${it.name}:${idx}`,
             sourceId: `${prefix}:${it.name}`,
@@ -231,51 +248,22 @@ export default function GeneralResourcesColumn({
             preview: it.desc || '',
             toModuleResource: () => ({
               type: 'item',
+              subtype: 'gear',
               title: it.name,
-              itemCategory: it.category || (shopSection === 'services' ? 'Servicio' : 'Equipo'),
+              itemCategory: it.category || (itemSubTab === 'services' ? 'Servicio' : 'Equipo'),
               price: priceStr,
               content: it.desc || '',
               tags: it.category || '',
               sourceCompendiumId: `${prefix}:${it.name}`,
+              ...parseWeaponDataFromCatalog(it),
             }),
           };
         });
 
-      return shopSection === 'items' ? [...customItems, ...baseShop] : baseShop;
+      return itemSubTab === 'gear' ? [...customItems, ...baseShop] : baseShop;
     }
 
-    if (category === 'magic') {
-      const list = magicData || [];
-      return list
-        .filter(it => {
-          if (!q) return true;
-          return (
-            (it.name || '').toLowerCase().includes(q) ||
-            (it.type || '').toLowerCase().includes(q) ||
-            (it.rarity || '').toLowerCase().includes(q)
-          );
-        })
-        .map((it, idx) => ({
-          key: `magic:${it.slug || it.name}:${idx}`,
-          sourceId: `magic:${it.slug || it.name}`,
-          title: it.name || 'Objeto mágico',
-          badge: it.rarity || 'Mágico',
-          badgeCls: 'bg-[#4a1c6b]/15 text-[#4a1c6b] border-[#4a1c6b]/35',
-          subline: [it.type, it.requires_attunement ? 'Sintonización' : ''].filter(Boolean).join(' · '),
-          preview: (it.desc || '').slice(0, 120),
-          toModuleResource: () => ({
-            type: 'item',
-            title: it.name || 'Objeto mágico',
-            itemCategory: it.type || 'Objeto mágico',
-            rarity: it.rarity || '',
-            price: it.cost || '',
-            content: it.desc || '',
-            tags: [it.type, it.rarity].filter(Boolean).join(', '),
-            sourceCompendiumId: `magic:${it.slug || it.name}`,
-          }),
-        }));
-    }
-
+    // Spells (PHB 2024): quick reference + 1-click Pergamino de Conjuro to Module
     if (category === 'spells') {
       const list = spellsData || [];
       return list
@@ -292,6 +280,7 @@ export default function GeneralResourcesColumn({
           return {
             key: `spell:${sp.name}:${idx}`,
             sourceId: `spell:${sp.name}`,
+            isSpell: true,
             title: sp.name,
             badge: lvl,
             badgeCls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35',
@@ -299,13 +288,14 @@ export default function GeneralResourcesColumn({
             preview: (sp.description || '').slice(0, 120),
             toModuleResource: () => ({
               type: 'item',
-              title: sp.name,
-              itemCategory: `Conjuro (${lvl})`,
+              subtype: 'consumable',
+              title: `Pergamino de ${sp.name}`,
+              itemCategory: `Pergamino (${lvl})`,
               content: [
                 [sp.school, sp.castingTime, sp.range, sp.duration].filter(Boolean).join(' · '),
                 sp.description || '',
               ].filter(Boolean).join('\n\n'),
-              tags: [sp.school, lvl].filter(Boolean).join(', '),
+              tags: [sp.school, lvl, 'Pergamino'].filter(Boolean).join(', '),
               sourceCompendiumId: `spell:${sp.name}`,
             }),
           };
@@ -315,6 +305,12 @@ export default function GeneralResourcesColumn({
     if (category === 'maps') {
       return (customCollection || [])
         .filter(r => r.type === 'map' && matchesSearch(r))
+        .map(mapCustomEntryToCard);
+    }
+
+    if (category === 'hazards') {
+      return (customCollection || [])
+        .filter(r => r.type === 'hazard' && matchesSearch(r))
         .map(mapCustomEntryToCard);
     }
 
@@ -331,12 +327,13 @@ export default function GeneralResourcesColumn({
     }
 
     return [];
-  }, [category, shopSection, shopSubcat, search, monstersData, magicData, spellsData, customCollection, localThumbs]);
+  }, [category, itemSubTab, shopSubcat, search, monstersData, magicData, spellsData, customCollection, localThumbs]);
 
   const visibleItems = items.slice(0, limit);
 
   const handleQuickCreate = (opt) => {
     setCategory(opt.targetCategory);
+    if (opt.targetCategory === 'items') setItemSubTab('custom');
     onCreateGeneralResource?.(opt.type);
   };
 
@@ -358,7 +355,7 @@ export default function GeneralResourcesColumn({
           </span>
         </div>
 
-        {/* Quick create buttons in General Resources */}
+        {/* Quick create buttons (exact 5 unified D&D 5.5 types) */}
         {onCreateGeneralResource && (
           <div className="flex flex-wrap gap-1">
             {CREATE_OPTIONS.map(opt => (
@@ -376,7 +373,7 @@ export default function GeneralResourcesColumn({
           </div>
         )}
 
-        {/* Clear category pills */}
+        {/* Category pills */}
         <div className="flex flex-wrap gap-1">
           {GENERAL_CATEGORIES.map(c => (
             <button
@@ -386,6 +383,8 @@ export default function GeneralResourcesColumn({
               className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md transition-colors flex items-center gap-1 border ${
                 category === c.id
                   ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/60'
+                  : c.compendium
+                  ? 'bg-[#f4ebd8] text-[#5c3317] border-[#8b6914]/40 hover:bg-[#e8d4a8]'
                   : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
               }`}
             >
@@ -395,51 +394,58 @@ export default function GeneralResourcesColumn({
           ))}
         </div>
 
-        {/* Shop sub-filters (matching ShopModal: Objetos / Servicios + exact subcategories + Modo Mercader) */}
-        {category === 'shop' && (
+        {/* Bestiario Option A hint */}
+        {category === 'monsters' && (
+          <div className="text-[10px] text-[#6b4c2a] bg-[#faf4e8]/80 border border-[#8b6914]/25 rounded-lg px-2 py-1 flex items-center gap-1.5">
+            <i className="ph-bold ph-skull text-[#7a1c1c] flex-shrink-0"></i>
+            <span>Crea directo un <strong>Enemigo</strong> o <strong>Jefe</strong> real (con PV, CA, ataques y peana) en Entidades.</span>
+          </div>
+        )}
+
+        {/* Unified Objetos sub-tabs: Equipo / Servicios / Mágicos / Propios */}
+        {category === 'items' && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#8b6914]/20">
             <div className="inline-flex rounded-lg border border-[#8b6914]/30 overflow-hidden bg-[#faf4e8]">
-              <button
-                type="button"
-                onClick={() => { setShopSection('items'); setShopSubcat(''); }}
-                className={`text-[10px] font-bold px-2 py-1 transition-colors ${
-                  shopSection === 'items'
-                    ? 'bg-[#8b6914] text-[#faf4e8]'
-                    : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                }`}
-              >
-                Objetos ({SHOP_ITEMS.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShopSection('services'); setShopSubcat(''); }}
-                className={`text-[10px] font-bold px-2 py-1 transition-colors ${
-                  shopSection === 'services'
-                    ? 'bg-[#8b6914] text-[#faf4e8]'
-                    : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                }`}
-              >
-                Servicios ({SERVICES.length})
-              </button>
+              {[
+                { id: 'gear',     label: 'Equipo'    },
+                { id: 'services', label: 'Servicios' },
+                { id: 'magic',    label: 'Mágicos'   },
+                { id: 'custom',   label: 'Propios'   },
+              ].map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => { setItemSubTab(t.id); setShopSubcat(''); }}
+                  className={`text-[10px] font-bold px-2 py-1 transition-colors ${
+                    itemSubTab === t.id
+                      ? 'bg-[#8b6914] text-[#faf4e8]'
+                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
 
-            <select
-              value={shopSubcat}
-              onChange={e => setShopSubcat(e.target.value)}
-              className="flex-1 min-w-[120px] text-[10.5px] font-semibold bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
-            >
-              <option value="">Todas las categorías</option>
-              {(shopSection === 'services' ? ALL_SHOP_SERVICE_CATS : ALL_SHOP_ITEM_CATS).map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
+            {(itemSubTab === 'gear' || itemSubTab === 'services') && (
+              <select
+                value={shopSubcat}
+                onChange={e => setShopSubcat(e.target.value)}
+                className="flex-1 min-w-[110px] text-[10.5px] font-semibold bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
+              >
+                <option value="">Todas las categorías</option>
+                {(itemSubTab === 'services' ? ALL_SHOP_SERVICE_CATS : ALL_SHOP_ITEM_CATS).map(cat => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            )}
 
             {onOpenShop && (
               <button
                 type="button"
                 onClick={onOpenShop}
                 className="text-[10px] font-bold px-2 py-1 rounded-lg bg-[#3d2512] hover:bg-[#5c3317] text-[#f2c96d] border border-[#d4a84b]/40 transition-colors flex items-center gap-1"
-                title="Abrir modo Mercader (ajustar precios por actitud y cobrar directo a un PJ o al grupo)"
+                title="Abrir modo Mercader rápido"
               >
                 <i className="ph-bold ph-coins text-xs"></i>
                 <span>Mercader</span>
@@ -481,11 +487,11 @@ export default function GeneralResourcesColumn({
           <div className="p-6 text-center">
             <i className="ph-bold ph-books text-2xl text-[#8b6914]/50 mb-1 block"></i>
             <p className="text-xs text-[#6b4c2a]">
-              {['maps', 'descriptions', 'encounters'].includes(category)
+              {['maps', 'hazards', 'descriptions', 'encounters'].includes(category)
                 ? 'Aún no tienes recursos propios en esta categoría.'
                 : 'Sin resultados para esta búsqueda.'}
             </p>
-            {['maps', 'descriptions', 'encounters'].includes(category) && (
+            {['maps', 'hazards', 'descriptions', 'encounters'].includes(category) && (
               <p className="text-[10px] text-[#8b6914] mt-1">
                 Crea uno con los botones de arriba o guarda una copia desde Recursos del Módulo.
               </p>
@@ -494,7 +500,7 @@ export default function GeneralResourcesColumn({
         ) : (
           <>
             {visibleItems.map(item => {
-              const inModule = moduleSourceIds.has(item.sourceId);
+              const inModule = !item.isMonster && moduleSourceIds.has(item.sourceId);
               return (
                 <div
                   key={item.key}
@@ -544,15 +550,39 @@ export default function GeneralResourcesColumn({
                   </div>
 
                   <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onAddToModule(item.toModuleResource())}
-                      className="text-[10px] font-bold px-2 py-1.5 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors flex items-center gap-1 shadow-sm"
-                      title="Añadir copia a Recursos del Módulo"
-                    >
-                      <span>Módulo</span>
-                      <i className="ph-bold ph-arrow-right text-[10px]"></i>
-                    </button>
+                    {item.isMonster ? (
+                      <div className="flex flex-col gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onInstantiateMonster?.(item.rawMonster, 'enemy')}
+                          className="text-[9.5px] font-bold px-2 py-1 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1414] text-[#faf4e8] transition-colors flex items-center gap-1 shadow-sm"
+                          title="Crear como Enemigo activo en Entidades (listo para Sesiones y VTT)"
+                        >
+                          <i className="ph-bold ph-skull text-[10px]"></i>
+                          <span>+ Enemigo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onInstantiateMonster?.(item.rawMonster, 'boss')}
+                          className="text-[9.5px] font-bold px-2 py-1 rounded-lg bg-[#4a1c6b] hover:bg-[#361350] text-[#faf4e8] transition-colors flex items-center gap-1 shadow-sm"
+                          title="Crear como Jefe (Boss) activo en Entidades"
+                        >
+                          <i className="ph-bold ph-crown-simple text-[10px]"></i>
+                          <span>+ Jefe</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onAddToModule(item.toModuleResource())}
+                        className="text-[10px] font-bold px-2 py-1.5 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors flex items-center gap-1 shadow-sm"
+                        title={item.isSpell ? 'Añadir como Pergamino de Conjuro a Recursos del Módulo' : 'Añadir copia a Recursos del Módulo'}
+                      >
+                        <span>{item.isSpell ? 'Pergamino' : 'Módulo'}</span>
+                        <i className="ph-bold ph-arrow-right text-[10px]"></i>
+                      </button>
+                    )}
+
                     {item.isCustom && item.collectionId && (
                       <div className="flex items-center gap-0.5">
                         {onEditGeneralResource && (

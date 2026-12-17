@@ -16,19 +16,38 @@ const MODULES_UPDATED_EVENT = 'dnd-modules-updated';
 const today = () => new Date().toISOString().split('T')[0];
 
 export const RESOURCE_TYPES = [
-  { id: 'map',         label: 'Mapa / Plano', icon: 'ph-map-trifold', badgeCls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
-  { id: 'description', label: 'Descripción',  icon: 'ph-scroll',      badgeCls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
-  { id: 'monster',     label: 'Monstruo',     icon: 'ph-skull',       badgeCls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35' },
-  { id: 'item',        label: 'Objeto / Equipo', icon: 'ph-backpack', badgeCls: 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/35' },
-  { id: 'encounter',   label: 'Encuentro',    icon: 'ph-swords',      badgeCls: 'bg-[#7a3c10]/15 text-[#7a3c10] border-[#7a3c10]/35' },
-  { id: 'character',   label: 'Personaje',    icon: 'ph-user-circle', badgeCls: 'bg-[#4a1c6b]/15 text-[#4a1c6b] border-[#4a1c6b]/35' },
+  { id: 'map',         label: 'Mapa / Escenario', icon: 'ph-map-trifold',     badgeCls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
+  { id: 'item',        label: 'Objeto / Tesoro',  icon: 'ph-backpack',        badgeCls: 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/35' },
+  { id: 'hazard',      label: 'Peligro / Trampa', icon: 'ph-warning-octagon', badgeCls: 'bg-[#9b1c1c]/15 text-[#9b1c1c] border-[#9b1c1c]/35' },
+  { id: 'description', label: 'Lore / Pista',     icon: 'ph-scroll',          badgeCls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
+  { id: 'encounter',   label: 'Encuentro',        icon: 'ph-swords',          badgeCls: 'bg-[#7a3c10]/15 text-[#7a3c10] border-[#7a3c10]/35' },
+  // Legacy types kept for backward-compatible rendering of older saved modules
+  { id: 'monster',     label: 'Monstruo (Legado)',icon: 'ph-skull',           badgeCls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35', legacy: true },
+  { id: 'character',   label: 'Personaje',        icon: 'ph-user-circle',     badgeCls: 'bg-[#4a1c6b]/15 text-[#4a1c6b] border-[#4a1c6b]/35', legacy: true },
+];
+
+// The 5 unified D&D 5.5 (2024) resource types shared across General, Module, and Session containers
+export const MODULE_RESOURCE_TYPES = RESOURCE_TYPES.filter(t => !t.legacy);
+
+export const ITEM_SUBTYPES = [
+  { id: 'gear',       label: 'Equipo y Servicios' },
+  { id: 'magic',      label: 'Objeto Mágico' },
+  { id: 'consumable', label: 'Consumible / Pergamino' },
+  { id: 'treasure',   label: 'Tesoro / Arte' },
+];
+
+export const HAZARD_SUBTYPES = [
+  { id: 'trap_mech',     label: 'Trampa mecánica' },
+  { id: 'trap_magic',    label: 'Trampa mágica' },
+  { id: 'environmental', label: 'Peligro ambiental' },
+  { id: 'puzzle',        label: 'Acertijo / Reto' },
 ];
 
 export const DESCRIPTION_SUBTYPES = [
-  { id: 'place',    label: 'Lugar' },
-  { id: 'item',     label: 'Objeto / Ítem' },
-  { id: 'trap',     label: 'Trampa / Acertijo' },
-  { id: 'document', label: 'Documento / Pista' },
+  { id: 'place',    label: 'Lugar / Ambiente' },
+  { id: 'document', label: 'Documento / Carta' },
+  { id: 'clue',     label: 'Pista / Rumor' },
+  { id: 'faction',  label: 'Facción / Historia' },
   { id: 'other',    label: 'Otro' },
 ];
 
@@ -40,13 +59,25 @@ export const CHARACTER_ATTITUDES = [
   { id: 'ally',        label: 'Aliado',       cls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
 ];
 
+// D&D 5.5 (2024 DMG) Encounter difficulty tiers
 export const ENCOUNTER_DIFFICULTIES = [
-  { id: 'easy',   label: 'Fácil',   cls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
-  { id: 'medium', label: 'Medio',   cls: 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/35' },
-  { id: 'hard',   label: 'Difícil', cls: 'bg-[#7a3c10]/15 text-[#7a3c10] border-[#7a3c10]/35' },
-  { id: 'deadly', label: 'Mortal',  cls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35' },
-  { id: 'social', label: 'Social',  cls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
+  { id: 'low',      label: 'Bajo',     cls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
+  { id: 'moderate', label: 'Moderado', cls: 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/35' },
+  { id: 'high',     label: 'Alto',     cls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35' },
+  { id: 'social',   label: 'Social',   cls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
 ];
+
+// Backward-compatible difficulty lookup (maps 2014 easy/medium/hard/deadly to 2024 tiers)
+export const ENCOUNTER_DIFFICULTY_MAP = {
+  low:      ENCOUNTER_DIFFICULTIES[0],
+  moderate: ENCOUNTER_DIFFICULTIES[1],
+  high:     ENCOUNTER_DIFFICULTIES[2],
+  social:   ENCOUNTER_DIFFICULTIES[3],
+  easy:     ENCOUNTER_DIFFICULTIES[0],
+  medium:   ENCOUNTER_DIFFICULTIES[1],
+  hard:     ENCOUNTER_DIFFICULTIES[2],
+  deadly:   ENCOUNTER_DIFFICULTIES[2],
+};
 
 export const SESSION_STATUSES = [
   { id: 'planned',     label: 'Planificada', cls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
@@ -129,22 +160,38 @@ function createEmptyModule(name = 'Nuevo Módulo') {
 
 function createEmptyResource(type = 'description') {
   const now = Date.now();
+  const defaultSubtype = type === 'item'
+    ? 'gear'
+    : type === 'hazard'
+    ? 'trap_mech'
+    : 'place';
   return {
     id: generateId(),
     type,
-    subtype: 'place',       // For 'description'
+    subtype: defaultSubtype,
     title: '',
     content: '',
     imageUrl: '',
     localImageId: null,
-    role: '',               // For 'character' (occupation / faction)
-    attitude: 'neutral',    // For 'character'
-    dialogue: '',           // For 'character' (key quotes / dialogue)
-    difficulty: 'medium',   // For 'encounter'
-    enemies: [],            // For 'encounter': [{ id, name, count, hp, ac }]
+    // Item fields (Objetos y Tesoros)
+    price: '',
+    rarity: '',
+    attunement: false,
+    itemCategory: '',
+    // Hazard / Trap fields (Peligros y Trampas - DMG 2024)
+    detectDc: '',
+    disarmDc: '',
+    damageOrEffect: '',
+    // Legacy character fields
+    role: '',
+    attitude: 'neutral',
+    dialogue: '',
+    // Encounter fields (D&D 5.5)
+    difficulty: 'moderate',
+    enemies: [],
     dmNotes: '',
     tags: '',
-    sharedWith: [],         // Ready for Phase 2 (Firebase real-time player sharing)
+    sharedWith: [],
     createdAt: now,
     updatedAt: now,
   };

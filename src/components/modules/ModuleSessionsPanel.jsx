@@ -6,12 +6,17 @@ import TokenAvatar from '../TokenAvatar.jsx';
 import ResourceShareBar from './ResourceShareBar.jsx';
 import SessionResourceAddModal from './SessionResourceAddModal.jsx';
 import QuickGiveItemModal from './QuickGiveItemModal.jsx';
+import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
 import {
   RESOURCE_TYPES,
+  MODULE_RESOURCE_TYPES,
   SESSION_STATUSES,
   SCENE_TEMPLATES,
   DESCRIPTION_SUBTYPES,
+  HAZARD_SUBTYPES,
+  ITEM_SUBTYPES,
   ENCOUNTER_DIFFICULTIES,
+  ENCOUNTER_DIFFICULTY_MAP,
 } from '../../hooks/useModules.js';
 
 function formatDurationTotal(minutes) {
@@ -24,18 +29,20 @@ function formatDurationTotal(minutes) {
   return `${h}h ${m}m`;
 }
 
-const MODULE_TYPES = RESOURCE_TYPES.filter(t => t.id !== 'character');
+const MODULE_TYPES = MODULE_RESOURCE_TYPES;
 const TYPE_META = Object.fromEntries(RESOURCE_TYPES.map(t => [t.id, t]));
 const STATUS_META = Object.fromEntries(SESSION_STATUSES.map(s => [s.id, s]));
 const SUBTYPE_META = Object.fromEntries(DESCRIPTION_SUBTYPES.map(s => [s.id, s]));
-const DIFFICULTY_META = Object.fromEntries(ENCOUNTER_DIFFICULTIES.map(d => [d.id, d]));
+const HAZARD_SUBTYPE_META = Object.fromEntries(HAZARD_SUBTYPES.map(s => [s.id, s]));
+const ITEM_SUBTYPE_META = Object.fromEntries(ITEM_SUBTYPES.map(s => [s.id, s]));
+const DIFFICULTY_META = ENCOUNTER_DIFFICULTY_MAP;
 
 const RESOURCE_ACCORDIONS = [
-  { id: 'map',         label: 'Mapas / Escenarios',     icon: 'ph-map-trifold', accentBorder: 'border-l-[#22c55e]', iconCls: 'text-[#1a5c2a]' },
-  { id: 'description', label: 'Descripciones y Pistas', icon: 'ph-scroll',      accentBorder: 'border-l-[#3b82f6]', iconCls: 'text-[#1a3a6b]' },
-  { id: 'item',        label: 'Objetos / Menú / Tienda',icon: 'ph-backpack',    accentBorder: 'border-l-[#d4a84b]', iconCls: 'text-[#8b6914]' },
-  { id: 'monster',     label: 'Monstruos',              icon: 'ph-skull',       accentBorder: 'border-l-[#ef4444]', iconCls: 'text-[#7a1c1c]' },
-  { id: 'encounter',   label: 'Encuentros',             icon: 'ph-swords',      accentBorder: 'border-l-[#f97316]', iconCls: 'text-[#9a3412]' },
+  { id: 'map',         label: 'Mapas y Escenarios', icon: 'ph-map-trifold',     accentBorder: 'border-l-[#22c55e]', iconCls: 'text-[#1a5c2a]' },
+  { id: 'item',        label: 'Objetos y Tesoros',  icon: 'ph-backpack',        accentBorder: 'border-l-[#d4a84b]', iconCls: 'text-[#8b6914]' },
+  { id: 'hazard',      label: 'Peligros y Trampas', icon: 'ph-warning-octagon', accentBorder: 'border-l-[#ef4444]', iconCls: 'text-[#9b1c1c]' },
+  { id: 'description', label: 'Lore, Pistas y Docs',icon: 'ph-scroll',          accentBorder: 'border-l-[#3b82f6]', iconCls: 'text-[#1a3a6b]' },
+  { id: 'encounter',   label: 'Encuentros',         icon: 'ph-swords',          accentBorder: 'border-l-[#f97316]', iconCls: 'text-[#9a3412]' },
 ];
 
 const CREATURE_ACCORDIONS = [
@@ -1069,6 +1076,7 @@ export default function ModuleSessionsPanel({
                   const blockMaps = blockResources.filter(r => r.type === 'map');
                   const blockDescriptions = blockResources.filter(r => r.type === 'description');
                   const blockItems = blockResources.filter(r => r.type === 'item');
+                  const blockHazards = blockResources.filter(r => r.type === 'hazard');
                   const blockMonsters = blockResources.filter(r => r.type === 'monster');
                   const blockEncounters = blockResources.filter(r => r.type === 'encounter');
                   const isEmptyBlock = blockResources.length === 0 && blockCreatures.length === 0;
@@ -1416,6 +1424,62 @@ export default function ModuleSessionsPanel({
                                     </div>
                                   );
                                 })}
+                              </div>
+                            )}
+
+                            {/* Peligros y Trampas (DMG 2024) */}
+                            {blockHazards.length > 0 && (
+                              <div className="space-y-1.5">
+                                <div className="text-[9.5px] uppercase font-bold text-[#9b1c1c] flex items-center gap-1">
+                                  <i className="ph-bold ph-warning-octagon"></i>
+                                  <span>Peligros y Trampas ({blockHazards.length})</span>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {blockHazards.map(hz => (
+                                    <div
+                                      key={hz.id}
+                                      className="p-2.5 rounded-lg bg-[#7a1c1c]/8 border border-[#9b1c1c]/35 flex flex-col gap-1"
+                                    >
+                                      <div className="flex items-start justify-between gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewResourceId(hz.id)}
+                                          className="font-bold text-xs text-[#2c1a0e] hover:text-[#9b1c1c] text-left truncate"
+                                        >
+                                          {hz.title || 'Peligro / Trampa'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => onToggleSceneResource?.(module.id, selected.id, sc.id, hz.id)}
+                                          className="text-[#a08060] hover:text-[#7a1c1c]"
+                                          title="Quitar de este bloque"
+                                        >
+                                          <i className="ph-bold ph-x text-xs"></i>
+                                        </button>
+                                      </div>
+                                      <div className="flex flex-wrap gap-1 text-[9.5px] font-bold">
+                                        {hz.detectDc && (
+                                          <span className="px-1.5 py-0.5 rounded bg-[#faf4e8] border border-[#9b1c1c]/30 text-[#9b1c1c]">
+                                            Detectar CD {hz.detectDc}
+                                          </span>
+                                        )}
+                                        {hz.disarmDc && (
+                                          <span className="px-1.5 py-0.5 rounded bg-[#faf4e8] border border-[#8b6914]/35 text-[#6b4c2a]">
+                                            Desarme/Salv. {hz.disarmDc}
+                                          </span>
+                                        )}
+                                        {hz.damageOrEffect && (
+                                          <span className="px-1.5 py-0.5 rounded bg-[#9b1c1c]/15 text-[#7a1c1c]">
+                                            {hz.damageOrEffect}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {hz.content && (
+                                        <p className="text-[10.5px] text-[#6b4c2a] line-clamp-2">{hz.content}</p>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
                               </div>
                             )}
 
@@ -1839,35 +1903,76 @@ export default function ModuleSessionsPanel({
             </div>
 
             {editingResource.type === 'item' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Categoría</label>
+                    <input
+                      type="text"
+                      value={editingResource.itemCategory || ''}
+                      onChange={e => onUpdateResource(module.id, editingResource.id, { itemCategory: e.target.value })}
+                      placeholder="Comida, Arma, Poción..."
+                      className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Precio</label>
+                    <input
+                      type="text"
+                      value={editingResource.price || ''}
+                      onChange={e => onUpdateResource(module.id, editingResource.id, { price: e.target.value })}
+                      placeholder="Ej. 4 pc, 5 po"
+                      className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Rareza</label>
+                    <input
+                      type="text"
+                      value={editingResource.rarity || ''}
+                      onChange={e => onUpdateResource(module.id, editingResource.id, { rarity: e.target.value })}
+                      placeholder="Opcional"
+                      className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                    />
+                  </div>
+                </div>
+                <ItemWeaponStatsEditor
+                  resource={editingResource}
+                  onChange={fields => onUpdateResource?.(module.id, editingResource.id, fields)}
+                />
+              </div>
+            )}
+
+            {editingResource.type === 'hazard' && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Categoría</label>
+                  <label className="text-[9px] uppercase font-bold text-[#9b1c1c] block mb-0.5">CD Detección</label>
                   <input
                     type="text"
-                    value={editingResource.itemCategory || ''}
-                    onChange={e => onUpdateResource(module.id, editingResource.id, { itemCategory: e.target.value })}
-                    placeholder="Comida, Arma, Poción..."
-                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                    value={editingResource.detectDc || ''}
+                    onChange={e => onUpdateResource?.(module.id, editingResource.id, { detectDc: e.target.value })}
+                    placeholder="Ej. 14"
+                    className="w-full text-xs bg-white/80 border border-[#9b1c1c]/30 rounded px-2 py-1 text-[#2c1a0e]"
                   />
                 </div>
                 <div>
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Precio</label>
+                  <label className="text-[9px] uppercase font-bold text-[#9b1c1c] block mb-0.5">CD Desarme / Salvación</label>
                   <input
                     type="text"
-                    value={editingResource.price || ''}
-                    onChange={e => onUpdateResource(module.id, editingResource.id, { price: e.target.value })}
-                    placeholder="Ej. 4 pc, 5 po"
-                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                    value={editingResource.disarmDc || ''}
+                    onChange={e => onUpdateResource?.(module.id, editingResource.id, { disarmDc: e.target.value })}
+                    placeholder="Ej. DES 15"
+                    className="w-full text-xs bg-white/80 border border-[#9b1c1c]/30 rounded px-2 py-1 text-[#2c1a0e]"
                   />
                 </div>
                 <div>
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Rareza</label>
+                  <label className="text-[9px] uppercase font-bold text-[#9b1c1c] block mb-0.5">Daño / Efecto</label>
                   <input
                     type="text"
-                    value={editingResource.rarity || ''}
-                    onChange={e => onUpdateResource(module.id, editingResource.id, { rarity: e.target.value })}
-                    placeholder="Opcional"
-                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                    value={editingResource.damageOrEffect || ''}
+                    onChange={e => onUpdateResource?.(module.id, editingResource.id, { damageOrEffect: e.target.value })}
+                    placeholder="Ej. 2d10 perforante"
+                    className="w-full text-xs bg-white/80 border border-[#9b1c1c]/30 rounded px-2 py-1 text-[#2c1a0e]"
                   />
                 </div>
               </div>

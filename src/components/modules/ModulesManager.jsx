@@ -308,6 +308,7 @@ export default function ModulesManager({
               onLaunchEncounterToCombat={onLaunchEncounterToCombat}
               entityRosterView={entityRosterView}
               onOpenShop={onOpenShop}
+              onCreateCombatCreature={onCreateCombatPlayer}
               onOpenAddEntity={onCreateCombatPlayer ? () => setShowAddEntityModal(true) : null}
               onOpenCharCreator={onCreateCombatPlayer ? () => setShowCharCreatorModal(true) : null}
             />
