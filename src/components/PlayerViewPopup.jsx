@@ -3,6 +3,7 @@ import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
 import { PlayerRequestModal } from './PlayerRequestModal.jsx';
+import VttGameLogTab from './vtt/VttGameLogTab.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
@@ -16,8 +17,9 @@ const POPUP_TABS = [
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
   { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
   { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'             },
+  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'          },
+  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
 ];
 
 function HpBar({ currentHp, maxHp }) {
@@ -35,6 +37,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
     loading, error, ended,
     myCreature, canEdit,
     combatInfo,
+    rollLog,
     myRequests,
     updateMyCreature,
     appendRoll,
@@ -558,7 +561,18 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
 
           {activeTab && (
             <div className="px-3 pb-3">
-              <ExpandableDetails
+              {activeTab === 'chat' ? (
+                <div className="h-[360px] rounded-xl overflow-hidden border border-[#8b6914]/30 mt-2">
+                  <VttGameLogTab
+                    entries={rollLog}
+                    senderName={myCreature.name}
+                    isPlayer={true}
+                    currentCreature={myCreature}
+                    onSendEntry={appendRoll}
+                  />
+                </div>
+              ) : (
+                <ExpandableDetails
                 creature={myCreature}
                 activeTab={activeTab}
                 readOnly={!canEdit}
@@ -609,8 +623,9 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
                   const nextQty = Math.max(0, Math.min(curQty, Number(value) || 0));
                   upd({ items: (myCreature.items || []).map(i => i.id === itemId ? { ...i, quantity: nextQty } : i) });
                 }}
-                onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
-              />
+                  onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
+                />
+              )}
             </div>
           )}
         </div>

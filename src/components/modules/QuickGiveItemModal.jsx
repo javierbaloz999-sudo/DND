@@ -51,9 +51,14 @@ export default function QuickGiveItemModal({
 
   useEffect(() => {
     if (!priceTouched && unitCp > 0) {
-      setPriceInput(formatCopperReadable(unitCp * Math.max(1, Number(qty) || 1)));
+      const rawCp = unitCp * Math.max(1, Number(qty) || 1);
+      const discount = Number(haggleResult?.discountPct) || 0;
+      const nextCp = discount > 0
+        ? Math.max(1, Math.round(rawCp * (1 - discount / 100)))
+        : rawCp;
+      setPriceInput(formatCopperReadable(nextCp));
     }
-  }, [qty, unitCp, priceTouched]);
+  }, [qty, unitCp, priceTouched, haggleResult?.discountPct]);
 
   useEffect(() => {
     if (target && target !== 'party') {
@@ -69,7 +74,7 @@ export default function QuickGiveItemModal({
     setPendingRequestId(null);
     if (match.newCp > 0) {
       setIsFree(false);
-      setPriceTouched(true);
+      setPriceTouched(false);
       setPriceInput(formatCopperReadable(match.newCp));
     }
     setHaggleResult({
@@ -161,7 +166,7 @@ export default function QuickGiveItemModal({
 
       if (nextCp > 0) {
         setIsFree(false);
-        setPriceTouched(true);
+        setPriceTouched(false);
         setPriceInput(newPriceStr);
       }
 
@@ -623,9 +628,21 @@ export default function QuickGiveItemModal({
           >
             <i className={`ph-bold ${!isFree ? 'ph-coins' : 'ph-gift'} text-sm`}></i>
             <span>
-              {!isFree
-                ? `Cobrar ${finalTotalCp > 0 ? formatCopperReadable(finalTotalCp) : ''} y entregar`
-                : 'Entregar gratis'}
+              {(() => {
+                const isPartyTarget = target === 'party';
+                const targetName = isPartyTarget
+                  ? 'Tesorería'
+                  : (players.find(p => p.id === target)?.name || 'PJ');
+                const pricePart = finalTotalCp > 0 ? `${formatCopperReadable(finalTotalCp)} ` : '';
+                if (!isFree) {
+                  return isPartyTarget
+                    ? `Cobrar ${pricePart}y guardar en Tesorería`
+                    : `Cobrar ${pricePart}y entregar a ${targetName}`;
+                }
+                return isPartyTarget
+                  ? 'Guardar gratis en Tesorería'
+                  : `Entregar gratis a ${targetName}`;
+              })()}
             </span>
           </button>
         </div>

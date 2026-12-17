@@ -276,8 +276,8 @@ export default function VttGameLogTab({
                   key={`${entry.id || entry.ts || idx}_${idx}`}
                   className={`rounded-xl border-2 p-2.5 text-xs space-y-2 ${
                     resolvedResult
-                      ? (isPlayer ? 'bg-[#f4efe4] border-[#8b6914]/35 text-[#2c1a0e]' : 'bg-[#1c140c] border-[#8b6914]/35 text-[#f2e0b6]')
-                      : (isPlayer ? 'bg-[#fffbeb] border-[#d4a84b] text-[#2c1a0e] shadow-sm' : 'bg-[#2a1d0c] border-[#d4a84b]/70 text-[#f2e0b6]')
+                      ? (isPlayer ? 'bg-[#f0e6cc] border-[#8b6914]/40 text-[#2c1a0e]' : 'bg-[#1c140c] border-[#8b6914]/35 text-[#f2e0b6]')
+                      : (isPlayer ? 'bg-[#faf4e8] border-[#d4a84b] text-[#2c1a0e] shadow-sm' : 'bg-[#2a1d0c] border-[#d4a84b]/70 text-[#f2e0b6]')
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -353,8 +353,8 @@ export default function VttGameLogTab({
                   key={`${entry.id || entry.ts || idx}_${idx}`}
                   className={`rounded-xl border p-2.5 text-xs space-y-1.5 ${
                     hasDiscount
-                      ? (isPlayer ? 'bg-[#ecfdf5] border-[#2e6b3e]/45 text-[#14532d]' : 'bg-[#112418] border-[#2e6b3e]/60 text-[#dcfce7]')
-                      : (isPlayer ? 'bg-[#fef2f2] border-[#9b1c1c]/40 text-[#7f1d1d]' : 'bg-[#2a1212]/90 border-[#9b1c1c]/55 text-[#fecaca]')
+                      ? (isPlayer ? 'bg-[#2e6b3e]/15 border-[#2e6b3e]/55 text-[#2c1a0e]' : 'bg-[#112418] border-[#2e6b3e]/60 text-[#dcfce7]')
+                      : (isPlayer ? 'bg-[#7a1c1c]/15 border-[#9b1c1c]/50 text-[#2c1a0e]' : 'bg-[#2a1212]/90 border-[#9b1c1c]/55 text-[#fecaca]')
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
