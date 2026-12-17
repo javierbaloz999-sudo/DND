@@ -1,0 +1,1433 @@
+[
+  {
+    "enName": "Club",
+    "name": "Garrote",
+    "category": "Arma",
+    "value": 0.1,
+    "price": "1 pp",
+    "weight": 2,
+    "desc": "Un robusto palo de madera forma un simple, pero eficaz, garrote. Estas armas se utilizan para aporrear a los enemigos, magullando la carne y rompiendo los huesos."
+  },
+  {
+    "enName": "Dagger",
+    "name": "Daga",
+    "category": "Arma",
+    "value": 2,
+    "price": "2 po",
+    "weight": 1,
+    "desc": "Una corta hoja de metal montada en una pequeña empuñadura y una guarda cruzada. La daga es un arma secundaria eficaz para los guerreros curtidos o una hoja oculta para asesinos y ladrones."
+  },
+  {
+    "enName": "Greatclub",
+    "name": "Garrote grande",
+    "category": "Arma",
+    "value": 0.2,
+    "price": "2 pp",
+    "weight": 10,
+    "desc": "Una versión más grande del garrote común, un enorme palo de madera con un gran nudo de madera en el extremo que inflige un terrible daño contundente a los desafortunados enemigos."
+  },
+  {
+    "enName": "Handaxe",
+    "name": "Hacha de mano",
+    "category": "Arma",
+    "value": 5,
+    "price": "5 po",
+    "weight": 2,
+    "desc": "Esta hacha de una mano es ligera y equilibrada para lanzarla sin dejar de ser útil en el combate cuerpo a cuerpo."
+  },
+  {
+    "enName": "Javelin",
+    "name": "Jabalina",
+    "category": "Arma",
+    "value": 0.5,
+    "price": "5 pp",
+    "weight": 2,
+    "desc": "Esta lanza ligera y flexible está diseñada para ser lanzada, pero es lo suficientemente versátil como para ser utilizada también en el combate cuerpo a cuerpo."
+  },
+  {
+    "enName": "Light hammer",
+    "name": "Martillo ligero",
+    "category": "Arma",
+    "value": 2,
+    "price": "2 po",
+    "weight": 2,
+    "desc": "Este robusto martillo es lo suficientemente pequeño como para ser blandido ágilmente o usado en combinación con otra arma."
+  },
+  {
+    "enName": "Mace",
+    "name": "Maza",
+    "category": "Arma",
+    "value": 5,
+    "price": "5 po",
+    "weight": 4,
+    "desc": "Una pesada arma contundente montada sobre un mango de metal. La cabeza tiene pinchos y cuchillas diseñadas para perforar la armadura y destrozar los huesos."
+  },
+  {
+    "enName": "Quarterstaff",
+    "name": "Bastón",
+    "category": "Arma",
+    "value": 0.2,
+    "price": "2 pp",
+    "weight": 4,
+    "desc": "Un grueso palo de madera envuelto con una firme empuñadura hace que sea un arma muy funcional, además de un robusto bastón para caminar."
+  },
+  {
+    "enName": "Sickle",
+    "name": "Hoz",
+    "category": "Arma",
+    "value": 1,
+    "price": "1 po",
+    "weight": 2,
+    "desc": "Una cuchilla con forma de gancho montada sobre un mango corto, lo suficientemente ligera como para manejarla con una sola mano para segar cultivos o enemigos."
+  },
+  {
+    "enName": "Spear",
+    "name": "Lanza",
+    "category": "Arma",
+    "value": 1,
+    "price": "1 po",
+    "weight": 3,
+    "desc": "Con una punta de acero reluciente sobre un robusto mango de madera, la lanza puede blandirse con una o dos manos y puede atravesar la armadura más pesada con una fuerza mortal."
+  },
+  {
+    "enName": "Dart",
+    "name": "Dardo",
+    "category": "Arma",
+    "value": 0.05,
+    "price": "5 pc",
+    "weight": 0.25,
+    "desc": "Pequeño instrumento arrojadizo fabricado con un asta corta de madera y plumas cruzadas con una punta afilada de madera o metal. Los dardos pueden lanzarse con la fuerza suficiente para perforar la piel."
+  },
+  {
+    "enName": "Shortbow",
+    "name": "Arco corto",
+    "category": "Arma",
+    "value": 25,
+    "price": "25 po",
+    "weight": 2,
+    "desc": "Este arco a dos manos es algo más pequeño que la variante tradicional del arco largo, lo que lo hace muy adecuado para ataques rápidos en movimiento o montado a caballo."
+  },
+  {
+    "enName": "Sling",
+    "name": "Honda",
+    "category": "Arma",
+    "value": 0.1,
+    "price": "1 pp",
+    "weight": 0,
+    "desc": "Una tira de cuero flexible fijado a un mango de madera que es capaz de arrojar rocas o balas de metal con una velocidad mortal."
+  },
+  {
+    "enName": "Battleaxe",
+    "name": "Hacha de guerra",
+    "category": "Arma",
+    "value": 10,
+    "price": "10 po",
+    "weight": 4,
+    "desc": "Una robusta hoja de media luna montada sobre un grueso mango envuelto en una firme empuñadura. Esta hacha es lo suficientemente grande como para ser empuñada a dos manos y está adornada con pinchos en el reverso de la hoja y en la parte superior del asta."
+  },
+  {
+    "enName": "Flail",
+    "name": "Flagelo",
+    "category": "Arma",
+    "value": 10,
+    "price": "10 po",
+    "weight": 2,
+    "desc": "Un conjunto de bolas con púas unidas a un robusto mango de madera. El mayal inflige un daño devastador al girar en un arco mortal."
+  },
+  {
+    "enName": "Glaive",
+    "name": "Guja",
+    "category": "Arma",
+    "value": 20,
+    "price": "20 po",
+    "weight": 6,
+    "desc": "Una hoja de media luna montada en el extremo de un largo mango de metal. Esta arma de asta proporciona la capacidad de atacar con una eficacia mortal desde una mayor distancia que las típicas armas de cuerpo a cuerpo."
+  },
+  {
+    "enName": "Greataxe",
+    "name": "Hacha a dos manos",
+    "category": "Arma",
+    "value": 30,
+    "price": "30 po",
+    "weight": 7,
+    "desc": "Esta enorme hacha cuenta con dos hojas gemelas en forma de media luna montadas a ambos lados de un largo mango con púas. Está diseñada para ser blandida a dos manos y partir a los enemigos en dos."
+  },
+  {
+    "enName": "Greatsword",
+    "name": "Espadón",
+    "category": "Arma",
+    "value": 50,
+    "price": "50 po",
+    "weight": 6,
+    "desc": "Una poderosa espada a dos manos de más de metro y medio de largo y casi diez centímetros de ancho. Esta arma requiere un gran entrenamiento marcial, pero los que dominan su uso se convierten en extraordinarios guerreros."
+  },
+  {
+    "enName": "Halberd",
+    "name": "Alabarda",
+    "category": "Arma",
+    "value": 20,
+    "price": "20 po",
+    "weight": 6,
+    "desc": "La alabarda, un asta de metal con punta de lanza acompañada de una hoja de media luna, es un arma defensiva resistente que permite al guerrero rechazar a los enemigos utilizando el alcance del asta para atacar desde una distancia segura."
+  },
+  {
+    "enName": "Lance",
+    "name": "Lanza de caballería",
+    "category": "Arma",
+    "value": 10,
+    "price": "10 po",
+    "weight": 6,
+    "desc": "Una punta de acero brillante que perfora las defensas del enemigo más resistente, impulsada por la fuerza de un corcel al galope. Aunque es más adecuada para el combate a caballo, la lanza puede tener un efecto letal a pie en las manos adecuadas.\nEspecial. Tienes desventaja cuando usas una lanza para atacar a un objetivo a menos de 5 pies de ti. Además, una lanza requiere dos manos para empuñar cuando no estás montado."
+  },
+  {
+    "enName": "Longsword",
+    "name": "Espada larga",
+    "category": "Arma",
+    "value": 15,
+    "price": "15 po",
+    "weight": 3,
+    "desc": "Una hoja larga y recta diseñada para asestar tajos a los enemigos. La espada larga es un arma muy versátil que también puede blandirse a dos manos para dar golpes más demoledores."
+  },
+  {
+    "enName": "Maul",
+    "name": "Maza a dos manos",
+    "category": "Arma",
+    "value": 10,
+    "price": "10 po",
+    "weight": 10,
+    "desc": "Esta pesada maza a dos manos aplasta el metal y el hueso con una fuerza demoledora."
+  },
+  {
+    "enName": "Morningstar",
+    "name": "Lucero del alba",
+    "category": "Arma",
+    "value": 15,
+    "price": "15 po",
+    "weight": 4,
+    "desc": "Una esfera de metal con pinchos montada en el extremo de un robusto mango, hace que sea un arma mortal que puede perforar la armadura y la carne por igual."
+  },
+  {
+    "enName": "Pike",
+    "name": "Pica",
+    "category": "Arma",
+    "value": 5,
+    "price": "5 po",
+    "weight": 18,
+    "desc": "Una robusta hoja montada en el extremo de un largo mango de metal. Diseñada como arma defensiva con un alcance considerable para rechazar y amenazar a los enemigos."
+  },
+  {
+    "enName": "Rapier",
+    "name": "Estoque",
+    "category": "Arma",
+    "value": 25,
+    "price": "25 po",
+    "weight": 2,
+    "desc": "Una fina hoja de metal flexible, ligera pero de gran alcance, diseñada para realizar rápidos ataques en los puntos débiles de las defensas enemigas con la mayor rapidez."
+  },
+  {
+    "enName": "Scimitar",
+    "name": "Cimitarra",
+    "category": "Arma",
+    "value": 25,
+    "price": "25 po",
+    "weight": 3,
+    "desc": "Esta espada curvada es ancha cerca de la empuñadura envolvente, pero se arquea y se estrecha hacia la brillante punta."
+  },
+  {
+    "enName": "Shortsword",
+    "name": "Espada corta",
+    "category": "Arma",
+    "value": 10,
+    "price": "10 po",
+    "weight": 2,
+    "desc": "Una hoja de tamaño medio con una firme guarda cruzada y una empuñadura forrada de cuero. Un arma versátil que compensa en versatilidad lo que le falta en alcance."
+  },
+  {
+    "enName": "Trident",
+    "name": "Tridente",
+    "category": "Arma",
+    "value": 5,
+    "price": "5 po",
+    "weight": 4,
+    "desc": "Una lanza con varias puntas diseñada para empalar a un objetivo en varios lugares, inmovilizándolo. A menudo se utiliza en combinación con una red para atrapar y hostigar a los enemigos."
+  },
+  {
+    "enName": "War pick",
+    "name": "Pico de guerra",
+    "category": "Arma",
+    "value": 5,
+    "price": "5 po",
+    "weight": 2,
+    "desc": "Un brutal pico curvo montado en la parte posterior de un robusto mango, diseñado para perforar armaduras con una fuerza letal."
+  },
+  {
+    "enName": "Warhammer",
+    "name": "Martillo de guerra",
+    "category": "Arma",
+    "value": 15,
+    "price": "15 po",
+    "weight": 2,
+    "desc": "Un pesado martillo de metal capaz de ser blandido con una sola mano con un escudo o a dos manos para asestar golpes demoledores."
+  },
+  {
+    "enName": "Whip",
+    "name": "Látigo",
+    "category": "Arma",
+    "value": 2,
+    "price": "2 po",
+    "weight": 3,
+    "desc": "Un lazo tensado hecho de cuero, cuerda o cadena que puede azotar a los enemigos cercanos, causándoles laceraciones y molestándolos a distancia."
+  },
+  {
+    "enName": "Blowgun",
+    "name": "Cerbatana",
+    "category": "Arma",
+    "value": 10,
+    "price": "10 po",
+    "weight": 1,
+    "desc": "Un arma primitiva, pero mortal, muy utilizada por las tribus y los guerrilleros. Los dardos que se disparan con esta arma pueden clavarse y suministrar dosis letales de veneno."
+  },
+  {
+    "enName": "Longbow",
+    "name": "Arco largo",
+    "category": "Arma",
+    "value": 50,
+    "price": "50 po",
+    "weight": 2,
+    "desc": "Un grueso astil de madera laminada es arqueado por una cuerda tensa capaz de lanzar flechas mortales a largas distancias."
+  },
+  {
+    "enName": "Net",
+    "name": "Red",
+    "category": "Arma",
+    "value": 1,
+    "price": "1 po",
+    "weight": 3,
+    "desc": "Estas fibras de tejido grueso están reforzadas para su uso en combate para atrapar y enredar incluso a los enemigos más peligrosos, haciéndolos vulnerables al asalto con otras armas.\nEspecial. Una criatura grande o mas pequeña golpeada por una red está restringida hasta que se libera. Una red no tiene efecto sobre las criaturas que no tienen forma, o las criaturas que son enormes o más grandes. Una criatura puede usar su acción para hacer una prueba de Fuerza DC 10, liberándose a sí misma o a otra criatura a su alcance en un éxito. Hacer 5 daños cortantes a la red (CA 10) también libera a la criatura sin dañarla, terminando el efecto y destruyendo la red. Cuando usas una acción, acción de bonificación o reacción para atacar con una red, solo puedes hacer un ataque independientemente de la cantidad de ataques que normalmente haces."
+  },
+  {
+    "enName": "Padded Armor",
+    "name": "Armadura acolchada",
+    "category": "Armadura",
+    "value": 5,
+    "price": "5 po",
+    "weight": 8,
+    "desc": "La armadura acolchada está hecha de varias capas de tela guateada. La armadura acolchada ofrece un nivel de protección comparable al del cuero rígido, pero es algo menos molesto para el usuario."
+  },
+  {
+    "enName": "Leather Armor",
+    "name": "Armadura de cuero",
+    "category": "Armadura",
+    "value": 10,
+    "price": "10 po",
+    "weight": 10,
+    "desc": "Los protectores de peto y hombros de esta armadura están hechos de cuero que se ha endurecido al hervirlos en aceite. El resto de la armadura está hecha de materiales más suaves y flexibles."
+  },
+  {
+    "enName": "Studded Leather Armor",
+    "name": "Armadura de cuero tachonado",
+    "category": "Armadura",
+    "value": 45,
+    "price": "45 po",
+    "weight": 13,
+    "desc": "Hecha de cuero resistente pero flexible, la armadura de cuero tachonado está reforzada con pinchos o remaches dispuestos muy juntos"
+  },
+  {
+    "enName": "Hide Armor",
+    "name": "Armadura de pieles",
+    "category": "Armadura",
+    "value": 10,
+    "price": "10 po",
+    "weight": 12,
+    "desc": "Esta primitiva armadura está fabricada a partir de pelajes y pieles gruesas. Es común verla en tribus bárbaras, humanoides malvados y, en general, cualquiera que no disponga de las herramientas o materiales necesarios para crear una armadura mejor."
+  },
+  {
+    "enName": "Chain Shirt",
+    "name": "Camisa de malla",
+    "category": "Armadura",
+    "value": 50,
+    "price": "50 po",
+    "weight": 20,
+    "desc": "La camisa de malla está hecha de anillos de metal entrelazados y se viste entre capas de tela o cuero. Esta armadura ofrece una protección razonable para el torso y es bastante silenciosa, pues el sonido de los anillos rozándose entre ellos es apagado por las capas más exteriores."
+  },
+  {
+    "enName": "Scale Mail",
+    "name": "Cota de escamas",
+    "category": "Armadura",
+    "value": 50,
+    "price": "50 po",
+    "weight": 45,
+    "desc": "Esta armadura está compuesta de un chaquetón y unas perneras (y a veces una falda aparte) de cuero cubiertos de trozos de metal superpuestos, parecidos a las escamas de un pez. Esta cota incluye guanteletes."
+  },
+  {
+    "enName": "Breastplate",
+    "name": "Coraza",
+    "category": "Armadura",
+    "value": 400,
+    "price": "400 po",
+    "weight": 20,
+    "desc": "Esta armadura consiste en una placa de metal ajustada al pecho mediante tiras de cuero flexible. Aunque deja las extremidades relativamente expuestas ofrece buena protección para los órganos vitales sin afectar en demasía la libertad de movimientos"
+  },
+  {
+    "enName": "Half Plate Armor",
+    "name": "Media armadura",
+    "category": "Armadura",
+    "value": 750,
+    "price": "750 po",
+    "weight": 40,
+    "desc": "Esta armadura está compuesta de placas de metal forjadas para ajustarse a la forma del cuerpo y cubre la mayor parte de este. Sin embargo, no incluye protección para las piernas más allá de unas grebas sujetas con tiras de cuero."
+  },
+  {
+    "enName": "Ring Mail",
+    "name": "Cota guarnecida",
+    "category": "Armadura",
+    "value": 30,
+    "price": "30 po",
+    "weight": 40,
+    "desc": "Esta armadura está hecha de una base de cuero sobre la que se cosen pesados anillos de metal, que ayudan a reforzarla contra los golpes de espadas y hachas. La cota guarnecida es inferior a la cota de malla, por lo que solo suelen llevarla aquellos que no se pueden permitir una armadura mejor."
+  },
+  {
+    "enName": "Chain Mail",
+    "name": "Cota de malla",
+    "category": "Armadura",
+    "value": 75,
+    "price": "75 po",
+    "weight": 55,
+    "desc": "Esta armadura está fabricada a base de anillos metálicos entrelazados, que se apoyan sobre un gambesón que impide que la piel se irrite y amortigua el impacto de los golpes. Esta cota incluye los guanteletes."
+  },
+  {
+    "enName": "Splint Armor",
+    "name": "Armadura de bandas",
+    "category": "Armadura",
+    "value": 200,
+    "price": "200 po",
+    "weight": 60,
+    "desc": "Esta armadura está confeccionada a partir de estrechas bandas metálicas verticales clavadas a una capa de cuero que se viste encima de ropa acolchada. Además, las articulaciones están cubiertas por fragmentos flexibles de cota de malla."
+  },
+  {
+    "enName": "Plate Armor",
+    "name": "Armadura de placas",
+    "category": "Armadura",
+    "value": 1500,
+    "price": "1500 po",
+    "weight": 65,
+    "desc": "También llamada armadura completa, está compuesta de placas de metal enganchadas entre sí, que se ajustan a la forma del cuerpo para cubrirlo por completo. La armadura de placas incluye guanteletes, un par de resistentes botas de cuero y un yelmo con visor, y se viste encima de un gambesón. El peso de esta armadura queda distribuido por todo el cuerpo mediante numerosas tiras y hebillas."
+  },
+  {
+    "enName": "Shield",
+    "name": "Escudo",
+    "category": "Armadura",
+    "value": 10,
+    "price": "10 po",
+    "weight": 6,
+    "desc": "Un escudo está hecho de madera o metal y se lleva en una mano. Blandir un escudo aumenta tu Clase de armadura en +2. Puedes beneficiarte de solo un escudo a la vez."
+  },
+  {
+    "enName": "Abacus",
+    "name": "Ábaco",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 2,
+    "desc": "El ábaco, también llamado marco de conteo, es una herramienta de cálculo."
+  },
+  {
+    "enName": "Acid (vial)",
+    "name": "Ácido - vial",
+    "category": "Equipo",
+    "value": 25,
+    "price": "25 po",
+    "weight": 1,
+    "desc": "Como acción, puedes esparcir el contenido de este vial sobre una criatura que se encuentre a un máximo de 5 pies no lanzarlo hasta a 20 pies, rompiéndose el vial con el impacto. En ambos casos, haz un ataque a distancia contra la criatura o el objeto, tratando el ácido como un arma improvisada: si tienes éxito, el objetivo recibirá 2d6 de daño de ácido."
+  },
+  {
+    "enName": "Alms box",
+    "name": "Caja para limosnas",
+    "category": "Equipo",
+    "value": 0,
+    "price": "",
+    "weight": 0,
+    "desc": "Una caja con un hueco para el dinero y una base desmontable, utilizada principalmente por los sacerdotes y similares para recoger las limosnas."
+  },
+  {
+    "enName": "Arrow",
+    "name": "Flecha",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 1,
+    "desc": "Munición común utilizada por arcos de cualquier tipo. Estas flechas mundanas están hechas de lisas varas de madera con plumas de ganso y puntas de metal."
+  },
+  {
+    "enName": "Block of incense",
+    "name": "Bloque de incienso",
+    "category": "Equipo",
+    "value": 0,
+    "price": "",
+    "weight": 0,
+    "desc": "Utilizado a menudo por ricos y religiosos para aromatizar el ambiente con fines placenteros o rituales."
+  },
+  {
+    "enName": "Blowgun needle",
+    "name": "Dardo de cerbatana",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 1,
+    "desc": "Esta munición está diseñada para ser disparada a través de una cerbatana utilizando la fuerza de los pulmones del portador. Estas agujas suelen tener en la punta venenos mortales o incapacitantes."
+  },
+  {
+    "enName": "Censer",
+    "name": "Incensario",
+    "category": "Equipo",
+    "value": 0,
+    "price": "",
+    "weight": 0,
+    "desc": "Suele utilizarse junto con bloques de incienso para perfumar el aire."
+  },
+  {
+    "enName": "Crossbow bolt",
+    "name": "Virote de ballesta",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 1.5,
+    "desc": "Esta munición se utiliza en todos los tipos de ballestas y suele ser un astil de metal corto con una estrecha punta perforante."
+  },
+  {
+    "enName": "Sling bullet",
+    "name": "Bala de honda",
+    "category": "Equipo",
+    "value": 0.04,
+    "price": "4 pc",
+    "weight": 1.5,
+    "desc": "Guijarro endurecido de piedra, hueso o metal que puede lanzarse a gran velocidad con una honda.\n**Nota de Foundry: normalmente será imposible comprar una sola bala de honda dado que valen menos de una pieza de cobre (5 balas = 1 pc)."
+  },
+  {
+    "enName": "Amulet",
+    "name": "Amuleto",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 1,
+    "desc": "Un amuleto con la forma del símbolo del dios a través del cual un verdadero creyente puede invocar su poder y así difundir la fe.\nCanalizador mágico. Los clérigos y paladines pueden utilizar un símbolo sagrado como canalizador mágico. Para poder hacer esto, el lanzador deberá sostener el símbolo en la mano, llevarlo bien visible en alguna parte de su cuerpo o sujetar un escudo que lo tenga grabado."
+  },
+  {
+    "enName": "Crystal",
+    "name": "Cristal",
+    "category": "Equipo",
+    "value": 10,
+    "price": "10 po",
+    "weight": 1,
+    "desc": "Este talismán cristalino sirve como foco de lanzamiento de hechizos, ayudando al practicante a canalizar energías arcanas, primarias o divinas.\nCanalizador arcano. Un canalizador arcano es un objeto especial, diseñado para conducir el poder de los conjuros arcanos. Los brujos, hechiceros y magos pueden utilizar este objeto como canalizador mágico, en lugar de los componentes indicados en el conjuro."
+  },
+  {
+    "enName": "Orb",
+    "name": "Orbe",
+    "category": "Equipo",
+    "value": 20,
+    "price": "20 po",
+    "weight": 3,
+    "desc": "Este talismán esférico sirve como un foco de lanzamiento de hechizos, ayudando al practicante a canalizar energías arcanas, primarias o divinas.\nCanalizador arcano. Un canalizador arcano es un objeto especial, diseñado para conducir el poder de los conjuros arcanos. Los brujos, hechiceros y magos pueden utilizar este objeto como canalizador mágico, en lugar de los componentes indicados en el conjuro."
+  },
+  {
+    "enName": "Rod",
+    "name": "Vara",
+    "category": "Equipo",
+    "value": 10,
+    "price": "10 po",
+    "weight": 2,
+    "desc": "Una vara de hueso, piedra, metal o materiales más exóticos, tallada o diseñada de forma elaborada. Los lanzadores de conjuros utilizan estas varas para concentrar su atención y su energía arcana.\nCanalizador arcano. Un canalizador arcano es un objeto especial, diseñado para conducir el poder de los conjuros arcanos. Los brujos, hechiceros y magos pueden utilizar este objeto como canalizador mágico, en lugar de los componentes indicados en el conjuro."
+  },
+  {
+    "enName": "Staff",
+    "name": "Bastón",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 4,
+    "desc": "Un bastón nudoso o pulido de madera, hueso o materiales más exóticos como el cristal. Los lanzadores de conjuros suelen utilizar este tipo de instrumentos para potenciar su foco arcano.\nCanalizador arcano. Un canalizador arcano es un objeto especial, diseñado para conducir el poder de los conjuros arcanos. Los brujos, hechiceros y magos pueden utilizar este objeto como canalizador mágico, en lugar de los componentes indicados en el conjuro."
+  },
+  {
+    "enName": "Wand",
+    "name": "Varita",
+    "category": "Equipo",
+    "value": 10,
+    "price": "10 po",
+    "weight": 1,
+    "desc": "Un delicado utensilio de una sola mano de madera, hueso, cristal u otros materiales exóticos que se suele utilizar como foco para ayudar a lanzar conjuros arcanos.\nCanalizador arcano. Un canalizador arcano es un objeto especial, diseñado para conducir el poder de los conjuros arcanos. Los brujos, hechiceros y magos pueden utilizar este objeto como canalizador mágico, en lugar de los componentes indicados en el conjuro."
+  },
+  {
+    "enName": "Backpack",
+    "name": "Mochila",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 5,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puede atar objetos, como un saco de dormir o un rollo de cuerda, en su exterior."
+  },
+  {
+    "enName": "Barrel",
+    "name": "Barril",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 70,
+    "desc": "Un barril puede contener 40 galones de líquido o 4 pies cúbicos de sólidos."
+  },
+  {
+    "enName": "Basket",
+    "name": "Cesta",
+    "category": "Equipo",
+    "value": 0.4,
+    "price": "4 pp",
+    "weight": 2,
+    "desc": "Una cesta puede contener 2 pies cúbicos o 40 libras de equipo."
+  },
+  {
+    "enName": "Bedroll",
+    "name": "Petate",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 7,
+    "desc": "Rollo de tela usado por los viajeros para dormir."
+  },
+  {
+    "enName": "Bell",
+    "name": "Campana",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 0,
+    "desc": "Una pequeña campana para hacerla sonar."
+  },
+  {
+    "enName": "Blanket",
+    "name": "Manta",
+    "category": "Equipo",
+    "value": 0.5,
+    "price": "5 pp",
+    "weight": 3,
+    "desc": "Una sábana o manta para mantenerte caliente por la noche."
+  },
+  {
+    "enName": "Block and tackle",
+    "name": "Polipasto o aparejo de poleas",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 5,
+    "desc": "Un conjunto de poleas recorridas por un cable que termina en un gancho, que se puede fijar a un objeto. Un polipasto te permite alzar cuatro veces el peso que podrías levantar en condiciones normales."
+  },
+  {
+    "enName": "Book",
+    "name": "Libro",
+    "category": "Equipo",
+    "value": 25,
+    "price": "25 po",
+    "weight": 5,
+    "desc": "Un libro podría contener poemas, registros históricos, información específica a un área de conocimiento concreta, diagramas y notas sobre artilugios gnomos o prácticamente cualquier cosa que sea susceptible de ser representada usando texto o dibujos. Un libro que contenga conjuros recibe el nombre de libro de conjuros."
+  },
+  {
+    "enName": "Bucket",
+    "name": "Cubo",
+    "category": "Equipo",
+    "value": 0.05,
+    "price": "5 pc",
+    "weight": 2,
+    "desc": "Un cubo puede contener 3 galones de líquido o ½ pie cúbico de sólidos."
+  },
+  {
+    "enName": "Caltrops",
+    "name": "Abrojos",
+    "category": "Equipo",
+    "value": 0.05,
+    "price": "5 pc",
+    "weight": 2,
+    "desc": "Puedes usar tu acción para esparcir una bolsa de abrojos sobre una superficie, cubriendo un cuadrado de 5 pies de lado. Una criatura que entre en la zona afectada deberá superar una tirada de salvación de Destreza CD 15 o no podrá moverse más este turno y sufrirá 1 de daño perforante. De recibir este daño, la velocidad caminando de la criatura se reducirá en 10 pies hasta que esta recupere al menos 1 punto de golpe. Sin embargo, si una criatura se desplaza por la zona a la mitad de su velocidad, no tendrá que superar la tirada de salvación."
+  },
+  {
+    "enName": "Candle",
+    "name": "Vela",
+    "category": "Equipo",
+    "value": 0.01,
+    "price": "1 pc",
+    "weight": 0,
+    "desc": "Emite luz brillante en un radio de 5 pies y luz tenue 5 pies más allá durante 1 hora."
+  },
+  {
+    "enName": "Chain (10 feet)",
+    "name": "Cadena - 10 pies",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 10,
+    "desc": "Una cadena tiene 10 puntos de golpe y es necesario tener éxito en una prueba de Fuerza CD 20 para romperla."
+  },
+  {
+    "enName": "Chest",
+    "name": "Cofre",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 25,
+    "desc": "Un cofre contiene 12 pies cúbicos o 300 libras de equipo."
+  },
+  {
+    "enName": "Component pouch",
+    "name": "Saquito de componentes",
+    "category": "Equipo",
+    "value": 25,
+    "price": "25 po",
+    "weight": 2,
+    "desc": "Un saquito de componentes es una pequeña bolsa de cuero para el cinturón con bolsillos en los que contener todos los componentes materiales y otros objetos especiales necesarios para lanzar conjuros. No incluye los componentes que tienen un coste especifico (estos se indican en la descripción de cada conjuro)."
+  },
+  {
+    "enName": "Crowbar",
+    "name": "Palanqueta",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 5,
+    "desc": "Una palanqueta te da ventaja en aquellas pruebas de Fuerza en las que hacer palanca sea útil."
+  },
+  {
+    "enName": "Sprig of mistletoe",
+    "name": "Rama de muérdago",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 0,
+    "desc": "Una ramita resistente de muérdago, acebo o alguna otra hoja sagrada, recogida de un árbol cuyas raíces se hunden profundamente en una línea de recta. Aquellos que prestan atención al llamado de la naturaleza pueden aprovechar esta conexión para invocar su increíble poder.\nCanalizador druídico. Un canalizador druídico es un elemento especial diseñado para canalizar el poder de los conjuros de la lista de conjuros de druida. Un druida puede utilizar dicho objeto como canalizador mágico, utilizándolo en lugar de cualquier componente material que no tenga coste."
+  },
+  {
+    "enName": "Totem",
+    "name": "Tótem",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 0,
+    "desc": "Un tótem que incorpora plumas, pieles, huesos y dientes de un animal sagrado. Aquellos que prestan atención al llamado de la naturaleza pueden aprovechar esta conexión para invocar su increíble poder.\nCanalizador druídico. Un foco druídico es un elemento especial diseñado para canalizar el poder de los hechizos de la lista de hechizos del druida. Un druida puede usar un elemento como foco de lanzamiento de hechizos, en lugar de cualquier componente material que no incluya un costo."
+  },
+  {
+    "enName": "Wooden staff",
+    "name": "Bastón de madera",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 4,
+    "desc": "Un bastón de madera nudosa o naturalmente lisa procedente de un árbol vivo. Aquellos que atienden a la llamada de la naturaleza pueden utilizarlo para aprovechar el increíble poder de la naturaleza.\nCanalizador druídico. Un canalizador druídico es un elemento especial diseñado para canalizar el poder de los conjuros de la lista de conjuros de druida. Un druida puede utilizar dicho objeto como canalizador mágico, utilizándolo en lugar de cualquier componente material que no tenga coste."
+  },
+  {
+    "enName": "Yew wand",
+    "name": "Varita de tejo",
+    "category": "Equipo",
+    "value": 10,
+    "price": "10 po",
+    "weight": 1,
+    "desc": "Esta varita o cetro se ha tallado con tejo u otra madera especial y se ha grabado con poderosas runas para invocar el poder de la naturaleza por parte de aquellos que atienden a su llamada.\nCanalizador druídico. Un canalizador druídico es un elemento especial diseñado para canalizar el poder de los conjuros de la lista de conjuros de druida. Un druida puede utilizar dicho objeto como canalizador mágico, utilizándolo en lugar de cualquier componente material que no tenga coste."
+  },
+  {
+    "enName": "Emblem",
+    "name": "Emblema",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 0,
+    "desc": "Un símbolo grabado o cuidadosamente incrustado en un escudo o algún otro dispositivo que representa una deidad a través de la cual un verdadero creyente puede invocar su poder y al hacerlo difundir la fe.\nCanalizador mágico. Un clérigo o paladín puede usar un símbolo sagrado como foco de lanzamiento. Para usar el símbolo de esta manera, el lanzador debe sostenerlo en la mano, usarlo visiblemente o llevarlo en el escudo."
+  },
+  {
+    "enName": "Fishing tackle",
+    "name": "Caña de pescar",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 4,
+    "desc": "La caña viene acompañada de un sedal, corchos de pesca, anzuelos de acero, plomos, cebos de terciopelo y una sacadera."
+  },
+  {
+    "enName": "Grappling hook",
+    "name": "Garfio de escalada",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 4,
+    "desc": "Un dispositivo con garras de hierro, que se puede usar con una cuerda para arrastrar o agarrar."
+  },
+  {
+    "enName": "Hammer",
+    "name": "Martillo",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 3,
+    "desc": "Herramienta con cabeza metálica pesada montada en ángulo recto en el extremo de un mango, utilizada para trabajos como romper cosas y clavar clavos."
+  },
+  {
+    "enName": "Hourglass",
+    "name": "Reloj de arena",
+    "category": "Equipo",
+    "value": 25,
+    "price": "25 po",
+    "weight": 1,
+    "desc": "Este dispositivo se utiliza para medir el paso del tiempo. Consta de dos globos de cristal conectados verticalmente por un cuello estrecho que permite un goteo regulado de arena desde el globo superior al inferior."
+  },
+  {
+    "enName": "Hunting trap",
+    "name": "Trampa para cazar",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 25,
+    "desc": "Puedes usar tu acción para preparar esta trampa: un anillo de afilados dientes de acero que se cierra cuando una criatura pisa la placa de presión que está en su centro. La trampa está fijada mediante una pesada cadena a cualquier objeto inmóvil, como un árbol o una estaca clavada en el suelo. Si una criatura pisa la placa deberá superar una tirada de salvación de Destreza CD 13 o su movimiento terminará y sufrirá 1d4 de daño perforante. A partir de ese momento, y hasta que la criatura se libre de la trampa, su movimiento se verá limitado por la longitud de la cadena (normalmente 3 pies). Una criatura puede invertir su acción en hacer una prueba de Fuerza CD 13, logrando liberarse a sí misma o a otra criatura dentro de su alcance si tiene éxito. Cada prueba fallida causa 1 de daño perforante a la criatura atrapada."
+  },
+  {
+    "enName": "Ink pen",
+    "name": "Pluma para escribir",
+    "category": "Equipo",
+    "value": 0.02,
+    "price": "2 pc",
+    "weight": 0,
+    "desc": "Utensilio utilizado en combinación con la tinta para escribir o dibujar en una hoja de papel."
+  },
+  {
+    "enName": "Climber's Kit",
+    "name": "Útiles de escalada",
+    "category": "Equipo",
+    "value": 25,
+    "price": "25 po",
+    "weight": 12,
+    "desc": "Entre estos útiles se incluyen pitones especiales, puntas para las botas y un arnés. Puedes invertir una acción para anclarte empleando estos útiles. Una vez hecho esto, no podrás caer más de 25 pies desde el punto en el que te anclaste, pero tampoco podrás subir más de 25 pies sin deshacer el anclaje"
+  },
+  {
+    "enName": "Disguise Kit",
+    "name": "Útiles para disfrazarse",
+    "category": "Equipo",
+    "value": 25,
+    "price": "25 po",
+    "weight": 3,
+    "desc": "Esta bolsa con productos de maquillaje, tinte para el pelo y pequeños accesorios te ayuda a disfrazarte y cambiar así tu apariencia. La competencia con estos útiles te permite añadir tu bonificador por competencia a las pruebas de característica para crear un disfraz que engañe a la vista."
+  },
+  {
+    "enName": "Forgery Kit",
+    "name": "Útiles para falsificar",
+    "category": "Equipo",
+    "value": 15,
+    "price": "15 po",
+    "weight": 5,
+    "desc": "Esta cajita contiene varios tipos de papeles y pergaminos, plumas y tintas, sellos y lacres, y láminas de oro y plata, además de otros materiales necesarios para crear falsificaciones de documentos que resulten convincentes. La competencia con estos útiles te permite añadir tu bonificador por competencia a las pruebas de característica para falsificar un documento."
+  },
+  {
+    "enName": "Herbalism Kit",
+    "name": "Útiles de herborista",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 3,
+    "desc": "Este conjunta de objetos incluye una gran variedad de herramientas utilizadas por los herboristas para crear remedios y pociones, como pueden ser unas cizallas, un mortero, bolsas y viales. La competencia con estos útiles te permite añadir tu bonificador por competencia a las pruebas de característica para identificar o aplicar hierbas. Además, para poder crear antitoxinas y pociones de curación también se necesita esta competencia."
+  },
+  {
+    "enName": "Healer's Kit",
+    "name": "Útiles de sanador",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 3,
+    "desc": "Este saquito de cuero contiene vendas, ungüentos y tablillas. Puedes utilizarlo diez veces. Como acción, puedes gastar uno de estos diez usos para estabilizar a una criatura que tenga 0 puntos de golpe, sin necesidad de hacer una prueba de Sabiduría (Medicina)."
+  },
+  {
+    "enName": "Mess Kit",
+    "name": "Utensilios de cocina",
+    "category": "Equipo",
+    "value": 0.2,
+    "price": "2 pp",
+    "weight": 1,
+    "desc": "Esta cajita de latón contiene una taza y unos cubiertos básicos. La caja se sujeta con abrazaderas, y un lado puede usarse como sartén y el otro como plato o cuenco poco profundo."
+  },
+  {
+    "enName": "Poisoner's Kit",
+    "name": "Útiles de envenenador",
+    "category": "Equipo",
+    "value": 50,
+    "price": "50 po",
+    "weight": 2,
+    "desc": "Este juego de útiles incluye los viales, productos químicos y todo el equipo necesario para producir venenos. La competencia con ellos te permite añadir tu bonificador por competencia a las pruebas de característica para fabricar o usar venenos"
+  },
+  {
+    "enName": "Ladder (10-foot)",
+    "name": "Escalera de 10 pies",
+    "category": "Equipo",
+    "value": 0.1,
+    "price": "1 pp",
+    "weight": 25,
+    "desc": "Una escalera de 10 pies de largo, tan robusta o desvencijada como la mano que la haya fabricado o montado."
+  },
+  {
+    "enName": "Lamp",
+    "name": "Lámpara",
+    "category": "Equipo",
+    "value": 0.5,
+    "price": "5 pp",
+    "weight": 1,
+    "desc": "Esta lámpara emite luz brillante en un radio de 15 pies y luz tenue 30 pies más allá. Puede estar encendida hasta 6 horas con un frasco (1 pinta) de aceite."
+  },
+  {
+    "enName": "Lock",
+    "name": "Cerradura",
+    "category": "Equipo",
+    "value": 10,
+    "price": "10 po",
+    "weight": 1,
+    "desc": "La cerradura viene acompañada de una llave. Si no se dispone de ella, una criatura competente con herramientas de ladrón puede forzar la cerradura superando una prueba de Destreza CD 15. Tu DM podría decidir que hay cerraduras mejores disponibles, pero serán más caras."
+  },
+  {
+    "enName": "Magnifying glass",
+    "name": "Lupa",
+    "category": "Equipo",
+    "value": 100,
+    "price": "100 po",
+    "weight": 0,
+    "desc": "Esta lente permite ver de cerca los objetos pequeños. También es útil como sustituto del pedernal y el acero a la hora de encender el fuego. Encender un fuego con una lupa requiere una luz tan brillante como la del sol para enfocar, yesca para encender y unos 5 minutos para que el fuego se encienda. Una lupa otorga ventaja en cualquier tirada de habilidad realizada para valorar o inspeccionar un objeto que sea pequeño o muy detallado."
+  },
+  {
+    "enName": "Manacles",
+    "name": "Esposas",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 6,
+    "desc": "Estos grilletes de metal pueden sujetar a una criatura Pequeña o Mediana. Para escapar de ellos es necesaria una prueba de Destreza CD 20 y para romperlos una de Fuerza CD 20. Las esposas vienen con una llave. Si no se dispone de ella, una criatura competente con herramientas de ladrón puede forzar la cerradura superando una prueba de Destreza CD 15. Los grilletes tienen 15 puntos de golpe."
+  },
+  {
+    "enName": "Piton",
+    "name": "Pitón",
+    "category": "Equipo",
+    "value": 0.05,
+    "price": "5 pc",
+    "weight": 0.25,
+    "desc": "Una punta de metal que se introduce en una superficie de escalada con un martillo. También se puede usar como puntas de hierro para bloquear las puertas en caso de necesidad."
+  },
+  {
+    "enName": "Pouch",
+    "name": "Bolsa",
+    "category": "Equipo",
+    "value": 0.5,
+    "price": "5 pp",
+    "weight": 1,
+    "desc": "Una bolsita de cuero o tela que puede contener hasta 20 balas de honda o 50 dardos de cerbatana, entre otras cosas. Las bolsas con compartimentos para componentes de conjuros reciben el nombre de saquitos de componentes. Puede contener ⅕ pies cúbicos o 6 libras de equipo."
+  },
+  {
+    "enName": "Quiver",
+    "name": "Aljaba",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 1,
+    "desc": "Una aljaba puede contener hasta 20 flechas"
+  },
+  {
+    "enName": "Reliquary",
+    "name": "Relicario",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 2,
+    "desc": "Una pequeña caja u otro contenedor que contiene un fragmento de una preciosa reliquia de un santo, u otra figura histórica que dedicó su vida a recorrer el camino de un verdadero creyente. Una deidad imbuye al portador de este artefacto con la capacidad de invocar su poder y, al hacerlo, difundir la fe una vez más.\nCanalizador mágico. Un clérigo o paladín puede usar un símbolo sagrado como foco de lanzamiento. Para usar el símbolo de esta manera, el lanzador debe sostenerlo en la mano, usarlo visiblemente o llevarlo en el escudo."
+  },
+  {
+    "enName": "Robes",
+    "name": "Túnica",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 4,
+    "desc": "Ropa simple o ceremonial, a menudo utilizada por sacerdotes y otras figuras religiosas."
+  },
+  {
+    "enName": "Sack",
+    "name": "Saco",
+    "category": "Equipo",
+    "value": 0.01,
+    "price": "1 pc",
+    "weight": 0.5,
+    "desc": "Un saco puede contener hasta 1 pie cúbico o 30 libras de equipo."
+  },
+  {
+    "enName": "Sealing wax",
+    "name": "Lacre",
+    "category": "Equipo",
+    "value": 0.5,
+    "price": "5 pp",
+    "weight": 0,
+    "desc": "Un material que, después de fundirse, se endurece rápidamente formando un sello que es difícil de separar sin alteraciones notables."
+  },
+  {
+    "enName": "Shovel",
+    "name": "Pala",
+    "category": "Equipo",
+    "value": 2,
+    "price": "2 po",
+    "weight": 5,
+    "desc": "Una herramienta con una hoja ancha y lados generalmente hacia arriba, utilizada para mover carbón, tierra, nieve u otro material."
+  },
+  {
+    "enName": "Signal whistle",
+    "name": "Silbato de supervivencia",
+    "category": "Equipo",
+    "value": 0.05,
+    "price": "5 pc",
+    "weight": 0,
+    "desc": "Un silbato puede producir ruido específico. Se puede escuchar a media milla de distancia."
+  },
+  {
+    "enName": "Signet ring",
+    "name": "Anillo de sellar",
+    "category": "Equipo",
+    "value": 5,
+    "price": "5 po",
+    "weight": 0,
+    "desc": "Un anillo con un diseño específico para denotar la pertenencia y el rango dentro de una casa u organización."
+  },
+  {
+    "enName": "Small knife",
+    "name": "Cuchillo pequeño",
+    "category": "Equipo",
+    "value": 0,
+    "price": "",
+    "weight": 0,
+    "desc": "Un cuchillo sin filo utilizado por los académicos para abrir cartas y correspondencia."
+  },
+  {
+    "enName": "Soap",
+    "name": "Jabón",
+    "category": "Equipo",
+    "value": 0.02,
+    "price": "2 pc",
+    "weight": 0,
+    "desc": "Se usa para limpiar y lavar."
+  },
+  {
+    "enName": "Spellbook",
+    "name": "Libro de conjuros",
+    "category": "Equipo",
+    "value": 50,
+    "price": "50 po",
+    "weight": 3,
+    "desc": "Indispensable para los magos, un libro de conjuros es un tomo encuadernado en cuero con cien páginas de vitela en blanco, preparadas para poder escribir conjuros en ellas."
+  },
+  {
+    "enName": "Spyglass",
+    "name": "Catalejo",
+    "category": "Equipo",
+    "value": 1000,
+    "price": "1000 po",
+    "weight": 1,
+    "desc": "Los objetos observados a través de un catalejo se ven al doble de su tamaño real."
+  },
+  {
+    "enName": "Tinderbox",
+    "name": "Yesquero",
+    "category": "Equipo",
+    "value": 0.5,
+    "price": "5 pp",
+    "weight": 1,
+    "desc": "Esta pequeña caja contiene pedernal, chispero y yescas (normalmente ropa seca untada en aceite); todo lo necesario para encender fuego. Puedes utilizarla para prender una antorcha (o alguna otra cosa altamente inflamable) gastando una acción. Se tarda 1 minuto en encender cualquier otro tipo de fuego."
+  },
+  {
+    "enName": "Torch",
+    "name": "Antorcha",
+    "category": "Equipo",
+    "value": 0.01,
+    "price": "1 pc",
+    "weight": 1,
+    "desc": "Arde durante 1 hora emitiendo luz brillante en un radio de 20 pies y luz tenue 20 pies más allá. Si haces un ataque cuerpo a cuerpo con una antorcha encendida e impactas, causarás 1 de daño de fuego"
+  },
+  {
+    "enName": "Vestments",
+    "name": "Vestiduras",
+    "category": "Equipo",
+    "value": 0,
+    "price": "",
+    "weight": 0,
+    "desc": "Ropa simple u ostentosa, a menudo utilizada por sacerdotes y otras figuras religiosas para su uso en rituales y ceremonias."
+  },
+  {
+    "enName": "Vial",
+    "name": "Vial",
+    "category": "Equipo",
+    "value": 1,
+    "price": "1 po",
+    "weight": 0,
+    "desc": "Un vial puede contener hasta 4 onzas de líquido."
+  },
+  {
+    "enName": "Waterskin",
+    "name": "Cantimplora",
+    "category": "Equipo",
+    "value": 0.2,
+    "price": "2 pp",
+    "weight": 5,
+    "desc": "Una piel de cuero cosida que puede contener hasta 4 pintas de líquido. Pesa 5 libras cuando está lleno; una pinta de agua es aproximadamente 1 libra."
+  },
+  {
+    "enName": "Whetstone",
+    "name": "Piedra de afilar",
+    "category": "Equipo",
+    "value": 0.01,
+    "price": "1 pc",
+    "weight": 1,
+    "desc": "Se utiliza para afilar los bordes de las herramientas y utensilios de acero mediante el desbaste y el bruñido."
+  },
+  {
+    "enName": "Burglar's Pack",
+    "name": "Paquete de ladrón",
+    "category": "Equipo",
+    "value": 16,
+    "price": "16 po",
+    "weight": 0,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puedes atar objetos, como un petate o un rollo de cuerda, al exterior de una mochila."
+  },
+  {
+    "enName": "Diplomat's Pack",
+    "name": "Paquete de diplomático",
+    "category": "Equipo",
+    "value": 39,
+    "price": "39 po",
+    "weight": 0,
+    "desc": "Un cofre puede contener 12 pies cúbicos o 300 libras de equipo."
+  },
+  {
+    "enName": "Dungeoneer's Pack",
+    "name": "Paquete de explorador de mazmorras",
+    "category": "Equipo",
+    "value": 12,
+    "price": "12 po",
+    "weight": 0,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puedes atar objetos, como un petate o un rollo de cuerda, al exterior de una mochila."
+  },
+  {
+    "enName": "Entertainer's Pack",
+    "name": "Paquete de artista",
+    "category": "Equipo",
+    "value": 40,
+    "price": "40 po",
+    "weight": 0,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puedes atar objetos, como un petate o un rollo de cuerda, al exterior de una mochila."
+  },
+  {
+    "enName": "Explorer's Pack",
+    "name": "Paquete de explorador",
+    "category": "Equipo",
+    "value": 10,
+    "price": "10 po",
+    "weight": 0,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puedes atar objetos, como un petate o un rollo de cuerda, al exterior de una mochila."
+  },
+  {
+    "enName": "Priest's Pack",
+    "name": "Paquete de sacerdote",
+    "category": "Equipo",
+    "value": 19,
+    "price": "19 po",
+    "weight": 0,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puedes atar objetos, como un petate o un rollo de cuerda, al exterior de una mochila."
+  },
+  {
+    "enName": "Scholar's Pack",
+    "name": "Paquete de erudito",
+    "category": "Equipo",
+    "value": 40,
+    "price": "40 po",
+    "weight": 0,
+    "desc": "Una mochila puede contener un pie cúbico o 30 libras de equipo. También puedes atar objetos, como un petate o un rollo de cuerda, al exterior de una mochila."
+  },
+  {
+    "enName": "Alchemist's Supplies",
+    "name": "Suministros de alquimista",
+    "category": "Herramientas",
+    "value": 50,
+    "price": "50 po",
+    "weight": 8,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un alquimista.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Brewer's Supplies",
+    "name": "Suministros de cervecero",
+    "category": "Herramientas",
+    "value": 20,
+    "price": "20 po",
+    "weight": 9,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un cervecero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Calligrapher's Supplies",
+    "name": "Suministros de calígrafo",
+    "category": "Herramientas",
+    "value": 10,
+    "price": "10 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un calígrafo.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Carpenter's Tools",
+    "name": "Herramientas de carpintero",
+    "category": "Herramientas",
+    "value": 8,
+    "price": "8 po",
+    "weight": 6,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un carpintero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Cartographer's Tools",
+    "name": "Herramientas de cartógrafo",
+    "category": "Herramientas",
+    "value": 15,
+    "price": "15 po",
+    "weight": 6,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un cartógrafo.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Cobbler's Tools",
+    "name": "Herramientas de zapatero",
+    "category": "Herramientas",
+    "value": 5,
+    "price": "5 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un zapatero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Cook's utensils",
+    "name": "Útiles de cocinero",
+    "category": "Herramientas",
+    "value": 1,
+    "price": "1 po",
+    "weight": 8,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un cocinero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Glassblower's Tools",
+    "name": "Herramientas de soplador de vidrio",
+    "category": "Herramientas",
+    "value": 30,
+    "price": "30 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un soplador de vidrio.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Jeweler's Tools",
+    "name": "Herramientas de joyero",
+    "category": "Herramientas",
+    "value": 25,
+    "price": "25 po",
+    "weight": 2,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un joyero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Leatherworker's Tools",
+    "name": "Herramientas de curtidor",
+    "category": "Herramientas",
+    "value": 5,
+    "price": "5 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un curtidor.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Mason's Tools",
+    "name": "Herramientas de albañil",
+    "category": "Herramientas",
+    "value": 10,
+    "price": "10 po",
+    "weight": 8,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un albañil.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Painter's Supplies",
+    "name": "Suministros de pintor",
+    "category": "Herramientas",
+    "value": 10,
+    "price": "10 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un pintor.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Potter's Tools",
+    "name": "Herramientas de alfarero",
+    "category": "Herramientas",
+    "value": 10,
+    "price": "10 po",
+    "weight": 3,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un alfarero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Smith's Tools",
+    "name": "Herramientas de herrero",
+    "category": "Herramientas",
+    "value": 20,
+    "price": "20 po",
+    "weight": 8,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un herrero.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Tinker's Tools",
+    "name": "Herramientas de manitas",
+    "category": "Herramientas",
+    "value": 50,
+    "price": "50 po",
+    "weight": 10,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un manitas.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Weaver's Tools",
+    "name": "Herramientas de tejedor",
+    "category": "Herramientas",
+    "value": 1,
+    "price": "1 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un tejedor.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Woodcarver's Tools",
+    "name": "Herramientas de ebanista",
+    "category": "Herramientas",
+    "value": 1,
+    "price": "1 po",
+    "weight": 5,
+    "desc": "Estas herramientas consisten en los objetos necesarios para llevar a cabo las tareas propias de un ebanista.\nLa competencia con las herramientas de un oficio te permite añadir tu bonificador por competencia a cualquier prueba de característica que hagas utilizando dichas herramientas, siempre y cuando las emplees en tareas de la profesión correspondiente. Cada tipo de herramientas de artesano requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Dice Set",
+    "name": "Juego de dados",
+    "category": "Herramientas",
+    "value": 0.1,
+    "price": "1 pp",
+    "weight": 0,
+    "desc": "Este objeto incluye una amplia gama de dados, tanto normales como cargados.\nSi eres competente con un juego, puedes añadir tu bonificador por competencia a las pruebas de característica que hagas para jugar con él. Cada tipo de juego requiere su propia competencia independiente."
+  },
+  {
+    "enName": "Bagpipes",
+    "name": "Gaita",
+    "category": "Herramientas",
+    "value": 30,
+    "price": "30 po",
+    "weight": 6,
+    "desc": "Un juego de gaitas para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Drum",
+    "name": "Tambor",
+    "category": "Herramientas",
+    "value": 6,
+    "price": "6 po",
+    "weight": 3,
+    "desc": "Un tambor para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Dulcimer",
+    "name": "Dulcémele",
+    "category": "Herramientas",
+    "value": 25,
+    "price": "25 po",
+    "weight": 10,
+    "desc": "Un dulcémele para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Flute",
+    "name": "Flauta",
+    "category": "Herramientas",
+    "value": 2,
+    "price": "2 po",
+    "weight": 1,
+    "desc": "Una flauta para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Lute",
+    "name": "Laúd",
+    "category": "Herramientas",
+    "value": 35,
+    "price": "35 po",
+    "weight": 2,
+    "desc": "Un laúd para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Lyre",
+    "name": "Lira",
+    "category": "Herramientas",
+    "value": 30,
+    "price": "30 po",
+    "weight": 2,
+    "desc": "Una lira para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Horn",
+    "name": "Cuerno",
+    "category": "Herramientas",
+    "value": 3,
+    "price": "3 po",
+    "weight": 2,
+    "desc": "Un cuerno para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Pan flute",
+    "name": "Flauta de pan",
+    "category": "Herramientas",
+    "value": 12,
+    "price": "12 po",
+    "weight": 2,
+    "desc": "Una flauta de pan para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Shawm",
+    "name": "Chirimía",
+    "category": "Herramientas",
+    "value": 2,
+    "price": "2 po",
+    "weight": 1,
+    "desc": "Una chirimía para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Viol",
+    "name": "Viola",
+    "category": "Herramientas",
+    "value": 30,
+    "price": "30 po",
+    "weight": 1,
+    "desc": "Una viola para evocar el asombro, la admiración o el miedo en tu público.\nSi eres competente en un instrumento musical determinado, puedes añadir tu bonificación de competencia a cualquier prueba de habilidad que hagas para tocar música con el instrumento. Un bardo puede utilizar un instrumento musical como canalizador mágico. Cada tipo de instrumento musical requiere una competencia distinta."
+  },
+  {
+    "enName": "Navigator's Tools",
+    "name": "Herramientas de navegante",
+    "category": "Herramientas",
+    "value": 25,
+    "price": "25 po",
+    "weight": 2,
+    "desc": "Estos instrumentos se utilizan para orientarse en el mar. Si eres competente con ellos, podrás planear la ruta de un barco e interpretar cartas náuticas, además de añadir tu bonificador por competencia a cualquier prueba de característica para evitar perderte en el mar."
+  },
+  {
+    "enName": "Thieves' Tools",
+    "name": "Herramientas de ladrón",
+    "category": "Herramientas",
+    "value": 25,
+    "price": "25 po",
+    "weight": 1,
+    "desc": "Este conjunto de herramientas incluye una pequeña lima, un juego de ganzúas, un espejito montado en un asa metálica, una serie de tijeras de punta estrecha y unas tenazas. La competencia con estas herramientas te permite añadir tu bonificador por competencia a las pruebas de característica para desarmar trampas o forzar cerraduras."
+  },
+  {
+    "enName": "Bit and bridle",
+    "name": "Bit and Bridle",
+    "category": "Monturas y Vehículos",
+    "value": 2,
+    "price": "2 po",
+    "weight": 1,
+    "desc": "A component of a horse's tack that is worn on its head and connected to the reins. It consists of several adjustable leather straps, connecting metal rings, and a mouthpiece called the 'bit' or 'mullen', made of rope, bone, horn, or other hard substance such as bronze, steel, nickel, or wood."
+  },
+  {
+    "enName": "Saddlebags",
+    "name": "Alforjas",
+    "category": "Monturas y Vehículos",
+    "value": 4,
+    "price": "4 po",
+    "weight": 8,
+    "desc": "Un conjunto de contenedores que típicamente viene en pares, conectados por una correa de cuero, fijada a la silla de una montura."
+  }
+]

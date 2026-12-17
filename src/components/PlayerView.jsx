@@ -9,6 +9,7 @@ import DiceTray from './DiceTray.jsx';
 import { PlayerRequestModal } from './PlayerRequestModal.jsx';
 import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
+import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
 
 const DETAIL_TABS = [
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword'            },
@@ -62,8 +63,9 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const {
     loading, error, ended,
     myCreature, canEdit,
-    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, journalEntries, rollLog, myRequests, tacticalBoard,
+    combatInfo, partyInfo, enemies, controlledCreatures, sharedResources, journalEntries, rollLog, myRequests, tacticalBoard, activeMerchantShop,
     updateMyCreature,
+    updateMerchantShop,
     appendRoll,
     submitRequest,
     cancelRequest,
@@ -91,6 +93,8 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [requestModal, setRequestModal] = useState(null); // null | { kind, data }
   const [requestToast, setRequestToast] = useState(null); // { tone, text }
   const [turnBanner, setTurnBanner] = useState(null); // { name, isSelf }
+  const [merchantShopOpen, setMerchantShopOpen] = useState(false);
+  const lastMerchantOpenedAtRef = useRef(0);
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
   const seenJournalIdsRef = useRef(null);
@@ -100,6 +104,65 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const prevBoardKeyRef = useRef('');
   const prevMyTurnKeyRef = useRef('');
   const turnBannerTimerRef = useRef(null);
+
+  // Auto-open the BG3 merchant shop when the DM opens a new shop session
+  useEffect(() => {
+    if (!activeMerchantShop?.active) {
+      setMerchantShopOpen(false);
+      return;
+    }
+    const openedAt = activeMerchantShop.openedAt || 1;
+    if (openedAt !== lastMerchantOpenedAtRef.current) {
+      lastMerchantOpenedAtRef.current = openedAt;
+      setMerchantShopOpen(true);
+    }
+  }, [activeMerchantShop?.active, activeMerchantShop?.openedAt]);
+
+  const handlePlayerMerchantPurchase = async ({ buyer, item, qty, totalCp, priceStr }) => {
+    const built = buildBuyerPurchasePatch(buyer, item, qty, totalCp);
+    if (!built) {
+      return { ok: false, text: 'No tienes suficientes monedas para esta compra.' };
+    }
+
+    await updateMyCreature(built.patch);
+
+    // Decrement live stock in Firestore activeMerchantShop
+    if (activeMerchantShop) {
+      const nextItems = (activeMerchantShop.items || [])
+        .map(it => {
+          if (it.id !== item.id) return it;
+          const rem = (Number(it.quantity ?? 1) || 1) - qty;
+          return rem > 0 ? { ...it, quantity: rem } : null;
+        })
+        .filter(Boolean);
+      await updateMerchantShop({
+        ...activeMerchantShop,
+        items: nextItems,
+      });
+    }
+
+    // Notify DM & shared log so DM local NPC stock updates automatically
+    const purchaseId = `mp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    await appendRoll({
+      id: purchaseId,
+      purchaseId,
+      kind: 'merchant_purchase',
+      merchantId: activeMerchantShop?.merchantId || '',
+      merchantName: activeMerchantShop?.merchantName || 'Mercader',
+      itemId: item.id,
+      itemName: item.name || item.title || 'Objeto',
+      qty,
+      priceStr,
+      name: buyer.name || 'Jugador',
+      text: `🛒 ${buyer.name} compró ${qty}× ${item.name || item.title} a ${activeMerchantShop?.merchantName || 'Mercader'} por ${priceStr}.`,
+      ts: Date.now(),
+    });
+
+    return {
+      ok: true,
+      text: `Comprado ${qty}× ${item.name || item.title} por ${priceStr}${built.equippedWeapon ? ' (equipada en Combate)' : ''}.`,
+    };
+  };
 
   // Auto-switch the entire player session into Interactive Map mode whenever the DM projects a map
   useEffect(() => {
@@ -993,6 +1056,42 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       )}
 
       <DiceTray />
+
+      {/* Floating button to reopen DM-projected merchant shop when minimized */}
+      {activeMerchantShop?.active && !merchantShopOpen && (
+        <button
+          type="button"
+          onClick={() => setMerchantShopOpen(true)}
+          className="fixed bottom-4 left-4 z-[60] px-3.5 py-2 rounded-full bg-gradient-to-r from-[#2c1a0e] to-[#4a2e16] hover:brightness-110 text-[#f5d07a] border-2 border-[#c9a227] shadow-2xl flex items-center gap-2 text-xs font-bold animate-bounce"
+          title="Abrir tienda del mercader"
+        >
+          <i className="ph-fill ph-storefront text-base text-[#f5d07a]"></i>
+          <span>Tienda: {activeMerchantShop.merchantName || 'Mercader'}</span>
+          <span className="px-1.5 py-0.5 rounded-full bg-[#1a5c2a] text-white text-[10px]">
+            {(activeMerchantShop.items || []).length}
+          </span>
+        </button>
+      )}
+
+      {/* BG3-style Merchant Shop Modal projected by DM */}
+      {activeMerchantShop?.active && merchantShopOpen && myCreature && (
+        <MerchantShopModal
+          mode="player"
+          merchant={{
+            id: activeMerchantShop.merchantId,
+            name: activeMerchantShop.merchantName,
+            token: activeMerchantShop.merchantToken,
+            tokenFrame: activeMerchantShop.tokenFrame,
+            tokenMode: activeMerchantShop.tokenMode,
+            haggleNote: activeMerchantShop.haggleNote,
+            items: activeMerchantShop.items || [],
+          }}
+          buyer={myCreature}
+          canEdit={canEdit}
+          onExecutePurchase={handlePlayerMerchantPurchase}
+          onClose={() => setMerchantShopOpen(false)}
+        />
+      )}
     </div>
   );
 }

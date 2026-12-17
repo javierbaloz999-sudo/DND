@@ -23,6 +23,7 @@ import {
   appendRollEntry,
   clearRollLog,
   updateSessionJournal,
+  updateActiveMerchantShop,
   PLAYER_EDITABLE_FIELDS,
 } from '../firebase/sessionService.js';
 import { buildJournalEntriesMap, JOURNAL_UPDATED_EVENT } from '../utils/journalUtils.js';
@@ -48,7 +49,7 @@ function getDmId() {
 // player-originated edits, pushing them back via onRemoteCreatureUpdate.
 // Automatically resumes an active session after a page reload (F5).
 // ─────────────────────────────────────────────────────────────────────────────
-export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUpdate } = {}) {
+export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUpdate, onRemoteMerchantPurchase } = {}) {
   const dmId = useRef(getDmId());
 
   const [sessionId,   setSessionId]   = useState(() => localStorage.getItem(SESSION_KEY));
@@ -61,6 +62,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const [sharedResources, setSharedResources] = useState({}); // { resourceId: payload }
   const [playerRequests, setPlayerRequests] = useState([]);
   const [tacticalBoard, setTacticalBoard] = useState(null);
+  const [activeMerchantShop, setActiveMerchantShop] = useState(null);
 
   // Tracks the last Firestore value seen for each PLAYER_EDITABLE_FIELD of each editable creature.
   const lastFirestoreValues = useRef({});  // { [creatureId]: { [field]: value } }
@@ -68,9 +70,13 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const syncedCreatureIdsRef = useRef(new Set());
   // Mirrors `permissions` state so the Firestore listener callback never reads a stale render.
   const permissionsRef = useRef({});
+  // Tracks processed merchant_purchase log ids so F5 reloads do not double-deduct stock.
+  const seenPurchaseIdsRef = useRef(null);
 
   const onRemoteCreatureUpdateRef = useRef(onRemoteCreatureUpdate);
   onRemoteCreatureUpdateRef.current = onRemoteCreatureUpdate;
+  const onRemoteMerchantPurchaseRef = useRef(onRemoteMerchantPurchase);
+  onRemoteMerchantPurchaseRef.current = onRemoteMerchantPurchase;
 
   const combatDebounce    = useRef(null);
   const creaturesDebounce = useRef(null);
@@ -179,12 +185,31 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
       if (data.rollLog) {
         const entries = Object.values(data.rollLog).sort((a, b) => (a.ts || 0) - (b.ts || 0));
         setRollLog(entries);
+
+        // Detect new direct player merchant purchases and mirror stock deduction on DM side
+        const purchaseEntries = entries.filter(e => e?.kind === 'merchant_purchase' && e.purchaseId);
+        if (seenPurchaseIdsRef.current === null) {
+          seenPurchaseIdsRef.current = new Set(purchaseEntries.map(e => e.purchaseId));
+        } else {
+          purchaseEntries.forEach(entry => {
+            if (!seenPurchaseIdsRef.current.has(entry.purchaseId)) {
+              seenPurchaseIdsRef.current.add(entry.purchaseId);
+              onRemoteMerchantPurchaseRef.current?.(entry);
+            }
+          });
+        }
       } else {
         setRollLog([]);
+        if (seenPurchaseIdsRef.current === null) seenPurchaseIdsRef.current = new Set();
       }
 
       // Shared DM resources map
       setSharedResources(data.sharedResources || {});
+
+      // Active BG3 merchant shop projected to players
+      setActiveMerchantShop(
+        data.activeMerchantShop && data.activeMerchantShop.active ? data.activeMerchantShop : null
+      );
 
       // Handle session ended remotely
       if (!data.active) {
@@ -211,6 +236,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
         }
         setPlayerRequests([]);
         setTacticalBoard(null);
+        setActiveMerchantShop(null);
+        seenPurchaseIdsRef.current = null;
       }
     });
   }, []);
@@ -470,6 +497,23 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     catch (e) { console.error('[sync] stopBoard error', e); }
   }, [active, sessionId]);
 
+  const publishMerchantShop = useCallback(async (shopPayload) => {
+    if (!active || !sessionId) return { ok: false, error: 'No hay una sesión online activa.' };
+    try {
+      await updateActiveMerchantShop(sessionId, shopPayload);
+      return { ok: true };
+    } catch (e) {
+      console.error('[sync] publishMerchantShop error', e);
+      return { ok: false, error: e?.message || 'Error al proyectar la tienda.' };
+    }
+  }, [active, sessionId]);
+
+  const closeMerchantShop = useCallback(async () => {
+    if (!active || !sessionId) return;
+    try { await updateActiveMerchantShop(sessionId, null); }
+    catch (e) { console.error('[sync] closeMerchantShop error', e); }
+  }, [active, sessionId]);
+
   return {
     sessionId,
     active,
@@ -481,6 +525,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     sharedResources, // { resourceId: payload }
     playerRequests,  // live array of player → DM permission requests
     tacticalBoard,   // live projected tactical battleboard
+    activeMerchantShop, // live projected BG3 merchant shop
     startSession,
     stopSession,
     setPermission,
@@ -497,5 +542,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     sendBoardPing,
     setBoardSettings,
     stopBoard,
+    publishMerchantShop,
+    closeMerchantShop,
   };
 }

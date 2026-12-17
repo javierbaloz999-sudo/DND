@@ -7,6 +7,8 @@ import ResourceShareBar from './ResourceShareBar.jsx';
 import SessionResourceAddModal from './SessionResourceAddModal.jsx';
 import QuickGiveItemModal from './QuickGiveItemModal.jsx';
 import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
+import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
+import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 import {
   RESOURCE_TYPES,
   MODULE_RESOURCE_TYPES,
@@ -1304,7 +1306,7 @@ export default function ModuleSessionsPanel({
                                   {blockCreatures.map(c => {
                                     const roleMeta = CREATURE_ROLE_META[c.type] || CREATURE_ROLE_META.neutral;
                                     const initials = (c.name || '?').slice(0, 2).toUpperCase();
-                                    const merchantStock = c.isMerchant ? (c.merchantItems || []) : [];
+                                    const merchantStock = c.isMerchant ? getCreatureForSaleItems(c) : [];
                                     const shopKey = `${sc.id}_${c.id}`;
                                     const isShopOpen = openMerchantShopKey === shopKey;
                                     return (
@@ -1367,7 +1369,7 @@ export default function ModuleSessionsPanel({
                                 {blockCreatures.map(c => {
                                   const shopKey = `${sc.id}_${c.id}`;
                                   if (openMerchantShopKey !== shopKey || !c.isMerchant) return null;
-                                  const stock = c.merchantItems || [];
+                                  const stock = getCreatureForSaleItems(c);
                                   return (
                                     <div key={`shop_${c.id}`} className="mt-1.5 p-2.5 rounded-xl bg-[#f0e6cc]/80 border border-[#8b6914]/40 space-y-2">
                                       <div className="flex items-center justify-between gap-2">
@@ -1403,15 +1405,25 @@ export default function ModuleSessionsPanel({
                                                 setGiveItemResource({
                                                   id: item.id,
                                                   title: item.title,
+                                                  price: item.price || item.subtitle || '',
                                                   subtitle: item.subtitle || item.price || '',
-                                                  description: item.description || '',
+                                                  content: item.content || item.description || '',
+                                                  description: item.description || item.content || '',
+                                                  itemCategory: item.itemCategory || item.category || '',
+                                                  rarity: item.rarity || '',
+                                                  icon: item.icon || '',
                                                 });
                                               }}
                                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#faf4e8] hover:bg-[#2e6b3e] hover:text-white border border-[#8b6914]/35 text-xs text-[#2c1a0e] transition-colors"
                                               title="Vender, regatear o entregar este artículo"
                                             >
-                                              <i className="ph-bold ph-coins text-[#8b6914] group-hover:text-white text-[11px]"></i>
+                                              <span className="w-4 h-4 rounded bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                                <ItemRpgIcon item={item} size={11} />
+                                              </span>
                                               <span className="font-semibold">{item.title}</span>
+                                              {(Number(item.quantity) || 1) > 1 && (
+                                                <span className="text-[9.5px] font-bold opacity-80">×{item.quantity}</span>
+                                              )}
                                               {(item.price || item.subtitle) && (
                                                 <span className="text-[10px] font-bold opacity-80">
                                                   {item.price || item.subtitle}

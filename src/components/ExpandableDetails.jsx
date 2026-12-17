@@ -16,6 +16,13 @@ import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import CreatureThemeSongEditor from './CreatureThemeSongEditor.jsx';
 import CreatureJournalTab from './CreatureJournalTab.jsx';
 import MerchantProfileSection from './MerchantProfileSection.jsx';
+import ItemSlotGrid from './ItemSlotGrid.jsx';
+import { ItemRpgIcon } from '../utils/itemIcons.jsx';
+import {
+  getUnifiedCreatureItems,
+  isItemEquippedAsWeapon,
+  buildToggleWeaponEquipPatch,
+} from '../utils/merchantInventory.js';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
@@ -516,6 +523,19 @@ export default function ExpandableDetails({
   const [spellPickerOpen, setSpellPickerOpen] = useState(false);
   const [open5ePickerOpen, setOpen5ePickerOpen] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(null); // item id pending confirmation
+  const [itemsViewMode, setItemsViewMode] = useState(() => {
+    try {
+      return localStorage.getItem('dndTracker_ItemsViewMode') || 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const toggleItemsViewMode = (mode) => {
+    setItemsViewMode(mode);
+    try {
+      localStorage.setItem('dndTracker_ItemsViewMode', mode);
+    } catch { /* ignore */ }
+  };
   const [expandedTraitName, setExpandedTraitName] = useState(null);
 
   const toggle = key => setCollapsed(p => ({ ...p, [key]: !p[key] }));
@@ -4028,12 +4048,119 @@ export default function ExpandableDetails({
 
           {/* Items */}
           <div>
-            {!collapsed.items && <div className="flex items-center gap-1 mb-2">
-              <i className="ph-bold ph-backpack text-[#8b6914] text-sm"></i>
-              <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Objetos</span>
+            {!collapsed.items && <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-1">
+                <i className="ph-bold ph-backpack text-[#8b6914] text-sm"></i>
+                <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">Objetos</span>
+                <span className="text-[9px] font-bold text-[#a08060]">({getUnifiedCreatureItems(creature).length})</span>
+              </div>
+              <div className="inline-flex rounded-md border border-[#8b6914]/35 overflow-hidden bg-[#faf4e8]/80">
+                <button
+                  type="button"
+                  onClick={() => toggleItemsViewMode('grid')}
+                  title="Vista Mochila (grilla estilo RPG)"
+                  className={`px-1.5 py-0.5 text-[9px] font-bold flex items-center gap-1 transition-colors ${
+                    itemsViewMode === 'grid'
+                      ? 'bg-[#2c1a0e] text-[#f5d07a]'
+                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]/60'
+                  }`}
+                >
+                  <i className="ph-bold ph-squares-four text-[10px]"></i>
+                  <span>Mochila</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleItemsViewMode('list')}
+                  title="Vista Lista clásica"
+                  className={`px-1.5 py-0.5 text-[9px] font-bold flex items-center gap-1 transition-colors ${
+                    itemsViewMode === 'list'
+                      ? 'bg-[#2c1a0e] text-[#f5d07a]'
+                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]/60'
+                  }`}
+                >
+                  <i className="ph-bold ph-list-bullets text-[10px]"></i>
+                  <span>Lista</span>
+                </button>
+              </div>
             </div>}
             {!collapsed.items && (
               <div className="flex flex-col gap-2">
+                {itemsViewMode === 'grid' ? (
+                  <ItemSlotGrid
+                    items={getUnifiedCreatureItems(creature)}
+                    narrow={narrow}
+                    isPlayerView={isPlayerView}
+                    showPrice={Boolean(creature.isMerchant)}
+                    canToggleForSale={!isPlayerView && creature.type !== 'player'}
+                    emptyLabel="Sin objetos"
+                    isConsumable={isConsumable}
+                    isQuickCombatItem={isQuickCombatItem}
+                    hasRichCardData={hasRichCardData}
+                    isWeaponEquipped={(item) => isItemEquippedAsWeapon(creature, item)}
+                    onToggleEquipWeapon={!readOnly ? (item) => {
+                      const patch = buildToggleWeaponEquipPatch(creature, item);
+                      if (patch) onUpdate(creature.id, patch);
+                    } : null}
+                    onUpdateItem={(itemId, field, value) => {
+                      const hasLegacy = Array.isArray(creature.merchantItems) && creature.merchantItems.length > 0;
+                      if (hasLegacy || (field === 'forSale' && value && !creature.isMerchant)) {
+                        const unified = getUnifiedCreatureItems(creature).map(it =>
+                          it.id !== itemId ? it : { ...it, [field]: value }
+                        );
+                        const patch = { items: unified, merchantItems: [] };
+                        if (field === 'forSale' && value && !creature.isMerchant) {
+                          patch.isMerchant = true;
+                        }
+                        onUpdate(creature.id, patch);
+                      } else {
+                        onUpdateItem(creature.id, itemId, field, value);
+                      }
+                    }}
+                    onRemoveItem={(itemId) => {
+                      const hasLegacy = Array.isArray(creature.merchantItems) && creature.merchantItems.length > 0;
+                      if (hasLegacy) {
+                        const unified = getUnifiedCreatureItems(creature).filter(it => it.id !== itemId);
+                        onUpdate(creature.id, { items: unified, merchantItems: [] });
+                      } else {
+                        onRemoveItem(creature.id, itemId);
+                      }
+                    }}
+                    onOpenCard={(item) => {
+                      if (isPlayerView) {
+                        if (hasRichCardData(item)) {
+                          setQuickViewCardState({
+                            card: { ...item, itemKind: item.itemKind || 'wondrous' },
+                            onEdit: null,
+                          });
+                        }
+                        return;
+                      }
+                      if (hasRichCardData(item)) {
+                        setQuickViewCardState({
+                          card: { ...item, itemKind: item.itemKind || 'wondrous' },
+                          onEdit: () => {
+                            setQuickViewCardState(null);
+                            setCardForgeState({
+                              initialCard: { ...item, itemKind: item.itemKind || 'wondrous' },
+                              defaultKind: item.itemKind || 'wondrous',
+                              initialMode: 'edit',
+                              readOnly: false,
+                              target: { kind: 'item', itemId: item.id },
+                            });
+                          },
+                        });
+                      } else {
+                        setCardForgeState({
+                          initialCard: { ...item, itemKind: item.itemKind || 'wondrous' },
+                          defaultKind: item.itemKind || 'wondrous',
+                          initialMode: 'edit',
+                          readOnly: false,
+                          target: { kind: 'item', itemId: item.id },
+                        });
+                      }
+                    }}
+                  />
+                ) : (
                 <div className={`grid ${narrow ? 'grid-cols-1' : 'grid-cols-2 md:grid-cols-3'} gap-1.5`}>
                   {(creature.items || []).map(item => (
                     <div key={item.id} className="group flex flex-col rounded border border-[#8b6914]/20 overflow-hidden bg-[#faf4e8]/60 hover:bg-[#faf4e8] transition-colors">
@@ -4041,7 +4168,7 @@ export default function ExpandableDetails({
                       <div className="flex items-center gap-1 px-1.5 pt-1.5 pb-0.5">
                         {isPlayerView ? (
                           <>
-                            {item.cardImage && (
+                            {item.cardImage ? (
                               <button
                                 type="button"
                                 onClick={() => setQuickViewCardState({
@@ -4058,6 +4185,10 @@ export default function ExpandableDetails({
                                   style={{ objectPosition: `50% ${typeof item.imagePosY === 'number' ? item.imagePosY : 50}%` }}
                                 />
                               </button>
+                            ) : (
+                              <span className="w-5 h-5 rounded bg-[#231811] border border-[#8b6914]/45 flex items-center justify-center flex-shrink-0">
+                                <ItemRpgIcon item={item} size={13} />
+                              </span>
                             )}
                             <span className="flex-1 min-w-0 text-xs font-semibold text-[#2c1a0e] truncate">{item.name || <span className="text-[#a08060] italic">Sin nombre</span>}</span>
                             {hasRichCardData(item) && (
@@ -4095,7 +4226,7 @@ export default function ExpandableDetails({
                           </>
                         ) : (
                           <>
-                            {item.cardImage && (
+                            {item.cardImage ? (
                               <button
                                 type="button"
                                 onClick={() => setQuickViewCardState({
@@ -4121,6 +4252,10 @@ export default function ExpandableDetails({
                                   style={{ objectPosition: `50% ${typeof item.imagePosY === 'number' ? item.imagePosY : 50}%` }}
                                 />
                               </button>
+                            ) : (
+                              <span className="w-5 h-5 rounded bg-[#231811] border border-[#8b6914]/45 flex items-center justify-center flex-shrink-0">
+                                <ItemRpgIcon item={item} size={13} />
+                              </span>
                             )}
                             <input
                               value={item.name}
@@ -4276,6 +4411,7 @@ export default function ExpandableDetails({
                     </div>
                   ))}
                 </div>
+                )}
                 {!isPlayerView ? (
                   <div className="flex items-center gap-3 flex-wrap">
                     <button
@@ -4408,14 +4544,58 @@ export default function ExpandableDetails({
       {open5ePickerOpen && (
         <Suspense fallback={null}>
           <Open5eItemPickerModal
-            onSelect={item => {
-              const id = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
-              onUpdate(creature.id, {
-                items: [
-                  ...(creature.items || []),
-                  { id, name: item.name, description: item.description, quantity: 1, value: item.value, weight: item.weight },
-                ],
-              });
+            showForSaleOption={creature.type !== 'player'}
+            defaultForSale={Boolean(creature.isMerchant)}
+            onSelectMany={importedItems => {
+              let nextItems = [...getUnifiedCreatureItems(creature)];
+              let anyForSale = false;
+              for (const item of importedItems) {
+                const qty = Math.max(1, Number(item.quantity) || 1);
+                if (item.forSale) anyForSale = true;
+                const existingIdx = nextItems.findIndex(
+                  x => (x.name || '').toLowerCase() === (item.name || '').toLowerCase()
+                    && (x.rarity || '') === (item.rarity || '')
+                    && Boolean(x.forSale) === Boolean(item.forSale)
+                );
+                if (existingIdx >= 0) {
+                  nextItems[existingIdx] = {
+                    ...nextItems[existingIdx],
+                    quantity: (Number(nextItems[existingIdx].quantity) || 1) + qty,
+                  };
+                } else {
+                  const id = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+                  nextItems.push({
+                    id,
+                    name: item.name,
+                    description: item.description || '',
+                    quantity: qty,
+                    value: item.value || 0,
+                    price: item.price || '',
+                    weight: item.weight || 0,
+                    category: item.category || 'Equipo',
+                    itemCategory: item.itemCategory || item.category || 'Equipo',
+                    rarity: item.rarity || '',
+                    icon: item.icon || '',
+                    ...(item.isWeapon
+                      ? {
+                          isWeapon: true,
+                          weaponDmg: item.weaponDmg || '',
+                          weaponExtraDmg: item.weaponExtraDmg || '',
+                          weaponCategory: item.weaponCategory || 'melee',
+                          weaponProficiency: item.weaponProficiency || 'martial',
+                          weaponHitStat: item.weaponHitStat || 'str',
+                          weaponMastery: item.weaponMastery || '',
+                          weaponRange: item.weaponRange || '',
+                          weaponMagicBonus: item.weaponMagicBonus || 0,
+                        }
+                      : {}),
+                    ...(item.forSale ? { forSale: true } : {}),
+                  });
+                }
+              }
+              const patch = { items: nextItems, merchantItems: [] };
+              if (anyForSale && !creature.isMerchant) patch.isMerchant = true;
+              onUpdate(creature.id, patch);
             }}
             onClose={() => setOpen5ePickerOpen(false)}
           />

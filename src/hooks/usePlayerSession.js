@@ -10,6 +10,7 @@ import {
   sendTacticalBoardPing,
   updateSingleCreature,
   appendRollEntry,
+  updateActiveMerchantShop,
 } from '../firebase/sessionService.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -46,6 +47,7 @@ export function usePlayerSession(sessionId, shareToken) {
   const [rollLog, setRollLog] = useState([]);
   const [myRequests, setMyRequests] = useState([]);
   const [tacticalBoard, setTacticalBoard] = useState(null);
+  const [activeMerchantShop, setActiveMerchantShop] = useState(null);
 
   const creatureIdRef  = useRef(null);
   const creatureNameRef = useRef('');
@@ -109,6 +111,11 @@ export function usePlayerSession(sessionId, shareToken) {
           .filter(item => item && Array.isArray(item.targetCreatureIds) && item.targetCreatureIds.includes(result.creatureId))
           .sort((a, b) => (b.sharedAt || 0) - (a.sharedAt || 0));
         setSharedResources(myShared);
+
+        // Live projected BG3 merchant shop
+        setActiveMerchantShop(
+          data.activeMerchantShop && data.activeMerchantShop.active ? data.activeMerchantShop : null
+        );
 
         // Revealed BG3-style story journal entries visible to this player
         const rawJournal = data.journalEntries || {};
@@ -311,6 +318,12 @@ export function usePlayerSession(sessionId, shareToken) {
     }
   }, [sessionId]);
 
+  const updateMerchantShop = useCallback(async (shopPayload) => {
+    if (!sessionId) return;
+    try { await updateActiveMerchantShop(sessionId, shopPayload); }
+    catch (e) { console.error('[player] updateMerchantShop error', e); }
+  }, [sessionId]);
+
   return {
     loading,
     error,
@@ -326,7 +339,9 @@ export function usePlayerSession(sessionId, shareToken) {
     rollLog,
     myRequests,
     tacticalBoard,
+    activeMerchantShop,
     updateMyCreature,
+    updateMerchantShop,
     appendRoll,
     submitRequest,
     cancelRequest,

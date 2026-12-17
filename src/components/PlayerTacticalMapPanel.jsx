@@ -17,6 +17,7 @@ import {
   getOccupiedCellKeys,
 } from '../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
+import VttViewBoundsOverlay, { clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import {
   AREA_TOOLS,
@@ -435,6 +436,69 @@ export default function PlayerTacticalMapPanel({
     setPan({ x: Math.round(tx), y: Math.round(ty) });
   }, [visibleTokens, activeCreatureId, activeGroupId, myCreatureId, fittedBox.width, fittedBox.height, zoom]);
 
+  const activeViewBounds = useMemo(
+    () => (tacticalBoard?.viewBounds ? clampViewBounds(tacticalBoard.viewBounds) : null),
+    [tacticalBoard?.viewBounds]
+  );
+
+  // Dynamic minZoom & pan clamping when progressive exploration viewBounds is active
+  // so players cannot zoom out or pan into the void to gauge the real map size.
+  const boundsCamera = useMemo(() => {
+    if (!activeViewBounds || !fittedBox.width || !fittedBox.height || !availSize.w || !availSize.h) {
+      return null;
+    }
+    const b = activeViewBounds;
+    const minZoom = Math.max(
+      0.85,
+      Math.min(3.5, Math.min(availSize.w / (b.w * fittedBox.width), availSize.h / (b.h * fittedBox.height)) * 0.94)
+    );
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+
+    const clampPan = (nextPan, z) => {
+      const boxW = b.w * fittedBox.width * z;
+      const boxH = b.h * fittedBox.height * z;
+      const centerPanX = (0.5 - cx) * fittedBox.width * z;
+      const centerPanY = (0.5 - cy) * fittedBox.height * z;
+      const maxOffsetX = Math.max(0, (boxW - availSize.w) / 2);
+      const maxOffsetY = Math.max(0, (boxH - availSize.h) / 2);
+      return {
+        x: Math.round(Math.max(centerPanX - maxOffsetX, Math.min(centerPanX + maxOffsetX, nextPan.x))),
+        y: Math.round(Math.max(centerPanY - maxOffsetY, Math.min(centerPanY + maxOffsetY, nextPan.y))),
+      };
+    };
+
+    return { minZoom, cx, cy, clampPan };
+  }, [activeViewBounds, fittedBox.width, fittedBox.height, availSize.w, availSize.h]);
+
+  const boundsCameraRef = useRef(null);
+  boundsCameraRef.current = boundsCamera;
+
+  // Auto-frame player camera onto viewBounds on map load / first activation
+  const framedBoundsMapRef = useRef('');
+  useEffect(() => {
+    if (!boundsCamera || !tacticalBoard?.mapId) {
+      framedBoundsMapRef.current = '';
+      return;
+    }
+    if (framedBoundsMapRef.current !== tacticalBoard.mapId) {
+      framedBoundsMapRef.current = tacticalBoard.mapId;
+      const z = +boundsCamera.minZoom.toFixed(3);
+      setZoom(z);
+      setPan(boundsCamera.clampPan({
+        x: (0.5 - boundsCamera.cx) * fittedBox.width * z,
+        y: (0.5 - boundsCamera.cy) * fittedBox.height * z,
+      }, z));
+    } else {
+      // If DM shrank/moved bounds, keep current camera inside the updated limits
+      setZoom(prevZ => {
+        const nextZ = Math.max(boundsCamera.minZoom, prevZ);
+        setPan(prevP => boundsCamera.clampPan(prevP, nextZ));
+        return +nextZ.toFixed(3);
+      });
+    }
+  }, [boundsCamera, tacticalBoard?.mapId, fittedBox.width, fittedBox.height]);
+
   // Non-passive wheel zoom centered on cursor position
   const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
   zoomPanRef.current = { zoom, pan };
@@ -447,15 +511,18 @@ export default function PlayerTacticalMapPanel({
       const cx = e.clientX - (rect.left + rect.width / 2);
       const cy = e.clientY - (rect.top + rect.height / 2);
       const { zoom: oldZoom, pan: oldPan } = zoomPanRef.current;
+      const bc = boundsCameraRef.current;
+      const minZ = bc ? bc.minZoom : 0.6;
       const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-      const nextZoom = Math.max(0.6, Math.min(4, +(oldZoom * factor).toFixed(3)));
+      const nextZoom = Math.max(minZ, Math.min(4, +(oldZoom * factor).toFixed(3)));
       if (nextZoom === oldZoom) return;
       const ratio = nextZoom / oldZoom;
-      setZoom(nextZoom);
-      setPan({
+      const rawPan = {
         x: Math.round(cx - (cx - oldPan.x) * ratio),
         y: Math.round(cy - (cy - oldPan.y) * ratio),
-      });
+      };
+      setZoom(nextZoom);
+      setPan(bc ? bc.clampPan(rawPan, nextZoom) : rawPan);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -555,7 +622,9 @@ export default function PlayerTacticalMapPanel({
     const d = panDragRef.current;
     if (!d) return;
     if (d.kind === 'pan') {
-      setPan({ x: d.origPan.x + (e.clientX - d.startX), y: d.origPan.y + (e.clientY - d.startY) });
+      const rawPan = { x: d.origPan.x + (e.clientX - d.startX), y: d.origPan.y + (e.clientY - d.startY) };
+      const bc = boundsCameraRef.current;
+      setPan(bc ? bc.clampPan(rawPan, zoomPanRef.current.zoom) : rawPan);
     } else if (d.kind === 'area') {
       const p = clientToNorm(e.clientX, e.clientY);
       if (p) setRuler(prev => (prev ? { ...prev, p2: p } : null));
@@ -1180,7 +1249,9 @@ export default function PlayerTacticalMapPanel({
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
-          className={`relative flex-1 min-w-0 h-full overflow-hidden flex items-center justify-center bg-[#090604] ${
+          className={`relative flex-1 min-w-0 h-full overflow-hidden flex items-center justify-center ${
+            activeViewBounds ? 'bg-[#050403]' : 'bg-[#090604]'
+          } ${
             spacePressed ? 'cursor-grab active:cursor-grabbing' : isAreaTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
           style={{ touchAction: 'none' }}
@@ -1360,7 +1431,11 @@ export default function PlayerTacticalMapPanel({
         >
           <div
             ref={mapBoxRef}
-            className="relative overflow-hidden shadow-2xl border border-[#8b6914]/40 bg-[#120c07]"
+            className={`relative overflow-hidden ${
+              activeViewBounds
+                ? 'border-0 shadow-none bg-[#050403]'
+                : 'shadow-2xl border border-[#8b6914]/40 bg-[#120c07]'
+            }`}
             style={{ width: `${fittedBox.width}px`, height: `${fittedBox.height}px` }}
           >
             {tacticalBoard.imageUrl && (
@@ -1730,6 +1805,10 @@ export default function PlayerTacticalMapPanel({
                 </div>
               );
             })}
+            {/* Seamless infinite-void mask outside DM's progressive exploration viewBounds */}
+            {activeViewBounds && (
+              <VttViewBoundsOverlay bounds={activeViewBounds} playerView={true} />
+            )}
           </div>
         </div>
         </div>

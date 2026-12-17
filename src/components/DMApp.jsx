@@ -12,6 +12,9 @@ import Sidebar from './Sidebar.jsx';
 import CombatList from './CombatList.jsx';
 import { DMRequestsInboxModal } from './PlayerRequestModal.jsx';
 import RollLog from './RollLog.jsx';
+import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
+import VttInventoryModal from './vtt/VttInventoryModal.jsx';
+import { getCreatureForSaleItems, getUnifiedCreatureItems, buildDecrementStockPatch } from '../utils/merchantInventory.js';
 
 // Lazy-loaded tabs, inspector & heavy modals (loaded on demand)
 const CreatureInspector  = lazy(() => import('./CreatureInspector.jsx'));
@@ -54,6 +57,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [tacticalMapMounted, setTacticalMapMounted] = useState(false);
   const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
+  const [merchantShopCreatureId, setMerchantShopCreatureId] = useState(null);
+  const [vttInventoryState, setVttInventoryState] = useState(null); // { creatureId, tab: 'bag' | 'purse' }
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [playerSheetCreatureId, setPlayerSheetCreatureId] = useState(null);
@@ -129,14 +134,45 @@ export default function DMApp({ isDark, onToggleTheme }) {
     setSelectedCreatureId(creatureId);
   };
 
+  const combatCreaturesRef = useRef([]);
+  combatCreaturesRef.current = combat.creatures;
+
   const sync = useSyncSession(
     combat.creatures,
     combat.round,
     combat.turnIndex,
     {
       onRemoteCreatureUpdate: (id, fields) => combat.updateCreature(id, fields),
+      onRemoteMerchantPurchase: (entry) => {
+        if (!entry?.merchantId || !entry?.itemId) return;
+        const merchant = combatCreaturesRef.current.find(c => c.id === entry.merchantId);
+        if (!merchant) return;
+        const patch = buildDecrementStockPatch(merchant, entry.itemId, entry.qty || 1);
+        if (patch) {
+          combat.updateCreature(merchant.id, patch);
+        }
+      },
     }
   );
+
+  // Global event listeners for BG3 merchant shop & VTT quick inventory/purse modal
+  useEffect(() => {
+    const onOpenMerchant = (e) => {
+      const cid = e?.detail?.creatureId;
+      if (cid) setMerchantShopCreatureId(cid);
+    };
+    const onOpenVttInv = (e) => {
+      const cid = e?.detail?.creatureId;
+      const tab = e?.detail?.tab === 'purse' ? 'purse' : 'bag';
+      if (cid) setVttInventoryState({ creatureId: cid, tab });
+    };
+    window.addEventListener('dnd-open-merchant-shop', onOpenMerchant);
+    window.addEventListener('dnd-open-vtt-inventory', onOpenVttInv);
+    return () => {
+      window.removeEventListener('dnd-open-merchant-shop', onOpenMerchant);
+      window.removeEventListener('dnd-open-vtt-inventory', onOpenVttInv);
+    };
+  }, []);
 
   useEffect(() => {
     try { localStorage.setItem('dndTracker_FollowTurn', JSON.stringify(followTurn)); } catch {}
@@ -846,6 +882,104 @@ export default function DMApp({ isDark, onToggleTheme }) {
           combatCreatures={combat.combatCreatures}
         />
       </Suspense>
+
+      {/* Quick VTT Purse & Backpack Modal for any PJ or NPC */}
+      {vttInventoryState?.creatureId && (() => {
+        const invCreature = combat.creatures.find(c => c.id === vttInventoryState.creatureId);
+        if (!invCreature) return null;
+        return (
+          <VttInventoryModal
+            creature={invCreature}
+            initialTab={vttInventoryState.tab}
+            onUpdateCreature={handleCreatureUpdate}
+            onClose={() => setVttInventoryState(null)}
+          />
+        );
+      })()}
+
+      {/* BG3-style visual Merchant Shop Modal (DM side + live projection to players) */}
+      {merchantShopCreatureId && (() => {
+        const merchantCreature = combat.creatures.find(c => c.id === merchantShopCreatureId);
+        if (!merchantCreature) return null;
+        const forSaleOnly = getCreatureForSaleItems(merchantCreature);
+        // If NPC has items marked for sale, show those; otherwise show their full backpack so DM/PJs can buy or loot directly.
+        const shopItems = forSaleOnly.length > 0 ? forSaleOnly : getUnifiedCreatureItems(merchantCreature);
+        const isProjectedLive = Boolean(
+          sync.activeMerchantShop?.active && sync.activeMerchantShop?.merchantId === merchantCreature.id
+        );
+        const buildShopPayload = (itemsOverride = null) => ({
+          active: true,
+          merchantId: merchantCreature.id,
+          merchantName: merchantCreature.name || 'Mercader',
+          merchantToken: merchantCreature.token || '',
+          tokenFrame: merchantCreature.tokenFrame || 'auto',
+          tokenMode: merchantCreature.tokenMode || 'circle',
+          haggleNote: merchantCreature.haggleNote || '',
+          items: itemsOverride || shopItems,
+          openedAt: isProjectedLive ? (sync.activeMerchantShop?.openedAt || Date.now()) : Date.now(),
+        });
+
+        return (
+          <MerchantShopModal
+            mode="dm"
+            merchant={{
+              id: merchantCreature.id,
+              name: merchantCreature.name,
+              token: merchantCreature.token,
+              tokenFrame: merchantCreature.tokenFrame,
+              tokenMode: merchantCreature.tokenMode,
+              haggleNote: merchantCreature.haggleNote,
+              items: shopItems,
+            }}
+            players={players}
+            sessionActive={sync.active}
+            isProjectedLive={isProjectedLive}
+            onToggleProjectLive={async () => {
+              if (isProjectedLive) {
+                await sync.closeMerchantShop();
+              } else {
+                await sync.publishMerchantShop(buildShopPayload());
+              }
+            }}
+            onExecutePurchase={async ({ buyer, item, qty, totalCp, priceStr, isFree }) => {
+              const built = buildBuyerPurchasePatch(buyer, item, qty, totalCp);
+              if (!built) {
+                return { ok: false, text: `${buyer.name} no tiene suficientes monedas.` };
+              }
+              handleCreatureUpdate(buyer.id, built.patch);
+
+              const stockPatch = buildDecrementStockPatch(merchantCreature, item.id, qty);
+              if (stockPatch) {
+                combat.updateCreature(merchantCreature.id, stockPatch);
+                if (isProjectedLive) {
+                  const updatedMerchant = { ...merchantCreature, ...stockPatch };
+                  const nextForSale = getCreatureForSaleItems(updatedMerchant);
+                  const nextShopItems = nextForSale.length > 0 ? nextForSale : getUnifiedCreatureItems(updatedMerchant);
+                  await sync.publishMerchantShop(buildShopPayload(nextShopItems));
+                }
+              }
+
+              handleSendLogEntry({
+                id: `mshop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                kind: 'chat',
+                name: merchantCreature.name || 'Mercader',
+                text: isFree
+                  ? `🎁 ${buyer.name} recibió ${qty}× ${item.name || item.title} de ${merchantCreature.name} (gratis).`
+                  : `🛒 ${buyer.name} compró ${qty}× ${item.name || item.title} a ${merchantCreature.name} por ${priceStr}.`,
+                ts: Date.now(),
+              });
+
+              return {
+                ok: true,
+                text: isFree
+                  ? `Entregado ${qty}× ${item.name || item.title} gratis a ${buyer.name}${built.equippedWeapon ? ' (equipada en Combate)' : ''}.`
+                  : `Vendido ${qty}× ${item.name || item.title} a ${buyer.name} por ${priceStr}${built.equippedWeapon ? ' (equipada en Combate)' : ''}.`,
+              };
+            }}
+            onClose={() => setMerchantShopCreatureId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

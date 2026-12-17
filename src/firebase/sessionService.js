@@ -405,6 +405,7 @@ export async function publishTacticalBoard(sessionId, boardPayload) {
       pinnedAreas: Array.isArray(boardPayload.pinnedAreas) ? boardPayload.pinnedAreas : [],
       walls: Array.isArray(boardPayload.walls) ? boardPayload.walls : [],
       showWallsToPlayers: Boolean(boardPayload.showWallsToPlayers),
+      viewBounds: boardPayload.viewBounds || null,
       lastPing: null,
       updatedAt: now,
     })
@@ -559,5 +560,29 @@ export async function updateSessionJournal(sessionId, journalEntries = {}) {
   if (!sessionId) return;
   await updateDoc(doc(db, 'sessions', sessionId), {
     journalEntries: journalEntries || {},
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// updateActiveMerchantShop — Projects (or closes) a BG3-style merchant shop
+// to all players in the active session and syncs live stock updates on purchase.
+// ─────────────────────────────────────────────────────────────────────────────
+export async function updateActiveMerchantShop(sessionId, shopPayload) {
+  if (!sessionId) return;
+  if (!shopPayload) {
+    await updateDoc(doc(db, 'sessions', sessionId), {
+      activeMerchantShop: null,
+    });
+    return;
+  }
+  const safeItems = Array.isArray(shopPayload.items)
+    ? shopPayload.items.map(it => cleanUndefined(it))
+    : [];
+  await updateDoc(doc(db, 'sessions', sessionId), {
+    activeMerchantShop: cleanUndefined({
+      ...shopPayload,
+      items: safeItems,
+      updatedAt: Date.now(),
+    }),
   });
 }

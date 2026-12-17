@@ -1,6 +1,8 @@
 import { useState, useMemo } from 'react';
 import TokenAvatar from '../TokenAvatar.jsx';
 import { AREA_TOOLS } from '../TacticalOverlaysSvg.jsx';
+import { formatCoinsSummary } from '../../hooks/usePartyTreasury.js';
+import { getUnifiedCreatureItems } from '../../utils/merchantInventory.js';
 
 const MODULES_STORAGE_KEY = 'dndTracker_Modules';
 const ACTIVE_MODULE_KEY = 'dndTracker_ActiveModuleId';
@@ -230,7 +232,54 @@ export default function VttTokensTab({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-0.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+          {/* Quick Purse (PJs only) */}
+          {c.type === 'player' && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: c.id, tab: 'purse' } }))}
+              title={`Monedero de ${c.name} (${formatCoinsSummary(c)})`}
+              className="p-1 rounded text-xs text-[#f5d07a] hover:bg-[#3d2512] transition-colors"
+            >
+              <i className="ph-fill ph-coins"></i>
+            </button>
+          )}
+
+          {/* Quick Backpack (PJs: bag editor; NPCs: direct BG3 shop/buy view) */}
+          {(() => {
+            const itemCount = getUnifiedCreatureItems(c).length;
+            const isNpc = c.type !== 'player';
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent(isNpc ? 'dnd-open-merchant-shop' : 'dnd-open-vtt-inventory', {
+                      detail: isNpc ? { creatureId: c.id } : { creatureId: c.id, tab: 'bag' },
+                    })
+                  )
+                }
+                title={
+                  isNpc
+                    ? `Ver mochila / comprar de ${c.name} (${itemCount} ${itemCount === 1 ? 'objeto' : 'objetos'})`
+                    : `Mochila de ${c.name} (${itemCount} ${itemCount === 1 ? 'objeto' : 'objetos'})`
+                }
+                className={`relative p-1 rounded text-xs transition-colors ${
+                  c.isMerchant
+                    ? 'text-[#fde68a] hover:bg-[#3d2512]'
+                    : 'text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512]'
+                }`}
+              >
+                <i className={`ph-fill ${isNpc && c.isMerchant ? 'ph-storefront' : 'ph-backpack'}`}></i>
+                {itemCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full bg-[#2c1a0e] border border-[#c9a227]/70 text-[8px] font-bold text-[#f5d07a] flex items-center justify-center leading-none">
+                    {itemCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
           {isPlaced ? (
             <>
               <button

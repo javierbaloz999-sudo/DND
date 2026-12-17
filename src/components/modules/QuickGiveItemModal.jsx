@@ -3,6 +3,7 @@ import { generateId } from '../../utils/index.jsx';
 import { deductFromPurse, formatCoinsSummary } from '../../hooks/usePartyTreasury.js';
 import { rollDice } from '../../utils/dice.js';
 import { buildCreatureWeaponFromResource } from '../../utils/generalResourcesStore.js';
+import { buildDecrementStockPatch, priceStringToGold } from '../../utils/merchantInventory.js';
 import {
   DEFAULT_HAGGLE_TIERS,
   normalizeHaggleTiers,
@@ -227,6 +228,28 @@ export default function QuickGiveItemModal({
     }
   };
 
+  const decrementMerchantStock = (soldQty) => {
+    if (!selectedMerchant || !itemResource?.id || !onUpdateCreature) return;
+    const patch = buildDecrementStockPatch(selectedMerchant, itemResource.id, soldQty);
+    if (patch) {
+      onUpdateCreature(selectedMerchant.id, patch);
+    }
+  };
+
+  const buildPlayerInventoryPayload = (safeQty, itemName, notesText) => ({
+    id: generateId(),
+    name: itemName,
+    quantity: safeQty,
+    value: priceStringToGold(itemResource.price || priceInput),
+    weight: Number(itemResource.weight) || 0,
+    description: itemResource.content || itemResource.description || notesText || '',
+    category: itemResource.itemCategory || itemResource.category || '',
+    itemCategory: itemResource.itemCategory || itemResource.category || '',
+    rarity: itemResource.rarity || '',
+    icon: itemResource.icon || '',
+    notes: notesText,
+  });
+
   const handlePayWithPartyForPlayer = () => {
     const safeQty = Math.max(1, Number(qty) || 1);
     const itemName = itemResource.title || 'Objeto';
@@ -241,12 +264,8 @@ export default function QuickGiveItemModal({
       return;
     }
 
-    onGiveItemToPlayer?.(player.id, {
-      id: generateId(),
-      name: itemName,
-      quantity: safeQty,
-      notes: notesText,
-    });
+    onGiveItemToPlayer?.(player.id, buildPlayerInventoryPayload(safeQty, itemName, notesText));
+    decrementMerchantStock(safeQty);
 
     const weaponEntry = buildCreatureWeaponFromResource(itemResource);
     let equippedWeapon = false;
@@ -292,6 +311,7 @@ export default function QuickGiveItemModal({
         quantity: safeQty,
         notes: notesText,
       });
+      decrementMerchantStock(safeQty);
       setFeedback({
         ok: true,
         text: !isFree
@@ -339,12 +359,8 @@ export default function QuickGiveItemModal({
       onUpdateCreature?.(player.id, creatureUpdates);
     }
 
-    onGiveItemToPlayer?.(player.id, {
-      id: generateId(),
-      name: itemName,
-      quantity: safeQty,
-      notes: notesText,
-    });
+    onGiveItemToPlayer?.(player.id, buildPlayerInventoryPayload(safeQty, itemName, notesText));
+    decrementMerchantStock(safeQty);
 
     setFeedback({
       ok: true,

@@ -27,6 +27,7 @@ import {
 } from '../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import MapEditorModal from './modules/MapEditorModal.jsx';
+import VttViewBoundsOverlay, { computeDefaultBoundsAroundPlayers, clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
 import { getLocalImage, saveLocalImage, storeOriginalImageFile, compressDataUrlForShare } from '../utils/moduleImageStore.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import HealthOrb from './HealthOrb.jsx';
@@ -1040,6 +1041,7 @@ export default function TacticalMapModal({
         pinnedAreas,
         walls,
         showWallsToPlayers,
+        viewBounds: explorationCfg.enabled ? activeViewBounds : null,
       });
       if (res && res.ok === false) {
         setPublishError(res.error || 'No se pudo proyectar el mapa.');
@@ -2459,6 +2461,7 @@ export default function TacticalMapModal({
       radiusCells: Number(raw?.radiusCells) || 6,
       lighting: raw?.lighting === 'dark' ? 'dark' : 'bright',
       torches: raw?.torches && typeof raw.torches === 'object' ? raw.torches : {},
+      viewBounds: raw?.viewBounds ? clampViewBounds(raw.viewBounds) : null,
     };
   }, [explorationStore, activeMap?.id]);
 
@@ -2475,6 +2478,60 @@ export default function TacticalMapModal({
       return next;
     });
   }, [activeMap?.id]);
+
+  const activeViewBounds = useMemo(() => {
+    if (!explorationCfg.enabled) return null;
+    if (explorationCfg.viewBounds) return explorationCfg.viewBounds;
+    const pjPositions = playerCreatures
+      .map(p => placements[p.id])
+      .filter(Boolean);
+    return computeDefaultBoundsAroundPlayers(pjPositions);
+  }, [explorationCfg.enabled, explorationCfg.viewBounds, playerCreatures, placements]);
+
+  const syncViewBoundsLive = useCallback((nextBounds) => {
+    if (isThisMapLive && onSetBoardSettings) {
+      onSetBoardSettings({ viewBounds: nextBounds || null });
+    }
+  }, [isThisMapLive, onSetBoardSettings]);
+
+  const handleToggleExplorationEnabled = useCallback(() => {
+    const nextEnabled = !explorationCfg.enabled;
+    if (nextEnabled) {
+      const pjPositions = playerCreatures.map(p => placementsRef.current?.[p.id]).filter(Boolean);
+      const nextBounds = explorationCfg.viewBounds || computeDefaultBoundsAroundPlayers(pjPositions);
+      updateExplorationCfg({ enabled: true, viewBounds: nextBounds });
+      syncViewBoundsLive(nextBounds);
+    } else {
+      updateExplorationCfg({ enabled: false });
+      syncViewBoundsLive(null);
+    }
+  }, [explorationCfg.enabled, explorationCfg.viewBounds, playerCreatures, updateExplorationCfg, syncViewBoundsLive]);
+
+  const handleFitViewBoundsToPlayers = useCallback(() => {
+    const pjPositions = playerCreatures.map(p => placementsRef.current?.[p.id]).filter(Boolean);
+    const nextBounds = computeDefaultBoundsAroundPlayers(pjPositions);
+    updateExplorationCfg({ viewBounds: nextBounds });
+    syncViewBoundsLive(nextBounds);
+  }, [playerCreatures, updateExplorationCfg, syncViewBoundsLive]);
+
+  // Auto-frame DM camera on activeViewBounds when entering "Vista PJ" preview
+  useEffect(() => {
+    if (!playerPreview || !activeViewBounds || !viewportRef.current || !fittedBox.width || !fittedBox.height) return;
+    const rect = viewportRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const b = activeViewBounds;
+    const targetZoom = Math.max(
+      1,
+      Math.min(3.5, Math.min(rect.width / (b.w * fittedBox.width), rect.height / (b.h * fittedBox.height)) * 0.92)
+    );
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    setZoom(+targetZoom.toFixed(3));
+    setPan({
+      x: Math.round((0.5 - cx) * fittedBox.width * targetZoom),
+      y: Math.round((0.5 - cy) * fittedBox.height * targetZoom),
+    });
+  }, [playerPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const togglePlayerTorch = useCallback((creatureId) => {
     if (!activeMap?.id || !creatureId) return;
@@ -2518,7 +2575,13 @@ export default function TacticalMapModal({
       return next;
     }, { syncNow: true });
     if (!explorationCfg.enabled) {
-      updateExplorationCfg({ enabled: true });
+      const nextBounds = explorationCfg.viewBounds || computeDefaultBoundsAroundPlayers(pjEntries.map(e => e.pos));
+      updateExplorationCfg({ enabled: true, viewBounds: nextBounds });
+      syncViewBoundsLive(nextBounds);
+    } else if (!explorationCfg.viewBounds) {
+      const nextBounds = computeDefaultBoundsAroundPlayers(pjEntries.map(e => e.pos));
+      updateExplorationCfg({ viewBounds: nextBounds });
+      syncViewBoundsLive(nextBounds);
     }
     setPortalToast(
       pjEntries.length > 0
@@ -4046,6 +4109,45 @@ export default function TacticalMapModal({
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
+
+                {/* Quick Purse & Backpack buttons right next to + Estado */}
+                <div className="flex items-center gap-1 ml-auto">
+                  {drawerCreature.type === 'player' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'purse' } }))}
+                        title="Abrir Monedero"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/55 text-[#f5d07a] text-[10px] font-bold transition-colors"
+                      >
+                        <i className="ph-fill ph-coins text-[11px]"></i>
+                        <span>Monedero</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'bag' } }))}
+                        title="Abrir Mochila"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f2e0b6] text-[10px] font-bold transition-colors"
+                      >
+                        <i className="ph-fill ph-backpack text-[11px] text-[#d4a84b]"></i>
+                        <span>Mochila</span>
+                        {(drawerCreature.items || []).length > 0 && (
+                          <span className="text-[9px] text-[#f5d07a]">({(drawerCreature.items || []).length})</span>
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: drawerCreature.id } }))}
+                      title="Ver mochila / comprar objetos de este PNJ"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/55 text-[#f5d07a] text-[10px] font-bold transition-colors"
+                    >
+                      <i className={`ph-fill ${drawerCreature.isMerchant ? 'ph-storefront' : 'ph-backpack'} text-[11px]`}></i>
+                      <span>{drawerCreature.isMerchant ? 'Tienda / Mochila' : 'Mochila'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Row 5: Drawer tabs (Combate / Magia / Clase / Perfil / Especial / Diario) */}
@@ -4423,7 +4525,7 @@ export default function TacticalMapModal({
                         <div className="pt-2 border-t border-[#8b6914]/35 space-y-2">
                           <button
                             type="button"
-                            onClick={() => updateExplorationCfg({ enabled: !explorationCfg.enabled })}
+                            onClick={handleToggleExplorationEnabled}
                             className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#140e08] hover:bg-[#24180d] border border-[#38bdf8]/35 transition-colors text-left"
                           >
                             <span className="flex items-center gap-1.5 min-w-0">
@@ -5283,7 +5385,11 @@ export default function TacticalMapModal({
               <div
                 key={activeMap.id}
                 ref={mapBoxRef}
-                className="relative overflow-hidden shadow-2xl border border-[#8b6914]/40 bg-[#120c07] vtt-scene-enter"
+                className={`relative overflow-hidden vtt-scene-enter ${
+                  playerPreview && explorationCfg.enabled
+                    ? 'border-0 shadow-none bg-[#050403]'
+                    : 'shadow-2xl border border-[#8b6914]/40 bg-[#120c07]'
+                }`}
                 style={{
                   width: `${fittedBox.width}px`,
                   height: `${fittedBox.height}px`,
@@ -5804,6 +5910,18 @@ export default function TacticalMapModal({
                     </div>
                   );
                 })}
+
+                {/* Progressive Exploration View Bounds: draggable/resizable DM box & seamless void in Vista PJ */}
+                {explorationCfg.enabled && activeViewBounds && (
+                  <VttViewBoundsOverlay
+                    bounds={activeViewBounds}
+                    mapBoxRef={mapBoxRef}
+                    playerView={playerPreview}
+                    onChange={(next) => updateExplorationCfg({ viewBounds: next })}
+                    onCommit={(finalBounds) => syncViewBoundsLive(finalBounds)}
+                    onFitToPlayers={handleFitViewBoundsToPlayers}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -6017,6 +6135,49 @@ export default function TacticalMapModal({
                           Temp
                         </button>
                       </div>
+                    )}
+
+                    {/* 1.4. Quick Backpack & Purse access from VTT */}
+                    {targetC.type === 'player' ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContextMenu(null);
+                            window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: targetC.id, tab: 'purse' } }));
+                          }}
+                          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/50 text-[#f5d07a] text-[11px] font-bold transition-colors"
+                        >
+                          <i className="ph-fill ph-coins text-xs text-[#f5d07a]"></i>
+                          <span>Monedero</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContextMenu(null);
+                            window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: targetC.id, tab: 'bag' } }));
+                          }}
+                          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#f2e0b6] text-[11px] font-bold transition-colors"
+                        >
+                          <i className="ph-fill ph-backpack text-xs text-[#d4a84b]"></i>
+                          <span>Mochila</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContextMenu(null);
+                          window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: targetC.id } }));
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#2a1d0c] hover:bg-[#3d2910] border border-[#c9a227]/60 text-[#f5d07a] text-[11px] font-bold transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <i className={`ph-fill ${targetC.isMerchant ? 'ph-storefront' : 'ph-backpack'} text-xs text-[#f5d07a]`}></i>
+                          <span>{targetC.isMerchant ? 'Mochila / Comprar' : 'Ver mochila / Comprar'}</span>
+                        </span>
+                        <i className="ph-bold ph-arrow-square-out text-[10px] opacity-80"></i>
+                      </button>
                     )}
 
                     {/* 2. Submenu: Estados (compact toggle + active pills inline) */}

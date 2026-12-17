@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import TokenAvatar from '../TokenAvatar.jsx';
+import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
+import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 
 export default function VttScenesTab({
   allMaps = [],
@@ -338,7 +340,7 @@ export default function VttScenesTab({
                             {blockCreatures.map(c => {
                               const isPlaced = Boolean(placements?.[c.id]);
                               const initials = (c.name || '?').slice(0, 2).toUpperCase();
-                              const stock = c.isMerchant ? (c.merchantItems || []) : [];
+                              const stock = c.isMerchant ? getCreatureForSaleItems(c) : [];
                               const isShopOpen = openMerchantId === `${block.id}_${c.id}`;
                               return (
                                 <div key={c.id} className="inline-flex items-center gap-0.5">
@@ -390,12 +392,22 @@ export default function VttScenesTab({
                           </div>
                           {blockCreatures.map(c => {
                             if (openMerchantId !== `${block.id}_${c.id}` || !c.isMerchant) return null;
-                            const stock = c.merchantItems || [];
+                            const stock = getCreatureForSaleItems(c);
                             return (
                               <div key={`vtt_shop_${c.id}`} className="mt-1.5 p-2 rounded-lg bg-[#140d07] border border-[#d4a84b]/40 space-y-1.5">
-                                <div className="text-[9.5px] font-bold uppercase text-[#d4a84b] flex items-center gap-1">
-                                  <i className="ph-bold ph-storefront"></i>
-                                  <span>Tienda de {c.name}</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="text-[9.5px] font-bold uppercase text-[#d4a84b] flex items-center gap-1">
+                                    <i className="ph-bold ph-storefront"></i>
+                                    <span>Tienda de {c.name}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: c.id } }))}
+                                    className="px-1.5 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#4a2e16] text-[#f5d07a] border border-[#c9a227]/50 text-[9px] font-bold flex items-center gap-1"
+                                  >
+                                    <i className="ph-fill ph-storefront text-[10px]"></i>
+                                    <span>Vista gráfica</span>
+                                  </button>
                                 </div>
                                 {c.haggleNote && (
                                   <p className="text-[9.5px] italic text-[#c9a96e]">{c.haggleNote}</p>
@@ -403,10 +415,16 @@ export default function VttScenesTab({
                                 <div className="flex flex-col gap-1">
                                   {stock.map(it => (
                                     <div key={it.id} className="px-2 py-1 rounded bg-[#22160c] border border-[#8b6914]/35 flex items-center justify-between gap-1.5 text-[10px]">
-                                      <span className="truncate text-[#f2e0b6] font-semibold">
-                                        {it.title}
+                                      <span className="inline-flex items-center gap-1.5 truncate text-[#f2e0b6] font-semibold">
+                                        <span className="w-4 h-4 rounded bg-[#140d07] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                          <ItemRpgIcon item={it} size={11} />
+                                        </span>
+                                        <span className="truncate">{it.title}</span>
+                                        {(Number(it.quantity) || 1) > 1 && (
+                                          <span className="text-[9px] text-[#f5d07a] font-bold">×{it.quantity}</span>
+                                        )}
                                         {(it.price || it.subtitle) && (
-                                          <span className="text-[#86efac] font-normal ml-1">({it.price || it.subtitle})</span>
+                                          <span className="text-[#86efac] font-normal">({it.price || it.subtitle})</span>
                                         )}
                                       </span>
                                       <button
@@ -414,8 +432,13 @@ export default function VttScenesTab({
                                         onClick={() => onGiveBlockItem({
                                           id: it.id,
                                           title: it.title,
+                                          price: it.price || it.subtitle || '',
                                           subtitle: it.subtitle || it.price || '',
-                                          description: it.description || '',
+                                          content: it.content || it.description || '',
+                                          description: it.description || it.content || '',
+                                          itemCategory: it.itemCategory || it.category || '',
+                                          rarity: it.rarity || '',
+                                          icon: it.icon || '',
                                         }, c.id)}
                                         className="px-1.5 py-0.5 rounded bg-[#2e6b3e] hover:bg-[#3a824d] text-white text-[9px] font-bold flex-shrink-0"
                                       >
