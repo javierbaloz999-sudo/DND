@@ -54,6 +54,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
+  const [playerSheetCreatureId, setPlayerSheetCreatureId] = useState(null);
+  const [playerSheetTab, setPlayerSheetTab] = useState('combate');
 
   const openTacticalMap = useCallback((opts = null) => {
     setTacticalMapMounted(true);
@@ -555,6 +557,67 @@ export default function DMApp({ isDark, onToggleTheme }) {
         </Suspense>
       )}
 
+      {playerSheetCreatureId && (() => {
+        const sheetCreature = combat.creatures.find(c => c.id === playerSheetCreatureId) || null;
+        if (!sheetCreature) return null;
+        const sheetIsTurn = combat.viewMode === 'combat' && combat.activeCreature?.id === sheetCreature.id;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+            onClick={() => setPlayerSheetCreatureId(null)}
+          >
+            <div
+              className="w-full max-w-5xl h-[90vh] flex flex-col overflow-hidden rounded-xl shadow-2xl"
+              onClick={e => e.stopPropagation()}
+            >
+              <Suspense fallback={<PanelFallback label="Abriendo hoja de personaje…" />}>
+                <CreatureInspector
+                  creature={sheetCreature}
+                  activeTab={playerSheetTab}
+                  onTabChange={setPlayerSheetTab}
+                  onClose={() => setPlayerSheetCreatureId(null)}
+                  isTurn={sheetIsTurn}
+                  fullWidth={true}
+                  viewMode={combat.viewMode}
+                  onUpdate={handleCreatureUpdate}
+                  onToggleResistance={combat.toggleResistance}
+                  onToggleImmunity={combat.toggleImmunity}
+                  onToggleVulnerability={combat.toggleVulnerability}
+                  onToggleArmorProf={(id, val) => { queuePlayerSync(id, ['armorProf']); combat.toggleArmorProf(id, val); }}
+                  onToggleWeaponProf={(id, val) => { queuePlayerSync(id, ['weaponProf']); combat.toggleWeaponProf(id, val); }}
+                  onUpdateStat={(id, stat, val) => { queuePlayerSync(id, ['stats']); combat.updateStat(id, stat, val); }}
+                  onUpdateWeapon={(id, idx, f, v) => { queuePlayerSync(id, ['weapons']); combat.updateWeapon(id, idx, f, v); }}
+                  onAddWeapon={(id, w) => { queuePlayerSync(id, ['weapons']); combat.addWeapon(id, w); }}
+                  onRemoveWeapon={(id, idx) => { queuePlayerSync(id, ['weapons']); combat.removeWeapon(id, idx); }}
+                  onAddSpell={(id, sp) => { queuePlayerSync(id, ['spells']); combat.addSpell(id, sp); }}
+                  onAddSpells={(id, sps) => { queuePlayerSync(id, ['spells']); combat.addSpells(id, sps); }}
+                  onRemoveSpell={(id, sp) => { queuePlayerSync(id, ['spells', 'preparedSpells']); combat.removeSpell(id, sp); }}
+                  onSetCharacterClass={(id, cls) => { queuePlayerSync(id, ['classResources', 'savingThrowProfs', 'armorProf', 'weaponProf', 'spellcastingAbility']); combat.setCharacterClass(id, cls); }}
+                  onSetCreatureLevel={(id, lv) => { queuePlayerSync(id, ['classResources', 'profBonus']); combat.setCreatureLevel(id, lv); }}
+                  onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
+                  onUpdateClassResourceMax={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResourceMax(id, name, val); }}
+                  onSyncClassResources={(id) => { queuePlayerSync(id, ['classResources']); combat.syncClassResources(id); }}
+                  onCleanEmptyWeapons={(id) => { queuePlayerSync(id, ['weapons']); combat.cleanEmptyWeapons(id); }}
+                  allCreatures={combat.creatures}
+                  onSummonCompanion={combat.summonCompanion}
+                  onDismissCompanion={combat.dismissCompanion}
+                  onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
+                  onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
+                  onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
+                  onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
+                  onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
+                  onRemoveItem={(id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); }}
+                  onUpdateItem={(id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); }}
+                  onAddNote={(id) => { queuePlayerSync(id, ['notes']); combat.addNote(id); }}
+                  onRemoveNote={(id, noteId) => { queuePlayerSync(id, ['notes']); combat.removeNote(id, noteId); }}
+                  onUpdateNote={(id, noteId, txt) => { queuePlayerSync(id, ['notes']); combat.updateNote(id, noteId, txt); }}
+                />
+              </Suspense>
+            </div>
+          </div>
+        );
+      })()}
+
       {requestsOpen && (
         <DMRequestsInboxModal
           requests={sync.playerRequests || []}
@@ -641,6 +704,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onClose={() => setActiveView('modules')}
               partyTreasury={party.treasury}
               onOpenTreasury={() => setTreasuryOpen(true)}
+              onGiveItemToPlayer={handleGiveItemToPlayer}
+              onAddPartyItem={party.addPartyItem}
+              onSpendPartyCoins={party.spendPartyCoins}
+              onUpdateCreature={handleCreatureUpdate}
               musicOpen={musicOpen}
               onToggleMusic={() => setMusicOpen(v => !v)}
             />
@@ -658,8 +725,6 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onPrevTurn={combat.prevTurn}
         onReset={combat.resetCombat}
         onViewChange={handleViewChange}
-        onOpenShop={() => openShop(2, '')}
-        onOpenTokenPrint={() => setTokenPrintOpen(true)}
         tacticalMapLive={Boolean(sync.active && sync.tacticalBoard?.active)}
         sessionActive={sync.active}
         sessionSyncing={sync.syncing}
@@ -677,8 +742,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
       />
 
       <main
-        className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 lg:h-[calc(100vh-4.75rem)] lg:overflow-hidden ${
-          activeView === 'combat' ? 'max-w-[1760px]' : 'max-w-7xl'
+        className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 lg:h-[calc(100vh-3.5rem)] lg:overflow-hidden ${
+          activeView === 'combat' || activeView === 'modules' ? 'max-w-[1760px]' : 'max-w-7xl'
         }`}
       >
         {activeView === 'combat' && (
@@ -722,6 +787,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
           <Suspense fallback={<PanelFallback label="Cargando módulos…" />}>
             <ModulesManager
               combatPlayers={players}
+              allCreatures={combat.creatures}
               onCreateCombatPlayer={combat.handleAddCreature}
               sessionActive={sync.active}
               sessionId={sync.sessionId}
@@ -730,6 +796,18 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onOpenTacticalMap={(resource, sessionId = null) => openTacticalMap({ mapId: resource?.id || null, resource: resource || null, sessionId })}
               onLaunchEncounterToCombat={handleLaunchEncounterToCombat}
               entityRosterView={prepRosterView}
+              onOpenShop={() => openShop(2, '')}
+              partyTreasury={party.treasury}
+              onGiveItemToPlayer={handleGiveItemToPlayer}
+              onAddPartyItem={party.addPartyItem}
+              onSpendPartyCoins={party.spendPartyCoins}
+              onUpdateCreature={handleCreatureUpdate}
+              onSendLogEntry={handleSendLogEntry}
+              rollLog={rollLog}
+              onOpenPlayerSheet={(creatureId) => {
+                setPlayerSheetTab('combate');
+                setPlayerSheetCreatureId(creatureId);
+              }}
             />
           </Suspense>
         )}

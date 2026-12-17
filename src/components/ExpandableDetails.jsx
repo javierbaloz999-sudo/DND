@@ -15,6 +15,7 @@ import FeatPickerModal from './FeatPickerModal.jsx';
 import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
 import CreatureThemeSongEditor from './CreatureThemeSongEditor.jsx';
 import CreatureJournalTab from './CreatureJournalTab.jsx';
+import MerchantProfileSection from './MerchantProfileSection.jsx';
 import weaponsData from '../data/weapons.json';
 import { getClassIconUrl, getRaceIconUrl, combatIcons } from '../icons/index.js';
 import { DieIcon } from './DiceTray.jsx';
@@ -3848,6 +3849,10 @@ export default function ExpandableDetails({
                   className="w-full bg-[#7a1c1c]/8 border border-[#7a1c1c]/30 rounded p-2 text-[11px] text-[#2c1a0e] focus:border-[#7a1c1c] focus:outline-none resize-y custom-scrollbar"
                 />
               </div>
+            )}
+
+            {!isPlayerView && creature.type !== 'player' && (
+              <MerchantProfileSection creature={creature} onUpdate={onUpdate} />
             )}
           </div>
 

@@ -87,6 +87,9 @@ export default function VttTokensTab({
   selectedCreatureId = null,
   activeTool = 'select',
   activeSessionResourceIds = null,
+  activeSceneBlock = null,
+  activeBlockCreatureIds = null,
+  moduleResources = null,
   onPlaceCreature,
   onPlaceMany,
   onSelectPlaced,
@@ -99,30 +102,46 @@ export default function VttTokensTab({
   onSwitchToLegacyView,
 }) {
   const [search, setSearch] = useState('');
+  const [filterOnlyBlock, setFilterOnlyBlock] = useState(true);
   const [openFolders, setOpenFolders] = useState({
     player: true,
     enemy: true,
-    neutral: false,
+    neutral: true,
     boss: true,
     encounters: false,
-    descriptions: false,
+    descriptions: true,
+    items: false,
     aoe: false,
   });
 
-  const moduleData = useMemo(() => loadActiveModuleResources(), []);
+  const moduleData = useMemo(() => {
+    if (Array.isArray(moduleResources)) {
+      return {
+        encounters: moduleResources.filter(r => r.type === 'encounter'),
+        descriptions: moduleResources.filter(r => r.type === 'description'),
+        items: moduleResources.filter(r => r.type === 'item'),
+      };
+    }
+    const loaded = loadActiveModuleResources();
+    return { ...loaded, items: [] };
+  }, [moduleResources]);
   const toggleFolder = (key) => setOpenFolders(prev => ({ ...prev, [key]: !prev[key] }));
 
   const q = search.trim().toLowerCase();
+  const hasBlockCreatureFilter = Boolean(
+    activeSceneBlock && filterOnlyBlock && activeBlockCreatureIds && activeBlockCreatureIds.size > 0
+  );
 
   const creaturesByRole = useMemo(() => {
     const groups = { player: [], enemy: [], neutral: [], boss: [] };
     creatures.forEach(c => {
       if (q && !(c.name || '').toLowerCase().includes(q)) return;
       const roleKey = groups[c.type] ? c.type : 'enemy';
+      if (roleKey !== 'player' && hasBlockCreatureFilter && !activeBlockCreatureIds.has(c.id)) return;
       groups[roleKey].push(c);
     });
     return groups;
-  }, [creatures, q]);
+  }, [creatures, q, hasBlockCreatureFilter, activeBlockCreatureIds]);
 
   const moduleEncounters = useMemo(
     () => moduleData.encounters.filter(r =>
@@ -138,6 +157,14 @@ export default function VttTokensTab({
       (!q || (r.title || '').toLowerCase().includes(q) || (r.content || '').toLowerCase().includes(q))
     ),
     [moduleData.descriptions, activeSessionResourceIds, q]
+  );
+
+  const moduleItems = useMemo(
+    () => (moduleData.items || []).filter(r =>
+      (!activeSessionResourceIds || activeSessionResourceIds.has(r.id)) &&
+      (!q || (r.title || '').toLowerCase().includes(q) || (r.itemCategory || '').toLowerCase().includes(q))
+    ),
+    [moduleData.items, activeSessionResourceIds, q]
   );
 
   const renderCreatureRow = (c, fallbackCls) => {
@@ -274,6 +301,32 @@ export default function VttTokensTab({
           )}
         </div>
       </div>
+
+      {/* Active modular block indicator */}
+      {activeSceneBlock && (
+        <div className="px-2.5 py-1.5 border-b border-[#8b6914]/30 bg-[#2a1c10] flex items-center justify-between gap-2 flex-shrink-0">
+          <div className="min-w-0 flex items-center gap-1.5">
+            <i className="ph-bold ph-squares-four text-[#d4a84b] text-xs flex-shrink-0"></i>
+            <span className="text-[10.5px] font-bold text-[#f2e0b6] truncate" title={activeSceneBlock.title || 'Bloque activo'}>
+              {activeSceneBlock.title || 'Bloque activo'}
+            </span>
+          </div>
+          {activeBlockCreatureIds && activeBlockCreatureIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilterOnlyBlock(v => !v)}
+              className={`text-[9.5px] font-bold px-2 py-0.5 rounded border transition-colors flex-shrink-0 ${
+                filterOnlyBlock
+                  ? 'bg-[#d4a84b] text-[#1a0e05] border-[#d4a84b]'
+                  : 'bg-[#1c120a] text-[#c9a96e] border-[#8b6914]/40 hover:text-white'
+              }`}
+              title="Alternar entre solo personajes de este bloque o todos los personajes"
+            >
+              {filterOnlyBlock ? 'Solo bloque' : 'Todos'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Search */}
       <div className="p-2.5 border-b border-[#8b6914]/20 flex-shrink-0">
@@ -459,6 +512,49 @@ export default function VttTokensTab({
             </div>
           )}
         </div>
+
+        {/* Folder: Objetos / Menú / Tienda */}
+        {(moduleItems.length > 0 || activeSceneBlock) && (
+          <div className="rounded-xl border border-[#8b6914]/35 border-l-4 border-l-[#d4a84b] bg-[#1c130b]/95 overflow-hidden shadow-sm">
+            <button
+              type="button"
+              onClick={() => toggleFolder('items')}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#2a1c10]/70 transition-colors text-left"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <i className="ph-bold ph-backpack text-[#d4a84b] text-sm"></i>
+                <span className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">Objetos / Menú</span>
+                <span className="text-[9px] font-bold px-1.5 rounded-full bg-[#8b6914]/25 text-[#f2d08b]">
+                  {moduleItems.length}
+                </span>
+              </div>
+              <i className={`ph-bold ${openFolders.items ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#a08060]`}></i>
+            </button>
+            {openFolders.items && (
+              <div className="px-2 pb-2 space-y-1 border-t border-[#8b6914]/20 pt-2 bg-[#140d07]/50">
+                {moduleItems.length === 0 ? (
+                  <p className="text-[10px] text-[#8b6914] italic px-1">
+                    Sin objetos o ítems asignados a este bloque.
+                  </p>
+                ) : (
+                  moduleItems.map(it => (
+                    <button
+                      key={it.id}
+                      type="button"
+                      onClick={() => onOpenDescription?.(it)}
+                      className="w-full text-left flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#22160c] hover:bg-[#3d2512] border border-[#8b6914]/35 transition-colors"
+                    >
+                      <span className="text-[11px] font-bold text-[#f2e0b6] truncate">{it.title || 'Objeto'}</span>
+                      {it.price && (
+                        <span className="text-[10px] font-bold text-[#d4a84b] flex-shrink-0">{it.price}</span>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Folder: Area of Effects (AoE) */}
         <div className="rounded-xl border border-[#8b6914]/35 border-l-4 border-l-[#f59e0b] bg-[#1c130b]/95 overflow-hidden shadow-sm">

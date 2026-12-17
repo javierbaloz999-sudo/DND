@@ -76,6 +76,9 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [sheetDrawerOpen, setSheetDrawerOpen] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   ));
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
+  const prevPendingHaggleIdRef = useRef(null);
   const [selectedSheetId, setSelectedSheetId] = useState(null);
   const [preferClassicView, setPreferClassicView] = useState(false);
   const [coinToast,   setCoinToast]   = useState(null);
@@ -113,12 +116,15 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const handlePopOut = () => {
     const url = new URL(window.location.href);
     url.searchParams.set('mode', 'popup');
-    window.open(
+    const pop = window.open(
       url.toString(),
       'dnd-player-panel',
       `width=420,height=${screen.availHeight},left=0,top=0,resizable=yes,scrollbars=yes`
     );
-    window.close();
+    if (!pop) {
+      window.location.href = url.toString();
+      return;
+    }
     setPopOutDone(true);
   };
   const prevCoinsRef = useRef(null);
@@ -220,34 +226,8 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myCreature?.gold, myCreature?.silver, myCreature?.electrum, myCreature?.copper]);
 
-  if (loading) return <LoadingScreen />;
-  if (error)   return <ErrorScreen message={error} />;
-  if (ended)   return <EndedScreen />;
-  if (!myCreature) return <ErrorScreen message="No se encontró tu personaje en esta sesión." />;
-
-  if (popOutDone) return (
-    <div className="min-h-screen bg-[#1a1008] flex flex-col items-center justify-center gap-4 px-6 text-center">
-      <i className="ph-bold ph-check-circle text-[#5aaa5a] text-5xl" />
-      <p className="font-cinzel text-[#d4aa70] text-base font-bold">Panel abierto</p>
-      <p className="text-[#8b6914] text-sm">Ya puedes cerrar esta pestaña.</p>
-      <button
-        onClick={() => window.close()}
-        className="mt-2 px-5 py-2 rounded-lg font-cinzel font-bold text-sm text-[#f2e0b6] transition-colors"
-        style={{ background: 'rgba(139,105,20,0.25)', border: '1px solid rgba(139,105,20,0.5)' }}
-      >
-        Cerrar pestaña
-      </button>
-    </div>
-  );
-
-  const isMapProjectedMode = Boolean(tacticalBoard?.active && !preferClassicView);
-  const pendingReqCount = (myRequests || []).filter(r => r.status === 'pending').length;
-
-  const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
-  const viewedCreature = (selectedSheetId && myControlledList.find(c => c.id === selectedSheetId)) || myCreature;
-  const isViewingSelf = viewedCreature.id === myCreature.id;
-
   // Trigger a prominent "¡Es tu turno!" banner whenever the active turn switches to the player or a controlled creature
+  const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
   const activeTurnId = combatInfo?.activeCreatureId || null;
   const activeTurnGroupId = combatInfo?.activeGroupId || null;
   const activeRound = combatInfo?.round || 1;
@@ -273,6 +253,66 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   }, [activeControlledInTurn?.id, activeRound, activeTurnId, activeTurnGroupId, myCreature?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => clearTimeout(turnBannerTimerRef.current), []);
+
+  // Track unread chat messages & auto-open Chat when DM asks THIS player for a haggle roll
+  const pendingHaggleReq = (rollLog || []).find(
+    e => e?.kind === 'haggle_request'
+      && e.targetCreatureId === myCreature?.id
+      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
+  ) || null;
+  const unreadChatCount = Math.max(0, (rollLog || []).length - lastSeenChatCount);
+
+  useEffect(() => {
+    if (chatDrawerOpen || activeTab === 'chat' || drawerTab === 'chat') {
+      setLastSeenChatCount((rollLog || []).length);
+    }
+  }, [chatDrawerOpen, activeTab, drawerTab, rollLog?.length]);
+
+  useEffect(() => {
+    if (pendingHaggleReq?.requestId && pendingHaggleReq.requestId !== prevPendingHaggleIdRef.current) {
+      prevPendingHaggleIdRef.current = pendingHaggleReq.requestId;
+      setChatDrawerOpen(true);
+      setActiveTab('chat');
+    }
+  }, [pendingHaggleReq?.requestId]);
+
+  if (loading) return <LoadingScreen />;
+  if (error)   return <ErrorScreen message={error} />;
+  if (ended)   return <EndedScreen />;
+  if (!myCreature) return <ErrorScreen message="No se encontró tu personaje en esta sesión." />;
+
+  if (popOutDone) return (
+    <div className="min-h-screen bg-[#1a1008] flex flex-col items-center justify-center gap-4 px-6 text-center">
+      <i className="ph-bold ph-check-circle text-[#5aaa5a] text-5xl" />
+      <p className="font-cinzel text-[#d4aa70] text-base font-bold">Panel lateral abierto</p>
+      <p className="text-[#c9a96e] text-sm max-w-xs">
+        La hoja compacta se abrió en una ventana aparte. Puedes volver a mostrarla aquí si lo prefieres.
+      </p>
+      <div className="flex items-center gap-2 mt-2">
+        <button
+          type="button"
+          onClick={() => setPopOutDone(false)}
+          className="px-4 py-2 rounded-lg font-cinzel font-bold text-sm bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] transition-colors"
+        >
+          Volver a esta pestaña
+        </button>
+        <button
+          type="button"
+          onClick={() => window.close()}
+          className="px-4 py-2 rounded-lg font-cinzel font-bold text-sm text-[#f2e0b6] transition-colors"
+          style={{ background: 'rgba(139,105,20,0.25)', border: '1px solid rgba(139,105,20,0.5)' }}
+        >
+          Cerrar pestaña
+        </button>
+      </div>
+    </div>
+  );
+
+  const isMapProjectedMode = Boolean(tacticalBoard?.active && !preferClassicView);
+  const pendingReqCount = (myRequests || []).filter(r => r.status === 'pending').length;
+
+  const viewedCreature = (selectedSheetId && myControlledList.find(c => c.id === selectedSheetId)) || myCreature;
+  const isViewingSelf = viewedCreature.id === myCreature.id;
 
   const renderExpandable = (tabKey, isNarrow = false, targetCreature = myCreature) => {
     const isSelfTarget = targetCreature.id === myCreature.id;
@@ -562,6 +602,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                       { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
                       { id: 'grupo',    label: 'Grupo',    icon: 'ph-users-three'    },
                       { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
+                      { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
                     ].map(tab => (
                       <button
                         key={tab.id}
@@ -584,7 +625,20 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                             {sharedResources.length}
                           </span>
                         )}
-                        {tab.id === 'diario' && (journalEntries || []).length > 0 && (
+                        {tab.id === 'chat' && (() => {
+                  const hasPendingHaggle = (rollLog || []).some(
+                    e => e?.kind === 'haggle_request'
+                      && e.targetCreatureId === myCreature?.id
+                      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
+                  );
+                  if (!hasPendingHaggle) return null;
+                  return (
+                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada de regateo pendiente!">
+                      d20
+                    </span>
+                  );
+                })()}
+                {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                           <span className={`text-[9px] px-1 rounded-full ${hasUnreadJournal ? 'bg-[#d4a84b] text-[#1a0e05] animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
                             {journalEntries.length}
                           </span>
@@ -598,6 +652,16 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                         resources={sharedResources}
                         onOpenResource={setOpenResource}
                       />
+                    ) : drawerTab === 'chat' ? (
+                      <div className="h-[380px] rounded-xl overflow-hidden border border-[#8b6914]/30">
+                        <VttGameLogTab
+                          entries={rollLog}
+                          senderName={myCreature.name}
+                          isPlayer={true}
+                          currentCreature={myCreature}
+                          onSendEntry={appendRoll}
+                        />
+                      </div>
                     ) : drawerTab === 'grupo' ? (
                       <PlayerCombatPanel
                         combatInfo={combatInfo}
@@ -649,6 +713,30 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   <i className="ph-bold ph-user-circle text-xs"></i>
                   <span>Mi Ficha</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setChatDrawerOpen(v => !v)}
+                  title="Abrir / cerrar Chat y tiradas en vivo"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                    chatDrawerOpen
+                      ? 'bg-[#d4a84b] border-[#f2d08b] text-[#1a0e05]'
+                      : pendingHaggleReq
+                      ? 'bg-[#8b6914] border-[#fde68a] text-white animate-pulse'
+                      : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#d4a84b]/55 text-[#f2d08b]'
+                  }`}
+                >
+                  <i className="ph-bold ph-chat-circle-text text-xs"></i>
+                  <span>Chat</span>
+                  {pendingHaggleReq ? (
+                    <span className="px-1.5 rounded-full bg-[#1a0e05] text-[#fde68a] text-[9px] font-black">
+                      d20
+                    </span>
+                  ) : !chatDrawerOpen && unreadChatCount > 0 ? (
+                    <span className="px-1.5 rounded-full bg-[#7a1c1c] text-white text-[9px] font-black">
+                      {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                    </span>
+                  ) : null}
+                </button>
                 {combatInfo?.turnIndex >= 0 && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 text-[10.5px] font-bold text-[#f2e0b6]">
                     <span className="font-cinzel text-[#d4a84b]">R{combatInfo.round}</span>
@@ -693,6 +781,35 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   <span className="hidden xl:inline">Vista clásica</span>
                 </button>
               </>
+            }
+            rightPanel={
+              chatDrawerOpen ? (
+                <aside className="absolute inset-y-0 right-0 md:static w-[320px] max-w-[92vw] h-full flex-shrink-0 bg-[#f2e8d5] text-[#2c1a0e] border-l-2 border-[#8b6914]/60 flex flex-col overflow-hidden shadow-2xl z-30">
+                  <div className="px-3 py-2 bg-[#1c120a] text-[#f2e0b6] border-b border-[#8b6914]/50 flex items-center justify-between gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <i className="ph-bold ph-chat-circle-text text-[#d4a84b] text-base"></i>
+                      <span className="font-cinzel font-bold text-xs truncate">Chat y Tiradas</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setChatDrawerOpen(false)}
+                      className="p-1 rounded-md hover:bg-[#3d2512] text-[#c9a96e] hover:text-white"
+                      title="Cerrar Chat"
+                    >
+                      <i className="ph-bold ph-x text-xs"></i>
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 flex flex-col">
+                    <VttGameLogTab
+                      entries={rollLog}
+                      senderName={myCreature.name}
+                      isPlayer={true}
+                      currentCreature={myCreature}
+                      onSendEntry={appendRoll}
+                    />
+                  </div>
+                </aside>
+              ) : null
             }
           />
         </div>
@@ -766,6 +883,19 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     {sharedResources.length}
                   </span>
                 )}
+                {tab.id === 'chat' && (() => {
+                  const hasPendingHaggle = (rollLog || []).some(
+                    e => e?.kind === 'haggle_request'
+                      && e.targetCreatureId === myCreature?.id
+                      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
+                  );
+                  if (!hasPendingHaggle) return null;
+                  return (
+                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada de regateo pendiente!">
+                      d20
+                    </span>
+                  );
+                })()}
                 {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                   <span
                     className={`ml-0.5 text-[10px] px-1.5 rounded-full ${
@@ -826,6 +956,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     entries={rollLog}
                     senderName={myCreature.name}
                     isPlayer={true}
+                    currentCreature={myCreature}
                     onSendEntry={appendRoll}
                   />
                 </div>

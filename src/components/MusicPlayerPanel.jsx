@@ -216,6 +216,20 @@ export default function MusicPlayerPanel({
     }
   }, [isConnected, selectedDeviceId, shuffleEnabled, showTracksList, refreshPlaybackAndDevices]);
 
+  // Allow Scene Blocks (from Sesiones or VTT) to trigger a music mood directly
+  useEffect(() => {
+    const onExternalMood = (e) => {
+      const moodId = e?.detail?.moodId;
+      if (!moodId) return;
+      const target = moods.find(m => m.id === moodId);
+      if (target) {
+        activateMood(target);
+      }
+    };
+    window.addEventListener('dnd-activate-music-mood', onExternalMood);
+    return () => window.removeEventListener('dnd-activate-music-mood', onExternalMood);
+  }, [moods, activateMood]);
+
   const handleToggleTracksList = async () => {
     const next = !showTracksList;
     setShowTracksList(next);
