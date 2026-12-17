@@ -1612,7 +1612,7 @@ html[data-theme="dark"] :is(.bg-\[\#7a1c1c\]\/5) { background-color: rgba(168, 4
 html[data-theme="dark"] :is(.bg-\[\#b45309\]\/15) { background-color: rgba(217, 119, 6, 0.22) !important; }
 html[data-theme="dark"] :is(.text-\[\#92400e\]) { color: #fbbf24 !important; }
 
-html[data-theme="dark"] :is(.bg-white, .bg-white\/90, .bg-white\/80, .bg-white\/75, .bg-white\/70) {
+html[data-theme="dark"] :is(.bg-white, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/75, .bg-white\/70) {
   background-color: #1a130d !important;
 }
 

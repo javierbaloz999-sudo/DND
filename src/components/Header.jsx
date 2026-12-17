@@ -13,8 +13,6 @@ export default function Header({
   onPrevTurn,
   onReset,
   onViewChange,
-  onOpenShop,
-  onOpenTokenPrint = null,
   tacticalMapLive = false,
   sessionActive = false,
   sessionSyncing = false,
@@ -38,105 +36,66 @@ export default function Header({
     if (!sessionActive) setConfirmEndSession(false);
   }, [sessionActive]);
   return (
-    <header className="header-gradient p-3 md:p-4 z-20 sticky top-0">
+    <header className="header-gradient px-3 md:px-4 h-14 z-40 sticky top-0 flex items-center overflow-hidden">
       <div className="header-heraldic-pattern" aria-hidden="true" />
 
-      <div className="max-w-[1760px] mx-auto flex flex-col md:flex-row justify-between items-center gap-3 md:gap-4 relative">
+      <div className="w-full max-w-[1760px] mx-auto flex items-center justify-between gap-2 md:gap-3 relative min-w-0">
 
-        {/* Left: toggle + title */}
-        <div className="flex items-center gap-3">
-          {activeView === 'combat' && (
-            <button
-              onClick={onToggleSidebar}
-              className="hidden lg:flex p-2 text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#5c3317]/60 rounded-lg transition-colors"
-              title={sidebarOpen ? 'Ocultar panel' : 'Mostrar panel'}
-            >
-              <i className={`ph-bold ${sidebarOpen ? 'ph-sidebar-simple' : 'ph-sidebar-simple-fill'} text-xl`}></i>
-            </button>
-          )}
-
-          <div className="header-crest">
-            {diceIcons['d20'] ? (
-              <img src={diceIcons['d20']} alt="d20" className="w-8 h-8" style={{ filter: 'brightness(0) saturate(100%) invert(72%) sepia(45%) saturate(600%) hue-rotate(5deg) brightness(105%)' }} />
-            ) : (
-              <i className="ph-bold ph-shield-star text-[#d4a84b] text-2xl"></i>
-            )}
+        {/* Left-anchored Brand + Primary Navigation (never shifts when right-side controls change) */}
+        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="header-crest flex-shrink-0">
+              {diceIcons['d20'] ? (
+                <img src={diceIcons['d20']} alt="d20" className="w-7 h-7" style={{ filter: 'brightness(0) saturate(100%) invert(72%) sepia(45%) saturate(600%) hue-rotate(5deg) brightness(105%)' }} />
+              ) : (
+                <i className="ph-bold ph-shield-star text-[#d4a84b] text-xl"></i>
+              )}
+            </div>
+            <h1 className="title-cinzel text-lg leading-none hidden xl:block whitespace-nowrap">Tablero de DM</h1>
           </div>
 
-          <div>
-            <h1 className="title-cinzel text-xl md:text-2xl leading-none">Tablero de DM</h1>
-            {activeView === 'combat' && viewMode === 'combat' && (
-              <div className="header-subtitle hidden md:flex">
-                <span className="header-subtitle-key">← →</span>
-                <span className="header-subtitle-text">cambiar turno</span>
-                <span className="header-subtitle-key ml-1">Espacio</span>
-                <span className="header-subtitle-text">siguiente</span>
+          <nav aria-label="Navegación principal" className="flex-shrink-0">
+            {onViewChange && (
+              <div className="flex items-center gap-0.5 sm:gap-1 bg-[#1c1109]/75 border border-[#d4a84b]/35 rounded-xl p-1 shadow-inner">
+                {[
+                  { id: 'modules', label: 'Módulos', icon: 'ph-books',              title: 'Inicio · Módulos, sesiones, personajes y recursos' },
+                  { id: 'map',     label: 'VTT',     icon: 'ph-map-trifold',        title: 'Tablero Táctico Interactivo VTT (atajo: M)', live: tacticalMapLive },
+                  { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',              title: 'Gestión de PNJs' },
+                  { id: 'combat',  label: 'Ajustes', icon: 'ph-sliders-horizontal', title: 'Ajustes, sesión online e importar/exportar (atajo: M alterna con VTT)' },
+                ].map(v => {
+                  const isActive = activeView === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => onViewChange(v.id)}
+                      title={v.title}
+                      className={`relative flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3.5 py-1.5 rounded-lg transition-all whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
+                          : v.live
+                            ? 'text-[#a7f3d0] hover:text-white bg-[#1a5c2a]/50'
+                            : 'text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#5c3317]/45'
+                      }`}
+                    >
+                      <i className={`ph-bold ${v.icon} text-sm`}></i>
+                      <span className="hidden md:inline">{v.label}</span>
+                      {v.live && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#4ade80] animate-pulse"
+                          title="Mapa proyectado en vivo a jugadores"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
-          </div>
+          </nav>
         </div>
 
-        {/* Right: view tabs + round + controls */}
-        <div className="flex items-center gap-2 md:gap-3">
-
-          {/* View navigation tabs */}
-          {onViewChange && (
-            <div className="flex items-center gap-0.5 bg-[#3d2512]/30 rounded-lg p-0.5">
-              {[
-                { id: 'modules', label: 'Módulos', icon: 'ph-books',              title: 'Inicio · Módulos, sesiones, personajes y recursos' },
-                { id: 'map',     label: 'VTT',     icon: 'ph-map-trifold',        title: 'Tablero Táctico Interactivo VTT (atajo: M)', live: tacticalMapLive },
-                { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',              title: 'Gestión de PNJs' },
-                { id: 'combat',  label: 'Ajustes', icon: 'ph-sliders-horizontal', title: 'Ajustes, sesión online, iniciativa e importar/exportar (atajo: M alterna con VTT)' },
-              ].map(v => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => onViewChange(v.id)}
-                  title={v.title}
-                  className={`relative flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded transition-colors ${
-                    activeView === v.id
-                      ? 'bg-[#d4a84b] text-[#1a0e05]'
-                      : v.live
-                        ? 'text-[#a7f3d0] hover:text-white bg-[#1a5c2a]/45'
-                        : 'text-[#c9a96e] hover:text-[#f2e0b6]'
-                  }`}
-                >
-                  <i className={`ph-bold ${v.icon} text-xs`}></i>
-                  <span className="hidden sm:inline">{v.label}</span>
-                  {v.live && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-[#4ade80] animate-pulse"
-                      title="Mapa proyectado en vivo a jugadores"
-                    />
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Shop quick button (always visible across tabs) */}
-          {onOpenShop && (
-            <button
-              type="button"
-              onClick={() => onOpenShop()}
-              title="Abrir Tienda (precios ajustables por actitud, cobro a PJ o Party)"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2e0b6] transition-colors shadow-sm text-xs font-bold"
-            >
-              <i className="ph-bold ph-storefront text-[#d4a84b] text-sm"></i>
-              <span className="hidden xl:inline">Tienda</span>
-            </button>
-          )}
-          {onOpenTokenPrint && (
-            <button
-              type="button"
-              onClick={() => onOpenTokenPrint()}
-              title="Impresor de Peanas a escala real 1:1 (Carta / A4)"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2e0b6] transition-colors shadow-sm text-xs font-bold"
-            >
-              <i className="ph-bold ph-printer text-[#4ade80] text-sm"></i>
-              <span className="hidden xl:inline">Peanas</span>
-            </button>
-          )}
+        {/* Right: Utility controls (responsive, compact on narrow screens, never pushes nav) */}
+        <div className="flex items-center gap-1 sm:gap-1.5 justify-end min-w-0 flex-shrink">
 
           {/* Active Firebase session pill + Terminar sesión button (always visible) */}
           {sessionActive && onStopSession && (
@@ -170,7 +129,7 @@ export default function Header({
                   <i className="ph-bold ph-circle-notch text-[11px] animate-spin text-[#f2d08b]" />
                 )}
                 <i className="ph-bold ph-wifi-slash text-sm"></i>
-                <span className="whitespace-nowrap">Terminar sesión</span>
+                <span className="hidden xl:inline whitespace-nowrap">Terminar sesión</span>
               </button>
             )
           )}
@@ -225,7 +184,7 @@ export default function Header({
 
               {/* Undo / Redo history pair */}
               {onUndo && onRedo && (
-                <div className="flex items-center gap-0.5 bg-[#3d2512]/35 rounded-lg p-0.5 border border-[#d4a84b]/20">
+                <div className="hidden lg:flex items-center gap-0.5 bg-[#3d2512]/35 rounded-lg p-0.5 border border-[#d4a84b]/20">
                   <button
                     type="button"
                     onClick={onUndo}
@@ -305,7 +264,7 @@ export default function Header({
             }`}
           >
             <i className="ph-bold ph-dice-five text-sm"></i>
-            <span className="font-mono text-[10px] font-black">{autoDice ? 'ON' : 'OFF'}</span>
+            <span className="hidden lg:inline font-mono text-[10px] font-black">{autoDice ? 'ON' : 'OFF'}</span>
           </button>
 
           {/* Distance unit toggle (ft / m) */}

@@ -11,6 +11,7 @@ export default function ModulePlayersPanel({
   onCreateCombatPlayer,
   onUpdatePlayer,
   onRemovePlayer,
+  onOpenPlayerSheet = null,
 }) {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createMode, setCreateMode] = useState('wizard'); // 'wizard' | 'quick'
@@ -148,14 +149,27 @@ export default function ModulePlayersPanel({
                       </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onRemovePlayer(module.id, p.id)}
-                    className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1"
-                    title="Quitar del módulo"
-                  >
-                    <i className="ph-bold ph-trash text-sm"></i>
-                  </button>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {combatMatch && onOpenPlayerSheet && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPlayerSheet(combatMatch.id)}
+                        className="text-[11px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                        title="Abrir hoja completa de personaje"
+                      >
+                        <i className="ph-bold ph-identification-card text-xs text-[#f2c96d]"></i>
+                        <span>Hoja</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRemovePlayer(module.id, p.id)}
+                      className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1"
+                      title="Quitar del módulo"
+                    >
+                      <i className="ph-bold ph-trash text-sm"></i>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#8b6914]/15">

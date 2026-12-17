@@ -1,24 +1,35 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { generateId } from '../../utils/index.jsx';
-import { getLocalImage, getLocalImagesMap, formatBytes } from '../../utils/moduleImageStore.js';
+import {
+  getLocalImage,
+  getLocalImagesMap,
+  compressImageFile,
+  storeOriginalImageFile,
+  saveLocalImage,
+  deleteLocalImage,
+  formatBytes,
+} from '../../utils/moduleImageStore.js';
+import {
+  loadGeneralCollection,
+  addToGeneralCollection,
+  updateInGeneralCollection,
+  removeFromGeneralCollection,
+} from '../../utils/generalResourcesStore.js';
 import { GRID_TYPES, hasCustomMapConfig, formatScaleLabel } from '../../utils/mapGrid.js';
+import GeneralResourcesColumn from './GeneralResourcesColumn.jsx';
 import ResourceShareBar from './ResourceShareBar.jsx';
 import MapCanvasView from './MapCanvasView.jsx';
 import MapEditorModal from './MapEditorModal.jsx';
 import {
   RESOURCE_TYPES,
   DESCRIPTION_SUBTYPES,
-  CHARACTER_ATTITUDES,
   ENCOUNTER_DIFFICULTIES,
 } from '../../hooks/useModules.js';
 
+const MODULE_TYPES = RESOURCE_TYPES.filter(t => t.id !== 'character');
 const TYPE_META = Object.fromEntries(RESOURCE_TYPES.map(t => [t.id, t]));
-const TYPE_ORDER = Object.fromEntries(RESOURCE_TYPES.map((t, idx) => [t.id, idx]));
 const SUBTYPE_META = Object.fromEntries(DESCRIPTION_SUBTYPES.map(s => [s.id, s]));
-const ATTITUDE_META = Object.fromEntries(CHARACTER_ATTITUDES.map(a => [a.id, a]));
 const DIFFICULTY_META = Object.fromEntries(ENCOUNTER_DIFFICULTIES.map(d => [d.id, d]));
-
-const LIST_SIDE_KEY = 'dndTracker_ResourcesListSide';
 
 export default function ModuleResourcesPanel({
   module,
@@ -27,7 +38,8 @@ export default function ModuleResourcesPanel({
   sessionPlayerUrls = {},
   sessionSharedResources = {},
   onAddResource,
-  onImportNpc,
+  onAddResourceWithData = null,
+  onAddSession = null,
   onUpdateResource,
   onRemoveResource,
   onSetLocalImage,
@@ -37,35 +49,95 @@ export default function ModuleResourcesPanel({
   allModules = [],
   onLaunchEncounterToCombat = null,
   entityRosterView = null,
+  onOpenShop = null,
   onOpenAddEntity = null,
   onOpenCharCreator = null,
 }) {
-  const [filterType, setFilterType] = useState('all');
-  const [filterSessionId, setFilterSessionId] = useState('all'); // 'all' | 'unassigned' | sessionId
-  const [sortBy, setSortBy] = useState('type'); // 'type' | 'recent' | 'alpha'
-  const [listSide, setListSide] = useState(() => {
-    try {
-      return localStorage.getItem(LIST_SIDE_KEY) === 'right' ? 'right' : 'left';
-    } catch {
-      return 'left';
-    }
-  });
-  const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState(null);
+  // 'containers' (3-column board) | 'entities' (PJ, Enemigos, PNJ, Jefes roster)
+  const [boardView, setBoardView] = useState('containers');
+  const [moduleFilterType, setModuleFilterType] = useState('all');
+  const [moduleSearch, setModuleSearch] = useState('');
+  const [targetSessionId, setTargetSessionId] = useState(null);
+
+  // Personal reusable General Collection (Column 1 -> Colección)
+  const [generalCollection, setGeneralCollection] = useState(() => loadGeneralCollection());
+  const [toastMsg, setToastMsg] = useState('');
+
+  // Resource editor modal state ('module' | 'general')
+  const [editingId, setEditingId] = useState(null);
+  const [editingScope, setEditingScope] = useState('module');
+  const [openSharePanel, setOpenSharePanel] = useState(false);
+  const [openSessionsPanel, setOpenSessionsPanel] = useState(false);
   const [zoomImageUrl, setZoomImageUrl] = useState(null);
   const [mapEditorOpen, setMapEditorOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
-  const [npcPickerOpen, setNpcPickerOpen] = useState(false);
-  const [savedNpcs, setSavedNpcs] = useState([]);
   const [localImgData, setLocalImgData] = useState(null);
   const [localThumbs, setLocalThumbs] = useState({});
-  const [openSharePanel, setOpenSharePanel] = useState(false);
-  const [openSessionsPanel, setOpenSessionsPanel] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
   const [compressOnUpload, setCompressOnUpload] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [clearEnemiesOnLaunch, setClearEnemiesOnLaunch] = useState(false);
   const fileInputRef = useRef(null);
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg(prev => (prev === msg ? '' : prev));
+    }, 2600);
+  };
+
+  const resources = module.resources || [];
+  const sessions = module.sessions || [];
+  const activeSession = sessions.find(s => s.id === targetSessionId) || sessions[sessions.length - 1] || null;
+  const activeSessionLinkedSet = useMemo(
+    () => new Set(activeSession?.linkedResourceIds || []),
+    [activeSession]
+  );
+
+  const moduleResources = useMemo(
+    () => resources.filter(r => r.type !== 'character'),
+    [resources]
+  );
+
+  const moduleSourceIds = useMemo(() => {
+    const set = new Set();
+    moduleResources.forEach(r => {
+      if (r.sourceCompendiumId) set.add(r.sourceCompendiumId);
+    });
+    return set;
+  }, [moduleResources]);
+
+  const resourceSessionsMap = useMemo(() => {
+    const map = new Map();
+    sessions.forEach(s => {
+      (s.linkedResourceIds || []).forEach(rid => {
+        if (!map.has(rid)) map.set(rid, []);
+        map.get(rid).push(s);
+      });
+    });
+    return map;
+  }, [sessions]);
+
+  const filteredModuleResources = useMemo(() => {
+    const q = moduleSearch.trim().toLowerCase();
+    return moduleResources.filter(r => {
+      if (moduleFilterType !== 'all' && r.type !== moduleFilterType) return false;
+      if (!q) return true;
+      return (
+        (r.title || '').toLowerCase().includes(q) ||
+        (r.content || '').toLowerCase().includes(q) ||
+        (r.tags || '').toLowerCase().includes(q) ||
+        (r.itemCategory || '').toLowerCase().includes(q)
+      );
+    });
+  }, [moduleResources, moduleFilterType, moduleSearch]);
+
+  const sessionResources = useMemo(() => {
+    if (!activeSession) return [];
+    return (activeSession.linkedResourceIds || [])
+      .map(id => moduleResources.find(r => r.id === id))
+      .filter(Boolean);
+  }, [activeSession, moduleResources]);
 
   const availableMaps = useMemo(() => {
     const srcModules = (allModules && allModules.length > 0) ? allModules : [module].filter(Boolean);
@@ -86,90 +158,13 @@ export default function ModuleResourcesPanel({
     return list.sort((a, b) => (b.sameModule ? 1 : 0) - (a.sameModule ? 1 : 0));
   }, [allModules, module]);
 
-  const openNpcPicker = () => {
-    if (!npcPickerOpen) {
-      try {
-        setSavedNpcs(JSON.parse(localStorage.getItem('dndTracker_NPCs') || '[]'));
-      } catch {
-        setSavedNpcs([]);
-      }
-    }
-    setNpcPickerOpen(o => !o);
-  };
-
-  const handleImportNpc = (npc) => {
-    if (!onImportNpc) return;
-    const newId = onImportNpc(module.id, npc);
-    setSelectedId(newId);
-    setImgError(false);
-    setNpcPickerOpen(false);
-    if (filterType !== 'all' && filterType !== 'character') {
-      setFilterType('all');
-    }
-  };
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LIST_SIDE_KEY, listSide);
-    } catch {
-      // ignore storage errors
-    }
-  }, [listSide]);
-
-  const resources = module.resources || [];
-  const sessions = module.sessions || [];
-
-  const resourceSessionsMap = useMemo(() => {
-    const map = new Map();
-    sessions.forEach(s => {
-      (s.linkedResourceIds || []).forEach(rid => {
-        if (!map.has(rid)) map.set(rid, []);
-        map.get(rid).push(s);
-      });
-    });
-    return map;
-  }, [sessions]);
-
-  const sortedAndFiltered = useMemo(() => {
-    const filtered = resources.filter(r => {
-      if (r.type === 'character') return false; // Characters are managed in the unified Preparación roster
-      if (filterType !== 'all' && r.type !== filterType) return false;
-      if (filterSessionId === 'unassigned') {
-        if ((resourceSessionsMap.get(r.id) || []).length > 0) return false;
-      } else if (filterSessionId !== 'all') {
-        const assignedSessions = resourceSessionsMap.get(r.id) || [];
-        if (!assignedSessions.some(s => s.id === filterSessionId)) return false;
-      }
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return (
-        (r.title || '').toLowerCase().includes(q) ||
-        (r.content || '').toLowerCase().includes(q) ||
-        (r.role || '').toLowerCase().includes(q) ||
-        (r.dialogue || '').toLowerCase().includes(q) ||
-        (r.tags || '').toLowerCase().includes(q)
-      );
-    });
-
-    return [...filtered].sort((a, b) => {
-      if (sortBy === 'type') {
-        const typeDiff = (TYPE_ORDER[a.type] ?? 99) - (TYPE_ORDER[b.type] ?? 99);
-        if (typeDiff !== 0) return typeDiff;
-        return (a.title || '').localeCompare(b.title || '', 'es');
-      }
-      if (sortBy === 'alpha') {
-        return (a.title || '').localeCompare(b.title || '', 'es');
-      }
-      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
-    });
-  }, [resources, filterType, filterSessionId, resourceSessionsMap, search, sortBy]);
-
-  const selected = resources.find(r => r.id === selectedId) || null;
-
-  // Load thumbnail previews for resources with local images
+  // Load thumbnail previews for local images (both module and custom general collection)
   const localImageIdsKey = useMemo(
-    () => resources.map(r => r.localImageId).filter(Boolean).sort().join(','),
-    [resources]
+    () => [
+      ...moduleResources.map(r => r.localImageId),
+      ...generalCollection.map(r => r.localImageId),
+    ].filter(Boolean).sort().join(','),
+    [moduleResources, generalCollection]
   );
 
   useEffect(() => {
@@ -192,10 +187,36 @@ export default function ModuleResourcesPanel({
     return () => { cancelled = true; };
   }, [localImageIdsKey]);
 
+  const isEditingGeneral = editingScope === 'general';
+  const selected = isEditingGeneral
+    ? (generalCollection.find(r => r.id === editingId) || null)
+    : (resources.find(r => r.id === editingId) || null);
+
+  const openModuleEditor = (id) => {
+    setEditingScope('module');
+    setEditingId(id);
+  };
+
+  const openGeneralEditor = (id) => {
+    setEditingScope('general');
+    setEditingId(id);
+  };
+
+  const handleUpdateSelected = (fields) => {
+    if (!selected) return;
+    if (isEditingGeneral) {
+      const next = updateInGeneralCollection(selected.id, fields);
+      setGeneralCollection(next);
+    } else {
+      onUpdateResource(module.id, selected.id, fields);
+    }
+  };
+
   useEffect(() => {
     setOpenSharePanel(false);
     setOpenSessionsPanel(false);
-  }, [selectedId]);
+    setImgError(false);
+  }, [editingId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -214,18 +235,102 @@ export default function ModuleResourcesPanel({
     return () => { cancelled = true; };
   }, [selected?.id, selected?.localImageId]);
 
+  const handleCreateModuleResource = (type) => {
+    const newId = onAddResource(module.id, type);
+    openModuleEditor(newId);
+    if (moduleFilterType !== 'all' && moduleFilterType !== type) {
+      setModuleFilterType('all');
+    }
+  };
+
+  const handleCreateGeneralResource = (type) => {
+    const { entry, list } = addToGeneralCollection({ type });
+    setGeneralCollection(list);
+    openGeneralEditor(entry.id);
+  };
+
+  const handleAddFromGeneral = (resourceData) => {
+    if (onAddResourceWithData) {
+      onAddResourceWithData(module.id, resourceData);
+      showToast(`"${resourceData.title || 'Recurso'}" añadido al Módulo.`);
+    }
+  };
+
+  const handleSaveToGeneralCollection = (res) => {
+    const { list } = addToGeneralCollection({
+      type: res.type,
+      subtype: res.subtype,
+      title: res.title,
+      content: res.content,
+      imageUrl: res.imageUrl,
+      localImageId: res.localImageId || null,
+      mapConfig: res.mapConfig || null,
+      cr: res.cr,
+      ac: res.ac,
+      hp: res.hp,
+      monsterType: res.monsterType,
+      itemCategory: res.itemCategory,
+      price: res.price,
+      rarity: res.rarity,
+      difficulty: res.difficulty,
+      enemies: res.enemies,
+      dmNotes: res.dmNotes,
+      tags: res.tags,
+    });
+    setGeneralCollection(list);
+    showToast(`"${res.title || 'Recurso'}" guardado en Recursos Generales.`);
+  };
+
+  const handleRemoveFromGeneralCollection = (id) => {
+    const next = removeFromGeneralCollection(id);
+    setGeneralCollection(next);
+    if (isEditingGeneral && editingId === id) setEditingId(null);
+  };
+
+  const handleToggleInActiveSession = (resourceId) => {
+    if (!onToggleLinkedResource) return;
+    let sid = activeSession?.id;
+    if (!sid && onAddSession) {
+      sid = onAddSession(module.id);
+      setTargetSessionId(sid);
+    }
+    if (!sid) return;
+    onToggleLinkedResource(module.id, sid, resourceId);
+  };
+
+  const handleCreateSession = () => {
+    if (!onAddSession) return;
+    const newId = onAddSession(module.id);
+    if (newId) setTargetSessionId(newId);
+  };
+
   const handleLocalFileChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !selected || !onSetLocalImage) return;
+    if (!file || !selected) return;
     setUploadingImg(true);
     setUploadError('');
     setImgError(false);
     try {
-      const saved = await onSetLocalImage(module.id, selected.id, file, { compress: compressOnUpload });
-      setLocalImgData(saved);
-      if (saved?.id && saved?.dataUrl) {
-        setLocalThumbs(prev => ({ ...prev, [saved.id]: saved.dataUrl }));
+      let saved;
+      if (isEditingGeneral) {
+        const processed = compressOnUpload
+          ? await compressImageFile(file)
+          : await storeOriginalImageFile(file);
+        const imgId = generateId();
+        saved = await saveLocalImage(imgId, processed);
+        if (selected.localImageId) {
+          deleteLocalImage(selected.localImageId).catch(() => {});
+        }
+        handleUpdateSelected({ localImageId: imgId });
+      } else if (onSetLocalImage) {
+        saved = await onSetLocalImage(module.id, selected.id, file, { compress: compressOnUpload });
+      }
+      if (saved) {
+        setLocalImgData(saved);
+        if (saved?.id && saved?.dataUrl) {
+          setLocalThumbs(prev => ({ ...prev, [saved.id]: saved.dataUrl }));
+        }
       }
     } catch (err) {
       setUploadError(err?.message || 'No se pudo procesar la imagen.');
@@ -235,39 +340,33 @@ export default function ModuleResourcesPanel({
   };
 
   const handleClearLocalImage = () => {
-    if (!selected || !onClearLocalImage) return;
-    onClearLocalImage(module.id, selected.id);
-    setLocalImgData(null);
-  };
-
-  const activeImageSrc = localImgData?.dataUrl || selected?.imageUrl || '';
-
-  const handleCreate = (type) => {
-    const newId = onAddResource(module.id, type);
-    setSelectedId(newId);
-    setImgError(false);
-    if (filterType !== 'all' && filterType !== type) {
-      setFilterType('all');
+    if (!selected) return;
+    if (isEditingGeneral) {
+      if (selected.localImageId) deleteLocalImage(selected.localImageId).catch(() => {});
+      handleUpdateSelected({ localImageId: null });
+      setLocalImgData(null);
+    } else if (onClearLocalImage) {
+      onClearLocalImage(module.id, selected.id);
+      setLocalImgData(null);
     }
   };
 
   const handleDelete = (id) => {
+    if (isEditingGeneral && editingId === id) {
+      handleRemoveFromGeneralCollection(id);
+      return;
+    }
     onRemoveResource(module.id, id);
-    if (selectedId === id) setSelectedId(null);
+    if (!isEditingGeneral && editingId === id) setEditingId(null);
   };
 
-  const toggleListSide = () => {
-    setListSide(prev => (prev === 'left' ? 'right' : 'left'));
-  };
-
-  // Encounter enemies helpers
   const addEnemyRow = () => {
     if (!selected) return;
     const next = [
       ...(selected.enemies || []),
       { id: generateId(), name: '', count: 1, hp: '', ac: '' },
     ];
-    onUpdateResource(module.id, selected.id, { enemies: next });
+    handleUpdateSelected({ enemies: next });
   };
 
   const updateEnemyRow = (enemyId, fields) => {
@@ -275,550 +374,838 @@ export default function ModuleResourcesPanel({
     const next = (selected.enemies || []).map(e =>
       e.id !== enemyId ? e : { ...e, ...fields }
     );
-    onUpdateResource(module.id, selected.id, { enemies: next });
+    handleUpdateSelected({ enemies: next });
   };
 
   const removeEnemyRow = (enemyId) => {
     if (!selected) return;
     const next = (selected.enemies || []).filter(e => e.id !== enemyId);
-    onUpdateResource(module.id, selected.id, { enemies: next });
+    handleUpdateSelected({ enemies: next });
   };
 
-  const nonCharCount = resources.filter(r => r.type !== 'character').length;
+  const activeImageSrc = localImgData?.dataUrl || selected?.imageUrl || '';
 
   return (
-    <div className="flex flex-col gap-3.5">
-      {/* Compact contextual toolbar */}
-      <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl p-2.5 flex flex-col gap-2.5 shadow-sm">
-        {/* Row 1: Category tabs + Contextual creation actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setFilterType('all')}
-              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors border ${
-                filterType === 'all'
-                  ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
-                  : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
-              }`}
-            >
-              Todos ({nonCharCount})
-            </button>
-            {RESOURCE_TYPES.map(t => {
-              const isChar = t.id === 'character';
-              const count = resources.filter(r => r.type === t.id).length;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setFilterType(t.id)}
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5 border ${
-                    filterType === t.id
-                      ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
-                      : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
-                  }`}
-                >
-                  <i className={`ph-bold ${t.icon} text-xs`}></i>
-                  <span>{isChar ? 'Personajes' : `${t.label} (${count})`}</span>
-                </button>
-              );
-            })}
-          </div>
+    <div className="flex flex-col gap-3">
+      {/* Slim top view switch: 3-Column Containers vs Entities Roster */}
+      <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl px-3 py-2 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setBoardView('containers')}
+            className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 border ${
+              boardView === 'containers'
+                ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914] shadow-sm'
+                : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+            }`}
+          >
+            <i className="ph-bold ph-columns text-sm"></i>
+            <span>Contenedores (Generales → Módulo → Sesión)</span>
+          </button>
 
-          {/* Contextual primary actions */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filterType === 'character' ? (
-              <>
-                {onOpenAddEntity && (
-                  <button
-                    type="button"
-                    onClick={onOpenAddEntity}
-                    className="flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] shadow-sm transition-colors"
-                    title="Añadir una nueva criatura, enemigo, PNJ o PJ"
-                  >
-                    <i className="ph-bold ph-plus-circle text-xs"></i>
-                    <span>Nueva Entidad</span>
-                  </button>
-                )}
-                {onOpenCharCreator && (
-                  <button
-                    type="button"
-                    onClick={onOpenCharCreator}
-                    className="flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] shadow-sm transition-colors"
-                    title="Crear un Personaje Jugador paso a paso con el asistente"
-                  >
-                    <i className="ph-bold ph-sparkle text-xs text-[#f2c96d]"></i>
-                    <span>Crear PJ (Asistente)</span>
-                  </button>
-                )}
-              </>
-            ) : filterType === 'all' ? (
-              RESOURCE_TYPES.filter(t => t.id !== 'character').map(t => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => handleCreate(t.id)}
-                  className="text-[11px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
-                >
-                  <i className={`ph-bold ${t.icon} text-xs`}></i>
-                  <span>+ {t.id === 'map' ? 'Mapa' : t.label}</span>
-                </button>
-              ))
-            ) : (
-              (() => {
-                const activeMeta = TYPE_META[filterType];
-                if (!activeMeta) return null;
-                const label =
-                  filterType === 'map'
-                    ? 'Nuevo Mapa'
-                    : filterType === 'description'
-                    ? 'Nueva Descripción'
-                    : 'Nuevo Encuentro';
-                return (
-                  <button
-                    type="button"
-                    onClick={() => handleCreate(filterType)}
-                    className="text-[11px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-3 py-1 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
-                  >
-                    <i className={`ph-bold ${activeMeta.icon} text-xs`}></i>
-                    <span>+ {label}</span>
-                  </button>
-                );
-              })()
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => setBoardView('entities')}
+            className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 border ${
+              boardView === 'entities'
+                ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914] shadow-sm'
+                : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+            }`}
+          >
+            <i className="ph-bold ph-users-three text-sm"></i>
+            <span>Entidades (PJ / Enemigos / PNJ / Jefes)</span>
+          </button>
         </div>
 
-        {/* Row 2: Search, Session filter, Sort, Side toggle (hidden when in Personajes roster) */}
-        {filterType !== 'character' && (
-          <div className="flex flex-wrap gap-2 items-center justify-between pt-2 border-t border-[#8b6914]/20">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-44 sm:w-52">
-                <i className="ph-bold ph-magnifying-glass text-[#8b6914] text-xs absolute left-2.5 top-1/2 -translate-y-1/2"></i>
-                <input
-                  type="text"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder="Buscar recurso..."
-                  className="w-full text-xs bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg pl-7 pr-2.5 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b]"
-                />
-              </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {toastMsg && (
+            <span className="text-[11px] font-bold text-[#1a5c2a] bg-[#1a5c2a]/15 border border-[#1a5c2a]/35 px-2.5 py-1 rounded-lg flex items-center gap-1">
+              <i className="ph-bold ph-check-circle text-xs"></i>
+              {toastMsg}
+            </span>
+          )}
 
-              {sessions.length > 0 && (
-                <label className="flex items-center gap-1.5 text-[10px] font-bold text-[#6b4c2a]">
-                  <span>Sesión:</span>
-                  <select
-                    value={filterSessionId}
-                    onChange={e => setFilterSessionId(e.target.value)}
-                    className="text-[11px] font-semibold bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer max-w-[160px]"
-                  >
-                    <option value="all">Todas</option>
-                    {sessions.map(s => (
-                      <option key={s.id} value={s.id}>
-                        #{s.sessionNumber} {s.title || `Sesión ${s.sessionNumber}`}
-                      </option>
-                    ))}
-                    <option value="unassigned">Sin asignar</option>
-                  </select>
-                </label>
-              )}
-
-              <label className="flex items-center gap-1.5 text-[10px] font-bold text-[#6b4c2a]">
-                <span>Ordenar:</span>
-                <select
-                  value={sortBy}
-                  onChange={e => setSortBy(e.target.value)}
-                  className="text-[11px] font-semibold bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
+          {boardView === 'entities' && (
+            <>
+              {onOpenAddEntity && (
+                <button
+                  type="button"
+                  onClick={onOpenAddEntity}
+                  className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] shadow-sm transition-colors"
                 >
-                  <option value="type">Por tipo</option>
-                  <option value="recent">Más recientes</option>
-                  <option value="alpha">Alfabético (A-Z)</option>
-                </select>
-              </label>
-            </div>
-
-            <button
-              type="button"
-              onClick={toggleListSide}
-              className="text-[10px] font-bold bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/35 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1.5"
-              title="Cambiar lado de la columna de recursos"
-            >
-              <i className={`ph-bold ${listSide === 'left' ? 'ph-sidebar-simple' : 'ph-sidebar-simple-fill'} text-xs text-[#8b6914]`}></i>
-              <span>Lista: {listSide === 'left' ? 'Izquierda' : 'Derecha'}</span>
-            </button>
-          </div>
-        )}
+                  <i className="ph-bold ph-plus-circle text-xs"></i>
+                  <span>Nueva Entidad</span>
+                </button>
+              )}
+              {onOpenCharCreator && (
+                <button
+                  type="button"
+                  onClick={onOpenCharCreator}
+                  className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] shadow-sm transition-colors"
+                >
+                  <i className="ph-bold ph-sparkle text-xs text-[#f2c96d]"></i>
+                  <span>Crear PJ (Asistente)</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Full interactive Entity Preparation Roster (PJ, PNJ, Enemigos & Bosses) inside Personajes */}
-      {filterType === 'character' ? (
+      {boardView === 'entities' ? (
         <div className="rounded-xl border border-[#8b6914]/35 bg-[#f0e6cc]/70 p-3 shadow-sm">
           {entityRosterView}
         </div>
       ) : (
-      /* Side-by-side workspace: scrollable resource column (left or right) + central editor */
-      <div
-        className={`flex flex-col sm:flex-row gap-4 items-start ${
-          listSide === 'right' ? 'sm:flex-row-reverse' : ''
-        }`}
-      >
-        {/* Resource column */}
-        <div className="w-full sm:w-56 md:w-64 lg:w-72 flex-shrink-0 bg-[#f0e6cc]/70 border border-[#8b6914]/25 rounded-xl p-2 flex flex-col gap-1.5 max-h-[65vh] overflow-y-auto custom-scrollbar">
-          {sortedAndFiltered.length === 0 ? (
-            <div className="p-5 text-center">
-              <i className="ph-bold ph-books text-2xl text-[#8b6914]/50 mb-1 block"></i>
-              <p className="text-xs text-[#6b4c2a]">
-                {resources.length === 0
-                  ? 'Tu biblioteca está vacía.'
-                  : 'Sin resultados para este filtro.'}
-              </p>
-              <p className="text-[10px] text-[#8b6914] mt-1">
-                Crea mapas, descripciones, personajes o encuentros arriba.
-              </p>
-            </div>
-          ) : (
-            sortedAndFiltered.map((r, idx) => {
-              const meta = TYPE_META[r.type] || TYPE_META.description;
-              const isSelected = r.id === selectedId;
-              const prevType = idx > 0 ? sortedAndFiltered[idx - 1].type : null;
-              const showGroupHeader = sortBy === 'type' && filterType === 'all' && r.type !== prevType;
-              const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
-              const linkedSessions = resourceSessionsMap.get(r.id) || [];
-              const liveSharedCount = sessionActive
-                ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
-                : 0;
+        /* 3-COLUMN CONTAINER BOARD */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+          {/* COLUMN 1 (LEFT): GENERAL RESOURCES (COMPENDIUM) */}
+          <div className="lg:col-span-4 min-w-0">
+            <GeneralResourcesColumn
+              moduleSourceIds={moduleSourceIds}
+              customCollection={generalCollection}
+              localThumbs={localThumbs}
+              onAddToModule={handleAddFromGeneral}
+              onCreateGeneralResource={handleCreateGeneralResource}
+              onEditGeneralResource={openGeneralEditor}
+              onRemoveFromCollection={handleRemoveFromGeneralCollection}
+              onOpenShop={onOpenShop}
+            />
+          </div>
 
-              return (
-                <div key={r.id} className="flex flex-col gap-1">
-                  {showGroupHeader && (
-                    <div className="flex items-center gap-1.5 px-1.5 pt-1.5 pb-0.5 text-[9px] uppercase font-bold tracking-wider text-[#6b4c2a] border-b border-[#8b6914]/20">
-                      <i className={`ph-bold ${meta.icon} text-[#8b6914] text-[10px]`}></i>
-                      <span>{meta.label}</span>
-                    </div>
-                  )}
+          {/* COLUMN 2 (CENTER): MODULE RESOURCES */}
+          <div className="lg:col-span-4 min-w-0 bg-[#f0e6cc] border border-[#8b6914]/35 rounded-xl shadow-sm flex flex-col h-[70vh] overflow-hidden">
+            <div className="p-3 border-b border-[#8b6914]/25 flex flex-col gap-2 bg-[#e8d4a8]/45">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-5 h-5 rounded-md bg-[#8b6914] text-[#faf4e8] text-[10px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                    2
+                  </span>
+                  <h4 className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
+                    Recursos del Módulo
+                  </h4>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]">
+                  {moduleResources.length}
+                </span>
+              </div>
+
+              {/* Quick create buttons for Module container */}
+              <div className="flex flex-wrap gap-1">
+                {MODULE_TYPES.map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleCreateModuleResource(t.id)}
+                    className="text-[10px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-2 py-1 rounded-lg transition-colors flex items-center gap-1"
+                    title={`Crear nuevo ${t.label} en este módulo`}
+                  >
+                    <i className={`ph-bold ${t.icon} text-[10px]`}></i>
+                    <span>
+                      + {t.id === 'map' ? 'Mapa' : t.id === 'item' ? 'Objeto' : t.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Filter pills + Search */}
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setModuleFilterType('all')}
+                  className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border transition-colors ${
+                    moduleFilterType === 'all'
+                      ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                      : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+                  }`}
+                >
+                  Todos ({moduleResources.length})
+                </button>
+                {MODULE_TYPES.map(t => {
+                  const cnt = moduleResources.filter(r => r.type === t.id).length;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setModuleFilterType(t.id)}
+                      className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border transition-colors ${
+                        moduleFilterType === t.id
+                          ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                          : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+                      }`}
+                    >
+                      {t.id === 'map' ? 'Mapas' : t.id === 'item' ? 'Objetos' : t.label} ({cnt})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative">
+                <i className="ph-bold ph-magnifying-glass text-[#8b6914] text-xs absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+                <input
+                  type="text"
+                  value={moduleSearch}
+                  onChange={e => setModuleSearch(e.target.value)}
+                  placeholder="Filtrar recursos del módulo..."
+                  className="w-full text-xs bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg pl-7 pr-7 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b]"
+                />
+                {moduleSearch && (
                   <button
                     type="button"
-                    onClick={() => { setSelectedId(r.id); setImgError(false); }}
-                    className={`w-full text-left p-2 rounded-lg border transition-colors ${
-                      isSelected
-                        ? 'bg-[#e8d4a8] border-[#8b6914] shadow-sm'
-                        : 'bg-[#faf4e8] border-[#8b6914]/20 hover:bg-[#f0e6cc]'
-                    }`}
+                    onClick={() => setModuleSearch('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8b6914] hover:text-[#2c1a0e]"
                   >
-                    {thumbSrc && r.type === 'map' && (
-                      <div className="w-full h-20 rounded-md overflow-hidden mb-1.5 border border-[#8b6914]/25 bg-black/20">
-                        <img
-                          src={thumbSrc}
-                          alt={r.title || 'Mapa'}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      </div>
-                    )}
-                    <div className="flex items-start gap-2">
-                      {thumbSrc && r.type !== 'map' && (
-                        <div className="w-11 h-11 rounded-md overflow-hidden flex-shrink-0 border border-[#8b6914]/25 bg-black/20">
-                          <img
-                            src={thumbSrc}
-                            alt={r.title || 'Recurso'}
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
+                    <i className="ph-bold ph-x text-xs"></i>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 flex flex-col gap-1.5">
+              {filteredModuleResources.length === 0 ? (
+                <div className="p-6 text-center">
+                  <i className="ph-bold ph-package text-2xl text-[#8b6914]/50 mb-1 block"></i>
+                  <p className="text-xs text-[#6b4c2a]">
+                    {moduleResources.length === 0
+                      ? 'Este módulo todavía no tiene recursos.'
+                      : 'Sin resultados para este filtro.'}
+                  </p>
+                  <p className="text-[10px] text-[#8b6914] mt-1">
+                    Pasa monstruos o equipo desde Recursos Generales o crea mapas y descripciones arriba.
+                  </p>
+                </div>
+              ) : (
+                filteredModuleResources.map(r => {
+                  const meta = TYPE_META[r.type] || TYPE_META.description;
+                  const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
+                  const inActiveSession = activeSessionLinkedSet.has(r.id);
+                  const liveSharedCount = sessionActive
+                    ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
+                    : 0;
+
+                  return (
+                    <div
+                      key={r.id}
+                      className={`bg-[#faf4e8] border rounded-lg p-2 transition-colors flex flex-col gap-1.5 ${
+                        editingId === r.id
+                          ? 'border-[#8b6914] shadow-sm'
+                          : 'border-[#8b6914]/25 hover:border-[#8b6914]/55'
+                      }`}
+                    >
+                      {thumbSrc && r.type === 'map' && (
+                        <div
+                          onClick={() => openModuleEditor(r.id)}
+                          className="w-full h-20 rounded-md overflow-hidden border border-[#8b6914]/25 bg-black/20 cursor-pointer"
+                        >
+                          <img src={thumbSrc} alt={r.title || 'Mapa'} className="w-full h-full object-cover" loading="lazy" />
                         </div>
                       )}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="flex items-center gap-1 flex-wrap">
-                            <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${meta.badgeCls}`}>
-                              <i className={`ph-bold ${meta.icon} text-[9px]`}></i>
-                              {meta.id === 'map' ? 'Mapa' : meta.label}
-                            </span>
-                            {r.type === 'description' && SUBTYPE_META[r.subtype] && (
-                              <span className="text-[8px] font-semibold px-1.5 py-0.5 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
-                                {SUBTYPE_META[r.subtype].label}
+
+                      <div className="flex items-start justify-between gap-2">
+                        <div
+                          className="flex items-start gap-2 flex-1 min-w-0 cursor-pointer"
+                          onClick={() => openModuleEditor(r.id)}
+                        >
+                          {thumbSrc && r.type !== 'map' && (
+                            <img
+                              src={thumbSrc}
+                              alt={r.title || 'Recurso'}
+                              className="w-10 h-10 rounded-md object-cover flex-shrink-0 border border-[#8b6914]/25"
+                              loading="lazy"
+                            />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <span className={`text-[8.5px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${meta.badgeCls}`}>
+                                <i className={`ph-bold ${meta.icon} text-[9px]`}></i>
+                                {meta.id === 'map' ? 'Mapa' : meta.id === 'item' ? 'Objeto' : meta.label}
                               </span>
+                              {r.type === 'monster' && r.cr && (
+                                <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/15 text-[#7a1c1c]">
+                                  VD {r.cr}
+                                </span>
+                              )}
+                              {r.type === 'item' && (r.price || r.rarity) && (
+                                <span className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
+                                  {r.price || r.rarity}
+                                </span>
+                              )}
+                              {liveSharedCount > 0 && (
+                                <span className="inline-flex items-center gap-1 text-[8.5px] font-bold px-1.5 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a]">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]"></span>
+                                  {liveSharedCount}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="font-cinzel font-bold text-xs text-[#2c1a0e] mt-1 truncate">
+                              {r.title || 'Sin título'}
+                            </div>
+
+                            {r.type === 'monster' && (r.ac || r.hp) && (
+                              <div className="text-[10px] text-[#7a1c1c] font-semibold truncate">
+                                {[r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : '', r.monsterType || ''].filter(Boolean).join(' · ')}
+                              </div>
                             )}
-                            {r.type === 'encounter' && DIFFICULTY_META[r.difficulty] && (
-                              <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded border ${DIFFICULTY_META[r.difficulty].cls}`}>
-                                {DIFFICULTY_META[r.difficulty].label}
-                              </span>
+                            {r.type === 'encounter' && (r.enemies || []).length > 0 && (
+                              <div className="text-[10px] text-[#7a1c1c] truncate">
+                                {(r.enemies || []).map(e => `${e.count || 1}x ${e.name || 'Enemigo'}`).join(', ')}
+                              </div>
                             )}
-                          </div>
-                          <div className="flex items-center gap-1 flex-shrink-0">
-                            {liveSharedCount > 0 ? (
-                              <span
-                                className="inline-flex items-center gap-1 text-[8px] font-bold px-1.5 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35"
-                                title={`Visible ahora en ${liveSharedCount} ${liveSharedCount === 1 ? 'celular' : 'celulares'}`}
-                              >
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]"></span>
-                                {liveSharedCount}
-                              </span>
-                            ) : (r.sharedWith || []).length > 0 ? (
-                              <i
-                                className="ph-bold ph-device-mobile text-[#1a3a6b] text-xs"
-                                title={`Preparado para ${(r.sharedWith || []).length} ${(r.sharedWith || []).length === 1 ? 'jugador' : 'jugadores'}`}
-                              ></i>
-                            ) : null}
+                            {r.content && (
+                              <p className="text-[10px] text-[#6b4c2a] line-clamp-1 mt-0.5">
+                                {r.content}
+                              </p>
+                            )}
                           </div>
                         </div>
-                        <div className="font-cinzel font-bold text-xs text-[#2c1a0e] mt-1 truncate">
-                          {r.title || 'Sin título'}
+
+                        {/* Actions: Edit, Save to General, Move to Session */}
+                        <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleInActiveSession(r.id)}
+                            className={`text-[10px] font-bold px-2 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-sm border ${
+                              inActiveSession
+                                ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a] hover:bg-[#134520]'
+                                : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                            }`}
+                            title={
+                              inActiveSession
+                                ? 'Quitar de la sesión activa (se mantiene en el Módulo)'
+                                : 'Pasar al contenedor de la sesión activa'
+                            }
+                          >
+                            <span>{inActiveSession ? 'En sesión' : 'Sesión'}</span>
+                            <i className={`ph-bold ${inActiveSession ? 'ph-check' : 'ph-arrow-right'} text-[10px]`}></i>
+                          </button>
+
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => openModuleEditor(r.id)}
+                              className="text-[10px] text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
+                              title="Editar o compartir recurso"
+                            >
+                              <i className="ph-bold ph-pencil-simple text-xs"></i>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveToGeneralCollection(r)}
+                              className="text-[10px] text-[#6b4c2a] hover:text-[#8b6914] p-1"
+                              title="Guardar copia en Recursos Generales"
+                            >
+                              <i className="ph-bold ph-bookmark-simple text-xs"></i>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRemoveResource(module.id, r.id)}
+                              className="text-[10px] text-[#a08060] hover:text-[#7a1c1c] p-1"
+                              title="Eliminar recurso del Módulo"
+                            >
+                              <i className="ph-bold ph-trash text-xs"></i>
+                            </button>
+                          </div>
                         </div>
-                        {r.type === 'encounter' && (r.enemies || []).length > 0 && (
-                          <div className="text-[10px] text-[#7a1c1c] mt-0.5 truncate">
-                            {(r.enemies || []).map(e => `${e.count || 1}x ${e.name || 'Enemigo'}`).join(', ')}
-                          </div>
-                        )}
-                        {r.content && (
-                          <p className="text-[10px] text-[#6b4c2a] mt-0.5 line-clamp-1">
-                            {r.content}
-                          </p>
-                        )}
-                        {linkedSessions.length > 0 && (
-                          <div className="flex flex-wrap gap-1 mt-1">
-                            {linkedSessions.map(s => (
-                              <span
-                                key={s.id}
-                                className="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-[#8b6914]/15 text-[#6b4c2a]"
-                                title={s.title || `Sesión ${s.sessionNumber}`}
-                              >
-                                #{s.sessionNumber}
-                              </span>
-                            ))}
-                          </div>
-                        )}
                       </div>
                     </div>
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
 
-        {/* Central editor */}
-        <div className="flex-1 min-w-0 w-full">
-          {selected ? (
-            <div className="bg-[#faf4e8] border border-[#8b6914]/35 rounded-xl p-4 shadow-sm flex flex-col gap-3.5">
-              {/* Header row */}
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 mb-2">
+          {/* COLUMN 3 (RIGHT): SESSION RESOURCES CONTAINER */}
+          <div className="lg:col-span-4 min-w-0 bg-[#f0e6cc] border border-[#8b6914]/35 rounded-xl shadow-sm flex flex-col h-[70vh] overflow-hidden">
+            <div className="p-3 border-b border-[#8b6914]/25 flex flex-col gap-2 bg-[#e8d4a8]/45">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="w-5 h-5 rounded-md bg-[#1a5c2a] text-[#faf4e8] text-[10px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                    3
+                  </span>
+                  <h4 className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
+                    Recursos de la Sesión
+                  </h4>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35">
+                  {sessionResources.length} listos
+                </span>
+              </div>
+
+              {/* Session picker inside Column 3 */}
+              <div className="flex items-center gap-1.5">
+                {sessions.length > 0 ? (
+                  <select
+                    value={activeSession?.id || ''}
+                    onChange={e => setTargetSessionId(e.target.value)}
+                    className="flex-1 min-w-0 text-xs font-bold bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg px-2 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
+                  >
+                    {sessions.map(s => (
+                      <option key={s.id} value={s.id}>
+                        #{s.sessionNumber} · {s.title || `Sesión ${s.sessionNumber}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="flex-1 text-[11px] text-[#8b6914] italic">
+                    Crea una sesión para llenar su contenedor
+                  </span>
+                )}
+
+                {onAddSession && (
+                  <button
+                    type="button"
+                    onClick={handleCreateSession}
+                    className="text-[10px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-2 py-1.5 rounded-lg transition-colors flex items-center gap-1 flex-shrink-0"
+                    title="Crear nueva sesión"
+                  >
+                    <i className="ph-bold ph-plus text-[10px]"></i>
+                    <span>Sesión</span>
+                  </button>
+                )}
+
+                {activeSession && onOpenTacticalMap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstMap = sessionResources.find(r => r.type === 'map') || null;
+                      onOpenTacticalMap(firstMap, activeSession.id);
+                    }}
+                    className="text-[10px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2 py-1.5 rounded-lg transition-colors flex items-center gap-1 flex-shrink-0"
+                    title="Abrir esta sesión en el VTT"
+                  >
+                    <i className="ph-bold ph-map-trifold text-xs"></i>
+                    <span>VTT</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 flex flex-col gap-2.5">
+              {!activeSession ? (
+                <div className="p-6 text-center">
+                  <i className="ph-bold ph-calendar-plus text-2xl text-[#8b6914]/50 mb-1 block"></i>
+                  <p className="text-xs text-[#6b4c2a]">
+                    Aún no hay una sesión creada.
+                  </p>
+                  <p className="text-[10px] text-[#8b6914] mt-1">
+                    Pulsa "+ Sesión" arriba o pasa un recurso desde el Módulo para crear la primera.
+                  </p>
+                </div>
+              ) : sessionResources.length === 0 ? (
+                <div className="p-6 text-center">
+                  <i className="ph-bold ph-shopping-bag-open text-2xl text-[#8b6914]/50 mb-1 block"></i>
+                  <p className="text-xs text-[#6b4c2a]">
+                    El contenedor de <strong>#{activeSession.sessionNumber} {activeSession.title || `Sesión ${activeSession.sessionNumber}`}</strong> está vacío.
+                  </p>
+                  <p className="text-[10px] text-[#8b6914] mt-1">
+                    Pulsa "Sesión →" en cualquier recurso del Módulo para prepararlo para hoy.
+                  </p>
+                </div>
+              ) : (
+                MODULE_TYPES.map(rt => {
+                  const group = sessionResources.filter(r => r.type === rt.id);
+                  if (group.length === 0) return null;
+                  const label = rt.id === 'map' ? 'Escenas (Mapas)' : rt.label;
+                  return (
+                    <div key={rt.id} className="flex flex-col gap-1.5">
+                      <div className="flex items-center gap-1.5 px-1 text-[9.5px] uppercase font-bold tracking-wider text-[#6b4c2a] border-b border-[#8b6914]/20 pb-0.5">
+                        <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
+                        <span>{label} ({group.length})</span>
+                      </div>
+
+                      {group.map(r => {
+                        const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
+                        const liveCount = sessionActive
+                          ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
+                          : 0;
+                        return (
+                          <div
+                            key={r.id}
+                            className="bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg p-2 flex items-center justify-between gap-2 shadow-sm"
+                          >
+                            <div
+                              className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                              onClick={() => openModuleEditor(r.id)}
+                            >
+                              {thumbSrc && (
+                                <img
+                                  src={thumbSrc}
+                                  alt={r.title || 'Recurso'}
+                                  className="w-10 h-10 rounded-md object-cover flex-shrink-0 border border-[#8b6914]/25"
+                                />
+                              )}
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
+                                    {r.title || 'Sin título'}
+                                  </span>
+                                  {liveCount > 0 && (
+                                    <span
+                                      className="w-2 h-2 rounded-full bg-[#22c55e] flex-shrink-0"
+                                      title={`Visible en ${liveCount} ${liveCount === 1 ? 'celular' : 'celulares'}`}
+                                    ></span>
+                                  )}
+                                </div>
+                                {r.type === 'monster' && (r.cr || r.hp || r.ac) && (
+                                  <div className="text-[10px] text-[#7a1c1c] truncate">
+                                    {[r.cr ? `VD ${r.cr}` : '', r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : ''].filter(Boolean).join(' · ')}
+                                  </div>
+                                )}
+                                {r.type === 'item' && (r.price || r.itemCategory) && (
+                                  <div className="text-[10px] text-[#8b6914] truncate">
+                                    {[r.itemCategory, r.price].filter(Boolean).join(' · ')}
+                                  </div>
+                                )}
+                                {r.type !== 'monster' && r.type !== 'item' && r.content && (
+                                  <div className="text-[10px] text-[#6b4c2a] truncate">
+                                    {r.content}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              {r.type === 'map' && onOpenTacticalMap && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenTacticalMap({ ...r, moduleId: module?.id, moduleName: module?.name }, activeSession.id)}
+                                  className="text-[10px] font-bold px-2 py-1 rounded-md bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8]"
+                                  title="Abrir esta escena en el VTT"
+                                >
+                                  VTT
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openModuleEditor(r.id)}
+                                className="text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
+                                title="Ver, editar o enviar a celulares"
+                              >
+                                <i className="ph-bold ph-pencil-simple text-xs"></i>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleLinkedResource?.(module.id, activeSession.id, r.id)}
+                                className="text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                title="Quitar de esta sesión (sigue guardado en el Módulo)"
+                              >
+                                <i className="ph-bold ph-x text-xs"></i>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RESOURCE EDITOR MODAL (Full-featured editor without cramping the 3 columns) */}
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          onClick={() => setEditingId(null)}
+        >
+          <div
+            className="bg-[#faf4e8] border-2 border-[#8b6914] rounded-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto custom-scrollbar p-4 md:p-5 shadow-2xl flex flex-col gap-3.5"
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Header row */}
+            <div className="flex items-start justify-between gap-2 border-b border-[#8b6914]/25 pb-3">
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      isEditingGeneral
+                        ? 'bg-[#3d2512] text-[#f2c96d] border-[#d4a84b]/60'
+                        : 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/35'
+                    }`}
+                  >
+                    {isEditingGeneral ? 'Recurso General (Global)' : 'Recurso del Módulo'}
+                  </span>
+                  <select
+                    value={selected.type}
+                    onChange={e => handleUpdateSelected({ type: e.target.value })}
+                    className="text-[10px] font-bold bg-[#f0e6cc] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none cursor-pointer"
+                  >
+                    {MODULE_TYPES.map(t => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                  </select>
+
+                  {selected.type === 'description' && (
                     <select
-                      value={selected.type}
-                      onChange={e => onUpdateResource(module.id, selected.id, { type: e.target.value })}
-                      className="text-[10px] font-bold bg-[#f0e6cc] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none cursor-pointer"
+                      value={selected.subtype || 'place'}
+                      onChange={e => handleUpdateSelected({ subtype: e.target.value })}
+                      className="text-[10px] font-bold bg-white/80 border border-[#1a3a6b]/35 rounded px-2 py-1 text-[#1a3a6b] focus:outline-none cursor-pointer"
                     >
-                      {RESOURCE_TYPES.map(t => (
-                        <option key={t.id} value={t.id}>{t.label}</option>
+                      {DESCRIPTION_SUBTYPES.map(s => (
+                        <option key={s.id} value={s.id}>{s.label}</option>
                       ))}
                     </select>
+                  )}
 
-                    {/* Subtype selector for Descriptions */}
-                    {selected.type === 'description' && (
-                      <select
-                        value={selected.subtype || 'place'}
-                        onChange={e => onUpdateResource(module.id, selected.id, { subtype: e.target.value })}
-                        className="text-[10px] font-bold bg-white/80 border border-[#1a3a6b]/35 rounded px-2 py-1 text-[#1a3a6b] focus:outline-none cursor-pointer"
-                      >
-                        {DESCRIPTION_SUBTYPES.map(s => (
-                          <option key={s.id} value={s.id}>{s.label}</option>
-                        ))}
-                      </select>
-                    )}
-
-                    {/* Attitude selector for Characters */}
-                    {selected.type === 'character' && (
-                      <select
-                        value={selected.attitude || 'neutral'}
-                        onChange={e => onUpdateResource(module.id, selected.id, { attitude: e.target.value })}
-                        className="text-[10px] font-bold bg-white/80 border border-[#4a1c6b]/35 rounded px-2 py-1 text-[#4a1c6b] focus:outline-none cursor-pointer"
-                      >
-                        {CHARACTER_ATTITUDES.map(a => (
-                          <option key={a.id} value={a.id}>Actitud: {a.label}</option>
-                        ))}
-                      </select>
-                    )}
-
-                    {/* Difficulty selector for Encounters */}
-                    {selected.type === 'encounter' && (
-                      <select
-                        value={selected.difficulty || 'medium'}
-                        onChange={e => onUpdateResource(module.id, selected.id, { difficulty: e.target.value })}
-                        className="text-[10px] font-bold bg-white/80 border border-[#7a1c1c]/35 rounded px-2 py-1 text-[#7a1c1c] focus:outline-none cursor-pointer"
-                      >
-                        {ENCOUNTER_DIFFICULTIES.map(d => (
-                          <option key={d.id} value={d.id}>Dificultad: {d.label}</option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-
-                  <input
-                    type="text"
-                    value={selected.title}
-                    onChange={e => onUpdateResource(module.id, selected.id, { title: e.target.value })}
-                    placeholder={
-                      selected.type === 'map'
-                        ? 'Nombre del mapa o plano (ej. Cueva de Cragmaw)...'
-                        : selected.type === 'character'
-                        ? 'Nombre del PNJ (ej. Gundren Rockseeker)...'
-                        : selected.type === 'encounter'
-                        ? 'Nombre del encuentro (ej. Emboscada Goblin)...'
-                        : 'Título de la descripción (ej. Cofre con trampa, Espada rúnica)...'
-                    }
-                    className="font-cinzel font-bold text-base bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] w-full pb-1"
-                  />
+                  {selected.type === 'encounter' && (
+                    <select
+                      value={selected.difficulty || 'medium'}
+                      onChange={e => handleUpdateSelected({ difficulty: e.target.value })}
+                      className="text-[10px] font-bold bg-white/80 border border-[#7a1c1c]/35 rounded px-2 py-1 text-[#7a1c1c] focus:outline-none cursor-pointer"
+                    >
+                      {ENCOUNTER_DIFFICULTIES.map(d => (
+                        <option key={d.id} value={d.id}>Dificultad: {d.label}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
+
+                <input
+                  type="text"
+                  value={selected.title}
+                  onChange={e => handleUpdateSelected({ title: e.target.value })}
+                  placeholder={
+                    selected.type === 'map'
+                      ? 'Nombre del mapa o plano (ej. Cueva de Cragmaw)...'
+                      : selected.type === 'monster'
+                      ? 'Nombre del monstruo (ej. Trasgo acechador)...'
+                      : selected.type === 'item'
+                      ? 'Nombre del objeto, arma o conjuro...'
+                      : selected.type === 'encounter'
+                      ? 'Nombre del encuentro (ej. Emboscada Goblin)...'
+                      : 'Título de la descripción...'
+                  }
+                  className="font-cinzel font-bold text-lg bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] w-full pb-1"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 flex-shrink-0">
                 <button
                   type="button"
                   onClick={() => handleDelete(selected.id)}
-                  className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1"
-                  title="Eliminar recurso"
+                  className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1.5 rounded-lg hover:bg-[#7a1c1c]/10"
+                  title="Eliminar recurso del módulo"
                 >
                   <i className="ph-bold ph-trash text-base"></i>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingId(null)}
+                  className="text-[#6b4c2a] hover:text-[#2c1a0e] transition-colors p-1.5 rounded-lg hover:bg-[#8b6914]/15"
+                  title="Cerrar editor"
+                >
+                  <i className="ph-bold ph-x text-lg"></i>
+                </button>
               </div>
+            </div>
 
-              {/* Compact collapsible pills for Share to Phones & Assign to Sessions */}
-              {(() => {
-                const liveCount = sessionActive
-                  ? (sessionSharedResources?.[selected.id]?.targetCreatureIds?.length || 0)
-                  : 0;
-                const plannedShareCount = (selected.sharedWith || []).length;
-                const assignedSessions = resourceSessionsMap.get(selected.id) || [];
+            {/* Collapsible pills for Share to Phones & Assign to Sessions (Module resources only) */}
+            {!isEditingGeneral && (() => {
+              const liveCount = sessionActive
+                ? (sessionSharedResources?.[selected.id]?.targetCreatureIds?.length || 0)
+                : 0;
+              const plannedShareCount = (selected.sharedWith || []).length;
+              const assignedSessions = resourceSessionsMap.get(selected.id) || [];
 
-                return (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {selected.type !== 'character' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenSharePanel(v => !v);
-                            setOpenSessionsPanel(false);
-                          }}
-                          className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors inline-flex items-center gap-1.5 ${
-                            openSharePanel
-                              ? 'bg-[#1a3a6b] text-[#f2e0b6] border-[#1a3a6b]'
-                              : liveCount > 0
-                              ? 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35 hover:bg-[#1a5c2a]/25'
-                              : plannedShareCount > 0
-                              ? 'bg-[#b45309]/15 text-[#92400e] border-[#b45309]/40'
-                              : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                          }`}
-                        >
-                          <i className="ph-bold ph-device-mobile text-xs"></i>
-                          <span>
-                            {liveCount > 0
-                              ? `En celular (${liveCount})`
-                              : plannedShareCount > 0
-                              ? `Celulares (${plannedShareCount})`
-                              : 'Compartir a celulares'}
-                          </span>
-                          <i className={`ph-bold ${openSharePanel ? 'ph-caret-up' : 'ph-caret-down'} text-[10px]`}></i>
-                        </button>
-                      )}
+              return (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenSharePanel(v => !v);
+                        setOpenSessionsPanel(false);
+                      }}
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors inline-flex items-center gap-1.5 ${
+                        openSharePanel
+                          ? 'bg-[#1a3a6b] text-[#f2e0b6] border-[#1a3a6b]'
+                          : liveCount > 0
+                          ? 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35'
+                          : plannedShareCount > 0
+                          ? 'bg-[#b45309]/15 text-[#92400e] border-[#b45309]/40'
+                          : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-device-mobile text-xs"></i>
+                      <span>
+                        {liveCount > 0
+                          ? `En celular (${liveCount})`
+                          : plannedShareCount > 0
+                          ? `Celulares (${plannedShareCount})`
+                          : 'Compartir a celulares'}
+                      </span>
+                      <i className={`ph-bold ${openSharePanel ? 'ph-caret-up' : 'ph-caret-down'} text-[10px]`}></i>
+                    </button>
 
-                      {onToggleLinkedResource && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenSessionsPanel(v => !v);
-                            setOpenSharePanel(false);
-                          }}
-                          className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors inline-flex items-center gap-1.5 ${
-                            openSessionsPanel
-                              ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
-                              : assignedSessions.length > 0
-                              ? 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/40 hover:bg-[#e8d4a8]'
-                              : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                          }`}
-                        >
-                          <i className="ph-bold ph-calendar-check text-xs"></i>
-                          <span>
-                            {assignedSessions.length > 0
-                              ? `Sesiones (${assignedSessions.map(s => `#${s.sessionNumber}`).join(', ')})`
-                              : 'Asignar a sesiones'}
-                          </span>
-                          <i className={`ph-bold ${openSessionsPanel ? 'ph-caret-up' : 'ph-caret-down'} text-[10px]`}></i>
-                        </button>
-                      )}
-                    </div>
-
-                    {openSharePanel && selected.type !== 'character' && (
-                      <ResourceShareBar
-                        module={module}
-                        resource={selected}
-                        sessionActive={sessionActive}
-                        sessionId={sessionId}
-                        sessionPlayerUrls={sessionPlayerUrls}
-                        sessionSharedResources={sessionSharedResources}
-                        onUpdateResource={onUpdateResource}
-                      />
-                    )}
-
-                    {openSessionsPanel && onToggleLinkedResource && (
-                      <div className="bg-[#f0e6cc]/65 border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
-                            <i className="ph-bold ph-calendar-check text-[#8b6914] text-xs"></i>
-                            Asignar a sesiones (precarga en el VTT)
-                          </span>
-                          <span className="text-[9.5px] text-[#8b6914]">
-                            {assignedSessions.length} asignadas
-                          </span>
-                        </div>
-                        {sessions.length === 0 ? (
-                          <p className="text-[11px] text-[#8b6914] italic">
-                            Crea una sesión en la subpestaña <strong>Sesiones</strong> para agrupar este recurso en un día de juego.
-                          </p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {sessions.map(s => {
-                              const isLinked = (s.linkedResourceIds || []).includes(selected.id);
-                              return (
-                                <button
-                                  key={s.id}
-                                  type="button"
-                                  onClick={() => onToggleLinkedResource(module.id, s.id, selected.id)}
-                                  className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1.5 ${
-                                    isLinked
-                                      ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914] font-bold'
-                                      : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                                  }`}
-                                >
-                                  <i className={`ph-bold ${isLinked ? 'ph-check-square' : 'ph-square'} text-xs`}></i>
-                                  <span>#{s.sessionNumber} {s.title || `Sesión ${s.sessionNumber}`}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
+                    {onToggleLinkedResource && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenSessionsPanel(v => !v);
+                          setOpenSharePanel(false);
+                        }}
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors inline-flex items-center gap-1.5 ${
+                          openSessionsPanel
+                            ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                            : assignedSessions.length > 0
+                            ? 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/40'
+                            : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                        }`}
+                      >
+                        <i className="ph-bold ph-calendar-check text-xs"></i>
+                        <span>
+                          {assignedSessions.length > 0
+                            ? `Sesiones (${assignedSessions.map(s => `#${s.sessionNumber}`).join(', ')})`
+                            : 'Asignar a sesiones'}
+                        </span>
+                        <i className={`ph-bold ${openSessionsPanel ? 'ph-caret-up' : 'ph-caret-down'} text-[10px]`}></i>
+                      </button>
                     )}
                   </div>
-                );
-              })()}
 
-              {/* Character role / faction */}
-              {selected.type === 'character' && (
+                  {openSharePanel && (
+                    <ResourceShareBar
+                      module={module}
+                      resource={selected}
+                      sessionActive={sessionActive}
+                      sessionId={sessionId}
+                      sessionPlayerUrls={sessionPlayerUrls}
+                      sessionSharedResources={sessionSharedResources}
+                      onUpdateResource={onUpdateResource}
+                    />
+                  )}
+
+                  {openSessionsPanel && onToggleLinkedResource && (
+                    <div className="bg-[#f0e6cc]/65 border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
+                          <i className="ph-bold ph-calendar-check text-[#8b6914] text-xs"></i>
+                          Asignar a sesiones (precarga en el VTT)
+                        </span>
+                        <span className="text-[9.5px] text-[#8b6914]">
+                          {assignedSessions.length} asignadas
+                        </span>
+                      </div>
+                      {sessions.length === 0 ? (
+                        <p className="text-[11px] text-[#8b6914] italic">
+                          Crea una sesión primero para asignar este recurso.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {sessions.map(s => {
+                            const isLinked = (s.linkedResourceIds || []).includes(selected.id);
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => onToggleLinkedResource(module.id, s.id, selected.id)}
+                                className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1.5 ${
+                                  isLinked
+                                    ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914] font-bold'
+                                    : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                                }`}
+                              >
+                                <i className={`ph-bold ${isLinked ? 'ph-check-square' : 'ph-square'} text-xs`}></i>
+                                <span>#{s.sessionNumber} {s.title || `Sesión ${s.sessionNumber}`}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Monster quick stats (customizable per module) */}
+            {selected.type === 'monster' && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#f0e6cc]/70 border border-[#7a1c1c]/25 rounded-xl p-3">
                 <div>
-                  <label className="text-[9px] uppercase font-bold text-[#4a1c6b] block mb-1 tracking-wider">
-                    Rol, ocupación o facción
-                  </label>
+                  <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-0.5">VD (CR)</label>
                   <input
                     type="text"
-                    value={selected.role || ''}
-                    onChange={e => onUpdateResource(module.id, selected.id, { role: e.target.value })}
-                    placeholder="Ej. Posadero de Phandalin, Líder de los Capas Rojas..."
-                    className="w-full text-xs bg-white/70 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#4a1c6b]"
+                    value={selected.cr || ''}
+                    onChange={e => handleUpdateSelected({ cr: e.target.value })}
+                    placeholder="Ej. 1/4, 2"
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
                   />
                 </div>
-              )}
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-0.5">CA</label>
+                  <input
+                    type="text"
+                    value={selected.ac || ''}
+                    onChange={e => handleUpdateSelected({ ac: e.target.value })}
+                    placeholder="Ej. 15"
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-0.5">PV</label>
+                  <input
+                    type="text"
+                    value={selected.hp || ''}
+                    onChange={e => handleUpdateSelected({ hp: e.target.value })}
+                    placeholder="Ej. 27"
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-0.5">Tipo</label>
+                  <input
+                    type="text"
+                    value={selected.monsterType || ''}
+                    onChange={e => handleUpdateSelected({ monsterType: e.target.value })}
+                    placeholder="Ej. beast, undead"
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
 
-              {/* Encounter enemies list */}
-              {selected.type === 'encounter' && (
+            {/* Item / Equipment / Spell fields (customizable per module) */}
+            {selected.type === 'item' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#f0e6cc]/70 border border-[#8b6914]/30 rounded-xl p-3">
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Categoría</label>
+                  <input
+                    type="text"
+                    value={selected.itemCategory || ''}
+                    onChange={e => handleUpdateSelected({ itemCategory: e.target.value })}
+                    placeholder="Ej. Arma, Poción, Conjuro..."
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Precio</label>
+                  <input
+                    type="text"
+                    value={selected.price || ''}
+                    onChange={e => handleUpdateSelected({ price: e.target.value })}
+                    placeholder="Ej. 50 po"
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Rareza (opcional)</label>
+                  <input
+                    type="text"
+                    value={selected.rarity || ''}
+                    onChange={e => handleUpdateSelected({ rarity: e.target.value })}
+                    placeholder="Ej. Poco común, Raro..."
+                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Encounter enemies & launch */}
+            {selected.type === 'encounter' && (
+              <>
                 <div className="bg-[#f0e6cc]/70 border border-[#7a1c1c]/25 rounded-xl p-3">
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-[9px] uppercase font-bold text-[#7a1c1c] tracking-wider flex items-center gap-1">
@@ -836,7 +1223,7 @@ export default function ModuleResourcesPanel({
 
                   {(selected.enemies || []).length === 0 ? (
                     <p className="text-[11px] text-[#8b6914] italic">
-                      Añade las criaturas que aparecerán en este encuentro (cantidad, nombre, PV y CA de referencia).
+                      Añade las criaturas que aparecerán en este encuentro (cantidad, nombre, PV y CA).
                     </p>
                   ) : (
                     <div className="flex flex-col gap-1.5">
@@ -848,7 +1235,6 @@ export default function ModuleResourcesPanel({
                             max="99"
                             value={enemy.count ?? 1}
                             onChange={e => updateEnemyRow(enemy.id, { count: Math.max(1, parseInt(e.target.value, 10) || 1) })}
-                            title="Cantidad"
                             className="w-12 text-center text-xs font-bold bg-white/80 border border-[#8b6914]/30 rounded py-1 text-[#2c1a0e] focus:outline-none"
                           />
                           <span className="text-[10px] text-[#8b6914] font-bold">x</span>
@@ -857,7 +1243,7 @@ export default function ModuleResourcesPanel({
                             value={enemy.name || ''}
                             onChange={e => updateEnemyRow(enemy.id, { name: e.target.value })}
                             placeholder="Ej. Goblin arquero"
-                            className="flex-1 min-w-[120px] text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c]"
+                            className="flex-1 min-w-[120px] text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
                           />
                           <input
                             type="text"
@@ -877,7 +1263,6 @@ export default function ModuleResourcesPanel({
                             type="button"
                             onClick={() => removeEnemyRow(enemy.id)}
                             className="text-[#a08060] hover:text-[#7a1c1c] p-1"
-                            title="Quitar enemigo"
                           >
                             <i className="ph-bold ph-x text-xs"></i>
                           </button>
@@ -886,10 +1271,8 @@ export default function ModuleResourcesPanel({
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* Sync Encounter <-> Combat & Tactical Map */}
-              {selected.type === 'encounter' && (
+                {!isEditingGeneral && (
                 <div className="bg-[#e8f0f8]/75 border border-[#1a3a6b]/30 rounded-xl p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <label className="text-[9.5px] uppercase font-bold text-[#1a3a6b] tracking-wider flex items-center gap-1.5">
@@ -915,9 +1298,9 @@ export default function ModuleResourcesPanel({
                     <select
                       value={selected.linkedMapId || ''}
                       onChange={e => onUpdateResource(module.id, selected.id, { linkedMapId: e.target.value || '' })}
-                      className="flex-1 bg-white/90 border border-[#1a3a6b]/35 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b]"
+                      className="flex-1 bg-white/90 border border-[#1a3a6b]/35 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#2c1a0e] focus:outline-none"
                     >
-                      <option value="">— Sin mapa táctico vinculado —</option>
+                      <option value="">(Sin mapa táctico vinculado)</option>
                       {availableMaps.map(m => (
                         <option key={m.id} value={m.id}>
                           {m.sameModule ? m.title : `${m.moduleName} · ${m.title}`}
@@ -951,7 +1334,6 @@ export default function ModuleResourcesPanel({
                           type="button"
                           onClick={() => onLaunchEncounterToCombat(selected, { openMap: true, clearPrevEnemies: clearEnemiesOnLaunch })}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#144720] text-white text-xs font-bold transition-colors shadow-sm"
-                          title="Carga los enemigos en Combate, abre el mapa vinculado y coloca las peanas faltantes en el tablero"
                         >
                           <i className="ph-bold ph-map-trifold text-sm"></i>
                           <span>Lanzar Combate + Mapa</span>
@@ -960,256 +1342,202 @@ export default function ModuleResourcesPanel({
                     </div>
                   )}
                 </div>
-              )}
+                )}
+              </>
+            )}
 
-              {/* Image: local upload (IndexedDB + auto-compress) or external URL */}
-              <div className="bg-[#f0e6cc]/55 border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">
-                    {selected.type === 'map'
-                      ? 'Imagen del mapa / plano / dibujo'
-                      : selected.type === 'character'
-                      ? 'Retrato del personaje (opcional)'
-                      : selected.type === 'encounter'
-                      ? 'Mapa táctico o referencia visual (opcional)'
-                      : 'Imagen del recurso (opcional)'}
-                  </label>
+            {/* Image upload / URL / Grid & Encuadre */}
+            <div className="bg-[#f0e6cc]/55 border border-[#8b6914]/25 rounded-xl p-3 flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider">
+                  {selected.type === 'map'
+                    ? 'Imagen del mapa / plano / dibujo'
+                    : 'Imagen del recurso (opcional)'}
+                </label>
 
-                  <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLocalFileChange}
+                    className="hidden"
+                  />
+                  <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#6b4c2a] bg-[#faf4e8] border border-[#8b6914]/30 px-2 py-1 rounded-lg cursor-pointer select-none">
                     <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleLocalFileChange}
-                      className="hidden"
+                      type="checkbox"
+                      checked={compressOnUpload}
+                      onChange={e => setCompressOnUpload(e.target.checked)}
+                      className="accent-[#1a3a6b] w-3 h-3 cursor-pointer"
                     />
-                    <label
-                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#6b4c2a] bg-[#faf4e8] border border-[#8b6914]/30 px-2 py-1 rounded-lg cursor-pointer select-none hover:bg-[#e8d4a8]/60 transition-colors"
-                      title="Si está desactivado, guarda el archivo en calidad original sin comprimir (ideal para imprimir en grande)"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={compressOnUpload}
-                        onChange={e => setCompressOnUpload(e.target.checked)}
-                        className="accent-[#1a3a6b] w-3 h-3 cursor-pointer"
-                      />
-                      <span>Comprimir al subir</span>
-                    </label>
+                    <span>Comprimir al subir</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={uploadingImg}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-[10px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] disabled:opacity-50 text-[#f2e0b6] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                  >
+                    <i className={`ph-bold ${uploadingImg ? 'ph-spinner animate-spin' : 'ph-upload-simple'}`}></i>
+                    <span>{uploadingImg ? 'Guardando...' : 'Subir desde PC'}</span>
+                  </button>
+                  {selected.localImageId && (
                     <button
                       type="button"
-                      disabled={uploadingImg}
-                      onClick={() => fileInputRef.current?.click()}
-                      className="text-[10px] font-bold bg-[#1a3a6b] hover:bg-[#0f2548] disabled:opacity-50 text-[#f2e0b6] px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors"
+                      onClick={handleClearLocalImage}
+                      className="text-[10px] font-bold bg-[#faf4e8] hover:bg-[#7a1c1c]/10 text-[#7a1c1c] border border-[#7a1c1c]/30 px-2 py-1 rounded-lg flex items-center gap-1 transition-colors"
                     >
-                      <i className={`ph-bold ${uploadingImg ? 'ph-spinner animate-spin' : 'ph-upload-simple'}`}></i>
-                      <span>{uploadingImg ? (compressOnUpload ? 'Compactando...' : 'Guardando...') : 'Subir desde PC'}</span>
+                      <i className="ph-bold ph-trash text-[10px]"></i>
+                      Quitar local
                     </button>
-
-                    {selected.localImageId && (
-                      <button
-                        type="button"
-                        onClick={handleClearLocalImage}
-                        className="text-[10px] font-bold bg-[#faf4e8] hover:bg-[#7a1c1c]/10 text-[#7a1c1c] border border-[#7a1c1c]/30 px-2 py-1 rounded-lg flex items-center gap-1 transition-colors"
-                        title="Quitar imagen local"
-                      >
-                        <i className="ph-bold ph-trash text-[10px]"></i>
-                        Quitar local
-                      </button>
-                    )}
-
-                    {activeImageSrc && (
-                      <button
-                        type="button"
-                        onClick={() => setMapEditorOpen(true)}
-                        className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors border ${
-                          hasCustomMapConfig(selected.mapConfig)
-                            ? 'bg-[#8b6914] hover:bg-[#6b4c2a] text-[#faf4e8] border-[#8b6914]'
-                            : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/45'
-                        }`}
-                        title="Configurar cuadrícula (cuadrados o hexágonos) y encuadre"
-                      >
-                        <i className="ph-bold ph-grid-four"></i>
-                        <span>Grid y Encuadre</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {localImgData && (
-                  <div className="text-[10px] text-[#1a5c2a] flex flex-wrap items-center gap-1.5">
-                    <i className="ph-bold ph-hard-drive"></i>
-                    <span>
-                      Guardada en tu PC ({formatBytes(localImgData.sizeBytes)}
-                      {localImgData.width && localImgData.height ? `, ${localImgData.width}×${localImgData.height} px` : ''})
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded font-bold text-[9px] border ${
-                        localImgData.compressed
-                          ? 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/30'
-                          : 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35'
+                  )}
+                  {activeImageSrc && (
+                    <button
+                      type="button"
+                      onClick={() => setMapEditorOpen(true)}
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors border ${
+                        hasCustomMapConfig(selected.mapConfig)
+                          ? 'bg-[#8b6914] hover:bg-[#6b4c2a] text-[#faf4e8] border-[#8b6914]'
+                          : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/45'
                       }`}
                     >
-                      {localImgData.compressed ? 'Comprimida' : 'Calidad original (impresión)'}
-                    </span>
-                  </div>
-                )}
-
-                {uploadError && (
-                  <div className="text-[11px] text-[#7a1c1c] flex items-center gap-1">
-                    <i className="ph-bold ph-warning-circle"></i>
-                    <span>{uploadError}</span>
-                  </div>
-                )}
-
-                <input
-                  type="url"
-                  value={selected.imageUrl || ''}
-                  onChange={e => {
-                    setImgError(false);
-                    onUpdateResource(module.id, selected.id, { imageUrl: e.target.value });
-                  }}
-                  placeholder="O pega un enlace URL de imagen (https://ejemplo.com/imagen.jpg)"
-                  className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b]"
-                />
-
-                {activeImageSrc && (
-                  <div className="mt-1 rounded-lg overflow-hidden border border-[#8b6914]/30 bg-[#2c1a0e]/5">
-                    {imgError ? (
-                      <div className="p-4 text-center text-xs text-[#7a1c1c]">
-                        <i className="ph-bold ph-warning-circle text-base block mb-1"></i>
-                        No se pudo cargar la vista previa de ese enlace. Verifica que sea una URL directa a una imagen.
-                      </div>
-                    ) : (
-                      <>
-                        <MapCanvasView
-                          src={activeImageSrc}
-                          mapConfig={selected.mapConfig || null}
-                          alt={selected.title || 'Vista previa del recurso'}
-                          title={selected.title || 'mapa'}
-                          maxHeightClass="max-h-72"
-                          onError={() => setImgError(true)}
-                          onClick={() => setZoomImageUrl(activeImageSrc)}
-                        />
-                        {hasCustomMapConfig(selected.mapConfig) && (
-                          <div className="px-2.5 py-1 bg-[#e8d4a8]/70 border-t border-[#8b6914]/25 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#6b4c2a]">
-                            <span className="flex items-center gap-1.5 font-semibold">
-                              <i className="ph-bold ph-sliders text-[#8b6914]"></i>
-                              {selected.mapConfig?.grid?.type && selected.mapConfig.grid.type !== 'none'
-                                ? `${GRID_TYPES.find(g => g.id === selected.mapConfig.grid.type)?.label || 'Grid'} · ${selected.mapConfig.grid.columns} cols · ${formatScaleLabel(selected.mapConfig.grid)}`
-                                : 'Encuadre personalizado activo'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setMapEditorOpen(true)}
-                              className="font-bold text-[#1a3a6b] hover:underline"
-                            >
-                              Editar
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
+                      <i className="ph-bold ph-grid-four"></i>
+                      <span>Grid y Encuadre</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Main content */}
-              <div>
-                <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
-                  {selected.type === 'description'
-                    ? 'Descripción visible / Texto para los jugadores'
-                    : selected.type === 'character'
-                    ? 'Apariencia, personalidad y voz'
-                    : selected.type === 'encounter'
-                    ? 'Terreno, tácticas y desarrollo del encuentro'
-                    : 'Descripción o leyenda del mapa'}
-                </label>
-                <textarea
-                  value={selected.content || ''}
-                  onChange={e => onUpdateResource(module.id, selected.id, { content: e.target.value })}
-                  placeholder={
-                    selected.type === 'description'
-                      ? 'Escribe lo que ven, escuchan o descubren los jugadores...'
-                      : selected.type === 'character'
-                      ? 'Rasgos físicos, forma de hablar, gestos característicos...'
-                      : selected.type === 'encounter'
-                      ? 'Cómo empieza el encuentro, cobertura, terreno difícil, estrategia de los enemigos...'
-                      : 'Detalles o leyenda de este mapa...'
-                  }
-                  rows={selected.type === 'map' ? 3 : 5}
-                  className={`w-full rounded p-2.5 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#1a3a6b] custom-scrollbar ${
-                    selected.type === 'description'
-                      ? 'bg-[#f5ead4] border-l-4 border border-[#8b6914]/40 border-l-[#8b6914] italic'
-                      : 'bg-white/70 border border-[#8b6914]/30'
-                  }`}
-                />
-              </div>
-
-              {/* Character key dialogue */}
-              {selected.type === 'character' && (
-                <div>
-                  <label className="text-[9px] uppercase font-bold text-[#4a1c6b] block mb-1 tracking-wider">
-                    Diálogos o frases clave (opcional)
-                  </label>
-                  <textarea
-                    value={selected.dialogue || ''}
-                    onChange={e => onUpdateResource(module.id, selected.id, { dialogue: e.target.value })}
-                    placeholder='"Si cruzan el puente al anochecer, no miren hacia el barranco..."'
-                    rows={3}
-                    className="w-full bg-[#f5ead4]/70 border border-[#4a1c6b]/25 rounded p-2 text-xs text-[#2c1a0e] italic focus:outline-none focus:border-[#4a1c6b] custom-scrollbar"
-                  />
+              {localImgData && (
+                <div className="text-[10px] text-[#1a5c2a] flex flex-wrap items-center gap-1.5">
+                  <i className="ph-bold ph-hard-drive"></i>
+                  <span>
+                    Guardada en tu PC ({formatBytes(localImgData.sizeBytes)}
+                    {localImgData.width && localImgData.height ? `, ${localImgData.width}×${localImgData.height} px` : ''})
+                  </span>
                 </div>
               )}
 
-              {/* Private DM notes */}
-              <div>
-                <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-1 tracking-wider">
-                  <i className="ph-bold ph-lock-simple mr-1"></i>
-                  {selected.type === 'encounter'
-                    ? 'Notas privadas del DM (botín, consecuencias, refuerzos)'
-                    : selected.type === 'character'
-                    ? 'Secretos y motivaciones (solo DM)'
-                    : 'Notas secretas del DM (CDs, trampas, propiedades ocultas)'}
-                </label>
-                <textarea
-                  value={selected.dmNotes || ''}
-                  onChange={e => onUpdateResource(module.id, selected.id, { dmNotes: e.target.value })}
-                  placeholder="Información que solo tú ves..."
-                  rows={3}
-                  className="w-full bg-[#7a1c1c]/5 border border-[#7a1c1c]/25 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c] custom-scrollbar"
-                />
-              </div>
+              {uploadError && (
+                <div className="text-[11px] text-[#7a1c1c] flex items-center gap-1">
+                  <i className="ph-bold ph-warning-circle"></i>
+                  <span>{uploadError}</span>
+                </div>
+              )}
 
-              {/* Tags */}
-              <div>
-                <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
-                  Etiquetas (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={selected.tags || ''}
-                  onChange={e => onUpdateResource(module.id, selected.id, { tags: e.target.value })}
-                  placeholder="Ej. bosque, mazmorra, pista, jefe"
-                  className="w-full text-xs bg-white/70 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
-                />
-              </div>
+              <input
+                type="url"
+                value={selected.imageUrl || ''}
+                onChange={e => {
+                  setImgError(false);
+                  handleUpdateSelected({ imageUrl: e.target.value });
+                }}
+                placeholder="O pega un enlace URL de imagen (https://ejemplo.com/imagen.jpg)"
+                className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none"
+              />
+
+              {activeImageSrc && (
+                <div className="mt-1 rounded-lg overflow-hidden border border-[#8b6914]/30 bg-[#2c1a0e]/5">
+                  {imgError ? (
+                    <div className="p-4 text-center text-xs text-[#7a1c1c]">
+                      No se pudo cargar la vista previa de ese enlace.
+                    </div>
+                  ) : (
+                    <>
+                      <MapCanvasView
+                        src={activeImageSrc}
+                        mapConfig={selected.mapConfig || null}
+                        alt={selected.title || 'Vista previa del recurso'}
+                        title={selected.title || 'mapa'}
+                        maxHeightClass="max-h-72"
+                        onError={() => setImgError(true)}
+                        onClick={() => setZoomImageUrl(activeImageSrc)}
+                      />
+                      {hasCustomMapConfig(selected.mapConfig) && (
+                        <div className="px-2.5 py-1 bg-[#e8d4a8]/70 border-t border-[#8b6914]/25 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#6b4c2a]">
+                          <span className="flex items-center gap-1.5 font-semibold">
+                            <i className="ph-bold ph-sliders text-[#8b6914]"></i>
+                            {selected.mapConfig?.grid?.type && selected.mapConfig.grid.type !== 'none'
+                              ? `${GRID_TYPES.find(g => g.id === selected.mapConfig.grid.type)?.label || 'Grid'} · ${selected.mapConfig.grid.columns} cols · ${formatScaleLabel(selected.mapConfig.grid)}`
+                              : 'Encuadre personalizado activo'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setMapEditorOpen(true)}
+                            className="font-bold text-[#1a3a6b] hover:underline"
+                          >
+                            Editar
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="bg-[#faf4e8]/60 border border-dashed border-[#8b6914]/30 rounded-xl p-10 text-center">
-              <i className="ph-bold ph-cursor-click text-2xl text-[#8b6914]/50 mb-2 block"></i>
-              <p className="text-xs text-[#6b4c2a]">
-                Selecciona un recurso de la columna lateral para editarlo aquí, o crea uno nuevo arriba.
-              </p>
+
+            {/* Main content */}
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                {selected.type === 'description'
+                  ? 'Descripción visible / Texto para los jugadores'
+                  : selected.type === 'monster'
+                  ? 'Ataques, rasgos y reglas adaptadas para este módulo'
+                  : selected.type === 'item'
+                  ? 'Propiedades, efectos y descripción del objeto'
+                  : selected.type === 'encounter'
+                  ? 'Terreno, tácticas y desarrollo del encuentro'
+                  : 'Descripción o leyenda del mapa'}
+              </label>
+              <textarea
+                value={selected.content || ''}
+                onChange={e => handleUpdateSelected({ content: e.target.value })}
+                placeholder="Escribe los detalles del recurso..."
+                rows={selected.type === 'map' ? 3 : 5}
+                className={`w-full rounded p-2.5 text-xs text-[#2c1a0e] focus:outline-none custom-scrollbar ${
+                  selected.type === 'description'
+                    ? 'bg-[#f5ead4] border-l-4 border border-[#8b6914]/40 border-l-[#8b6914] italic'
+                    : 'bg-white/70 border border-[#8b6914]/30'
+                }`}
+              />
             </div>
-          )}
+
+            {/* Private DM notes */}
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#7a1c1c] block mb-1 tracking-wider">
+                <i className="ph-bold ph-lock-simple mr-1"></i>
+                Notas privadas del DM (nunca se envían a celulares)
+              </label>
+              <textarea
+                value={selected.dmNotes || ''}
+                onChange={e => handleUpdateSelected({ dmNotes: e.target.value })}
+                placeholder="CDs, secretos, botín o variantes exclusivas de este módulo..."
+                rows={3}
+                className="w-full bg-[#7a1c1c]/5 border border-[#7a1c1c]/25 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none custom-scrollbar"
+              />
+            </div>
+
+            {/* Tags */}
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                Etiquetas (opcional)
+              </label>
+              <input
+                type="text"
+                value={selected.tags || ''}
+                onChange={e => handleUpdateSelected({ tags: e.target.value })}
+                placeholder="Ej. bosque, mazmorra, pista, jefe"
+                className="w-full text-xs bg-white/70 border border-[#8b6914]/30 rounded px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none"
+              />
+            </div>
+          </div>
         </div>
-      </div>
       )}
 
-      {/* Interactive Map / Image Lightbox (Zoom, Pan, Ruler, Live Grid, PNG Export) */}
+      {/* Lightbox */}
       {zoomImageUrl && (
         <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
           onClick={() => setZoomImageUrl(null)}
         >
           <div
@@ -1229,14 +1557,14 @@ export default function ModuleResourcesPanel({
         </div>
       )}
 
-      {/* Map Studio Modal: Non-destructive Crop, Rotation & Square/Hex Grid */}
+      {/* Map Studio Modal */}
       {mapEditorOpen && selected && activeImageSrc && (
         <MapEditorModal
           imageSrc={activeImageSrc}
           initialConfig={selected.mapConfig || null}
           title={selected.title || 'Mapa'}
           onSave={nextConfig => {
-            onUpdateResource(module.id, selected.id, { mapConfig: nextConfig });
+            handleUpdateSelected({ mapConfig: nextConfig });
             setMapEditorOpen(false);
           }}
           onClose={() => setMapEditorOpen(false)}

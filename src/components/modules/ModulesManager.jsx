@@ -40,6 +40,7 @@ function pickInitialModule(modules) {
 
 export default function ModulesManager({
   combatPlayers = [],
+  allCreatures = [],
   onCreateCombatPlayer,
   sessionActive = false,
   sessionId = null,
@@ -48,6 +49,15 @@ export default function ModulesManager({
   onOpenTacticalMap = null,
   onLaunchEncounterToCombat = null,
   entityRosterView = null,
+  onOpenShop = null,
+  partyTreasury = null,
+  onGiveItemToPlayer = null,
+  onAddPartyItem = null,
+  onSpendPartyCoins = null,
+  onUpdateCreature = null,
+  onSendLogEntry = null,
+  rollLog = [],
+  onOpenPlayerSheet = null,
 }) {
   const {
     modules,
@@ -56,6 +66,7 @@ export default function ModulesManager({
     updateModulePlayer,
     removeModulePlayer,
     addResource,
+    addResourceWithData,
     importNpcAsCharacter,
     updateResource,
     removeResource,
@@ -67,6 +78,10 @@ export default function ModulesManager({
     addScene,
     updateScene,
     removeScene,
+    carryOverPendingScenes,
+    toggleSceneResource,
+    toggleSceneCreature,
+    moveScene,
     toggleLinkedResource,
   } = useModules();
 
@@ -235,18 +250,37 @@ export default function ModulesManager({
           {activeSubTab === 'sessions' && (
             <ModuleSessionsPanel
               module={activeModule}
+              allCreatures={allCreatures}
               sessionActive={sessionActive}
               sessionId={sessionId}
               sessionPlayerUrls={sessionPlayerUrls}
               sessionSharedResources={sessionSharedResources}
               onUpdateResource={updateResource}
+              onAddResource={addResource}
+              onAddResourceWithData={addResourceWithData}
+              onRemoveResource={removeResource}
+              onSetLocalImage={setResourceLocalImage}
+              onClearLocalImage={clearResourceLocalImage}
               onAddSession={addSession}
               onUpdateSession={updateSession}
               onRemoveSession={removeSession}
               onAddScene={addScene}
               onUpdateScene={updateScene}
               onRemoveScene={removeScene}
+              onCarryOverPendingScenes={carryOverPendingScenes}
+              onToggleSceneResource={toggleSceneResource}
+              onToggleSceneCreature={toggleSceneCreature}
+              onMoveScene={moveScene}
               onToggleLinkedResource={toggleLinkedResource}
+              onOpenCreatureSheet={onOpenPlayerSheet}
+              combatPlayers={combatPlayers}
+              partyTreasury={partyTreasury}
+              onGiveItemToPlayer={onGiveItemToPlayer}
+              onAddPartyItem={onAddPartyItem}
+              onSpendPartyCoins={onSpendPartyCoins}
+              onUpdateCreature={onUpdateCreature}
+              onSendLogEntry={onSendLogEntry}
+              rollLog={rollLog}
               onOpenTacticalSession={(sessionObj, firstMap) =>
                 onOpenTacticalMap?.(firstMap || null, sessionObj?.id || null)
               }
@@ -261,6 +295,8 @@ export default function ModulesManager({
               sessionPlayerUrls={sessionPlayerUrls}
               sessionSharedResources={sessionSharedResources}
               onAddResource={addResource}
+              onAddResourceWithData={addResourceWithData}
+              onAddSession={addSession}
               onImportNpc={importNpcAsCharacter}
               onUpdateResource={updateResource}
               onRemoveResource={removeResource}
@@ -271,6 +307,7 @@ export default function ModulesManager({
               allModules={modules}
               onLaunchEncounterToCombat={onLaunchEncounterToCombat}
               entityRosterView={entityRosterView}
+              onOpenShop={onOpenShop}
               onOpenAddEntity={onCreateCombatPlayer ? () => setShowAddEntityModal(true) : null}
               onOpenCharCreator={onCreateCombatPlayer ? () => setShowCharCreatorModal(true) : null}
             />
@@ -284,6 +321,7 @@ export default function ModulesManager({
               onCreateCombatPlayer={onCreateCombatPlayer}
               onUpdatePlayer={updateModulePlayer}
               onRemovePlayer={removeModulePlayer}
+              onOpenPlayerSheet={onOpenPlayerSheet}
             />
           )}
         </div>

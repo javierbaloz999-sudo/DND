@@ -18,8 +18,10 @@ const today = () => new Date().toISOString().split('T')[0];
 export const RESOURCE_TYPES = [
   { id: 'map',         label: 'Mapa / Plano', icon: 'ph-map-trifold', badgeCls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
   { id: 'description', label: 'Descripción',  icon: 'ph-scroll',      badgeCls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
+  { id: 'monster',     label: 'Monstruo',     icon: 'ph-skull',       badgeCls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35' },
+  { id: 'item',        label: 'Objeto / Equipo', icon: 'ph-backpack', badgeCls: 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/35' },
+  { id: 'encounter',   label: 'Encuentro',    icon: 'ph-swords',      badgeCls: 'bg-[#7a3c10]/15 text-[#7a3c10] border-[#7a3c10]/35' },
   { id: 'character',   label: 'Personaje',    icon: 'ph-user-circle', badgeCls: 'bg-[#4a1c6b]/15 text-[#4a1c6b] border-[#4a1c6b]/35' },
-  { id: 'encounter',   label: 'Encuentro',    icon: 'ph-swords',      badgeCls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35' },
 ];
 
 export const DESCRIPTION_SUBTYPES = [
@@ -50,6 +52,63 @@ export const SESSION_STATUSES = [
   { id: 'planned',     label: 'Planificada', cls: 'bg-[#1a3a6b]/15 text-[#1a3a6b] border-[#1a3a6b]/35' },
   { id: 'in_progress', label: 'En curso',    cls: 'bg-[#8b6914]/20 text-[#6b4c2a] border-[#8b6914]/45' },
   { id: 'completed',   label: 'Jugada',      cls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
+];
+
+export const SCENE_TEMPLATES = [
+  {
+    id: 'blank',
+    label: 'Bloque en blanco',
+    icon: 'ph-squares-four',
+    defaultTitle: '',
+    defaultDuration: 45,
+    defaultReadAloud: '',
+    defaultChecks: [],
+  },
+  {
+    id: 'tavern',
+    label: 'Taberna / Tienda',
+    icon: 'ph-beer-stein',
+    defaultTitle: 'La Taberna',
+    defaultDuration: 45,
+    defaultReadAloud: 'Al abrir la puerta, el cálido aroma a pan recién horneado, cerveza especiada y madera húmeda envuelve al grupo mientras el murmullo de los parroquianos llena el salón.',
+    defaultChecks: [
+      { skill: 'Perspicacia', dc: '13', note: 'Notar a un parroquiano observando al grupo desde el rincón' },
+    ],
+  },
+  {
+    id: 'exploration',
+    label: 'Exploración / Lugar',
+    icon: 'ph-compass',
+    defaultTitle: 'Exploración del lugar',
+    defaultDuration: 45,
+    defaultReadAloud: 'El camino se abre ante ustedes revelando señales recientes de paso y detalles que llaman la atención en el entorno.',
+    defaultChecks: [
+      { skill: 'Percepción', dc: '14', note: 'Detectar un detalle oculto o pista en el terreno' },
+      { skill: 'Investigación', dc: '13', note: 'Examinar el mecanismo o rastro de cerca' },
+    ],
+  },
+  {
+    id: 'combat',
+    label: 'Encuentro de Combate',
+    icon: 'ph-swords',
+    defaultTitle: 'Encuentro de combate',
+    defaultDuration: 60,
+    defaultReadAloud: 'De pronto, el silencio se rompe: siluetas hostiles emergen tomando posiciones alrededor del grupo.',
+    defaultChecks: [
+      { skill: 'Percepción', dc: '15', note: 'Evitar ser sorprendidos antes de la iniciativa' },
+    ],
+  },
+  {
+    id: 'social',
+    label: 'Escena Social / Intriga',
+    icon: 'ph-chats-circle',
+    defaultTitle: 'Conversación clave',
+    defaultDuration: 30,
+    defaultReadAloud: 'Su interlocutor los recibe midiendo cada palabra, con una mirada que sugiere que sabe más de lo que dice.',
+    defaultChecks: [
+      { skill: 'Persuasión', dc: '14', note: 'Conseguir información adicional o un trato favorable' },
+    ],
+  },
 ];
 
 function createEmptyModule(name = 'Nuevo Módulo') {
@@ -357,6 +416,23 @@ export function useModules() {
     return res.id;
   }, [mutateModule]);
 
+  const addResourceWithData = useCallback((moduleId, data = {}) => {
+    const base = createEmptyResource(data.type || 'description');
+    const res = {
+      ...base,
+      ...data,
+      id: generateId(),
+      sharedWith: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    mutateModule(moduleId, m => ({
+      ...m,
+      resources: [res, ...(m.resources || [])],
+    }));
+    return res.id;
+  }, [mutateModule]);
+
   const importNpcAsCharacter = useCallback((moduleId, npc) => {
     const attitudeMap = ['hostile', 'unfriendly', 'neutral', 'friendly', 'ally'];
     const res = {
@@ -396,6 +472,10 @@ export function useModules() {
         sessions: (m.sessions || []).map(s => ({
           ...s,
           linkedResourceIds: (s.linkedResourceIds || []).filter(id => id !== resourceId),
+          scenes: (s.scenes || []).map(sc => ({
+            ...sc,
+            resourceIds: (sc.resourceIds || []).filter(id => id !== resourceId),
+          })),
         })),
       };
     });
@@ -560,8 +640,28 @@ export function useModules() {
     }));
   }, [mutateModule]);
 
-  const addScene = useCallback((moduleId, sessionId, title = '') => {
-    const scene = { id: generateId(), title, notes: '', done: false };
+  const addScene = useCallback((moduleId, sessionId, titleOrOpts = '') => {
+    const opts = typeof titleOrOpts === 'string' ? { title: titleOrOpts } : (titleOrOpts || {});
+    const tpl = SCENE_TEMPLATES.find(t => t.id === opts.template) || SCENE_TEMPLATES[0];
+    const scene = {
+      id: generateId(),
+      title: opts.title !== undefined ? opts.title : tpl.defaultTitle,
+      template: tpl.id,
+      durationMin: opts.durationMin ?? tpl.defaultDuration,
+      readAloud: opts.readAloud !== undefined ? opts.readAloud : tpl.defaultReadAloud,
+      checks: (opts.checks || tpl.defaultChecks || []).map(ch => ({
+        id: generateId(),
+        skill: ch.skill || 'Percepción',
+        dc: ch.dc || '14',
+        note: ch.note || '',
+      })),
+      mood: opts.mood || '',
+      connectedSceneIds: opts.connectedSceneIds || [],
+      notes: opts.notes || '',
+      done: false,
+      resourceIds: opts.resourceIds || [],
+      creatureIds: opts.creatureIds || [],
+    };
     mutateModule(moduleId, m => ({
       ...m,
       sessions: (m.sessions || []).map(s =>
@@ -569,6 +669,121 @@ export function useModules() {
       ),
     }));
     return scene.id;
+  }, [mutateModule]);
+
+  const carryOverPendingScenes = useCallback((moduleId, fromSessionId) => {
+    let createdSessionId = null;
+    mutateModule(moduleId, m => {
+      const source = (m.sessions || []).find(s => s.id === fromSessionId);
+      if (!source) return m;
+      const pending = (source.scenes || []).filter(sc => !sc.done);
+      if (pending.length === 0) return m;
+
+      const nextNum = (m.sessions || []).reduce((max, s) => Math.max(max, s.sessionNumber || 0), 0) + 1;
+      const newSess = createEmptySession(nextNum);
+      createdSessionId = newSess.id;
+
+      // Remap scene IDs so connectedSceneIds between pending scenes stay intact
+      const idMap = new Map();
+      pending.forEach(sc => idMap.set(sc.id, generateId()));
+
+      const copiedResourceIds = new Set();
+      const copiedScenes = pending.map(sc => {
+        (sc.resourceIds || []).forEach(rid => copiedResourceIds.add(rid));
+        return {
+          ...sc,
+          id: idMap.get(sc.id),
+          done: false,
+          connectedSceneIds: (sc.connectedSceneIds || [])
+            .map(cid => idMap.get(cid))
+            .filter(Boolean),
+        };
+      });
+
+      newSess.title = `Continuación de Sesión #${source.sessionNumber}`;
+      newSess.scenes = copiedScenes;
+      newSess.linkedResourceIds = [...copiedResourceIds];
+
+      return {
+        ...m,
+        sessions: [...(m.sessions || []), newSess],
+      };
+    });
+    return createdSessionId;
+  }, [mutateModule]);
+
+  const toggleSceneResource = useCallback((moduleId, sessionId, sceneId, resourceId) => {
+    mutateModule(moduleId, m => ({
+      ...m,
+      sessions: (m.sessions || []).map(s => {
+        if (s.id !== sessionId) return s;
+        let added = false;
+        const nextScenes = (s.scenes || []).map(sc => {
+          if (sc.id !== sceneId) return sc;
+          const current = sc.resourceIds || [];
+          const exists = current.includes(resourceId);
+          if (!exists) added = true;
+          return {
+            ...sc,
+            resourceIds: exists
+              ? current.filter(id => id !== resourceId)
+              : [...current, resourceId],
+          };
+        });
+        const currentLinked = s.linkedResourceIds || [];
+        const nextLinked =
+          added && !currentLinked.includes(resourceId)
+            ? [...currentLinked, resourceId]
+            : currentLinked;
+        return {
+          ...s,
+          scenes: nextScenes,
+          linkedResourceIds: nextLinked,
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+  }, [mutateModule]);
+
+  const toggleSceneCreature = useCallback((moduleId, sessionId, sceneId, creatureId) => {
+    mutateModule(moduleId, m => ({
+      ...m,
+      sessions: (m.sessions || []).map(s => {
+        if (s.id !== sessionId) return s;
+        return {
+          ...s,
+          scenes: (s.scenes || []).map(sc => {
+            if (sc.id !== sceneId) return sc;
+            const current = sc.creatureIds || [];
+            const exists = current.includes(creatureId);
+            return {
+              ...sc,
+              creatureIds: exists
+                ? current.filter(id => id !== creatureId)
+                : [...current, creatureId],
+            };
+          }),
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+  }, [mutateModule]);
+
+  const moveScene = useCallback((moduleId, sessionId, sceneId, direction) => {
+    mutateModule(moduleId, m => ({
+      ...m,
+      sessions: (m.sessions || []).map(s => {
+        if (s.id !== sessionId) return s;
+        const list = [...(s.scenes || [])];
+        const idx = list.findIndex(sc => sc.id === sceneId);
+        if (idx < 0) return s;
+        const targetIdx = idx + direction;
+        if (targetIdx < 0 || targetIdx >= list.length) return s;
+        const [moved] = list.splice(idx, 1);
+        list.splice(targetIdx, 0, moved);
+        return { ...s, scenes: list, updatedAt: Date.now() };
+      }),
+    }));
   }, [mutateModule]);
 
   const updateScene = useCallback((moduleId, sessionId, sceneId, fields) => {
@@ -613,6 +828,12 @@ export function useModules() {
           linkedResourceIds: exists
             ? current.filter(id => id !== resourceId)
             : [...current, resourceId],
+          scenes: exists
+            ? (s.scenes || []).map(sc => ({
+                ...sc,
+                resourceIds: (sc.resourceIds || []).filter(id => id !== resourceId),
+              }))
+            : s.scenes,
           updatedAt: Date.now(),
         };
       }),
@@ -629,6 +850,7 @@ export function useModules() {
     updateModulePlayer,
     removeModulePlayer,
     addResource,
+    addResourceWithData,
     importNpcAsCharacter,
     updateResource,
     removeResource,
@@ -642,6 +864,10 @@ export function useModules() {
     addScene,
     updateScene,
     removeScene,
+    carryOverPendingScenes,
+    toggleSceneResource,
+    toggleSceneCreature,
+    moveScene,
     toggleLinkedResource,
   };
 }

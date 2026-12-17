@@ -56,6 +56,7 @@ import {
   saveMapPinsStore,
 } from './vtt/VttPinEditorModal.jsx';
 import ResourceShareBar from './modules/ResourceShareBar.jsx';
+import QuickGiveItemModal from './modules/QuickGiveItemModal.jsx';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
 
 function carveWallsForDoor(existingWalls, door) {
@@ -351,6 +352,10 @@ export default function TacticalMapModal({
   onClose,
   partyTreasury = null,
   onOpenTreasury = null,
+  onGiveItemToPlayer = null,
+  onAddPartyItem = null,
+  onSpendPartyCoins = null,
+  onUpdateCreature = null,
   musicOpen = false,
   onToggleMusic = null,
 }) {
@@ -791,37 +796,6 @@ export default function TacticalMapModal({
     }
   };
 
-  // Drag-to-reposition pins in Design mode
-  useEffect(() => {
-    if (!draggingPin) return;
-    const onMove = (ev) => {
-      const p = clientToNorm(ev.clientX, ev.clientY);
-      if (!p) return;
-      const dist = Math.hypot(ev.clientX - draggingPin.startClientX, ev.clientY - draggingPin.startClientY);
-      setDraggingPin(prev => (prev ? { ...prev, curX: p.x, curY: p.y, moved: prev.moved || dist > 5 } : null));
-    };
-    const onUp = () => {
-      setDraggingPin(prev => {
-        if (!prev) return null;
-        if (prev.moved) {
-          updateMapPins(list => list.map(item => (
-            item.id === prev.id ? { ...item, x: prev.curX, y: prev.curY } : item
-          )));
-        } else {
-          const found = mapPins.find(item => item.id === prev.id);
-          if (found) setEditingPin(found);
-        }
-        return null;
-      });
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-  }, [draggingPin, clientToNorm, updateMapPins, mapPins]);
-
   const handleSpawnModuleNpc = (npc) => {
     if (!onAddCreature) return;
     const created = onAddCreature({
@@ -899,7 +873,8 @@ export default function TacticalMapModal({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [rightTab, setRightTab] = useState('tokens'); // 'log' | 'tokens' | 'scenes' | 'groups'
   const [selectedSessionId, setSelectedSessionId] = useState(initialSessionId || 'all');
-  const [activeModuleSnap, setActiveModuleSnap] = useState(() => {
+  const [selectedSceneBlockId, setSelectedSceneBlockId] = useState(null);
+  const readActiveModuleSnap = useCallback(() => {
     try {
       const list = JSON.parse(localStorage.getItem(MODULES_STORAGE_KEY) || '[]');
       const savedId = localStorage.getItem('dndTracker_ActiveModuleId');
@@ -912,9 +887,37 @@ export default function TacticalMapModal({
     } catch {
       return null;
     }
-  });
+  }, []);
+  const [activeModuleSnap, setActiveModuleSnap] = useState(() => readActiveModuleSnap());
+
+  useEffect(() => {
+    if (isVisible) {
+      setActiveModuleSnap(readActiveModuleSnap());
+    }
+  }, [isVisible, readActiveModuleSnap]);
+
+  useEffect(() => {
+    const onUpdated = () => setActiveModuleSnap(readActiveModuleSnap());
+    window.addEventListener('dnd-modules-updated', onUpdated);
+    return () => window.removeEventListener('dnd-modules-updated', onUpdated);
+  }, [readActiveModuleSnap]);
+
+  useEffect(() => {
+    if (!initialSessionId) return;
+    const snap = readActiveModuleSnap();
+    const targetSess = (snap?.sessions || []).find(s => s.id === initialSessionId);
+    setSelectedSessionId(initialSessionId);
+    if (targetSess && (targetSess.scenes || []).length > 0) {
+      const matchingBlock = initialMapId
+        ? targetSess.scenes.find(sc => (sc.resourceIds || []).includes(initialMapId))
+        : null;
+      setSelectedSceneBlockId((matchingBlock || targetSess.scenes[0]).id);
+    }
+  }, [initialSessionId, initialMapId, readActiveModuleSnap]);
   const [vttPreviewResourceId, setVttPreviewResourceId] = useState(null);
   const [vttPreviewLocalSrc, setVttPreviewLocalSrc] = useState('');
+  const [vttGiveItemResource, setVttGiveItemResource] = useState(null);
+  const [vttGiveMerchantId, setVttGiveMerchantId] = useState('');
 
   const moduleSessions = activeModuleSnap?.sessions || [];
   const selectedModuleSession = useMemo(
@@ -922,15 +925,74 @@ export default function TacticalMapModal({
     [selectedSessionId, moduleSessions]
   );
 
+  const sessionBlocks = selectedModuleSession?.scenes || [];
+  const activeSceneBlock = useMemo(() => {
+    if (!selectedModuleSession || sessionBlocks.length === 0) return null;
+    return sessionBlocks.find(sc => sc.id === selectedSceneBlockId) || sessionBlocks[0] || null;
+  }, [selectedModuleSession, sessionBlocks, selectedSceneBlockId]);
+
   const activeSessionResourceIds = useMemo(() => {
     if (!selectedModuleSession) return null;
+    if (activeSceneBlock && (activeSceneBlock.resourceIds || []).length > 0) {
+      return new Set(activeSceneBlock.resourceIds);
+    }
     return new Set(selectedModuleSession.linkedResourceIds || []);
-  }, [selectedModuleSession]);
+  }, [selectedModuleSession, activeSceneBlock]);
+
+  const activeBlockCreatureIds = useMemo(() => {
+    if (!activeSceneBlock) return null;
+    return new Set(activeSceneBlock.creatureIds || []);
+  }, [activeSceneBlock]);
+
+  const handleActivateSceneBlock = useCallback((block) => {
+    if (!block) return;
+    setSelectedSceneBlockId(block.id);
+    const blockResIds = new Set(block.resourceIds || []);
+    const blockMap = allMaps.find(m => blockResIds.has(m.id));
+    if (blockMap) {
+      setSelectedMapId(blockMap.id);
+    }
+  }, [allMaps]);
+
+  const handleProjectSceneBlock = useCallback((block, primaryMap) => {
+    if (!block || !primaryMap) return;
+    setSelectedSceneBlockId(block.id);
+    handleTogglePlayersMap(primaryMap);
+  }, [handleTogglePlayersMap]);
+
+  const handleLaunchFullSceneBlock = useCallback((block, primaryMap) => {
+    if (!block) return;
+    setSelectedSceneBlockId(block.id);
+    if (primaryMap) {
+      setSelectedMapId(primaryMap.id);
+    }
+    if (block.mood) {
+      window.dispatchEvent(new CustomEvent('dnd-activate-music-mood', { detail: { moodId: block.mood } }));
+    }
+    const unplacedBlockCreatureIds = (block.creatureIds || []).filter(cid => !placementsRef.current?.[cid]);
+    if (unplacedBlockCreatureIds.length > 0) {
+      setTimeout(() => {
+        placeCreatureGroup(unplacedBlockCreatureIds);
+      }, 120);
+    }
+  }, []);
+
+  const handleSendBlockReadAloud = useCallback((block) => {
+    if (!onSendLogEntry || !(block?.readAloud || '').trim()) return;
+    onSendLogEntry({
+      id: `readaloud_${Date.now()}`,
+      kind: 'chat',
+      name: `DM · ${block.title || 'Escena'}`,
+      text: block.readAloud.trim(),
+      ts: Date.now(),
+    });
+  }, [onSendLogEntry]);
 
   const visibleMaps = useMemo(() => {
-    if (!activeSessionResourceIds) return allMaps;
-    return allMaps.filter(m => activeSessionResourceIds.has(m.id));
-  }, [allMaps, activeSessionResourceIds]);
+    if (!selectedModuleSession) return allMaps;
+    const sessIds = new Set(selectedModuleSession.linkedResourceIds || []);
+    return allMaps.filter(m => sessIds.has(m.id));
+  }, [allMaps, selectedModuleSession]);
 
   const vttPreviewResource = useMemo(
     () => (activeModuleSnap?.resources || []).find(r => r.id === vttPreviewResourceId) || null,
@@ -973,11 +1035,21 @@ export default function TacticalMapModal({
     setSelectedSessionId(nextId);
     if (nextId !== 'all') {
       const targetSess = moduleSessions.find(s => s.id === nextId);
+      const firstBlock = (targetSess?.scenes || [])[0] || null;
+      setSelectedSceneBlockId(firstBlock ? firstBlock.id : null);
+      const blockResIds = new Set(firstBlock?.resourceIds || []);
+      const firstBlockMap = allMaps.find(m => blockResIds.has(m.id));
+      if (firstBlockMap) {
+        setSelectedMapId(firstBlockMap.id);
+        return;
+      }
       const linkedIds = new Set(targetSess?.linkedResourceIds || []);
       const sessMaps = allMaps.filter(m => linkedIds.has(m.id));
       if (sessMaps.length > 0 && !sessMaps.some(m => m.id === selectedMapId)) {
         setSelectedMapId(sessMaps[0].id);
       }
+    } else {
+      setSelectedSceneBlockId(null);
     }
   };
   const [linkMode, setLinkMode] = useState(false);
@@ -1435,6 +1507,37 @@ export default function TacticalMapModal({
       y: Math.max(0.005, Math.min(0.995, (clientY - rect.top) / rect.height)),
     };
   }, []);
+
+  // Drag-to-reposition pins in Design mode
+  useEffect(() => {
+    if (!draggingPin) return;
+    const onMove = (ev) => {
+      const p = clientToNorm(ev.clientX, ev.clientY);
+      if (!p) return;
+      const dist = Math.hypot(ev.clientX - draggingPin.startClientX, ev.clientY - draggingPin.startClientY);
+      setDraggingPin(prev => (prev ? { ...prev, curX: p.x, curY: p.y, moved: prev.moved || dist > 5 } : null));
+    };
+    const onUp = () => {
+      setDraggingPin(prev => {
+        if (!prev) return null;
+        if (prev.moved) {
+          updateMapPins(list => list.map(item => (
+            item.id === prev.id ? { ...item, x: prev.curX, y: prev.curY } : item
+          )));
+        } else {
+          const found = mapPins.find(item => item.id === prev.id);
+          if (found) setEditingPin(found);
+        }
+        return null;
+      });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [draggingPin, clientToNorm, updateMapPins, mapPins]);
 
   // Place a single creature on the board (snapped near center or slight offset) & ensure it is active in Combat
   const placeCreature = useCallback((creatureId, preferredNorm = null) => {
@@ -2208,51 +2311,10 @@ export default function TacticalMapModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0d0906] text-[#f2e0b6] flex flex-col select-none">
+    <div className="fixed inset-x-0 bottom-0 top-14 z-30 bg-[#0d0906] text-[#f2e0b6] flex flex-col select-none">
       {/* ── Top Command Bar ── */}
       <div className="px-3 py-2 bg-[#1c120a] border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
-          {/* Unified DM Navigation Switcher: Módulos · VTT · PNJs · Ajustes */}
-          <div className="flex items-center gap-0.5 bg-[#2c1a0e] border border-[#8b6914]/55 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={() => (onNavigateView ? onNavigateView('modules') : onClose?.())}
-              title="Ir a Módulos (Inicio)"
-              className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className="ph-bold ph-books text-xs"></i>
-              <span className="hidden sm:inline">Módulos</span>
-            </button>
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#d4a84b] text-[#1a0e05] shadow-sm"
-              title="Estás en el Tablero Táctico (VTT)"
-            >
-              <i className="ph-bold ph-map-trifold text-xs"></i>
-              <span className="hidden sm:inline">VTT</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => (onNavigateView ? onNavigateView('npcs') : onClose?.())}
-              title="Ir a PNJs"
-              className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className="ph-bold ph-users text-xs"></i>
-              <span className="hidden md:inline">PNJs</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => (onNavigateView ? onNavigateView('combat') : onSwitchToCombat?.())}
-              title="Ir a Ajustes y Sesión Online (atajo: M)"
-              className="relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className="ph-bold ph-sliders-horizontal text-xs"></i>
-              <span className="hidden md:inline">Ajustes</span>
-              {altPressed && (
-                <span className="ml-0.5 px-1 py-px rounded bg-[#facc15] text-[#1a0e05] font-mono text-[9px] font-black leading-none shadow">M</span>
-              )}
-            </button>
-          </div>
-
           {/* Map switcher */}
           {allMaps.length > 0 && (
             <select
@@ -5333,6 +5395,9 @@ export default function TacticalMapModal({
                 selectedCreatureId={selectedCreatureId}
                 activeTool={tool}
                 activeSessionResourceIds={activeSessionResourceIds}
+                activeSceneBlock={activeSceneBlock}
+                activeBlockCreatureIds={activeBlockCreatureIds}
+                moduleResources={activeModuleSnap?.resources || []}
                 onPlaceCreature={(id) => placeCreature(id)}
                 onPlaceMany={(ids) => placeCreatureGroup(ids)}
                 onSelectPlaced={(id) => openCombatDrawer(id)}
@@ -5351,12 +5416,29 @@ export default function TacticalMapModal({
             {rightTab === 'scenes' && (
               <VttScenesTab
                 allMaps={visibleMaps}
+                allModuleMaps={allMaps}
                 selectedMapId={activeMap?.id || null}
                 liveMapId={tacticalBoard?.active ? tacticalBoard?.mapId : null}
                 sessionActive={sessionActive}
                 publishing={publishing}
+                selectedModuleSession={selectedModuleSession}
+                sessionBlocks={sessionBlocks}
+                activeSceneBlockId={activeSceneBlock?.id || null}
+                moduleResources={activeModuleSnap?.resources || []}
+                creatures={creatures}
+                placements={placements}
                 onSelectDmMap={(id) => setSelectedMapId(id)}
                 onTogglePlayersMap={handleTogglePlayersMap}
+                onActivateSceneBlock={handleActivateSceneBlock}
+                onLaunchFullSceneBlock={handleLaunchFullSceneBlock}
+                onProjectSceneBlock={handleProjectSceneBlock}
+                onOpenResourcePreview={(res) => setVttPreviewResourceId(res.id)}
+                onGiveBlockItem={onGiveItemToPlayer ? (res, merchantId = '') => {
+                  setVttGiveItemResource(res);
+                  setVttGiveMerchantId(merchantId || '');
+                } : null}
+                onSendReadAloud={onSendLogEntry ? handleSendBlockReadAloud : null}
+                onPlaceCreature={(id) => placeCreature(id)}
               />
             )}
 
@@ -5835,7 +5917,7 @@ export default function TacticalMapModal({
       )}
       {/* Floating mode / spawn-picker / portal transition banners */}
       {pickingSpawnForPin && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-3 px-4 py-2 rounded-xl bg-[#0c4a6e]/95 border-2 border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-xs font-bold">
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-3 px-4 py-2 rounded-xl bg-[#0c4a6e]/95 border-2 border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-xs font-bold">
           <i className="ph-bold ph-crosshair text-base text-[#38bdf8] animate-pulse"></i>
           <span>Haz clic en el mapa para fijar el punto de entrada de los PJs</span>
           <button
@@ -5855,7 +5937,7 @@ export default function TacticalMapModal({
       )}
 
       {!pickingSpawnForPin && vttMode === 'design' && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#78350f]/92 border border-[#f59e0b]/75 text-[#fef3c7] shadow-xl text-[11px] font-bold">
+        <div className="fixed top-28 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#78350f]/92 border border-[#f59e0b]/75 text-[#fef3c7] shadow-xl text-[11px] font-bold">
           <i className="ph-bold ph-wrench text-xs text-[#fbbf24]"></i>
           <span>Modo Diseño · Usa 📍 (I) para colocar Portales/Objetos · Arrastra para moverlos</span>
         </div>
@@ -5902,6 +5984,27 @@ export default function TacticalMapModal({
         />
       )}
 
+      {/* Quick Give / Charge Item modal from VTT active block */}
+      {vttGiveItemResource && (
+        <QuickGiveItemModal
+          itemResource={vttGiveItemResource}
+          players={creatures.filter(c => c.type === 'player')}
+          merchants={creatures.filter(c => c.isMerchant)}
+          initialMerchantId={vttGiveMerchantId}
+          rollLog={rollLog}
+          partyTreasury={partyTreasury}
+          onGiveItemToPlayer={onGiveItemToPlayer}
+          onAddPartyItem={onAddPartyItem}
+          onSpendPartyCoins={onSpendPartyCoins}
+          onUpdateCreature={onUpdateCreature}
+          onSendLogEntry={onSendLogEntry}
+          onClose={() => {
+            setVttGiveItemResource(null);
+            setVttGiveMerchantId('');
+          }}
+        />
+      )}
+
       {/* Interactive Pin Play Popover (Play Mode) */}
       {activePlayPin && (
         <VttPinPlayPopover
@@ -5912,8 +6015,8 @@ export default function TacticalMapModal({
           onSendToChat={onSendLogEntry ? ((pin) => {
             onSendLogEntry({
               id: `pinlog_${Date.now()}`,
-              type: 'chat',
-              sender: 'DM',
+              kind: 'chat',
+              name: 'DM',
               text: `${pin.label}: ${pin.description}`,
               ts: Date.now(),
             });

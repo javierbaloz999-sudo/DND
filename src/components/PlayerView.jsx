@@ -220,34 +220,8 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myCreature?.gold, myCreature?.silver, myCreature?.electrum, myCreature?.copper]);
 
-  if (loading) return <LoadingScreen />;
-  if (error)   return <ErrorScreen message={error} />;
-  if (ended)   return <EndedScreen />;
-  if (!myCreature) return <ErrorScreen message="No se encontró tu personaje en esta sesión." />;
-
-  if (popOutDone) return (
-    <div className="min-h-screen bg-[#1a1008] flex flex-col items-center justify-center gap-4 px-6 text-center">
-      <i className="ph-bold ph-check-circle text-[#5aaa5a] text-5xl" />
-      <p className="font-cinzel text-[#d4aa70] text-base font-bold">Panel abierto</p>
-      <p className="text-[#8b6914] text-sm">Ya puedes cerrar esta pestaña.</p>
-      <button
-        onClick={() => window.close()}
-        className="mt-2 px-5 py-2 rounded-lg font-cinzel font-bold text-sm text-[#f2e0b6] transition-colors"
-        style={{ background: 'rgba(139,105,20,0.25)', border: '1px solid rgba(139,105,20,0.5)' }}
-      >
-        Cerrar pestaña
-      </button>
-    </div>
-  );
-
-  const isMapProjectedMode = Boolean(tacticalBoard?.active && !preferClassicView);
-  const pendingReqCount = (myRequests || []).filter(r => r.status === 'pending').length;
-
-  const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
-  const viewedCreature = (selectedSheetId && myControlledList.find(c => c.id === selectedSheetId)) || myCreature;
-  const isViewingSelf = viewedCreature.id === myCreature.id;
-
   // Trigger a prominent "¡Es tu turno!" banner whenever the active turn switches to the player or a controlled creature
+  const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
   const activeTurnId = combatInfo?.activeCreatureId || null;
   const activeTurnGroupId = combatInfo?.activeGroupId || null;
   const activeRound = combatInfo?.round || 1;
@@ -273,6 +247,32 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   }, [activeControlledInTurn?.id, activeRound, activeTurnId, activeTurnGroupId, myCreature?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => clearTimeout(turnBannerTimerRef.current), []);
+
+  if (loading) return <LoadingScreen />;
+  if (error)   return <ErrorScreen message={error} />;
+  if (ended)   return <EndedScreen />;
+  if (!myCreature) return <ErrorScreen message="No se encontró tu personaje en esta sesión." />;
+
+  if (popOutDone) return (
+    <div className="min-h-screen bg-[#1a1008] flex flex-col items-center justify-center gap-4 px-6 text-center">
+      <i className="ph-bold ph-check-circle text-[#5aaa5a] text-5xl" />
+      <p className="font-cinzel text-[#d4aa70] text-base font-bold">Panel abierto</p>
+      <p className="text-[#8b6914] text-sm">Ya puedes cerrar esta pestaña.</p>
+      <button
+        onClick={() => window.close()}
+        className="mt-2 px-5 py-2 rounded-lg font-cinzel font-bold text-sm text-[#f2e0b6] transition-colors"
+        style={{ background: 'rgba(139,105,20,0.25)', border: '1px solid rgba(139,105,20,0.5)' }}
+      >
+        Cerrar pestaña
+      </button>
+    </div>
+  );
+
+  const isMapProjectedMode = Boolean(tacticalBoard?.active && !preferClassicView);
+  const pendingReqCount = (myRequests || []).filter(r => r.status === 'pending').length;
+
+  const viewedCreature = (selectedSheetId && myControlledList.find(c => c.id === selectedSheetId)) || myCreature;
+  const isViewingSelf = viewedCreature.id === myCreature.id;
 
   const renderExpandable = (tabKey, isNarrow = false, targetCreature = myCreature) => {
     const isSelfTarget = targetCreature.id === myCreature.id;
@@ -562,6 +562,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                       { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
                       { id: 'grupo',    label: 'Grupo',    icon: 'ph-users-three'    },
                       { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'         },
+                      { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
                     ].map(tab => (
                       <button
                         key={tab.id}
@@ -584,7 +585,20 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                             {sharedResources.length}
                           </span>
                         )}
-                        {tab.id === 'diario' && (journalEntries || []).length > 0 && (
+                        {tab.id === 'chat' && (() => {
+                  const hasPendingHaggle = (rollLog || []).some(
+                    e => e?.kind === 'haggle_request'
+                      && e.targetCreatureId === myCreature?.id
+                      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
+                  );
+                  if (!hasPendingHaggle) return null;
+                  return (
+                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada de regateo pendiente!">
+                      d20
+                    </span>
+                  );
+                })()}
+                {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                           <span className={`text-[9px] px-1 rounded-full ${hasUnreadJournal ? 'bg-[#d4a84b] text-[#1a0e05] animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
                             {journalEntries.length}
                           </span>
@@ -598,6 +612,16 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                         resources={sharedResources}
                         onOpenResource={setOpenResource}
                       />
+                    ) : drawerTab === 'chat' ? (
+                      <div className="h-[380px] rounded-xl overflow-hidden border border-[#8b6914]/30">
+                        <VttGameLogTab
+                          entries={rollLog}
+                          senderName={myCreature.name}
+                          isPlayer={true}
+                          currentCreature={myCreature}
+                          onSendEntry={appendRoll}
+                        />
+                      </div>
                     ) : drawerTab === 'grupo' ? (
                       <PlayerCombatPanel
                         combatInfo={combatInfo}
@@ -766,6 +790,19 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     {sharedResources.length}
                   </span>
                 )}
+                {tab.id === 'chat' && (() => {
+                  const hasPendingHaggle = (rollLog || []).some(
+                    e => e?.kind === 'haggle_request'
+                      && e.targetCreatureId === myCreature?.id
+                      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
+                  );
+                  if (!hasPendingHaggle) return null;
+                  return (
+                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada de regateo pendiente!">
+                      d20
+                    </span>
+                  );
+                })()}
                 {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                   <span
                     className={`ml-0.5 text-[10px] px-1.5 rounded-full ${
@@ -826,6 +863,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     entries={rollLog}
                     senderName={myCreature.name}
                     isPlayer={true}
+                    currentCreature={myCreature}
                     onSendEntry={appendRoll}
                   />
                 </div>

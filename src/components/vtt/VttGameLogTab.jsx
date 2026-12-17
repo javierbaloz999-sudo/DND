@@ -1,5 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
 import { rollDice } from '../../utils/dice.js';
+import {
+  evaluateHaggleRoll,
+  formatCopperReadable,
+  formatMod,
+  formatTiersSummary,
+  getPersuasionDetails,
+} from '../../utils/haggleUtils.js';
 
 const QUICK_DICE = [
   { label: 'd4',   formula: '1d4'   },
@@ -24,12 +31,88 @@ export default function VttGameLogTab({
   entries = [],
   senderName = 'DM',
   isPlayer = false,
+  currentCreature = null,
   onSendEntry,
   onClear = null,
 }) {
   const [text, setText] = useState('');
   const [dmOnly, setDmOnly] = useState(false);
+  const [rollingReqId, setRollingReqId] = useState(null);
   const bottomRef = useRef(null);
+
+  const handlePlayerHaggleRoll = (entry) => {
+    if (!currentCreature || !onSendEntry || rollingReqId === entry.requestId) return;
+    setRollingReqId(entry.requestId);
+
+    const stats = getPersuasionDetails(currentCreature);
+    const mod = stats.totalMod;
+    const notation = mod === 0 ? '1d20' : `1d20${mod > 0 ? `+${mod}` : mod}`;
+
+    let resolved = false;
+    let fallbackTimer = null;
+
+    const finishRoll = (total, rolls) => {
+      if (resolved) return;
+      resolved = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+
+      const d20Val = Array.isArray(rolls) && rolls.length > 0
+        ? Number(rolls[0]?.value ?? rolls[0] ?? (total - mod))
+        : (total - mod);
+
+      const { discountPct, explanation } = evaluateHaggleRoll(total, entry.tiers, entry.merchantNote);
+      const baseCp = Number(entry.baseCp) || 0;
+      const oldPriceStr = entry.basePriceStr || formatCopperReadable(baseCp);
+      const nextCp = baseCp > 0
+        ? Math.max(1, Math.round(baseCp * (1 - discountPct / 100)))
+        : 0;
+      const newPriceStr = formatCopperReadable(nextCp);
+      const merchantSuffix = entry.merchantName ? ` con ${entry.merchantName}` : '';
+      const priceNote = baseCp > 0
+        ? (discountPct > 0 ? ` Precio: ${oldPriceStr} -> ${newPriceStr}.` : ` Precio sin cambios (${oldPriceStr}).`)
+        : '';
+
+      onSendEntry({
+        id: `hres_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'haggle_result',
+        requestId: entry.requestId,
+        name: currentCreature.name,
+        playerName: currentCreature.name,
+        itemName: entry.itemName || 'Objeto',
+        d20: d20Val,
+        totalMod: mod,
+        total,
+        discountPct,
+        oldPriceStr,
+        newPriceStr,
+        newCp: nextCp,
+        explanation,
+        label: `Regateo (Persuasión) · ${entry.itemName || 'Objeto'}`,
+        text: `${currentCreature.name} tiró Regateo (Carisma / Persuasión) por ${entry.itemName || 'Objeto'}${merchantSuffix}: d20(${d20Val}) ${formatMod(mod)} = ${total}. ${explanation}${priceNote}`,
+        ts: Date.now(),
+      });
+      setRollingReqId(null);
+    };
+
+    try {
+      rollDice(notation, `Regateo (${currentCreature.name})`, (total, rolls) => {
+        finishRoll(total, rolls);
+      }, null, { force: true });
+    } catch {
+      const d20 = Math.floor(Math.random() * 20) + 1;
+      finishRoll(d20 + mod, [d20]);
+    }
+
+    fallbackTimer = setTimeout(() => {
+      if (!resolved) {
+        const d20 = Math.floor(Math.random() * 20) + 1;
+        finishRoll(d20 + mod, [d20]);
+      }
+    }, 450);
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -38,18 +121,48 @@ export default function VttGameLogTab({
   const emitRoll = (formula, label = '') => {
     const clean = String(formula || '').trim().replace(/^\/r(?:oll)?\s+/i, '');
     const normalized = /^d\d+/i.test(clean) ? `1${clean}` : clean;
-    const res = rollDice(normalized);
-    if (!res) return false;
-    onSendEntry?.({
-      kind: 'roll',
-      name: senderName,
-      total: res.total,
-      rolls: res.rolls || [],
-      mod: res.mod || 0,
-      label: label || normalized,
-      dmOnly: !isPlayer && dmOnly,
-      ts: Date.now(),
-    });
+    if (!/^\d*d\d+(?:[+-]\d+)?$/i.test(normalized.replace(/\s+/g, ''))) return false;
+    const compact = normalized.replace(/\s+/g, '');
+    const match = compact.match(/^(\d*)d(\d+)([+-]\d+)?$/i);
+    const count = Math.max(1, parseInt(match?.[1] || '1', 10) || 1);
+    const sides = Math.max(2, parseInt(match?.[2] || '20', 10) || 20);
+    const mod = parseInt(match?.[3] || '0', 10) || 0;
+
+    let resolved = false;
+    let fallbackTimer = null;
+    const finish = (total, rolls) => {
+      if (resolved) return;
+      resolved = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      onSendEntry?.({
+        kind: 'roll',
+        name: senderName,
+        total,
+        rolls: Array.isArray(rolls) ? rolls.map(r => r?.value ?? r) : [],
+        mod,
+        label: label || compact,
+        dmOnly: !isPlayer && dmOnly,
+        ts: Date.now(),
+      });
+    };
+
+    try {
+      rollDice(compact, label || compact, (total, rolls) => finish(total, rolls), null, { force: true });
+    } catch {
+      const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * sides) + 1);
+      finish(rolls.reduce((s, v) => s + v, 0) + mod, rolls);
+    }
+
+    fallbackTimer = setTimeout(() => {
+      if (!resolved) {
+        const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * sides) + 1);
+        finish(rolls.reduce((s, v) => s + v, 0) + mod, rolls);
+      }
+    }, 450);
+
     return true;
   };
 
@@ -143,9 +256,141 @@ export default function VttGameLogTab({
           </div>
         ) : (
           entries.map((entry, idx) => {
-            const isChat = entry.kind === 'chat' || (entry.text && entry.total == null);
-            const isDmSender = String(entry.name || '').toUpperCase() === 'DM';
+            const isHaggleRequest = entry.kind === 'haggle_request';
+            const isHaggleResult = entry.kind === 'haggle_result';
+            const isChat = !isHaggleRequest && !isHaggleResult && (entry.kind === 'chat' || (entry.text && entry.total == null));
+            const displayName = entry.name || entry.sender || 'Jugador';
+            const isDmSender = String(displayName).toUpperCase().startsWith('DM');
             const isPrivate = Boolean(entry.dmOnly);
+
+            if (isHaggleRequest) {
+              const resolvedResult = entries.find(
+                x => x?.kind === 'haggle_result' && x.requestId === entry.requestId
+              );
+              const isTargetPlayer = isPlayer && currentCreature?.id && currentCreature.id === entry.targetCreatureId;
+              const myStats = isTargetPlayer ? getPersuasionDetails(currentCreature) : null;
+              const isRollingThis = rollingReqId === entry.requestId;
+
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border-2 p-2.5 text-xs space-y-2 ${
+                    resolvedResult
+                      ? (isPlayer ? 'bg-[#f4efe4] border-[#8b6914]/35 text-[#2c1a0e]' : 'bg-[#1c140c] border-[#8b6914]/35 text-[#f2e0b6]')
+                      : (isPlayer ? 'bg-[#fffbeb] border-[#d4a84b] text-[#2c1a0e] shadow-sm' : 'bg-[#2a1d0c] border-[#d4a84b]/70 text-[#f2e0b6]')
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#d4a84b] text-[#1a0e05] flex items-center justify-center text-[10px] font-bold flex-shrink-0">
+                        <i className="ph-bold ph-handshake"></i>
+                      </span>
+                      <span className="font-cinzel font-bold text-[11px] truncate">
+                        Solicitud de Regateo
+                      </span>
+                    </div>
+                    <span className="text-[9px] text-[#a08060] flex-shrink-0">
+                      {formatTime(entry.ts)}
+                    </span>
+                  </div>
+
+                  <p className={`text-xs leading-relaxed ${isPlayer ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]'}`}>
+                    {entry.text}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {entry.basePriceStr && (
+                      <span className={`px-1.5 py-0.5 rounded font-bold ${isPlayer ? 'bg-[#e8d4a8]/60 text-[#3d2512]' : 'bg-[#140d07] text-[#d4a84b]'}`}>
+                        Base: {entry.basePriceStr}
+                      </span>
+                    )}
+                    {Array.isArray(entry.tiers) && entry.tiers.length > 0 && (
+                      <span className="text-[#8b6914]">
+                        {formatTiersSummary(entry.tiers)}
+                      </span>
+                    )}
+                  </div>
+
+                  {resolvedResult ? (
+                    <div className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 ${
+                      resolvedResult.discountPct > 0
+                        ? 'bg-[#2e6b3e]/20 text-[#2e6b3e] border border-[#2e6b3e]/35'
+                        : 'bg-[#8b6914]/15 text-[#8b6914] border border-[#8b6914]/30'
+                    }`}>
+                      <i className="ph-bold ph-check-circle"></i>
+                      <span>
+                        Tirada completada: {resolvedResult.total} ({resolvedResult.discountPct > 0 ? `-${resolvedResult.discountPct}%` : 'sin rebaja'})
+                      </span>
+                    </div>
+                  ) : isTargetPlayer ? (
+                    <button
+                      type="button"
+                      onClick={() => handlePlayerHaggleRoll(entry)}
+                      disabled={isRollingThis}
+                      className="w-full py-2 px-3 rounded-lg bg-[#d4a84b] hover:bg-[#e5bd62] disabled:opacity-50 text-[#1a0e05] font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                    >
+                      <i className="ph-bold ph-dice-five text-sm"></i>
+                      <span>
+                        {isRollingThis
+                          ? 'Tirando dado...'
+                          : `Tirar Carisma (1d20 ${formatMod(myStats?.totalMod || 0)})`}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="text-[10px] italic text-[#a08060] flex items-center gap-1">
+                      <i className="ph-bold ph-hourglass-medium"></i>
+                      <span>Solo {entry.playerName || 'el jugador elegido'} puede pulsar para tirar su dado...</span>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (isHaggleResult) {
+              const hasDiscount = Number(entry.discountPct) > 0;
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border p-2.5 text-xs space-y-1.5 ${
+                    hasDiscount
+                      ? (isPlayer ? 'bg-[#ecfdf5] border-[#2e6b3e]/45 text-[#14532d]' : 'bg-[#112418] border-[#2e6b3e]/60 text-[#dcfce7]')
+                      : (isPlayer ? 'bg-[#fef2f2] border-[#9b1c1c]/40 text-[#7f1d1d]' : 'bg-[#2a1212]/90 border-[#9b1c1c]/55 text-[#fecaca]')
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#1a3a6b] text-[#e0f2fe] flex items-center justify-center text-[9px] font-bold flex-shrink-0">
+                        {String(entry.playerName || entry.name || '?').slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="font-bold text-[11px] truncate">
+                        {entry.playerName || entry.name} · Regateo
+                      </span>
+                    </div>
+                    <span className={`font-cinzel font-black text-sm px-2 py-0.5 rounded border ${
+                      hasDiscount
+                        ? 'bg-[#2e6b3e] text-white border-[#4ade80]/40'
+                        : 'bg-[#7a1c1c] text-white border-[#fca5a5]/40'
+                    }`}>
+                      {entry.total}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] opacity-90 pl-6 space-y-0.5">
+                    <div>
+                      d20 (<strong>{entry.d20}</strong>) {formatMod(entry.totalMod || 0)} = <strong>{entry.total}</strong>
+                      {hasDiscount ? ` · -${entry.discountPct}%` : ' · Sin rebaja'}
+                    </div>
+                    {entry.explanation && <div>{entry.explanation}</div>}
+                    {entry.oldPriceStr && entry.newPriceStr && (
+                      <div className="font-bold">
+                        {hasDiscount
+                          ? `Precio: ${entry.oldPriceStr} -> ${entry.newPriceStr}`
+                          : `Precio sin cambios: ${entry.oldPriceStr}`}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div
@@ -167,10 +412,10 @@ export default function VttGameLogTab({
                           : 'bg-[#1a3a6b] text-[#e0f2fe]'
                       }`}
                     >
-                      {isDmSender ? 'DM' : String(entry.name || '?').slice(0, 2).toUpperCase()}
+                      {isDmSender ? 'DM' : String(displayName || '?').slice(0, 2).toUpperCase()}
                     </span>
                     <span className={`font-bold truncate text-[11px] ${isPlayer && !isPrivate ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]'}`}>
-                      {entry.name || 'Jugador'}
+                      {displayName}
                     </span>
                     {isPrivate && (
                       <span className="text-[8px] font-bold uppercase px-1.5 py-0.2 rounded bg-[#7a1c1c] text-[#fecaca] flex-shrink-0">

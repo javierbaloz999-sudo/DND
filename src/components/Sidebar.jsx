@@ -673,14 +673,36 @@ export default function Sidebar({
                       Música / Spotify
                     </button>
                   )}
-                  {onOpenTokenPrint && (
-                    <button onClick={() => onOpenTokenPrint()} className="util-btn util-btn-sort">
-                      <i className="ph-bold ph-printer text-base text-[#1a5c2a]"></i>
-                      Imprimir Peanas (1:1)
-                    </button>
-                  )}
                 </div>
               </div>
+
+              {/* Dedicated Tools section */}
+              {onOpenTokenPrint && (
+                <div className="sidebar-panel rounded-xl overflow-hidden">
+                  <div className="sidebar-panel-header px-4 py-3">
+                    <div className="sidebar-chapter-heading">
+                      <i className="ph-bold ph-wrench text-[#8b6914] text-base flex-shrink-0"></i>
+                      Herramientas
+                    </div>
+                  </div>
+                  <div className="p-4 flex flex-col gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenTokenPrint()}
+                      className="util-btn util-btn-export w-full justify-between"
+                    >
+                      <span className="flex items-center gap-2">
+                        <i className="ph-bold ph-printer text-base text-[#4ade80]"></i>
+                        <span>Impresor de Peanas (escala 1:1)</span>
+                      </span>
+                      <span className="text-[10px] opacity-75">Carta / A4</span>
+                    </button>
+                    <p className="text-[11px] text-[#6b4c2a]">
+                      Genera planillas listas para imprimir y recortar las peanas de tus personajes y monstruos a tamaño real de cuadrícula.
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

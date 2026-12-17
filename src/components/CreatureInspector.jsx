@@ -98,6 +98,7 @@ export default function CreatureInspector({
   onTabChange,
   onClose,
   isTurn,
+  fullWidth = false,
   viewMode,
   onUpdate,
   onToggleResistance,
@@ -255,7 +256,11 @@ export default function CreatureInspector({
 
   return (
     <aside
-      className={`inspector-panel rounded-xl shadow-2xl flex flex-col overflow-hidden border-l-4 ${ts.borderL} w-full lg:w-[46%] xl:w-[45%] lg:min-w-[400px] lg:max-w-[700px] flex-shrink-0`}
+      className={`inspector-panel rounded-xl shadow-2xl flex flex-col overflow-hidden border-l-4 ${ts.borderL} ${
+        fullWidth
+          ? 'w-full h-full min-h-0 flex-1'
+          : 'w-full lg:w-[46%] xl:w-[45%] lg:min-w-[400px] lg:max-w-[700px] flex-shrink-0'
+      }`}
       aria-label={`Inspector de ${creature.name}`}
     >
       {/* ── Sticky Inspector Header ── */}
