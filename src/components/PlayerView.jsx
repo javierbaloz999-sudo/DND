@@ -782,36 +782,36 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                 </button>
               </>
             }
+            rightPanel={
+              chatDrawerOpen ? (
+                <aside className="absolute inset-y-0 right-0 md:static w-[320px] max-w-[92vw] h-full flex-shrink-0 bg-[#f2e8d5] text-[#2c1a0e] border-l-2 border-[#8b6914]/60 flex flex-col overflow-hidden shadow-2xl z-30">
+                  <div className="px-3 py-2 bg-[#1c120a] text-[#f2e0b6] border-b border-[#8b6914]/50 flex items-center justify-between gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <i className="ph-bold ph-chat-circle-text text-[#d4a84b] text-base"></i>
+                      <span className="font-cinzel font-bold text-xs truncate">Chat y Tiradas</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setChatDrawerOpen(false)}
+                      className="p-1 rounded-md hover:bg-[#3d2512] text-[#c9a96e] hover:text-white"
+                      title="Cerrar Chat"
+                    >
+                      <i className="ph-bold ph-x text-xs"></i>
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 flex flex-col">
+                    <VttGameLogTab
+                      entries={rollLog}
+                      senderName={myCreature.name}
+                      isPlayer={true}
+                      currentCreature={myCreature}
+                      onSendEntry={appendRoll}
+                    />
+                  </div>
+                </aside>
+              ) : null
+            }
           />
-
-          {/* Collapsible Right Live Chat / Game Log Drawer */}
-          {chatDrawerOpen && (
-            <aside className="absolute inset-y-0 right-0 lg:static w-[320px] max-w-[92vw] flex-shrink-0 bg-[#f2e8d5] text-[#2c1a0e] border-l-2 border-[#8b6914]/60 flex flex-col overflow-hidden shadow-2xl z-40 lg:z-30">
-              <div className="px-3 py-2 bg-[#1c120a] text-[#f2e0b6] border-b border-[#8b6914]/50 flex items-center justify-between gap-2 flex-shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <i className="ph-bold ph-chat-circle-text text-[#d4a84b] text-base"></i>
-                  <span className="font-cinzel font-bold text-xs truncate">Chat y Tiradas</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setChatDrawerOpen(false)}
-                  className="p-1 rounded-md hover:bg-[#3d2512] text-[#c9a96e] hover:text-white"
-                  title="Cerrar Chat"
-                >
-                  <i className="ph-bold ph-x text-xs"></i>
-                </button>
-              </div>
-              <div className="flex-1 min-h-0 flex flex-col">
-                <VttGameLogTab
-                  entries={rollLog}
-                  senderName={myCreature.name}
-                  isPlayer={true}
-                  currentCreature={myCreature}
-                  onSendEntry={appendRoll}
-                />
-              </div>
-            </aside>
-          )}
         </div>
       ) : (
       <main className="flex-1 flex flex-col gap-4 p-4 max-w-3xl mx-auto w-full">

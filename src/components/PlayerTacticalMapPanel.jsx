@@ -83,6 +83,7 @@ export default function PlayerTacticalMapPanel({
   fullViewportMode = false,
   extraHeaderLeft = null,
   extraHeaderRight = null,
+  rightPanel = null,
   onClickMyToken = null,
 }) {
   const [distanceUnit] = useDistanceUnit();
@@ -1148,19 +1149,24 @@ export default function PlayerTacticalMapPanel({
         </div>
       </div>
 
-      {/* Viewport */}
+      {/* Viewport + optional docked right panel (below full-width toolbar, like DM VTT) */}
       <div
-        ref={viewportRef}
-        onContextMenu={e => handleViewportContextMenu(e, null)}
-        onPointerDown={handleViewportPointerDown}
-        onPointerMove={handleViewportPointerMove}
-        onPointerUp={handleViewportPointerUp}
-        onPointerCancel={handleViewportPointerUp}
-        className={`relative overflow-hidden flex items-center justify-center bg-[#090604] ${
+        className={`relative flex overflow-hidden ${
           fullscreen || fullViewportMode ? 'flex-1 min-h-0' : 'h-[430px] sm:h-[520px]'
-        } ${spacePressed ? 'cursor-grab active:cursor-grabbing' : isAreaTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}`}
-        style={{ touchAction: 'none' }}
+        }`}
       >
+        <div
+          ref={viewportRef}
+          onContextMenu={e => handleViewportContextMenu(e, null)}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerUp}
+          onPointerCancel={handleViewportPointerUp}
+          className={`relative flex-1 min-w-0 h-full overflow-hidden flex items-center justify-center bg-[#090604] ${
+            spacePressed ? 'cursor-grab active:cursor-grabbing' : isAreaTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          }`}
+          style={{ touchAction: 'none' }}
+        >
         <TacticalTerrainLegend
           cellLayers={cellLayers}
           showTerrainLayers={showTerrainLayers}
@@ -1708,6 +1714,8 @@ export default function PlayerTacticalMapPanel({
             })}
           </div>
         </div>
+        </div>
+        {rightPanel}
       </div>
     </div>
   );
