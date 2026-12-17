@@ -141,6 +141,7 @@ export default function VttScenesTab({
               const primaryMap = blockMaps[0] || null;
               const blockDescriptions = blockRes.filter(r => r.type === 'description');
               const blockItems = blockRes.filter(r => r.type === 'item');
+              const blockHazards = blockRes.filter(r => r.type === 'hazard');
               const blockMonsters = blockRes.filter(r => r.type === 'monster' || r.type === 'encounter');
               const blockCreatures = (block.creatureIds || [])
                 .map(id => creatures.find(c => c.id === id))
@@ -189,6 +190,9 @@ export default function VttScenesTab({
                         )}
                         {blockItems.length > 0 && (
                           <span>· {blockItems.length} objetos</span>
+                        )}
+                        {blockHazards.length > 0 && (
+                          <span className="text-[#fca5a5]">· {blockHazards.length} peligros</span>
                         )}
                         {blockMonsters.length > 0 && (
                           <span>· {blockMonsters.length} combates</span>
@@ -423,6 +427,33 @@ export default function VttScenesTab({
                               </div>
                             );
                           })}
+                        </div>
+                      )}
+
+                      {/* Hazards & Traps (DMG 2024) */}
+                      {blockHazards.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[9px] uppercase font-bold text-[#fca5a5] tracking-wider flex items-center gap-1">
+                            <i className="ph-bold ph-warning-octagon"></i>
+                            <span>Peligros y Trampas</span>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            {blockHazards.map(hz => (
+                              <button
+                                key={hz.id}
+                                type="button"
+                                onClick={() => onOpenResourcePreview?.(hz)}
+                                className="w-full text-left px-2 py-1.5 rounded-lg bg-[#2a1212] hover:bg-[#3d1818] border border-[#ef4444]/40 text-[10px] text-[#fecaca] space-y-0.5"
+                              >
+                                <div className="font-bold truncate">{hz.title || 'Peligro / Trampa'}</div>
+                                <div className="text-[9px] text-[#fca5a5] flex flex-wrap gap-x-2">
+                                  {hz.detectDc && <span>Detectar CD {hz.detectDc}</span>}
+                                  {hz.disarmDc && <span>Desarme/Salv. {hz.disarmDc}</span>}
+                                  {hz.damageOrEffect && <span>{hz.damageOrEffect}</span>}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       )}
 

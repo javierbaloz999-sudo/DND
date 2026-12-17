@@ -14,22 +14,30 @@ import {
   addToGeneralCollection,
   updateInGeneralCollection,
   removeFromGeneralCollection,
+  buildCreatureFromMonster,
 } from '../../utils/generalResourcesStore.js';
 import { GRID_TYPES, hasCustomMapConfig, formatScaleLabel } from '../../utils/mapGrid.js';
 import GeneralResourcesColumn from './GeneralResourcesColumn.jsx';
+import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
 import ResourceShareBar from './ResourceShareBar.jsx';
 import MapCanvasView from './MapCanvasView.jsx';
 import MapEditorModal from './MapEditorModal.jsx';
 import {
   RESOURCE_TYPES,
+  MODULE_RESOURCE_TYPES,
+  ITEM_SUBTYPES,
+  HAZARD_SUBTYPES,
   DESCRIPTION_SUBTYPES,
   ENCOUNTER_DIFFICULTIES,
+  ENCOUNTER_DIFFICULTY_MAP,
 } from '../../hooks/useModules.js';
 
-const MODULE_TYPES = RESOURCE_TYPES.filter(t => t.id !== 'character');
+const MODULE_TYPES = MODULE_RESOURCE_TYPES;
 const TYPE_META = Object.fromEntries(RESOURCE_TYPES.map(t => [t.id, t]));
 const SUBTYPE_META = Object.fromEntries(DESCRIPTION_SUBTYPES.map(s => [s.id, s]));
-const DIFFICULTY_META = Object.fromEntries(ENCOUNTER_DIFFICULTIES.map(d => [d.id, d]));
+const ITEM_SUBTYPE_META = Object.fromEntries(ITEM_SUBTYPES.map(s => [s.id, s]));
+const HAZARD_SUBTYPE_META = Object.fromEntries(HAZARD_SUBTYPES.map(s => [s.id, s]));
+const DIFFICULTY_META = ENCOUNTER_DIFFICULTY_MAP;
 
 export default function ModuleResourcesPanel({
   module,
@@ -50,6 +58,7 @@ export default function ModuleResourcesPanel({
   onLaunchEncounterToCombat = null,
   entityRosterView = null,
   onOpenShop = null,
+  onCreateCombatCreature = null,
   onOpenAddEntity = null,
   onOpenCharCreator = null,
 }) {
@@ -241,6 +250,14 @@ export default function ModuleResourcesPanel({
     if (moduleFilterType !== 'all' && moduleFilterType !== type) {
       setModuleFilterType('all');
     }
+  };
+
+  const handleInstantiateMonster = (monster, role = 'enemy') => {
+    if (!monster || !onCreateCombatCreature) return;
+    const payload = buildCreatureFromMonster(monster, role);
+    if (!payload) return;
+    onCreateCombatCreature(payload);
+    showToast(`"${payload.name}" creado como ${role === 'boss' ? 'Jefe' : 'Enemigo'} en Entidades.`);
   };
 
   const handleCreateGeneralResource = (type) => {
@@ -466,6 +483,7 @@ export default function ModuleResourcesPanel({
               customCollection={generalCollection}
               localThumbs={localThumbs}
               onAddToModule={handleAddFromGeneral}
+              onInstantiateMonster={onCreateCombatCreature ? handleInstantiateMonster : null}
               onCreateGeneralResource={handleCreateGeneralResource}
               onEditGeneralResource={openGeneralEditor}
               onRemoveFromCollection={handleRemoveFromGeneralCollection}
@@ -502,7 +520,7 @@ export default function ModuleResourcesPanel({
                   >
                     <i className={`ph-bold ${t.icon} text-[10px]`}></i>
                     <span>
-                      + {t.id === 'map' ? 'Mapa' : t.id === 'item' ? 'Objeto' : t.label}
+                      + {t.id === 'map' ? 'Mapa' : t.id === 'item' ? 'Objeto' : t.id === 'hazard' ? 'Peligro' : t.id === 'description' ? 'Lore/Pista' : t.label}
                     </span>
                   </button>
                 ))}
@@ -938,6 +956,30 @@ export default function ModuleResourcesPanel({
                     ))}
                   </select>
 
+                  {selected.type === 'item' && (
+                    <select
+                      value={selected.subtype || 'gear'}
+                      onChange={e => handleUpdateSelected({ subtype: e.target.value })}
+                      className="text-[10px] font-bold bg-white/80 border border-[#8b6914]/40 rounded px-2 py-1 text-[#6b4c2a] focus:outline-none cursor-pointer"
+                    >
+                      {ITEM_SUBTYPES.map(s => (
+                        <option key={s.id} value={s.id}>{s.label}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  {selected.type === 'hazard' && (
+                    <select
+                      value={selected.subtype || 'trap_mech'}
+                      onChange={e => handleUpdateSelected({ subtype: e.target.value })}
+                      className="text-[10px] font-bold bg-white/80 border border-[#9b1c1c]/40 rounded px-2 py-1 text-[#9b1c1c] focus:outline-none cursor-pointer"
+                    >
+                      {HAZARD_SUBTYPES.map(s => (
+                        <option key={s.id} value={s.id}>{s.label}</option>
+                      ))}
+                    </select>
+                  )}
+
                   {selected.type === 'description' && (
                     <select
                       value={selected.subtype || 'place'}
@@ -952,12 +994,12 @@ export default function ModuleResourcesPanel({
 
                   {selected.type === 'encounter' && (
                     <select
-                      value={selected.difficulty || 'medium'}
+                      value={DIFFICULTY_META[selected.difficulty]?.id || 'moderate'}
                       onChange={e => handleUpdateSelected({ difficulty: e.target.value })}
                       className="text-[10px] font-bold bg-white/80 border border-[#7a1c1c]/35 rounded px-2 py-1 text-[#7a1c1c] focus:outline-none cursor-pointer"
                     >
                       {ENCOUNTER_DIFFICULTIES.map(d => (
-                        <option key={d.id} value={d.id}>Dificultad: {d.label}</option>
+                        <option key={d.id} value={d.id}>Dificultad 5.5: {d.label}</option>
                       ))}
                     </select>
                   )}
@@ -969,14 +1011,14 @@ export default function ModuleResourcesPanel({
                   onChange={e => handleUpdateSelected({ title: e.target.value })}
                   placeholder={
                     selected.type === 'map'
-                      ? 'Nombre del mapa o plano (ej. Cueva de Cragmaw)...'
-                      : selected.type === 'monster'
-                      ? 'Nombre del monstruo (ej. Trasgo acechador)...'
+                      ? 'Nombre del mapa o escenario (ej. Cueva de Cragmaw)...'
+                      : selected.type === 'hazard'
+                      ? 'Nombre del peligro o trampa (ej. Foso con pinchos, Gas venenoso)...'
                       : selected.type === 'item'
-                      ? 'Nombre del objeto, arma o conjuro...'
+                      ? 'Nombre del objeto, tesoro o pergamino...'
                       : selected.type === 'encounter'
                       ? 'Nombre del encuentro (ej. Emboscada Goblin)...'
-                      : 'Título de la descripción...'
+                      : 'Título del lugar, pista o documento...'
                   }
                   className="font-cinzel font-bold text-lg bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] w-full pb-1"
                 />
@@ -1121,7 +1163,43 @@ export default function ModuleResourcesPanel({
               );
             })()}
 
-            {/* Monster quick stats (customizable per module) */}
+            {/* Hazard / Trap structured fields (D&D 5.5 DMG 2024) */}
+            {selected.type === 'hazard' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#7a1c1c]/8 border border-[#9b1c1c]/30 rounded-xl p-3">
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#9b1c1c] block mb-0.5">CD Detección (Percepción / Inv.)</label>
+                  <input
+                    type="text"
+                    value={selected.detectDc || ''}
+                    onChange={e => handleUpdateSelected({ detectDc: e.target.value })}
+                    placeholder="Ej. 14"
+                    className="w-full text-xs bg-white/80 border border-[#9b1c1c]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#9b1c1c] block mb-0.5">CD Desarme / Salvación</label>
+                  <input
+                    type="text"
+                    value={selected.disarmDc || ''}
+                    onChange={e => handleUpdateSelected({ disarmDc: e.target.value })}
+                    placeholder="Ej. DES 15 o Herr. ladrón 13"
+                    className="w-full text-xs bg-white/80 border border-[#9b1c1c]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#9b1c1c] block mb-0.5">Daño / Efecto</label>
+                  <input
+                    type="text"
+                    value={selected.damageOrEffect || ''}
+                    onChange={e => handleUpdateSelected({ damageOrEffect: e.target.value })}
+                    placeholder="Ej. 2d10 perforante + Derribado"
+                    className="w-full text-xs bg-white/80 border border-[#9b1c1c]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Monster quick stats (legacy resources) */}
             {selected.type === 'monster' && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#f0e6cc]/70 border border-[#7a1c1c]/25 rounded-xl p-3">
                 <div>
@@ -1169,37 +1247,43 @@ export default function ModuleResourcesPanel({
 
             {/* Item / Equipment / Spell fields (customizable per module) */}
             {selected.type === 'item' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#f0e6cc]/70 border border-[#8b6914]/30 rounded-xl p-3">
-                <div>
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Categoría</label>
-                  <input
-                    type="text"
-                    value={selected.itemCategory || ''}
-                    onChange={e => handleUpdateSelected({ itemCategory: e.target.value })}
-                    placeholder="Ej. Arma, Poción, Conjuro..."
-                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
-                  />
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#f0e6cc]/70 border border-[#8b6914]/30 rounded-xl p-3">
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Categoría</label>
+                    <input
+                      type="text"
+                      value={selected.itemCategory || ''}
+                      onChange={e => handleUpdateSelected({ itemCategory: e.target.value })}
+                      placeholder="Ej. Arma, Poción, Conjuro..."
+                      className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Precio</label>
+                    <input
+                      type="text"
+                      value={selected.price || ''}
+                      onChange={e => handleUpdateSelected({ price: e.target.value })}
+                      placeholder="Ej. 50 po"
+                      className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Rareza (opcional)</label>
+                    <input
+                      type="text"
+                      value={selected.rarity || ''}
+                      onChange={e => handleUpdateSelected({ rarity: e.target.value })}
+                      placeholder="Ej. Poco común, Raro..."
+                      className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Precio</label>
-                  <input
-                    type="text"
-                    value={selected.price || ''}
-                    onChange={e => handleUpdateSelected({ price: e.target.value })}
-                    placeholder="Ej. 50 po"
-                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">Rareza (opcional)</label>
-                  <input
-                    type="text"
-                    value={selected.rarity || ''}
-                    onChange={e => handleUpdateSelected({ rarity: e.target.value })}
-                    placeholder="Ej. Poco común, Raro..."
-                    className="w-full text-xs bg-white/80 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none"
-                  />
-                </div>
+                <ItemWeaponStatsEditor
+                  resource={selected}
+                  onChange={handleUpdateSelected}
+                />
               </div>
             )}
 
