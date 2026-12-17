@@ -802,12 +802,30 @@ export default function PlayerTacticalMapPanel({
 
   if (!tacticalBoard || !tacticalBoard.active) {
     return (
-      <div className="py-10 text-center space-y-2 text-[#6b4c2a]">
-        <i className="ph-bold ph-map-trifold text-3xl opacity-45"></i>
-        <p className="text-xs font-bold">El DM no está proyectando ningún mapa en este momento.</p>
-        <p className="text-[11px] opacity-75">
-          Cuando el DM active el Tablero Táctico en vivo, aparecerá aquí automáticamente.
-        </p>
+      <div className="ornate-frame relative rounded-2xl overflow-hidden border-2 border-[#8b6914]/55 shadow-xl min-h-[260px] flex items-center justify-center bg-[#140c07] mt-2">
+        <img
+          src="/themes/player-standby.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover opacity-55"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background: 'radial-gradient(ellipse at center, rgba(20,12,7,0.45) 0%, rgba(12,7,4,0.88) 100%)',
+          }}
+        />
+        <div className="relative z-10 px-6 py-8 text-center max-w-md space-y-2.5">
+          <div className="w-12 h-12 mx-auto rounded-full bg-[#2c1a0e]/85 border-2 border-[#d4a84b]/70 flex items-center justify-center shadow-lg">
+            <i className="ph-bold ph-compass text-2xl text-[#f2d08b]"></i>
+          </div>
+          <h3 className="font-cinzel font-bold text-base text-[#f7ebd2] tracking-wide drop-shadow">
+            El DM está preparando la escena…
+          </h3>
+          <p className="text-xs text-[#e8d5b0]/85 leading-relaxed">
+            Cuando el Dungeon Master proyecte el Tablero Táctico en vivo, aparecerá aquí automáticamente.
+          </p>
+        </div>
       </div>
     );
   }

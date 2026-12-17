@@ -1560,3 +1560,153 @@ export function findPathAroundWalls(p1, p2, grid, vw, vh, cellLayers = {}, walls
     label,
   };
 }
+
+/**
+ * Computes all grid cell keys visible from `originNorm` ({x, y} in 0..1)
+ * within `radiusCells` cells, respecting opaque tactical walls and closed doors
+ * (BG3-style progressive exploration line-of-sight).
+ */
+export function computeVisibleCellKeys(originNorm, radiusCells = 6, grid = null, vw = 1000, vh = 562.5, walls = []) {
+  if (!originNorm || !grid || grid.type === 'none' || vw <= 0 || vh <= 0) return [];
+  const snapped = snapPointToGrid(originNorm.x, originNorm.y, grid, vw, vh, 1);
+  if (!snapped) return [];
+
+  const cols = clamp(Number(grid.columns) || 20, 4, 80);
+  const cellPx = vw / cols;
+  const maxDistPx = (Math.max(1, Number(radiusCells) || 6) + 0.5) * cellPx;
+  const originPx = { x: originNorm.x * vw, y: originNorm.y * vh };
+
+  // Only solid walls and CLOSED doors block line-of-sight (open doors & climbables allow sight)
+  const opaqueWalls = (walls || []).filter(
+    w => w && (w.kind === 'wall' || (w.kind === 'door' && !w.open))
+  );
+
+  // Bounding cell range to avoid scanning the entire map when radius is small
+  const pad = Math.ceil((Number(radiusCells) || 6) + 2);
+  const minCol = snapped.col - pad;
+  const maxCol = snapped.col + pad;
+  const minRow = snapped.row - pad;
+  const maxRow = snapped.row + pad;
+
+  const visible = [];
+  for (let c = minCol; c <= maxCol; c++) {
+    for (let r = minRow; r <= maxRow; r++) {
+      const poly = getCellPolygon(c, r, grid, vw, vh);
+      if (!poly || typeof poly.cx !== 'number' || typeof poly.cy !== 'number') continue;
+
+      const cx = poly.cx;
+      const cy = poly.cy;
+
+      // Skip cells completely outside the visible map bounds
+      if (cx < -cellPx * 0.5 || cx > vw + cellPx * 0.5 || cy < -cellPx * 0.5 || cy > vh + cellPx * 0.5) {
+        continue;
+      }
+
+      const distPx = Math.hypot(cx - originPx.x, cy - originPx.y);
+      if (distPx > maxDistPx) continue;
+
+      const targetNorm = { x: cx / vw, y: cy / vh };
+
+      // Always see the origin cell itself
+      if (c === snapped.col && r === snapped.row) {
+        visible.push(cellKey(c, r));
+        continue;
+      }
+
+      // Check line-of-sight against opaque walls (pull endpoint 2% toward origin so edge-aligned walls don't block the tile on the viewer's side)
+      let blocked = false;
+      if (opaqueWalls.length > 0) {
+        const rayEnd = {
+          x: originNorm.x + (targetNorm.x - originNorm.x) * 0.98,
+          y: originNorm.y + (targetNorm.y - originNorm.y) * 0.98,
+        };
+        for (const w of opaqueWalls) {
+          if (segmentsIntersect(originNorm, rayEnd, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 })) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+
+      if (!blocked) {
+        visible.push(cellKey(c, r));
+      }
+    }
+  }
+
+  return visible;
+}
+
+const DARKVISION_120_RACES = [
+  'drow', 'elfo oscuro', 'duergar', 'enano gris', 'svirfneblin',
+  'gnomo de las profundidades', 'deep gnome', 'shadar-kai', 'orc', 'orco',
+];
+
+const DARKVISION_60_RACES = [
+  'elfo', 'elf', 'enano', 'dwarf', 'gnomo', 'gnome', 'tiefling', 'tiflin',
+  'semielfo', 'half-elf', 'semiorco', 'half-orc', 'aasimar', 'tabaxi',
+  'goblin', 'hobgoblin', 'bugbear', 'kobold', 'genasi de fuego', 'fire genasi',
+  'owlin', 'dhampir', 'hexblood', 'reborn', 'shifter', 'triton', 'tritón',
+  'yuan-ti', 'leonin', 'satyr', 'sátiro', 'eladrin', 'sea elf', 'astral elf',
+];
+
+/**
+ * Infers a creature's Darkvision range in feet from its explicit `darkvision` field,
+ * senses/notes/traits text, or standard D&D 5e/2024 species/race defaults.
+ */
+export function getCreatureDarkvisionFt(creature) {
+  if (!creature) return 0;
+  const explicit = Number(creature.darkvision);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+
+  // Scan senses / traits / notes for explicit darkvision mentions (e.g. "Visión en la oscuridad 60 pies" or "Darkvision 120 ft")
+  const textParts = [
+    creature.senses,
+    creature.extraSenses,
+    creature.racialTraits,
+    creature.traits,
+    ...(Array.isArray(creature.notes) ? creature.notes.map(n => n?.text || '') : [creature.notes]),
+  ].filter(Boolean).join(' ');
+
+  const match = textParts.match(/(?:visi[oó]n\s+en\s+la\s+oscuridad|darkvision)[^0-9]{0,18}(\d{2,3})/i);
+  if (match) {
+    const parsed = parseInt(match[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
+  // Fallback by species / race name
+  const raceNorm = String(creature.race || creature.species || '').toLowerCase().trim();
+  if (raceNorm) {
+    if (DARKVISION_120_RACES.some(r => raceNorm.includes(r))) return 120;
+    if (DARKVISION_60_RACES.some(r => raceNorm.includes(r))) return 60;
+  }
+
+  return 0;
+}
+
+/**
+ * Computes the effective vision radius (in grid cells) for a specific creature
+ * given scene lighting ('bright' | 'dark'), default bright radius, torch/light flag, and grid scale.
+ */
+export function computeCreatureVisionCells(creature, explorationCfg = {}, grid = null) {
+  const baseRadius = Math.max(1, Number(explorationCfg?.radiusCells) || 6);
+  const lighting = explorationCfg?.lighting || 'bright';
+  if (lighting !== 'dark') return baseRadius;
+
+  const dvFt = getCreatureDarkvisionFt(creature);
+  const hasTorch = Boolean(explorationCfg?.torches?.[creature?.id]);
+  // Torch / Light cantrip provides 20 ft bright + 20 ft dim = 40 ft total visibility
+  const effectiveFt = Math.max(dvFt, hasTorch ? 40 : 5);
+
+  const scaleVal = Math.max(0.5, Number(grid?.scaleValue) || 5);
+  const unit = grid?.scaleUnit || 'ft';
+  const feetPerCell = unit === 'm'
+    ? scaleVal * 3.28084
+    : unit === 'mi'
+      ? scaleVal * 5280
+      : unit === 'km'
+        ? scaleVal * 3280.84
+        : scaleVal;
+
+  return Math.max(1, Math.min(24, Math.round(effectiveFt / Math.max(1, feetPerCell))));
+}

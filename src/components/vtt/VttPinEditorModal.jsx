@@ -49,6 +49,9 @@ export function VttPinEditorModal({
   pin,
   allMaps = [],
   currentMapId = null,
+  sessionMapIds = null,
+  activeModuleId = null,
+  hubMapId = '',
   knownQuests = [],
   onSave,
   onDelete,
@@ -56,23 +59,39 @@ export function VttPinEditorModal({
   onClose,
 }) {
   const isNew = !pin?.id;
+  const initialTargetMapId = pin?.targetMapId || '';
+  const initialTargetMissing = Boolean(initialTargetMapId && !allMaps.some(m => m.id === initialTargetMapId));
   const [kind, setKind] = useState(pin?.kind || 'portal');
   const [label, setLabel] = useState(pin?.label || '');
   const [icon, setIcon] = useState(pin?.icon || (pin?.kind === 'object' ? 'ph-package' : pin?.kind === 'note' ? 'ph-scroll' : 'ph-door-open'));
   const [targetMapId, setTargetMapId] = useState(
-    pin?.targetMapId || allMaps.find(m => m.id !== currentMapId)?.id || ''
+    (pin?.targetMapId && allMaps.some(m => m.id === pin.targetMapId))
+      ? pin.targetMapId
+      : (allMaps.find(m => m.id !== currentMapId)?.id || '')
   );
   const [spawnX, setSpawnX] = useState(typeof pin?.spawnX === 'number' ? pin.spawnX : 0.5);
   const [spawnY, setSpawnY] = useState(typeof pin?.spawnY === 'number' ? pin.spawnY : 0.5);
   const [autoMovePlayers, setAutoMovePlayers] = useState(pin?.autoMovePlayers !== false);
   const [autoProjectPlayers, setAutoProjectPlayers] = useState(pin?.autoProjectPlayers !== false);
-  const [createReturnPortal, setCreateReturnPortal] = useState(isNew);
+  const [createReturnPortal, setCreateReturnPortal] = useState(isNew || initialTargetMissing);
   const [description, setDescription] = useState(pin?.description || '');
   const [dcCheck, setDcCheck] = useState(pin?.dcCheck || '');
   const [quest, setQuest] = useState(pin?.quest || '');
   const [category, setCategory] = useState(pin?.category || 'clue');
 
   const otherMaps = allMaps.filter(m => m.id !== currentMapId);
+  const sessionOtherMaps = sessionMapIds && sessionMapIds.size > 0
+    ? otherMaps.filter(m => sessionMapIds.has(m.id))
+    : [];
+  const activeModOtherMaps = otherMaps.filter(m =>
+    !sessionOtherMaps.some(s => s.id === m.id) &&
+    (!activeModuleId || m.moduleId === activeModuleId)
+  );
+  const restOtherMaps = otherMaps.filter(m =>
+    !sessionOtherMaps.some(s => s.id === m.id) &&
+    !activeModOtherMaps.some(a => a.id === m.id)
+  );
+  const hasMultipleGroups = [sessionOtherMaps, activeModOtherMaps, restOtherMaps].filter(g => g.length > 0).length > 1;
   const targetMap = allMaps.find(m => m.id === targetMapId) || null;
 
   const handleKindChange = (nextKind) => {
@@ -92,7 +111,7 @@ export function VttPinEditorModal({
     spawnY: kind === 'portal' ? spawnY : 0.5,
     autoMovePlayers: kind === 'portal' ? autoMovePlayers : false,
     autoProjectPlayers: kind === 'portal' ? autoProjectPlayers : false,
-    createReturnPortal: kind === 'portal' && isNew ? createReturnPortal : false,
+    createReturnPortal: kind === 'portal' ? createReturnPortal : false,
     description: description.trim(),
     dcCheck: dcCheck.trim(),
     quest: kind !== 'portal' ? quest.trim() : '',
@@ -211,15 +230,53 @@ export function VttPinEditorModal({
                 ) : (
                   <select
                     value={targetMapId}
-                    onChange={e => setTargetMapId(e.target.value)}
+                    onChange={e => {
+                      const nextId = e.target.value;
+                      setTargetMapId(nextId);
+                      if (nextId && nextId !== initialTargetMapId) {
+                        setCreateReturnPortal(true);
+                      }
+                    }}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-[#120b05] border border-[#38bdf8]/50 text-xs font-bold text-[#f2e0b6] focus:outline-none focus:border-[#38bdf8]"
                   >
                     <option value="">— Elegir escena —</option>
-                    {otherMaps.map(m => (
-                      <option key={m.id} value={m.id} className="bg-[#1c120a] text-[#f2e0b6]">
-                        {m.moduleName} · {m.title}
-                      </option>
-                    ))}
+                    {hasMultipleGroups ? (
+                      <>
+                        {sessionOtherMaps.length > 0 && (
+                          <optgroup label="📋 En esta sesión" className="bg-[#1c120a] text-[#fde68a]">
+                            {sessionOtherMaps.map(m => (
+                              <option key={m.id} value={m.id} className="bg-[#1c120a] text-[#f2e0b6]">
+                                {m.id === hubMapId ? '🏛️ ' : ''}{m.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {activeModOtherMaps.length > 0 && (
+                          <optgroup label="📚 Otros mapas del módulo" className="bg-[#1c120a] text-[#c9a96e]">
+                            {activeModOtherMaps.map(m => (
+                              <option key={m.id} value={m.id} className="bg-[#1c120a] text-[#f2e0b6]">
+                                {m.id === hubMapId ? '🏛️ ' : ''}{m.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {restOtherMaps.length > 0 && (
+                          <optgroup label="🗂️ Otros módulos" className="bg-[#1c120a] text-[#a08060]">
+                            {restOtherMaps.map(m => (
+                              <option key={m.id} value={m.id} className="bg-[#1c120a] text-[#f2e0b6]">
+                                {m.id === hubMapId ? '🏛️ ' : ''}{m.moduleName} · {m.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </>
+                    ) : (
+                      otherMaps.map(m => (
+                        <option key={m.id} value={m.id} className="bg-[#1c120a] text-[#f2e0b6]">
+                          {m.id === hubMapId ? '🏛️ ' : ''}{m.moduleName} · {m.title}
+                        </option>
+                      ))
+                    )}
                   </select>
                 )}
               </div>
@@ -260,7 +317,7 @@ export function VttPinEditorModal({
                 <span>Proyectar la nueva escena a los jugadores (si hay sesión online)</span>
               </label>
 
-              {isNew && targetMapId && (
+              {targetMapId && (
                 <label className="flex items-center gap-2 text-[11px] text-[#fef3c7] cursor-pointer pt-1 border-t border-[#38bdf8]/25">
                   <input
                     type="checkbox"
@@ -268,7 +325,11 @@ export function VttPinEditorModal({
                     onChange={e => setCreateReturnPortal(e.target.checked)}
                     className="accent-[#f59e0b]"
                   />
-                  <span>Crear también puerta de regreso en la escena destino</span>
+                  <span>
+                    {isNew
+                      ? 'Crear también puerta de regreso en la escena destino'
+                      : 'Crear / actualizar puerta de regreso en la escena destino'}
+                  </span>
                 </label>
               )}
             </div>

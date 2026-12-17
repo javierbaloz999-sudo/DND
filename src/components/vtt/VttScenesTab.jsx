@@ -23,6 +23,10 @@ export default function VttScenesTab({
   onGiveBlockItem = null,
   onSendReadAloud = null,
   onPlaceCreature = null,
+  hubMapId = null,
+  onToggleHubMap = null,
+  players = [],
+  playerLocations = {},
 }) {
   const [search, setSearch] = useState('');
   const [showAllMapsFallback, setShowAllMapsFallback] = useState(false);
@@ -563,63 +567,100 @@ export default function VttScenesTab({
           filteredMaps.map(map => {
             const isDmActive = map.id === selectedMapId;
             const isPlayersActive = Boolean(sessionActive && liveMapId === map.id);
+            const isHub = Boolean(hubMapId && hubMapId === map.id);
+            const playersInMap = players.filter(p => playerLocations?.get?.(p.id)?.mapId === map.id);
 
             return (
               <div
                 key={map.id}
-                className={`rounded-xl border p-2.5 transition-colors flex items-center justify-between gap-2 ${
+                className={`rounded-xl border p-2.5 transition-colors flex flex-col gap-1.5 ${
                   isDmActive || isPlayersActive
                     ? 'bg-[#2a1c10] border-[#d4a84b]/55 shadow-sm'
+                    : isHub
+                    ? 'bg-[#24190d]/95 border-[#f59e0b]/45 hover:border-[#f59e0b]/70'
                     : 'bg-[#1c120a]/90 border-[#8b6914]/30 hover:border-[#8b6914]/55'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">
-                    {map.title || 'Escena sin título'}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate flex items-center gap-1.5">
+                      <span className="truncate">{map.title || 'Escena sin título'}</span>
+                      {isHub && (
+                        <span className="text-[8.5px] font-sans font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#f59e0b]/20 text-[#fde68a] border border-[#f59e0b]/45 flex-shrink-0">
+                          🏛️ Principal
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[9.5px] text-[#a08060] truncate mt-0.5">
+                      {map.moduleName || 'Módulo'}
+                    </div>
                   </div>
-                  <div className="text-[9.5px] text-[#a08060] truncate mt-0.5">
-                    {map.moduleName || 'Módulo'}
+
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectDmMap?.(map.id)}
+                      title={
+                        isDmActive
+                          ? 'Escena activa en tu pantalla de DM'
+                          : 'Ver y preparar esta escena solo en tu pantalla de DM'
+                      }
+                      className={`px-2 py-1 rounded-md text-[10px] font-black tracking-wide transition-colors border ${
+                        isDmActive
+                          ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
+                          : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
+                      }`}
+                    >
+                      DM
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!sessionActive || publishing}
+                      onClick={() => onTogglePlayersMap?.(map)}
+                      title={
+                        !sessionActive
+                          ? 'Inicia una Sesión Online para proyectar a los jugadores'
+                          : isPlayersActive
+                          ? 'Visible para los jugadores (clic para ocultar proyección)'
+                          : 'Mostrar esta escena a todos los jugadores ahora'
+                      }
+                      className={`px-2 py-1 rounded-md text-xs font-bold transition-colors border disabled:opacity-35 ${
+                        isPlayersActive
+                          ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
+                          : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-users-three"></i>
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onSelectDmMap?.(map.id)}
-                    title={
-                      isDmActive
-                        ? 'Escena activa en tu pantalla de DM'
-                        : 'Ver y preparar esta escena solo en tu pantalla de DM'
-                    }
-                    className={`px-2 py-1 rounded-md text-[10px] font-black tracking-wide transition-colors border ${
-                      isDmActive
-                        ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
-                        : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
-                    }`}
-                  >
-                    DM
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!sessionActive || publishing}
-                    onClick={() => onTogglePlayersMap?.(map)}
-                    title={
-                      !sessionActive
-                        ? 'Inicia una Sesión Online para proyectar a los jugadores'
-                        : isPlayersActive
-                        ? 'Visible para los jugadores (clic para ocultar proyección)'
-                        : 'Mostrar esta escena a todos los jugadores ahora'
-                    }
-                    className={`px-2 py-1 rounded-md text-xs font-bold transition-colors border disabled:opacity-35 ${
-                      isPlayersActive
-                        ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
-                        : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
-                    }`}
-                  >
-                    <i className="ph-bold ph-users-three"></i>
-                  </button>
-                </div>
+                {playersInMap.length > 0 && (
+                  <div className="flex items-center gap-1.5 pt-1 border-t border-[#8b6914]/20">
+                    <div className="flex -space-x-1.5">
+                      {playersInMap.slice(0, 6).map(p => (
+                        <div
+                          key={p.id}
+                          title={`${p.name} está en esta escena`}
+                          className="rounded-full overflow-hidden border border-sky-400/80 bg-[#1a1008] flex items-center justify-center flex-shrink-0"
+                        >
+                          <TokenAvatar
+                            name={p.name}
+                            type="player"
+                            token={p.token}
+                            tokenFrame={p.tokenFrame}
+                            tokenMode={p.tokenMode}
+                            size="xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <span className="text-[9.5px] text-sky-300/90 truncate">
+                      {playersInMap.map(p => p.name).join(', ')}
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })

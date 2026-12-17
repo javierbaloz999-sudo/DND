@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useModules } from '../../hooks/useModules.js';
 import { shareResourceToSession } from '../../firebase/sessionService.js';
+import { compressImageFile } from '../../utils/moduleImageStore.js';
 import { buildSharedResourcePayload } from './ResourceShareBar.jsx';
 import TokenAvatar from '../TokenAvatar.jsx';
 import ModuleSessionsPanel from './ModuleSessionsPanel.jsx';
@@ -16,6 +17,13 @@ const SUB_TABS = [
   { id: 'sessions',  label: 'Sesiones',  icon: 'ph-calendar-check' },
   { id: 'resources', label: 'Recursos',  icon: 'ph-map-trifold'    },
   { id: 'players',   label: 'Jugadores', icon: 'ph-users-three'    },
+];
+
+const COVER_PRESETS = [
+  { id: 'tavern',  label: 'Ciudad / Taberna', src: '/themes/cover-tavern.jpg'  },
+  { id: 'dungeon', label: 'Mazmorra',         src: '/themes/cover-dungeon.jpg' },
+  { id: 'wilds',   label: 'Bosque Salvaje',   src: '/themes/cover-wilds.jpg'   },
+  { id: 'castle',  label: 'Castillo',         src: '/themes/cover-castle.jpg'  },
 ];
 
 function formatPlayersSubtitle(players = []) {
@@ -137,29 +145,121 @@ export default function ModulesManager({
     })();
   }, [sessionActive, sessionId, sessionPlayerUrls, activeModule]);
 
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const coverFileInputRef = useRef(null);
+
   if (!activeModule) return null;
+
+  const activeCoverSrc = activeModule.coverTheme === 'custom' && activeModule.coverCustomUrl
+    ? activeModule.coverCustomUrl
+    : (COVER_PRESETS.find(c => c.id === activeModule.coverTheme) || COVER_PRESETS[0]).src;
+
+  const handleUploadCustomCover = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const { dataUrl } = await compressImageFile(file, { maxDimension: 1400, quality: 0.82 });
+      updateModule(activeModule.id, { coverTheme: 'custom', coverCustomUrl: dataUrl });
+      setCoverPickerOpen(false);
+    } catch {
+      // ignore invalid image
+    }
+  };
 
   return (
     <div className="flex-grow flex flex-col overflow-hidden rounded-xl border border-[#8b6914]/25 bg-[#f7efe0]/70 shadow-sm">
       <section className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-5">
         <div className="w-full flex flex-col gap-4">
-          {/* Compact full-width Module header */}
-          <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl p-3.5 md:p-4 shadow-sm">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+          {/* Illustrated Campaign Banner Header */}
+          <div className="ornate-frame relative rounded-2xl overflow-hidden border-2 border-[#8b6914]/55 shadow-lg bg-[#1c120a] min-h-[146px] flex flex-col justify-end">
+            <img
+              src={activeCoverSrc}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover object-center opacity-70"
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background: 'linear-gradient(180deg, rgba(20,12,7,0.35) 0%, rgba(20,12,7,0.68) 52%, rgba(20,12,7,0.94) 100%)',
+              }}
+            />
+
+            {/* Top-right cover picker button */}
+            <div className="absolute top-3 right-3 z-20">
+              <button
+                type="button"
+                onClick={() => setCoverPickerOpen(v => !v)}
+                title="Cambiar ilustración de portada del módulo"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#140d07]/80 hover:bg-[#2c1a0e] border border-[#d4a84b]/55 text-[#f2d08b] text-[10.5px] font-bold backdrop-blur-md transition-colors shadow"
+              >
+                <i className="ph-bold ph-image text-xs"></i>
+                <span>Portada</span>
+              </button>
+
+              {coverPickerOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-[#18100a]/98 border-2 border-[#d4a84b]/65 shadow-2xl p-2 z-30 backdrop-blur-md space-y-2">
+                  <div className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b] px-1">
+                    Elegir portada de campaña
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {COVER_PRESETS.map(preset => {
+                      const selected = (activeModule.coverTheme || 'tavern') === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            updateModule(activeModule.id, { coverTheme: preset.id });
+                            setCoverPickerOpen(false);
+                          }}
+                          className={`relative rounded-lg overflow-hidden border-2 h-14 text-left transition-all ${
+                            selected ? 'border-[#f59e0b] ring-1 ring-[#fde68a]' : 'border-[#8b6914]/40 hover:border-[#d4a84b]'
+                          }`}
+                        >
+                          <img src={preset.src} alt={preset.label} className="w-full h-full object-cover" />
+                          <span className="absolute inset-x-0 bottom-0 px-1.5 py-0.5 bg-black/70 text-[9px] font-bold text-[#f2e0b6] truncate">
+                            {preset.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => coverFileInputRef.current?.click()}
+                    className="w-full py-1.5 px-2 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#d4a84b]/45 text-[#f2d08b] text-[10.5px] font-bold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <i className="ph-bold ph-upload-simple text-xs"></i>
+                    <span>Subir imagen propia…</span>
+                  </button>
+                  <input
+                    ref={coverFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleUploadCustomCover}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="relative z-10 p-4 md:p-5 flex flex-col md:flex-row md:items-end justify-between gap-3">
+              <div className="flex-1 min-w-0 flex flex-col gap-2">
                 <input
                   type="text"
                   value={activeModule.name}
                   onChange={e => updateModule(activeModule.id, { name: e.target.value })}
                   placeholder="Nombre del módulo (ej. La Mina Perdida de Phandelver)..."
-                  className="font-cinzel font-bold text-xl text-[#2c1a0e] bg-transparent border-b border-[#8b6914]/35 focus:outline-none focus:border-[#d4a84b] pb-0.5 w-full"
+                  className="font-cinzel font-bold text-xl md:text-2xl text-[#f7ebd2] placeholder-[#c9a96e]/70 bg-transparent border-b border-[#d4a84b]/40 focus:outline-none focus:border-[#f2d08b] pb-0.5 w-full drop-shadow"
                 />
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#6b4c2a]">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#e8d5b0]">
                   {(activeModule.players || []).length === 0 ? (
                     <button
                       type="button"
                       onClick={() => setActiveSubTab('players')}
-                      className="inline-flex items-center gap-1.5 text-[11px] text-[#8b6914] hover:underline"
+                      className="inline-flex items-center gap-1.5 text-[11px] text-[#f2d08b] hover:underline"
                     >
                       <i className="ph-bold ph-users-three"></i>
                       <span>Sin jugadores asignados (clic para añadir grupo)</span>
@@ -177,7 +277,7 @@ export default function ModulesManager({
                         return (
                           <span
                             key={p.id}
-                            className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-[#faf4e8] border border-[#8b6914]/30 group-hover:border-[#8b6914]/60 transition-colors"
+                            className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full bg-[#1a1109]/80 border border-[#d4a84b]/45 group-hover:border-[#f2d08b] transition-colors backdrop-blur-sm"
                           >
                             {combatMatch?.token ? (
                               <TokenAvatar
@@ -193,11 +293,11 @@ export default function ModulesManager({
                                 {initials}
                               </span>
                             )}
-                            <span className="text-[11px] font-semibold text-[#2c1a0e] leading-none">
+                            <span className="text-[11px] font-semibold text-[#f2e0b6] leading-none">
                               {p.name}
                             </span>
                             {p.playerName && (
-                              <span className="text-[10px] text-[#6b4c2a] leading-none">
+                              <span className="text-[10px] text-[#c9a96e] leading-none">
                                 ({p.playerName})
                               </span>
                             )}
@@ -224,17 +324,17 @@ export default function ModulesManager({
                       key={tab.id}
                       type="button"
                       onClick={() => setActiveSubTab(tab.id)}
-                      className={`flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg transition-colors border ${
+                      className={`flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-lg transition-colors border backdrop-blur-sm ${
                         active
-                          ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/60 shadow-sm'
-                          : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+                          ? 'bg-[#d4a84b] text-[#1a0e05] border-[#fde68a] shadow-md'
+                          : 'bg-[#1a1109]/75 text-[#f2e0b6] border-[#d4a84b]/40 hover:bg-[#2c1a0e]/90'
                       }`}
                     >
                       <i className={`ph-bold ${tab.icon} text-sm`}></i>
                       <span>{tab.label}</span>
                       <span
                         className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                          active ? 'bg-[#d4a84b]/25 text-[#f2e0b6]' : 'bg-[#8b6914]/15 text-[#6b4c2a]'
+                          active ? 'bg-[#1a0e05]/20 text-[#1a0e05]' : 'bg-[#d4a84b]/20 text-[#f2d08b]'
                         }`}
                       >
                         {count}

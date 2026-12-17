@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { diceIcons, combatIcons } from '../icons/index.js';
 import { useDistanceUnit } from '../utils/distanceUnits.js';
 import { useAutoDice } from '../utils/dice.js';
+import SettingsModal from './SettingsModal.jsx';
 
 export default function Header({
   round,
@@ -27,9 +28,11 @@ export default function Header({
   redoLabel = '',
   onUndo = null,
   onRedo = null,
+  onOpenCommandPalette = null,
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
-  const [distanceUnit, , toggleDistanceUnit] = useDistanceUnit();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [distanceUnit, setDistanceUnit] = useDistanceUnit();
   const [autoDice, , toggleAutoDice] = useAutoDice();
 
   useEffect(() => {
@@ -58,12 +61,11 @@ export default function Header({
             {onViewChange && (
               <div className="flex items-center gap-0.5 sm:gap-1 bg-[#1c1109]/75 border border-[#d4a84b]/35 rounded-xl p-1 shadow-inner">
                 {[
-                  { id: 'modules', label: 'Módulos', icon: 'ph-books',              title: 'Inicio · Módulos, sesiones, personajes y recursos' },
-                  { id: 'map',     label: 'VTT',     icon: 'ph-map-trifold',        title: 'Tablero Táctico Interactivo VTT (atajo: M)', live: tacticalMapLive },
-                  { id: 'npcs',    label: 'PNJs',    icon: 'ph-users',              title: 'Gestión de PNJs' },
-                  { id: 'combat',  label: 'Ajustes', icon: 'ph-sliders-horizontal', title: 'Ajustes, sesión online e importar/exportar (atajo: M alterna con VTT)' },
+                  { id: 'modules', label: 'Módulos',      icon: 'ph-books',       title: 'Inicio · Módulos, sesiones, personajes y recursos' },
+                  { id: 'map',     label: 'VTT',          icon: 'ph-map-trifold', title: 'Tablero Táctico Interactivo VTT', live: tacticalMapLive },
+                  { id: 'combat',  label: 'Herramientas', icon: 'ph-toolbox',     title: 'Herramientas del DM: PNJs, tienda, peanas, música y sesión online' },
                 ].map(v => {
-                  const isActive = activeView === v.id;
+                  const isActive = activeView === v.id || (v.id === 'combat' && activeView === 'npcs');
                   return (
                     <button
                       key={v.id}
@@ -249,52 +251,46 @@ export default function Header({
             </button>
           )}
 
-          {/* Global Auto-Dice toggle (ON / OFF) */}
-          <button
-            type="button"
-            onClick={toggleAutoDice}
-            title={autoDice
-              ? 'Tirada automática de dados: ACTIVADA — clic para desactivar en toda la app (modo dados físicos / manual)'
-              : 'Tirada automática de dados: DESACTIVADA — clic para activar en toda la app'}
-            aria-label={autoDice ? 'Desactivar tirada automática de dados' : 'Activar tirada automática de dados'}
-            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-colors shadow-sm ${
-              autoDice
-                ? 'bg-[#5c3317]/45 hover:bg-[#5c3317] border-[#d4a84b]/45 text-[#f2d08b]'
-                : 'bg-[#2c1a0e]/70 hover:bg-[#3d2512] border-[#8b6914]/30 text-[#a08060]'
-            }`}
-          >
-            <i className="ph-bold ph-dice-five text-sm"></i>
-            <span className="hidden lg:inline font-mono text-[10px] font-black">{autoDice ? 'ON' : 'OFF'}</span>
-          </button>
-
-          {/* Distance unit toggle (ft / m) */}
-          <button
-            type="button"
-            onClick={toggleDistanceUnit}
-            title={distanceUnit === 'ft'
-              ? 'Mostrando distancias en pies (ft · 5 ft = 1,5 m) — clic para cambiar a metros'
-              : 'Mostrando distancias en metros (m · 1,5 m = 5 ft) — clic para cambiar a pies (ft)'}
-            aria-label="Cambiar unidad de distancia entre pies y metros"
-            className="flex items-center justify-center px-2 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2d08b] font-mono text-[11px] font-black tracking-tight transition-colors shadow-sm min-w-[2.2rem]"
-          >
-            {distanceUnit}
-          </button>
-
-          {/* Theme toggle (Pergamino / Grimorio Oscuro) */}
-          {onToggleTheme && (
+          {/* Quick global Command Palette button (Ctrl+K) */}
+          {onOpenCommandPalette && (
             <button
               type="button"
-              onClick={onToggleTheme}
-              title={isDark ? 'Cambiar a tema Pergamino (claro)' : 'Cambiar a tema Grimorio Oscuro'}
-              aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-              className="flex items-center justify-center p-2 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[#f2d08b] transition-colors shadow-sm"
+              onClick={onOpenCommandPalette}
+              title="Buscador rápido global: mapas, PJs, PNJs, música y herramientas (Ctrl+K)"
+              aria-label="Abrir buscador rápido"
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e]/80 hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#c9a96e] hover:text-[#f2e0b6] transition-colors shadow-sm text-xs font-bold"
             >
-              <i className={`ph-bold ${isDark ? 'ph-sun' : 'ph-moon-stars'} text-base`} />
+              <i className="ph-bold ph-magnifying-glass text-sm" />
+              <kbd className="hidden lg:inline font-mono text-[9.5px] opacity-80">Ctrl+K</kbd>
             </button>
           )}
 
+          {/* Unified Settings button (opens SettingsModal: theme, units, dice, backup, shortcuts) */}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Ajustes generales (tema Día/Noche, pies/metros, dados, backup y atajos)"
+            aria-label="Abrir ajustes generales"
+            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/40 text-[#f2d08b] transition-colors shadow-sm text-xs font-bold"
+          >
+            <i className="ph-bold ph-gear-six text-base" />
+            <span className="hidden lg:inline">Ajustes</span>
+          </button>
+
         </div>
       </div>
+
+      {settingsOpen && (
+        <SettingsModal
+          isDark={isDark}
+          onToggleTheme={onToggleTheme}
+          distanceUnit={distanceUnit}
+          onSetDistanceUnit={setDistanceUnit}
+          autoDice={autoDice}
+          onToggleAutoDice={toggleAutoDice}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </header>
   );
 }

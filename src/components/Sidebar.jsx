@@ -104,6 +104,7 @@ export default function Sidebar({
   onOpenShop,
   onOpenMusic,
   onOpenTokenPrint,
+  onOpenNpcs,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showCharCreator,   setShowCharCreator]   = useState(false);
@@ -615,35 +616,6 @@ export default function Sidebar({
                     <i className="ph-bold ph-file-xls text-base"></i>
                     Importar / Exportar (Módulo, Excel, JSON e IA)
                   </button>
-
-                  <div className="pt-2 border-t border-[#8b6914]/25">
-                    <div className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a] mb-2 flex items-center gap-1.5">
-                      <i className="ph-bold ph-floppy-disk text-xs"></i>
-                      Respaldo Completo de la App
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        disabled={backupBusy}
-                        onClick={handleExportFullBackup}
-                        title="Exportar TODO (criaturas, módulos, mapas, muros, niebla, NPCs, sesiones, homebrew e imágenes)"
-                        className="util-btn util-btn-export justify-center disabled:opacity-50"
-                      >
-                        <i className="ph-bold ph-download-simple text-sm"></i>
-                        Exportar Todo
-                      </button>
-                      <button
-                        type="button"
-                        disabled={backupBusy}
-                        onClick={() => fullBackupInputRef.current?.click()}
-                        title="Importar un respaldo completo sin pisar tu conexión de Spotify"
-                        className="util-btn util-btn-sort justify-center disabled:opacity-50"
-                      >
-                        <i className="ph-bold ph-upload-simple text-sm"></i>
-                        Restaurar Todo
-                      </button>
-                    </div>
-                  </div>
                 </div>
               </div>
 
@@ -677,7 +649,7 @@ export default function Sidebar({
               </div>
 
               {/* Dedicated Tools section */}
-              {onOpenTokenPrint && (
+              {(onOpenTokenPrint || onOpenNpcs) && (
                 <div className="sidebar-panel rounded-xl overflow-hidden">
                   <div className="sidebar-panel-header px-4 py-3">
                     <div className="sidebar-chapter-heading">
@@ -686,19 +658,34 @@ export default function Sidebar({
                     </div>
                   </div>
                   <div className="p-4 flex flex-col gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenTokenPrint()}
-                      className="util-btn util-btn-export w-full justify-between"
-                    >
-                      <span className="flex items-center gap-2">
-                        <i className="ph-bold ph-printer text-base text-[#4ade80]"></i>
-                        <span>Impresor de Peanas (escala 1:1)</span>
-                      </span>
-                      <span className="text-[10px] opacity-75">Carta / A4</span>
-                    </button>
+                    {onOpenNpcs && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenNpcs()}
+                        className="util-btn util-btn-sort w-full justify-between"
+                      >
+                        <span className="flex items-center gap-2">
+                          <i className="ph-bold ph-users text-base text-[#8b6914]"></i>
+                          <span>Generador y Roster de PNJs</span>
+                        </span>
+                        <span className="text-[10px] opacity-75">Nombres · Actitudes</span>
+                      </button>
+                    )}
+                    {onOpenTokenPrint && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTokenPrint()}
+                        className="util-btn util-btn-export w-full justify-between"
+                      >
+                        <span className="flex items-center gap-2">
+                          <i className="ph-bold ph-printer text-base text-[#4ade80]"></i>
+                          <span>Impresor de Peanas (escala 1:1)</span>
+                        </span>
+                        <span className="text-[10px] opacity-75">Carta / A4</span>
+                      </button>
+                    )}
                     <p className="text-[11px] text-[#6b4c2a]">
-                      Genera planillas listas para imprimir y recortar las peanas de tus personajes y monstruos a tamaño real de cuadrícula.
+                      Crea y gestiona PNJs con generador de nombres o genera planillas listas para imprimir y recortar tus peanas a tamaño real.
                     </p>
                   </div>
                 </div>
@@ -798,40 +785,18 @@ export default function Sidebar({
                       Música / Spotify
                     </button>
                   )}
+                  {onOpenNpcs && (
+                    <button onClick={() => onOpenNpcs()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-users text-base text-[#8b6914]"></i>
+                      Generador de PNJs
+                    </button>
+                  )}
                   {onOpenTokenPrint && (
                     <button onClick={() => onOpenTokenPrint()} className="util-btn util-btn-sort">
                       <i className="ph-bold ph-printer text-base text-[#1a5c2a]"></i>
                       Imprimir Peanas (1:1)
                     </button>
                   )}
-                  <div className="pt-1.5 mt-1 border-t border-[#8b6914]/25">
-                    <div className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a] mb-1.5 flex items-center gap-1">
-                      <i className="ph-bold ph-floppy-disk text-xs"></i>
-                      Respaldo Completo
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        disabled={backupBusy}
-                        onClick={handleExportFullBackup}
-                        title="Exportar TODO (criaturas, módulos, mapas, muros, niebla, NPCs, sesiones, homebrew e imágenes)"
-                        className="util-btn util-btn-export !px-2 !py-1.5 !text-[11px] justify-center disabled:opacity-50"
-                      >
-                        <i className="ph-bold ph-download-simple text-sm"></i>
-                        Exportar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={backupBusy}
-                        onClick={() => fullBackupInputRef.current?.click()}
-                        title="Importar un respaldo completo sin pisar tu conexión de Spotify"
-                        className="util-btn util-btn-sort !px-2 !py-1.5 !text-[11px] justify-center disabled:opacity-50"
-                      >
-                        <i className="ph-bold ph-upload-simple text-sm"></i>
-                        Importar
-                      </button>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>

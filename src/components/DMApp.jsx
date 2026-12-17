@@ -7,6 +7,7 @@ import ConcentrationModal from './ConcentrationModal.jsx';
 import ActionToast from './ActionToast.jsx';
 import DiceTray from './DiceTray.jsx';
 import Header from './Header.jsx';
+import CommandPaletteModal from './CommandPaletteModal.jsx';
 import Sidebar from './Sidebar.jsx';
 import CombatList from './CombatList.jsx';
 import { DMRequestsInboxModal } from './PlayerRequestModal.jsx';
@@ -54,6 +55,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [playerSheetCreatureId, setPlayerSheetCreatureId] = useState(null);
   const [playerSheetTab, setPlayerSheetTab] = useState('combate');
 
@@ -74,20 +76,21 @@ export default function DMApp({ isDark, onToggleTheme }) {
     setActiveView(nextView);
   }, []);
 
-  // Global shortcut 'M' to toggle instantaneously between Combat and Tactical Map
+  // Global shortcuts: Ctrl+K (Command Palette) & 'M' (jump to VTT from other tabs; inside VTT, 'M' toggles Structure tree)
   useEffect(() => {
     const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen(v => !v);
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
-      if (e.key.toLowerCase() === 'm') {
+      if (e.key.toLowerCase() === 'm' && activeView !== 'map') {
         e.preventDefault();
-        if (activeView === 'map') {
-          setActiveView('combat');
-        } else {
-          setTacticalMapMounted(true);
-          setActiveView('map');
-        }
+        setTacticalMapMounted(true);
+        setActiveView('map');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -548,6 +551,22 @@ export default function DMApp({ isDark, onToggleTheme }) {
         </Suspense>
       )}
 
+      {commandPaletteOpen && (
+        <CommandPaletteModal
+          creatures={combat.creatures}
+          onSelectView={handleViewChange}
+          onOpenMap={(mapId) => openTacticalMap({ mapId })}
+          onOpenCreature={(cid) => {
+            setPlayerSheetCreatureId(cid);
+            setPlayerSheetTab('combate');
+          }}
+          onOpenShop={() => setShopState({ open: true, attitude: 2, merchantName: '' })}
+          onOpenTokenPrint={() => setTokenPrintOpen(true)}
+          onToggleMusic={() => setMusicOpen(v => !v)}
+          onClose={() => setCommandPaletteOpen(false)}
+        />
+      )}
+
       {tokenPrintOpen && (
         <Suspense fallback={null}>
           <TokenPrintModal
@@ -739,6 +758,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
         redoLabel={combat.redoLabel}
         onUndo={combat.undo}
         onRedo={combat.redo}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
       <main
@@ -773,6 +793,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onOpenShop={() => openShop(2, '')}
             onOpenMusic={() => setMusicOpen(v => !v)}
             onOpenTokenPrint={() => setTokenPrintOpen(true)}
+            onOpenNpcs={() => setActiveView('npcs')}
           />
         )}
         {activeView === 'npcs' && (
@@ -780,6 +801,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             <NPCTracker
               onSendToCombat={handleSendNpcToCombat}
               onOpenShop={(attitude, merchantName) => openShop(attitude, merchantName)}
+              onBackToTools={() => setActiveView('combat')}
             />
           </Suspense>
         )}

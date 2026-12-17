@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import OrnamentalEmblem from './OrnamentalEmblem.jsx';
 import { generateId } from '../utils/index.jsx';
 import {
   CLUE_CATEGORIES,
@@ -666,8 +667,8 @@ export default function CreatureJournalTab({
 
         {/* Entries body */}
         {filteredEntries.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#8b6914]/40 bg-[#faf4e8]/50 p-5 text-center space-y-1.5">
-            <i className="ph-bold ph-book-bookmark text-2xl text-[#8b6914]/55"></i>
+          <div className="rounded-xl border border-dashed border-[#8b6914]/40 bg-[#faf4e8]/50 p-6 text-center space-y-2">
+            <OrnamentalEmblem kind="scroll" size={56} className="opacity-80" />
             <p className="text-xs font-semibold text-[#5c3317]">
               {visibleEntries.length === 0
                 ? 'Aún no hay pistas registradas en el diario.'

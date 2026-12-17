@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { generateId } from '../utils/index.jsx';
 import { NPC_NAMES, RACE_LIST } from '../data/npcNames.js';
 import TokenAvatar from './TokenAvatar.jsx';
+import OrnamentalEmblem from './OrnamentalEmblem.jsx';
 
 const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 
@@ -45,7 +46,7 @@ function rollName(raceSlug, gender) {
   return first + surname;
 }
 
-export default function NPCTracker({ onSendToCombat = null, onOpenShop = null }) {
+export default function NPCTracker({ onSendToCombat = null, onOpenShop = null, onBackToTools = null }) {
   const [npcs, setNpcs] = useState(() => {
     try { return JSON.parse(localStorage.getItem('dndTracker_NPCs') || '[]'); } catch { return []; }
   });
@@ -244,12 +245,24 @@ export default function NPCTracker({ onSendToCombat = null, onOpenShop = null })
         {/* ── NPC Tracker Header ───────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <h2 className="font-cinzel font-bold text-xl text-[#2c1a0e] flex items-center gap-2">
-              Tracker de PNJs
-              <span className="text-xs font-sans font-bold px-2 py-0.5 rounded-full bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/25">
-                {npcs.length}
-              </span>
-            </h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              {onBackToTools && (
+                <button
+                  type="button"
+                  onClick={onBackToTools}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#e8d4a8] hover:bg-[#dcc38f] border border-[#8b6914]/35 text-[11px] font-bold text-[#5c3317] transition-colors"
+                >
+                  <i className="ph-bold ph-arrow-left text-xs"></i>
+                  <span>Herramientas</span>
+                </button>
+              )}
+              <h2 className="font-cinzel font-bold text-xl text-[#2c1a0e] flex items-center gap-2">
+                Generador y Tracker de PNJs
+                <span className="text-xs font-sans font-bold px-2 py-0.5 rounded-full bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/25">
+                  {npcs.length}
+                </span>
+              </h2>
+            </div>
             <p className="text-[11px] text-[#8b6914] mt-0.5">
               Gestiona personajes no jugadores, peanas, actitudes, comercios y envíalos al combate.
             </p>
@@ -323,10 +336,10 @@ export default function NPCTracker({ onSendToCombat = null, onOpenShop = null })
 
         {/* ── NPC list ─────────────────────────────────────────────── */}
         {npcs.length === 0 ? (
-          <div className="text-center py-20 text-[#8b6914]">
-            <i className="ph-bold ph-users text-5xl mb-4 block opacity-30"></i>
+          <div className="text-center py-16 text-[#8b6914] space-y-2">
+            <OrnamentalEmblem kind="lantern" size={72} className="opacity-80" />
             <p className="text-sm font-cinzel font-bold">Sin PNJs registrados</p>
-            <p className="text-xs mt-1 opacity-70">Haz clic en &quot;Nuevo PNJ&quot; o usa el Generador de Nombres para comenzar.</p>
+            <p className="text-xs opacity-70">Haz clic en &quot;Nuevo PNJ&quot; o usa el Generador de Nombres para comenzar.</p>
           </div>
         ) : filteredNpcs.length === 0 ? (
           <div className="text-center py-12 text-[#8b6914] bg-[#f0e6cc]/60 border border-dashed border-[#8b6914]/30 rounded-xl">
