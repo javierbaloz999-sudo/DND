@@ -1500,7 +1500,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     URL.revokeObjectURL(url);
   };
 
-  const importEncounterCreatures = (importedList, { mode = 'append', round: nextRound = 1, turnIndex: nextTurn = -1 } = {}) => {
+  const importEncounterCreatures = (importedList, { mode = 'append', round: nextRound = 1, turnIndex: nextTurn = -1, onCreatedIds = null } = {}) => {
     if (!Array.isArray(importedList) || importedList.length === 0) return 0;
 
     // Preserve pre-existing groups when restoring a JSON backup (remap groupId to avoid collisions on append)
@@ -1578,6 +1578,9 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       });
     }
 
+    if (typeof onCreatedIds === 'function') {
+      onCreatedIds(expanded.map(e => e.id));
+    }
     return expanded.length;
   };
 

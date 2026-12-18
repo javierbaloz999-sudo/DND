@@ -77,6 +77,7 @@ import {
 } from './vtt/VttPartyNavigation.jsx';
 import VttSceneTreeView from './vtt/VttSceneTreeView.jsx';
 import { loadMusicMoods, loadSpotifyAuth, playSpotifyUri } from '../utils/spotifyService.js';
+import { useFactions } from '../utils/factions.js';
 import ResourceShareBar from './modules/ResourceShareBar.jsx';
 import QuickGiveItemModal from './modules/QuickGiveItemModal.jsx';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
@@ -259,6 +260,7 @@ function loadAllModuleMaps() {
             imageId: res.localImageId || res.imageId || null,
             imageUrl: res.imageUrl || '',
             mapConfig: res.mapConfig || null,
+            pinnedToModule: Boolean(res.pinnedToModule),
           });
         }
       }
@@ -511,6 +513,7 @@ export default function TacticalMapModal({
   const [partyOverviewOpen, setPartyOverviewOpen] = useState(false);
   const [mapJournalIds, setMapJournalIds] = useState(() => new Set(loadMapJournalEntries().map(e => e.id)));
   const knownQuests = useMemo(() => collectKnownQuests(creatures), [creatures, mapJournalIds]);
+  const { factions, addFaction, updateFaction, removeFaction, getFactionById } = useFactions();
 
   const playerCreatures = useMemo(
     () => (creatures || []).filter(c => c?.type === 'player'),
@@ -1460,11 +1463,75 @@ export default function TacticalMapModal({
     const ids = new Set();
     if (!selectedModuleSession) return ids;
     (selectedModuleSession.linkedResourceIds || []).forEach(id => ids.add(id));
-    (selectedModuleSession.blocks || []).forEach(b => {
+    (selectedModuleSession.scenes || selectedModuleSession.blocks || []).forEach(b => {
       (b.resourceIds || []).forEach(id => ids.add(id));
     });
     return ids;
   }, [selectedModuleSession]);
+
+  const handleToggleMapRecurring = useCallback((mapId) => {
+    if (!mapId) return;
+    try {
+      const raw = localStorage.getItem(MODULES_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      const isArr = Array.isArray(parsed);
+      const list = isArr ? parsed : (parsed?.modules || []);
+      let changed = false;
+      const nextList = list.map(mod => ({
+        ...mod,
+        resources: (mod?.resources || []).map(res => {
+          if (res?.id !== mapId) return res;
+          changed = true;
+          return { ...res, pinnedToModule: !res.pinnedToModule };
+        }),
+      }));
+      if (!changed) return;
+      localStorage.setItem(MODULES_STORAGE_KEY, JSON.stringify(isArr ? nextList : { ...parsed, modules: nextList }));
+      window.dispatchEvent(new Event('dnd-modules-updated'));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleToggleBlockCreature = useCallback((creatureId) => {
+    if (!creatureId || !activeModuleSnap?.id || !selectedModuleSession?.id || !activeSceneBlock?.id) return;
+    try {
+      const raw = localStorage.getItem(MODULES_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      const isArr = Array.isArray(parsed);
+      const list = isArr ? parsed : (parsed?.modules || []);
+      let changed = false;
+      const nextList = list.map(mod => {
+        if (mod?.id !== activeModuleSnap.id) return mod;
+        return {
+          ...mod,
+          sessions: (mod.sessions || []).map(ses => {
+            if (ses?.id !== selectedModuleSession.id) return ses;
+            return {
+              ...ses,
+              scenes: (ses.scenes || []).map(sc => {
+                if (sc?.id !== activeSceneBlock.id) return sc;
+                changed = true;
+                const cur = sc.creatureIds || [];
+                const exists = cur.includes(creatureId);
+                return {
+                  ...sc,
+                  creatureIds: exists ? cur.filter(id => id !== creatureId) : [...cur, creatureId],
+                };
+              }),
+            };
+          }),
+        };
+      });
+      if (!changed) return;
+      localStorage.setItem(MODULES_STORAGE_KEY, JSON.stringify(isArr ? nextList : { ...parsed, modules: nextList }));
+      window.dispatchEvent(new Event('dnd-modules-updated'));
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeModuleSnap?.id, selectedModuleSession?.id, activeSceneBlock?.id]);
 
   const visibleMaps = useMemo(() => {
     if (!selectedModuleSession) return allMaps;
@@ -2326,16 +2393,22 @@ export default function TacticalMapModal({
     if (selectedCreatureId === creatureId) setSelectedCreatureId(null);
     if (combatDrawerId === creatureId) setCombatDrawerId(null);
 
-    // For non-players (enemies, bosses, NPCs): remove from active combat so they don't clutter the tracker
-    // (Module NPCs remain safely in their Module roster and simply return to "Sin desplegar").
-    // If the creature is still placed on another map/scene, only remove it from combat (inCombat: false).
+    // Keep players & NPCs (neutral) intact in the roster/module when removed from a map —
+    // only take NPCs out of active combat turn order if not placed elsewhere.
+    // For enemies/bosses: preserve them if they are linked to any scene of the active module;
+    // otherwise remove generic ad-hoc enemies from active combat cleanly.
     const target = creatures.find(c => c.id === creatureId);
     if (target && target.type !== 'player') {
       const placedElsewhere = Object.entries(boardsStore || {}).some(
         ([mapId, mapPlacements]) => mapId !== activeMap?.id && Boolean(mapPlacements?.[creatureId])
       );
-      if (placedElsewhere) {
-        combatActions?.onUpdate?.(creatureId, { inCombat: false });
+      const linkedInAnyScene = (activeModuleSnap?.sessions || []).some(ses =>
+        (ses?.scenes || []).some(sc => (sc?.creatureIds || []).includes(creatureId))
+      );
+      if (target.type === 'neutral' || placedElsewhere || linkedInAnyScene) {
+        if (!placedElsewhere) {
+          combatActions?.onUpdate?.(creatureId, { inCombat: false });
+        }
       } else {
         combatActions?.onRemoveCreature?.(creatureId);
       }
@@ -5862,6 +5935,8 @@ export default function TacticalMapModal({
                   const isDead = (c.currentHp ?? 1) <= 0;
                   const hpPct = Math.max(0, Math.min(100, ((c.currentHp || 0) / Math.max(c.maxHp || 1, 1)) * 100));
                   const style = TYPE_RING[c.type] || TYPE_RING.neutral;
+                  const faction = getFactionById(c.factionId);
+                  const borderColor = isSelected ? '#facc15' : (faction?.color || style.border);
 
                   return (
                     <div
@@ -5886,8 +5961,8 @@ export default function TacticalMapModal({
                       }}
                       title={
                         playerPreview && c.type !== 'player'
-                          ? c.name
-                          : `${c.name} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`
+                          ? `${c.name}${faction ? ` · ${faction.name}` : ''}`
+                          : `${c.name}${faction ? ` · ${faction.name}` : ''} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`
                       }
                       className="group cursor-grab active:cursor-grabbing"
                     >
@@ -5905,7 +5980,8 @@ export default function TacticalMapModal({
                       <div
                         className="w-full h-full rounded-full overflow-hidden flex items-center justify-center relative shadow-lg"
                         style={{
-                          border: `${isSelected ? 3 : 2.5}px ${entry.hidden ? 'dashed' : 'solid'} ${isSelected ? '#facc15' : style.border}`,
+                          border: `${isSelected ? 3 : faction ? 3 : 2.5}px ${entry.hidden ? 'dashed' : 'solid'} ${borderColor}`,
+                          boxShadow: faction && !isSelected ? `0 0 0 2px ${faction.color}66, 0 3px 10px rgba(0,0,0,0.55)` : undefined,
                           backgroundColor: style.bg,
                           filter: isDead ? 'grayscale(0.95) brightness(0.65)' : undefined,
                         }}
@@ -7068,6 +7144,12 @@ export default function TacticalMapModal({
                 onSelectAreaTool={(nextTool) => setTool(nextTool)}
                 onStartCombatFromMap={combatActions?.onStartCombatFromMap ? handleRollNonPlayerInitiatives : null}
                 onSwitchToLegacyView={() => setRightTab('groups')}
+                factions={factions}
+                onAddFaction={addFaction}
+                onUpdateFaction={updateFaction}
+                onRemoveFaction={removeFaction}
+                onSetCreatureFaction={(cid, factionId) => combatActions?.onUpdate?.(cid, { factionId: factionId || null })}
+                onToggleBlockCreature={activeSceneBlock ? handleToggleBlockCreature : null}
               />
             )}
 
@@ -7076,6 +7158,7 @@ export default function TacticalMapModal({
               <VttScenesTab
                 allMaps={visibleMaps}
                 allModuleMaps={allMaps}
+                groupedMaps={groupedMaps}
                 selectedMapId={activeMap?.id || null}
                 liveMapId={tacticalBoard?.active ? tacticalBoard?.mapId : null}
                 sessionActive={sessionActive}
@@ -7088,6 +7171,7 @@ export default function TacticalMapModal({
                 placements={placements}
                 onSelectDmMap={(id) => setSelectedMapId(id)}
                 onTogglePlayersMap={handleTogglePlayersMap}
+                onToggleMapRecurring={handleToggleMapRecurring}
                 onActivateSceneBlock={handleActivateSceneBlock}
                 onLaunchFullSceneBlock={handleLaunchFullSceneBlock}
                 onProjectSceneBlock={handleProjectSceneBlock}

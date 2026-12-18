@@ -1,8 +1,12 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { generateId } from '../../utils/index.jsx';
 import { getLocalImage, getLocalImagesMap } from '../../utils/moduleImageStore.js';
 import { loadMusicMoods } from '../../utils/spotifyService.js';
 import TokenAvatar from '../TokenAvatar.jsx';
+import { useFactions, FACTION_COLORS } from '../../utils/factions.js';
+import { FACET_ICON_PRESETS } from '../CustomMechanicsPanel.jsx';
+
+const TokenEditorModal = lazy(() => import('../TokenEditorModal.jsx'));
 import ResourceShareBar from './ResourceShareBar.jsx';
 import SessionResourceAddModal from './SessionResourceAddModal.jsx';
 import QuickGiveItemModal from './QuickGiveItemModal.jsx';
@@ -115,7 +119,19 @@ export default function ModuleSessionsPanel({
   };
 
   // Left palette state (VTT Tokens-style accordions)
+  const { factions, addFaction, updateFaction, removeFaction, getFactionById } = useFactions();
   const [paletteTab, setPaletteTab] = useState('resources'); // 'resources' | 'creatures'
+  const [charGroupMode, setCharGroupMode] = useState(() => (factions.length > 0 ? 'faction' : 'role')); // 'faction' | 'role'
+  const [openFactionAccordions, setOpenFactionAccordions] = useState({});
+  const [dragOverFactionId, setDragOverFactionId] = useState(null);
+  const [factionFormMode, setFactionFormMode] = useState(null); // null | 'new' | factionId
+  const [facDraftName, setFacDraftName] = useState('');
+  const [facDraftColor, setFacDraftColor] = useState(FACTION_COLORS[0].hex);
+  const [facDraftIcon, setFacDraftIcon] = useState('ph-flag-banner');
+  const [facDraftImage, setFacDraftImage] = useState('');
+  const [facDraftFrame, setFacDraftFrame] = useState('gold');
+  const [facDraftMode, setFacDraftMode] = useState('circle');
+  const [facImageEditorOpen, setFacImageEditorOpen] = useState(false);
   const [paletteSearch, setPaletteSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [openResAccordions, setOpenResAccordions] = useState({
@@ -331,6 +347,10 @@ export default function ModuleSessionsPanel({
   const toggleAllAccordions = (open) => {
     if (paletteTab === 'resources') {
       setOpenResAccordions({ map: open, description: open, item: open, monster: open, encounter: open });
+    } else if (charGroupMode === 'faction') {
+      const next = { unassigned: open };
+      factions.forEach(f => { next[f.id] = open; });
+      setOpenFactionAccordions(next);
     } else {
       setOpenCharAccordions({ neutral: open, enemy: open, boss: open });
     }
@@ -427,7 +447,87 @@ export default function ModuleSessionsPanel({
 
   const handleDragStart = (e, kind, id) => {
     e.dataTransfer.setData('application/json', JSON.stringify({ kind, id }));
-    e.dataTransfer.effectAllowed = 'copy';
+    e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const openNewFactionForm = () => {
+    const nextColor = FACTION_COLORS[factions.length % FACTION_COLORS.length]?.hex || FACTION_COLORS[0].hex;
+    setFactionFormMode('new');
+    setFacDraftName('');
+    setFacDraftColor(nextColor);
+    setFacDraftIcon('ph-flag-banner');
+    setFacDraftImage('');
+    setFacDraftFrame('gold');
+    setFacDraftMode('circle');
+    setCharGroupMode('faction');
+  };
+
+  const openEditFactionForm = (fac) => {
+    if (!fac) return;
+    setFactionFormMode(fac.id);
+    setFacDraftName(fac.name || '');
+    setFacDraftColor(fac.color || FACTION_COLORS[0].hex);
+    setFacDraftIcon(fac.icon || 'ph-flag-banner');
+    setFacDraftImage(fac.iconImage || '');
+    setFacDraftFrame(fac.iconFrame || 'gold');
+    setFacDraftMode(fac.iconMode || 'circle');
+  };
+
+  const handleSaveFactionForm = (e) => {
+    e.preventDefault();
+    const clean = facDraftName.trim();
+    if (!clean) return;
+    if (factionFormMode === 'new') {
+      const created = addFaction({
+        name: clean,
+        color: facDraftColor,
+        icon: facDraftIcon,
+        iconImage: facDraftImage,
+        iconFrame: facDraftFrame,
+        iconMode: facDraftMode,
+      });
+      if (created) {
+        setOpenFactionAccordions(prev => ({ ...prev, [created.id]: true }));
+        showToast(`Facción "${created.name}" creada — arrastra PNJs sobre ella`);
+      }
+    } else if (factionFormMode) {
+      updateFaction(factionFormMode, {
+        name: clean,
+        color: facDraftColor,
+        icon: facDraftIcon,
+        iconImage: facDraftImage,
+        iconFrame: facDraftFrame,
+        iconMode: facDraftMode,
+      });
+      showToast(`Facción "${clean}" actualizada`);
+    }
+    setFactionFormMode(null);
+  };
+
+  const handleDropOnFaction = (e, targetFactionId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFactionId(null);
+    if (!onUpdateCreature) return;
+    try {
+      const raw = e.dataTransfer.getData('application/json');
+      if (!raw) return;
+      const { kind, id } = JSON.parse(raw);
+      if (kind !== 'creature' || !id) return;
+      const nextFacId = targetFactionId === 'unassigned' ? null : targetFactionId;
+      onUpdateCreature(id, { factionId: nextFacId });
+      const creatureObj = allCreatures.find(c => c.id === id);
+      const targetFac = nextFacId ? getFactionById(nextFacId) : null;
+      if (creatureObj) {
+        showToast(
+          targetFac
+            ? `${creatureObj.name} → ${targetFac.name}`
+            : `${creatureObj.name} movido a Sin facción`
+        );
+      }
+    } catch {
+      // ignore invalid drag payload
+    }
   };
 
   const handleDropOnScene = (e, sceneId) => {
@@ -568,7 +668,7 @@ export default function ModuleSessionsPanel({
                   <i className="ph-bold ph-package text-[#8b6914]"></i>
                   <span>Disponibles para hoy</span>
                 </h4>
-                {paletteTab === 'resources' && (
+                {paletteTab === 'resources' ? (
                   <button
                     type="button"
                     onClick={() => setPickerOpen(o => !o)}
@@ -576,6 +676,16 @@ export default function ModuleSessionsPanel({
                   >
                     <i className={`ph-bold ${pickerOpen ? 'ph-x' : 'ph-plus-circle'}`}></i>
                     <span>{pickerOpen ? 'Cerrar' : 'Del Módulo'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => (factionFormMode ? setFactionFormMode(null) : openNewFactionForm())}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] shadow-sm transition-colors inline-flex items-center gap-1"
+                    title="Crear una nueva facción con título, color y símbolo"
+                  >
+                    <i className={`ph-bold ${factionFormMode ? 'ph-x' : 'ph-plus-circle'} text-xs`}></i>
+                    <span>{factionFormMode ? 'Cerrar' : 'Nueva Facción'}</span>
                   </button>
                 )}
               </div>
@@ -674,13 +784,156 @@ export default function ModuleSessionsPanel({
                 </button>
               </div>
 
+              {paletteTab === 'creatures' && (
+                <div className="grid grid-cols-2 gap-1 bg-[#faf4e8] p-0.5 rounded-lg border border-[#8b6914]/35">
+                  <button
+                    type="button"
+                    onClick={() => setCharGroupMode('faction')}
+                    className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
+                      charGroupMode === 'faction'
+                        ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
+                        : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                    }`}
+                  >
+                    <i className="ph-bold ph-flag-banner text-xs"></i>
+                    <span>Por Facciones ({factions.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCharGroupMode('role')}
+                    className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
+                      charGroupMode === 'role'
+                        ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
+                        : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                    }`}
+                  >
+                    <i className="ph-bold ph-users text-xs"></i>
+                    <span>Por Rol</span>
+                  </button>
+                </div>
+              )}
+
               <div className="text-[10px] text-[#6b4c2a] flex items-center gap-1">
                 <i className="ph-bold ph-hand-grabbing text-[#8b6914]"></i>
                 <span>
-                  Arrastra o pulsa <strong>+</strong> para añadir a{' '}
+                  Arrastra a una facción para clasificar, o pulsa <strong>+</strong> para añadir a{' '}
                   <strong>{activeSceneIndex >= 0 ? `Bloque #${activeSceneIndex + 1}` : 'un nuevo bloque'}</strong>.
                 </span>
               </div>
+
+              {/* Inline Create / Edit Faction form with Title, Color & Symbol/Image */}
+              {paletteTab === 'creatures' && factionFormMode && (
+                <form
+                  onSubmit={handleSaveFactionForm}
+                  className="p-2.5 rounded-xl bg-[#faf4e8] border-2 border-[#8b6914]/55 shadow-sm flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-[#5c3317]">
+                      {factionFormMode === 'new' ? 'Nueva Facción' : 'Editar Facción'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFactionFormMode(null)}
+                      className="text-[#6b4c2a] hover:text-[#2c1a0e]"
+                    >
+                      <i className="ph-bold ph-x text-xs"></i>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFacImageEditorOpen(true)}
+                      title="Subir y recortar imagen para el símbolo de la facción"
+                      className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border-2 overflow-hidden transition-transform hover:scale-105"
+                      style={{
+                        borderColor: facDraftColor,
+                        backgroundColor: `${facDraftColor}20`,
+                        color: facDraftColor,
+                      }}
+                    >
+                      {facDraftImage ? (
+                        <img src={facDraftImage} alt="Símbolo" className="w-full h-full object-cover" />
+                      ) : (
+                        <i className={`ph-bold ${facDraftIcon} text-base`}></i>
+                      )}
+                    </button>
+                    <input
+                      type="text"
+                      value={facDraftName}
+                      onChange={e => setFacDraftName(e.target.value)}
+                      placeholder="Nombre (ej. Leones Azules, Culto...)"
+                      className="flex-1 min-w-0 text-xs font-bold bg-white border border-[#8b6914]/45 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                      autoFocus
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {FACTION_COLORS.map(col => (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => setFacDraftColor(col.hex)}
+                          title={col.label}
+                          className={`w-4 h-4 rounded-full transition-transform ${
+                            facDraftColor === col.hex ? 'ring-2 ring-[#2c1a0e] scale-110' : 'opacity-75 hover:opacity-100'
+                          }`}
+                          style={{ backgroundColor: col.hex }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFacImageEditorOpen(true)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] text-[10px] font-bold transition-colors"
+                    >
+                      <i className="ph-bold ph-crop text-[11px]"></i>
+                      {facDraftImage ? 'Cambiar imagen' : 'Subir imagen'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-10 gap-1">
+                    {FACET_ICON_PRESETS.map(p => {
+                      const selected = !facDraftImage && facDraftIcon === p.icon;
+                      return (
+                        <button
+                          key={p.icon}
+                          type="button"
+                          onClick={() => { setFacDraftIcon(p.icon); setFacDraftImage(''); }}
+                          title={p.label}
+                          className={`h-6 rounded border flex items-center justify-center transition-all ${
+                            selected ? 'ring-2 ring-offset-1 scale-105' : 'hover:brightness-95'
+                          }`}
+                          style={selected
+                            ? { backgroundColor: facDraftColor, color: '#fff', borderColor: facDraftColor }
+                            : { backgroundColor: `${facDraftColor}16`, color: facDraftColor, borderColor: `${facDraftColor}55` }
+                          }
+                        >
+                          <i className={`ph-bold ${p.icon} text-xs`}></i>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setFactionFormMode(null)}
+                      className="px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-[#6b4c2a] hover:bg-[#e8d4a8]"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!facDraftName.trim()}
+                      className="px-3 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#144720] disabled:opacity-40 text-[#f2e0b6] text-[10.5px] font-bold shadow-sm transition-colors"
+                    >
+                      {factionFormMode === 'new' ? 'Crear Facción' : 'Guardar cambios'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             {/* Scrollable Accordion Folders (VTT Tokens style — block layout so accordions never shrink/clip) */}
@@ -827,9 +1080,222 @@ export default function ModuleSessionsPanel({
                     </div>
                   );
                 })
+              ) : charGroupMode === 'faction' ? (
+                (() => {
+                  const sortByInSession = (arr) =>
+                    [...arr].sort((a, b) => {
+                      const aIn = (creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0;
+                      const bIn = (creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0;
+                      return bIn - aIn;
+                    });
+
+                  const facIds = new Set(factions.map(f => f.id));
+                  const sections = [
+                    ...factions.map(fac => ({
+                      id: fac.id,
+                      label: fac.name,
+                      color: fac.color || '#8b6914',
+                      icon: fac.icon || 'ph-flag-banner',
+                      iconImage: fac.iconImage || '',
+                      items: sortByInSession(paletteCreatures.filter(c => c.factionId === fac.id)),
+                    })),
+                    {
+                      id: 'unassigned',
+                      label: 'Sin facción',
+                      color: '#64748b',
+                      icon: 'ph-users',
+                      iconImage: '',
+                      items: sortByInSession(paletteCreatures.filter(c => !c.factionId || !facIds.has(c.factionId))),
+                    },
+                  ];
+
+                  const activeSceneObj = scenes.find(sc => sc.id === effectiveActiveSceneId);
+
+                  return sections.map(sec => {
+                    const inSessionCount = sec.items.filter(c => (creatureBlockBadges.get(c.id)?.length || 0) > 0).length;
+                    const isOpen = paletteSearch.trim()
+                      ? sec.items.length > 0
+                      : (openFactionAccordions[sec.id] !== undefined ? Boolean(openFactionAccordions[sec.id]) : false);
+                    const isDropTarget = dragOverFactionId === sec.id;
+                    const facObj = sec.id !== 'unassigned' ? factions.find(f => f.id === sec.id) : null;
+
+                    return (
+                      <div
+                        key={sec.id}
+                        onDragOver={e => {
+                          e.preventDefault();
+                          if (dragOverFactionId !== sec.id) setDragOverFactionId(sec.id);
+                        }}
+                        onDragLeave={e => {
+                          if (!e.currentTarget.contains(e.relatedTarget)) {
+                            setDragOverFactionId(prev => (prev === sec.id ? null : prev));
+                          }
+                        }}
+                        onDrop={e => handleDropOnFaction(e, sec.id)}
+                        className={`rounded-xl border border-l-4 overflow-hidden shadow-sm transition-all ${
+                          isDropTarget
+                            ? 'ring-2 ring-offset-1 bg-[#f0e6cc] border-[#d4a84b]'
+                            : 'border-[#8b6914]/30 bg-[#faf4e8]'
+                        }`}
+                        style={{
+                          borderLeftColor: sec.color,
+                          ...(isDropTarget ? { boxShadow: `0 0 0 2px ${sec.color}88` } : {}),
+                        }}
+                      >
+                        <div className="w-full flex items-center justify-between gap-1.5 px-2.5 py-2 hover:bg-[#e8d4a8]/45 transition-colors">
+                          <button
+                            type="button"
+                            onClick={() => setOpenFactionAccordions(prev => ({ ...prev, [sec.id]: !isOpen }))}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                          >
+                            {sec.iconImage ? (
+                              <img src={sec.iconImage} alt={sec.label} className="w-5 h-5 rounded-full object-cover flex-shrink-0 border" style={{ borderColor: sec.color }} />
+                            ) : (
+                              <span
+                                className="w-5 h-5 rounded-full inline-flex items-center justify-center flex-shrink-0"
+                                style={{ backgroundColor: `${sec.color}22`, color: sec.color, border: `1px solid ${sec.color}66` }}
+                              >
+                                <i className={`ph-bold ${sec.icon} text-[11px]`}></i>
+                              </span>
+                            )}
+                            <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
+                              {sec.label}
+                            </span>
+                            <span
+                              className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]"
+                              title={inSessionCount > 0 ? `${inSessionCount} participan en esta sesión de ${sec.items.length} totales` : `${sec.items.length} totales`}
+                            >
+                              {inSessionCount > 0 ? `${inSessionCount}/${sec.items.length}` : sec.items.length}
+                            </span>
+                          </button>
+                          <div className="flex items-center gap-0.5 flex-shrink-0">
+                            {isDropTarget && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a] text-white mr-1">
+                                Soltar aquí
+                              </span>
+                            )}
+                            {facObj && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditFactionForm(facObj)}
+                                  className="p-1 text-[#6b4c2a] hover:text-[#1a3a6b] rounded"
+                                  title="Editar título, color o símbolo de la facción"
+                                >
+                                  <i className="ph-bold ph-pencil-simple text-[11px]"></i>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (window.confirm(`¿Eliminar la facción "${facObj.name}"? Sus personajes pasarán a "Sin facción".`)) {
+                                      removeFaction(facObj.id);
+                                    }
+                                  }}
+                                  className="p-1 text-[#a08060] hover:text-[#7a1c1c] rounded"
+                                  title="Eliminar facción"
+                                >
+                                  <i className="ph-bold ph-trash text-[11px]"></i>
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setOpenFactionAccordions(prev => ({ ...prev, [sec.id]: !isOpen }))}
+                              className="p-1 text-[#6b4c2a]"
+                            >
+                              <i className={`ph-bold ${isOpen ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
+                            </button>
+                          </div>
+                        </div>
+
+                        {isOpen && (
+                          <div className="px-2 pb-2 pt-1.5 border-t border-[#8b6914]/20 flex flex-col gap-1.5 bg-[#f0e6cc]/45">
+                            {sec.items.length === 0 ? (
+                              <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
+                                Sin personajes en esta facción.
+                              </p>
+                            ) : (
+                              sec.items.map(c => {
+                                const usedInBlocks = creatureBlockBadges.get(c.id) || [];
+                                const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.creatureIds || []).includes(c.id));
+                                const initials = (c.name || '?').slice(0, 2).toUpperCase();
+
+                                return (
+                                  <div
+                                    key={c.id}
+                                    draggable
+                                    onDragStart={e => handleDragStart(e, 'creature', c.id)}
+                                    className="bg-[#faf4e8] border border-[#8b6914]/25 hover:border-[#8b6914]/60 rounded-lg p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing transition-colors"
+                                  >
+                                    <div
+                                      className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                      onClick={() => onOpenCreatureSheet?.(c.id)}
+                                    >
+                                      {c.token ? (
+                                        <TokenAvatar
+                                          token={c.token}
+                                          tokenFrame={c.tokenFrame}
+                                          tokenMode={c.tokenMode}
+                                          creatureType={c.type}
+                                          name={c.name}
+                                          size="badge"
+                                        />
+                                      ) : (
+                                        <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                                          {initials}
+                                        </span>
+                                      )}
+                                      <div className="flex-1 min-w-0">
+                                        <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
+                                          <span className="truncate">{c.name}</span>
+                                        </div>
+                                        {usedInBlocks.length > 0 && (
+                                          <div className="flex items-center gap-1">
+                                            {usedInBlocks.map(bNum => (
+                                              <span
+                                                key={bNum}
+                                                className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
+                                              >
+                                                B{bNum}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => assignToTargetBlock('creature', c.id)}
+                                      className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 ${
+                                        isInActiveBlock
+                                          ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
+                                          : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                                      }`}
+                                      title={isInActiveBlock ? 'Quitar del bloque activo' : 'Añadir al bloque activo'}
+                                    >
+                                      <i className={`ph-bold ${isInActiveBlock ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                    </button>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                })()
               ) : (
                 CREATURE_ACCORDIONS.map(acc => {
-                  const group = paletteCreatures.filter(c => c.type === acc.id);
+                  const group = paletteCreatures
+                    .filter(c => c.type === acc.id)
+                    .sort((a, b) => {
+                      const aIn = (creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0;
+                      const bIn = (creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0;
+                      return bIn - aIn;
+                    });
+                  const inSessionCount = group.filter(c => (creatureBlockBadges.get(c.id)?.length || 0) > 0).length;
                   const isOpen = Boolean(openCharAccordions[acc.id] || paletteSearch.trim());
 
                   return (
@@ -847,8 +1313,8 @@ export default function ModuleSessionsPanel({
                           <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
                             {acc.label}
                           </span>
-                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]">
-                            {group.length}
+                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]" title={inSessionCount > 0 ? `${inSessionCount} participan en esta sesión de ${group.length} totales` : `${group.length} totales`}>
+                            {inSessionCount > 0 ? `${inSessionCount}/${group.length}` : group.length}
                           </span>
                         </div>
                         <i className={`ph-bold ${isOpen ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#6b4c2a]`}></i>
@@ -893,8 +1359,18 @@ export default function ModuleSessionsPanel({
                                       </span>
                                     )}
                                     <div className="flex-1 min-w-0">
-                                      <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
-                                        {c.name}
+                                      <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
+                                        {(() => {
+                                          const fac = getFactionById(c.factionId);
+                                          return fac ? (
+                                            <span
+                                              className="w-2 h-2 rounded-full flex-shrink-0"
+                                              style={{ backgroundColor: fac.color }}
+                                              title={`Facción: ${fac.name}`}
+                                            />
+                                          ) : null;
+                                        })()}
+                                        <span className="truncate">{c.name}</span>
                                       </div>
                                       {usedInBlocks.length > 0 && (
                                         <div className="flex items-center gap-1">
@@ -2263,6 +2739,32 @@ export default function ModuleSessionsPanel({
             )}
           </div>
         </div>
+      )}
+      {facImageEditorOpen && (
+        <Suspense fallback={null}>
+          <TokenEditorModal
+            creatureName={facDraftName.trim() || 'Facción'}
+            creatureType="neutral"
+            initialToken={facDraftImage}
+            initialFrame={facDraftFrame}
+            initialMode={facDraftMode}
+            titleLabel="Símbolo / Emblema de Facción"
+            saveLabel="Usar símbolo"
+            removeLabel="Quitar imagen"
+            outputSize={128}
+            onSave={({ token, tokenFrame, tokenMode }) => {
+              setFacDraftImage(token);
+              setFacDraftFrame(tokenFrame);
+              setFacDraftMode(tokenMode);
+              setFacImageEditorOpen(false);
+            }}
+            onRemove={() => {
+              setFacDraftImage('');
+              setFacImageEditorOpen(false);
+            }}
+            onClose={() => setFacImageEditorOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

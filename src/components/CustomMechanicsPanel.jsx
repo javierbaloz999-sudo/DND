@@ -2,6 +2,7 @@ import { useState, lazy, Suspense } from 'react';
 import { generateId } from '../utils/index.jsx';
 import { rollDice, parseDamageFormula } from '../utils/dice.js';
 import TokenAvatar from './TokenAvatar.jsx';
+import { loadFactions, useFactions, FACTION_COLORS } from '../utils/factions.js';
 
 const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 
@@ -71,6 +72,31 @@ export function getCreatureSpecialFacets(creature) {
 export function getSpecialFacetBadges(creature, { isPlayerView = false } = {}) {
   const facets = getCreatureSpecialFacets(creature);
   const badges = [];
+
+  // Shared Faction Emblem (auto-reflected across every creature in this faction)
+  if (creature?.factionId) {
+    const fac = loadFactions().find(f => f.id === creature.factionId);
+    if (fac) {
+      const facColor = fac.color || MECHANIC_CATEGORIES.faccion.color;
+      badges.push({
+        id: `faction_${fac.id}`,
+        title: fac.name || 'Facción',
+        category: {
+          ...MECHANIC_CATEGORIES.faccion,
+          color: facColor,
+          bg: `${facColor}22`,
+          border: `${facColor}88`,
+        },
+        iconImage: fac.iconImage || '',
+        iconFrame: fac.iconFrame || 'gold',
+        iconMode: fac.iconMode || 'circle',
+        creatureType: creature?.type || 'neutral',
+        icon: fac.icon || 'ph-flag-banner',
+        isSharedFaction: true,
+      });
+    }
+  }
+
   for (const facet of facets) {
     if (!(facet?.title?.trim() || facet?.iconImage || facet?.icon)) continue;
     const cat = MECHANIC_CATEGORIES[facet.category] || MECHANIC_CATEGORIES.bendicion;
@@ -232,6 +258,10 @@ export default function CustomMechanicsPanel({
   const [emblemEditorFacetId, setEmblemEditorFacetId] = useState(null);
   const [confirmDelFacetId, setConfirmDelFacetId] = useState(null);
   const [collapsedFacets, setCollapsedFacets] = useState({});
+  const { factions, updateFaction, getFactionById } = useFactions();
+  const activeFaction = getFactionById(creature.factionId);
+  const [factionIconPickerOpen, setFactionIconPickerOpen] = useState(false);
+  const [editingFactionEmblem, setEditingFactionEmblem] = useState(false);
 
   const commitFacets = (nextFacets) => {
     if (dmLocked) return;
@@ -387,6 +417,148 @@ export default function CustomMechanicsPanel({
 
   return (
     <div className="flex flex-col gap-3">
+      {/* ── Shared Faction Emblem Card (reflected across ALL members of the faction) ── */}
+      {(!dmLocked ? (factions.length > 0 || Boolean(activeFaction)) : Boolean(activeFaction)) && (
+        <div
+          className="rounded-xl bg-[#faf4e8]/95 border border-[#8b6914]/35 border-l-4 p-3 flex flex-col gap-2 shadow-sm"
+          style={{ borderLeftColor: activeFaction?.color || MECHANIC_CATEGORIES.faccion.color }}
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              {activeFaction && (
+                <SpecialEmblem
+                  badge={{
+                    title: activeFaction.name,
+                    category: {
+                      ...MECHANIC_CATEGORIES.faccion,
+                      color: activeFaction.color || MECHANIC_CATEGORIES.faccion.color,
+                      bg: `${activeFaction.color || MECHANIC_CATEGORIES.faccion.color}22`,
+                      border: `${activeFaction.color || MECHANIC_CATEGORIES.faccion.color}88`,
+                    },
+                    iconImage: activeFaction.iconImage || '',
+                    iconFrame: activeFaction.iconFrame || 'gold',
+                    iconMode: activeFaction.iconMode || 'circle',
+                    creatureType: creature.type || 'neutral',
+                    icon: activeFaction.icon || 'ph-flag-banner',
+                  }}
+                  size="md"
+                />
+              )}
+              <div className="min-w-0">
+                <span className="text-[9.5px] uppercase font-bold tracking-wider text-[#6b4c2a] block">
+                  Facción Compartida
+                </span>
+                {!dmLocked ? (
+                  <select
+                    value={creature.factionId || ''}
+                    onChange={e => onUpdate(creature.id, { factionId: e.target.value || null })}
+                    className="mt-0.5 text-xs font-cinzel font-bold bg-white border border-[#8b6914]/40 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                  >
+                    <option value="">Sin facción</option>
+                    {factions.map(f => (
+                      <option key={f.id} value={f.id}>{f.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <h3 className="font-cinzel font-black text-sm text-[#2c1a0e] truncate">
+                    {activeFaction?.name}
+                  </h3>
+                )}
+              </div>
+            </div>
+
+            {!dmLocked && activeFaction && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setFactionIconPickerOpen(v => !v)}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg bg-[#3d2512] hover:bg-[#5c3317] text-[#f2e0b6] transition-colors"
+                  title="Elegir icono o subir imagen para toda la facción"
+                >
+                  <i className="ph-bold ph-image-square text-xs text-[#f2c96d]"></i>
+                  <span>{factionIconPickerOpen ? 'Cerrar icono' : 'Cambiar icono / emblema'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!dmLocked && activeFaction && (
+            <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] text-[#6b4c2a]">
+              <span>El icono y color se reflejan automáticamente en todos los miembros de <strong>{activeFaction.name}</strong>.</span>
+              <div className="flex items-center gap-1">
+                {FACTION_COLORS.map(col => (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => updateFaction(activeFaction.id, { color: col.hex })}
+                    title={`Color de facción: ${col.label}`}
+                    className={`w-3.5 h-3.5 rounded-full transition-transform ${
+                      activeFaction.color === col.hex ? 'ring-2 ring-[#2c1a0e] scale-110' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: col.hex }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {!dmLocked && activeFaction && factionIconPickerOpen && (
+            <div className="rounded-lg bg-white border border-[#8b6914]/40 p-2.5 flex flex-col gap-2 shadow-inner">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5c3317]">
+                  Emblema de {activeFaction.name}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setFactionIconPickerOpen(false); setEditingFactionEmblem(true); }}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors"
+                  >
+                    <i className="ph-bold ph-crop text-xs"></i>
+                    {activeFaction.iconImage ? 'Editar / Recortar imagen' : 'Subir y recortar imagen'}
+                  </button>
+                  {activeFaction.iconImage && (
+                    <button
+                      type="button"
+                      onClick={() => updateFaction(activeFaction.id, { iconImage: '', icon: 'ph-flag-banner' })}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded bg-[#7a1c1c]/12 hover:bg-[#7a1c1c]/22 text-[#7a1c1c] border border-[#7a1c1c]/30 transition-colors"
+                    >
+                      Usar icono
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-10 gap-1">
+                {FACET_ICON_PRESETS.map(p => {
+                  const selected = !activeFaction.iconImage && (activeFaction.icon || 'ph-flag-banner') === p.icon;
+                  const fCol = activeFaction.color || MECHANIC_CATEGORIES.faccion.color;
+                  return (
+                    <button
+                      key={p.icon}
+                      type="button"
+                      onClick={() => {
+                        updateFaction(activeFaction.id, { icon: p.icon, iconImage: '' });
+                        setFactionIconPickerOpen(false);
+                      }}
+                      title={p.label}
+                      className={`h-7 rounded border flex items-center justify-center transition-all ${
+                        selected ? 'ring-2 ring-offset-1 scale-105' : 'hover:brightness-95'
+                      }`}
+                      style={selected
+                        ? { backgroundColor: fCol, color: '#f2e0b6', borderColor: fCol }
+                        : { backgroundColor: `${fCol}18`, color: fCol, borderColor: `${fCol}55` }
+                      }
+                    >
+                      <i className={`ph-bold ${p.icon} text-sm`}></i>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── Facetas Especiales de Campaña (múltiples: bendiciones, facciones, marcas, etc.) ── */}
       {(!dmLocked || facets.length > 0) && (
         <div className="flex flex-col gap-2">
@@ -1139,6 +1311,36 @@ export default function CustomMechanicsPanel({
             );
           })}
         </div>
+      )}
+
+      {/* Interactive Crop / Cutout / Frame Editor for Shared Faction Emblem */}
+      {editingFactionEmblem && activeFaction && (
+        <Suspense fallback={null}>
+          <TokenEditorModal
+            creatureName={activeFaction.name}
+            creatureType={creature.type || 'neutral'}
+            initialToken={activeFaction.iconImage || ''}
+            initialFrame={activeFaction.iconFrame || 'gold'}
+            initialMode={activeFaction.iconMode || 'circle'}
+            titleLabel={`Emblema de Facción: ${activeFaction.name}`}
+            saveLabel="Guardar emblema para toda la facción"
+            removeLabel="Quitar imagen"
+            outputSize={128}
+            onSave={({ token, tokenFrame, tokenMode }) => {
+              updateFaction(activeFaction.id, {
+                iconImage: token,
+                iconFrame: tokenFrame,
+                iconMode: tokenMode,
+              });
+              setEditingFactionEmblem(false);
+            }}
+            onRemove={() => {
+              updateFaction(activeFaction.id, { iconImage: '', icon: 'ph-flag-banner' });
+              setEditingFactionEmblem(false);
+            }}
+            onClose={() => setEditingFactionEmblem(false)}
+          />
+        </Suspense>
       )}
 
       {/* Interactive Crop / Cutout / Frame Editor for the selected Special Facet Emblem */}
