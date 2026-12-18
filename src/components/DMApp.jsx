@@ -26,6 +26,8 @@ const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
 const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
 const TokenPrintModal    = lazy(() => import('./TokenPrintModal.jsx'));
 const EncounterGeneratorModal = lazy(() => import('./EncounterGeneratorModal.jsx'));
+const TabletopSessionDrawer   = lazy(() => import('./TabletopSessionDrawer.jsx'));
+const AddCreatureModal        = lazy(() => import('./AddCreatureModal.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -38,6 +40,17 @@ function PanelFallback({ label = 'Cargando…' }) {
 
 export default function DMApp({ isDark, onToggleTheme }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [tabletopAddOpen, setTabletopAddOpen] = useState(false);
+  const [tabletopScriptOpen, setTabletopScriptOpen] = useState(() => {
+    try { return localStorage.getItem('dndTracker_TabletopScriptOpen') === 'true'; } catch { return false; }
+  });
+  const toggleTabletopScript = () => {
+    setTabletopScriptOpen(v => {
+      const next = !v;
+      try { localStorage.setItem('dndTracker_TabletopScriptOpen', String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const [activeView, setActiveView] = useState('modules');
   const [localRollLog, setLocalRollLog] = useState([]);
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
@@ -114,7 +127,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
   }, []);
 
   const combat = useCombatLogic({
-    shortcutsEnabled: activeView === 'combat',
+    shortcutsEnabled: activeView === 'combat' || activeView === 'tabletop',
     onHistoryRestored: handleHistoryRestored,
   });
   const party = usePartyTreasury();
@@ -387,7 +400,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
     if (openMap && encounter.linkedMapId) {
       openTacticalMap({ mapId: encounter.linkedMapId, autoPlaceNonce: Date.now() });
     } else {
-      setActiveView('combat');
+      setActiveView('tabletop');
     }
   }, [combat, openTacticalMap]);
 
@@ -439,7 +452,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
   };
 
   const prepRosterView = (
-    <div className="flex flex-col lg:flex-row gap-4 w-full min-h-[420px]">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row gap-4 w-full min-h-[420px]">
       <CombatList
         creatures={combat.creatures}
         turnIndex={combat.turnIndex}
@@ -822,7 +835,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
       <main
         className={`flex-grow flex flex-col lg:flex-row w-full mx-auto p-3 lg:px-5 lg:py-3 gap-4 relative min-h-0 lg:h-[calc(100vh-3.5rem)] lg:overflow-hidden ${
-          activeView === 'combat' || activeView === 'modules' ? 'max-w-[1760px]' : 'max-w-7xl'
+          activeView === 'combat' || activeView === 'tabletop' || activeView === 'modules' ? 'max-w-[1760px]' : 'max-w-7xl'
         }`}
       >
         {activeView === 'combat' && (
@@ -854,7 +867,134 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onOpenTokenPrint={() => setTokenPrintOpen(true)}
             onOpenNpcs={() => setActiveView('npcs')}
             onOpenEncounterGenerator={() => setEncounterGeneratorOpen(true)}
+            onOpenTabletopCombat={() => setActiveView('tabletop')}
           />
+        )}
+        {activeView === 'tabletop' && (
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2.5 lg:h-full">
+              {/* Compact Tabletop DM bar */}
+              <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-1.5 rounded-xl bg-[#24160c]/90 border border-[#d4a84b]/30 shadow-sm flex-shrink-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('combat')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#1a0f08] border border-[#d4a84b]/30 text-[#e8d5b0] hover:bg-[#3d2512] transition-colors"
+                    title="Volver al menú de Herramientas"
+                  >
+                    <i className="ph-bold ph-arrow-left text-sm"></i>
+                    <span>Herramientas</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleTabletopScript}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
+                      tabletopScriptOpen
+                        ? 'bg-[#d4a84b] border-[#f2d08b] text-[#1a0e05] shadow-sm'
+                        : 'bg-[#1a0f08] border-[#d4a84b]/30 text-[#e8d5b0] hover:bg-[#3d2512]'
+                    }`}
+                    title="Abrir o cerrar el guion de escenas, notas y encuentros de tu módulo al lado del combate"
+                  >
+                    <i className="ph-bold ph-book-open-text text-sm"></i>
+                    <span>Guion del Módulo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTabletopAddOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#1a5c2a] hover:bg-[#144720] text-[#f2e0b6] border border-[#4ade80]/30 transition-colors"
+                    title="Añadir Criatura o PJ al combate"
+                  >
+                    <i className="ph-bold ph-plus-circle text-sm"></i>
+                    <span>Añadir Criatura</span>
+                  </button>
+
+                  {combat.viewMode === 'module' ? (
+                    <button
+                      type="button"
+                      onClick={() => combat.startCombatFromMap([])}
+                      disabled={combat.creatures.length === 0}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-[#7a1c1c] hover:bg-[#5c1010] disabled:opacity-40 text-[#f2e0b6] border border-[#f2d08b]/30 shadow-sm transition-colors"
+                      title="Lanzar iniciativa automática para enemigos e iniciar combate"
+                    >
+                      <i className="ph-bold ph-sword text-sm"></i>
+                      <span>Iniciar Combate</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={combat.exitCombat}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#5c3317] hover:bg-[#703f1d] text-[#f2e0b6] border border-[#d4a84b]/35 transition-colors"
+                      title="Volver a preparación"
+                    >
+                      <i className="ph-bold ph-arrow-u-up-left text-sm"></i>
+                      <span>Finalizar Combate</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setEncounterGeneratorOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#3d2512]/80 hover:bg-[#5c3317] text-[#f2d08b] border border-[#d4a84b]/30 transition-colors"
+                    title="Taller de Encuentros Tácticos"
+                  >
+                    <i className="ph-bold ph-compass-tool text-xs text-[#f97316]"></i>
+                    <span className="hidden sm:inline">Taller Táctico</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openShop(2, '')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#3d2512]/80 hover:bg-[#5c3317] text-[#f2d08b] border border-[#d4a84b]/30 transition-colors"
+                    title="Abrir Tienda"
+                  >
+                    <i className="ph-bold ph-storefront text-xs text-[#d4a84b]"></i>
+                    <span className="hidden sm:inline">Tienda</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMusicOpen(v => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                      musicOpen
+                        ? 'bg-[#1a5c2a] border-[#4ade80]/50 text-white'
+                        : 'bg-[#3d2512]/80 hover:bg-[#5c3317] text-[#f2d08b] border-[#d4a84b]/30'
+                    }`}
+                    title="Música / Spotify"
+                  >
+                    <i className="ph-bold ph-music-notes text-xs text-[#4ade80]"></i>
+                    <span className="hidden sm:inline">Música</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Main Tabletop Stage: optional Module Script + Full Combat Tracker & Inspector */}
+              <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 lg:overflow-hidden">
+                {tabletopScriptOpen && (
+                  <Suspense fallback={<PanelFallback label="Cargando guion…" />}>
+                    <TabletopSessionDrawer
+                      onLaunchEncounter={handleLaunchEncounterToCombat}
+                      onOpenMapInVtt={(res, sesId) => openTacticalMap({ mapId: res?.id || null, resource: res || null, sessionId: sesId })}
+                      onGoToModules={() => setActiveView('modules')}
+                      onClose={() => {
+                        setTabletopScriptOpen(false);
+                        try { localStorage.setItem('dndTracker_TabletopScriptOpen', 'false'); } catch { /* ignore */ }
+                      }}
+                    />
+                  </Suspense>
+                )}
+                {prepRosterView}
+              </div>
+
+              {tabletopAddOpen && (
+                <Suspense fallback={null}>
+                  <AddCreatureModal
+                    onAddCreature={combat.handleAddCreature}
+                    onClose={() => setTabletopAddOpen(false)}
+                  />
+                </Suspense>
+              )}
+          </div>
         )}
         {activeView === 'npcs' && (
           <Suspense fallback={<PanelFallback label="Cargando PNJs…" />}>

@@ -439,6 +439,12 @@ export function TokenAurasOverlaySvg({
   const rawStepX = vw / cols;
   const cellPx = grid?.type === 'hex-flat' ? (rawStepX / 1.5) * Math.sqrt(3) : rawStepX;
   const scaleVal = Number(grid?.scaleValue) > 0 ? Number(grid.scaleValue) : 5;
+  const scaleUnit = grid?.scaleUnit || 'ft';
+  const ftPerCell = scaleUnit === 'm'
+    ? scaleVal * 3.28084
+    : scaleUnit === 'squares'
+      ? scaleVal * 5
+      : scaleVal;
 
   return (
     <svg
@@ -450,7 +456,7 @@ export function TokenAurasOverlaySvg({
         const cx = it.x * vw;
         const cy = it.y * vh;
         const tokenRadius = ((Number(it.size) || 1) * cellPx) / 2;
-        const auraCells = Number(it.aura.radiusFt) / scaleVal;
+        const auraCells = Number(it.aura.radiusFt) / Math.max(0.5, ftPerCell);
         const r = Math.max(cellPx * 0.6, tokenRadius + auraCells * cellPx);
         const color = it.aura.color || '#facc15';
         const lbl = it.aura.label ? `${it.aura.label} (${it.aura.radiusFt}ft)` : `Aura ${it.aura.radiusFt}ft`;

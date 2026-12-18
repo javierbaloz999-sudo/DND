@@ -1677,6 +1677,8 @@ export function getCreatureDarkvisionFt(creature) {
   // Fallback by species / race name
   const raceNorm = String(creature.race || creature.species || '').toLowerCase().trim();
   if (raceNorm) {
+    // Check half-orc before orc so 'semiorco'/'half-orc' gets 60 ft instead of matching 'orco'/'orc' (120 ft)
+    if (raceNorm.includes('semiorco') || raceNorm.includes('half-orc')) return 60;
     if (DARKVISION_120_RACES.some(r => raceNorm.includes(r))) return 120;
     if (DARKVISION_60_RACES.some(r => raceNorm.includes(r))) return 60;
   }

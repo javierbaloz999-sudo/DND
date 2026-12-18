@@ -81,6 +81,7 @@ function buildCombatEntries(list) {
 export default function Sidebar({
   fullPage = false,
   isOpen,
+  onToggleSidebar = null,
   creatures,
   round,
   turnIndex,
@@ -106,11 +107,12 @@ export default function Sidebar({
   onOpenTokenPrint,
   onOpenNpcs,
   onOpenEncounterGenerator,
+  onOpenTabletopCombat = null,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showCharCreator,   setShowCharCreator]   = useState(false);
   const [showEncounterIO,   setShowEncounterIO]   = useState(false);
-  const [utilitiesOpen,     setUtilitiesOpen]     = useState(false);
+  const [utilitiesOpen,     setUtilitiesOpen]     = useState(true);
   const [showReorderDialog, setShowReorderDialog] = useState(false);
   const [draftConfig,       setDraftConfig]       = useState({});
   const [backupBusy,        setBackupBusy]        = useState(false);
@@ -650,7 +652,7 @@ export default function Sidebar({
               </div>
 
               {/* Dedicated Tools section */}
-              {(onOpenTokenPrint || onOpenNpcs || onOpenEncounterGenerator) && (
+              {(onOpenTabletopCombat || onOpenTokenPrint || onOpenNpcs || onOpenEncounterGenerator) && (
                 <div className="sidebar-panel rounded-xl overflow-hidden">
                   <div className="sidebar-panel-header px-4 py-3">
                     <div className="sidebar-chapter-heading">
@@ -659,6 +661,19 @@ export default function Sidebar({
                     </div>
                   </div>
                   <div className="p-4 flex flex-col gap-2.5">
+                    {onOpenTabletopCombat && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTabletopCombat()}
+                        className="util-btn util-btn-sort w-full justify-between"
+                      >
+                        <span className="flex items-center gap-2">
+                          <i className="ph-bold ph-sword text-base text-[#7a1c1c]"></i>
+                          <span>Pantalla de Combate (Mesa Física)</span>
+                        </span>
+                        <span className="text-[10px] opacity-75">Iniciativa · Guion</span>
+                      </button>
+                    )}
                     {onOpenEncounterGenerator && (
                       <button
                         type="button"
@@ -713,16 +728,25 @@ export default function Sidebar({
         {/* Collapsed — icon buttons only */}
         {!isOpen && (
           <div className="hidden lg:flex flex-col items-center gap-2 pt-2">
+            {onToggleSidebar && (
+              <button onClick={onToggleSidebar} title="Expandir panel de Herramientas" className="p-2 text-[#5c3317] hover:text-[#2c1a0e] bg-[#e0ccaa]/70 hover:bg-[#d4b886] rounded-lg transition-colors mb-1">
+                <i className="ph-bold ph-caret-double-right text-lg"></i>
+              </button>
+            )}
+            <button onClick={() => setShowAddModal(true)} title="Añadir Criatura / Monstruo" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-plus-circle text-lg"></i></button>
             {viewMode !== 'module' && (
               <button onClick={onExitCombat} title="Finalizar Combate" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-arrow-u-up-left text-lg"></i></button>
             )}
-            <button onClick={openReorderDialog} title="Iniciativas y Grupos" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sort-ascending text-lg"></i></button>
+            <button onClick={openReorderDialog} title={viewMode === 'module' ? 'Iniciar Combate / Iniciativas' : 'Iniciativas y Grupos'} className="p-2 text-[#7a1c1c] hover:text-[#5c1010] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-sword text-lg"></i></button>
             <button onClick={() => onOpenShop && onOpenShop()} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
             {onOpenMusic && (
               <button onClick={() => onOpenMusic()} title="Música / Spotify" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-music-notes text-lg"></i></button>
             )}
             {onOpenEncounterGenerator && (
               <button onClick={() => onOpenEncounterGenerator()} title="Taller de Encuentros Tácticos" className="p-2 text-[#c2410c] hover:text-[#9a3412] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-compass-tool text-lg"></i></button>
+            )}
+            {onOpenNpcs && (
+              <button onClick={() => onOpenNpcs()} title="Generador y Roster de PNJs" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-users text-lg"></i></button>
             )}
             {onOpenTokenPrint && (
               <button onClick={() => onOpenTokenPrint()} title="Imprimir Peanas (1:1)" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-printer text-lg"></i></button>
@@ -735,15 +759,41 @@ export default function Sidebar({
         {/* Expanded */}
         {isOpen && (
           <>
-            {/* ── Data & Combat adjustments panel ── */}
+            {/* ── Combat & Quick Actions panel ── */}
             <div className="sidebar-panel rounded-xl overflow-hidden">
-              <div className="sidebar-panel-header px-4 py-3">
+              <div className="sidebar-panel-header px-4 py-3 flex items-center justify-between gap-2">
                 <div className="sidebar-chapter-heading">
-                  <i className="ph-bold ph-sliders-horizontal text-[#1a3a6b] text-base flex-shrink-0"></i>
-                  Gestión y Datos
+                  <i className="ph-bold ph-swords text-[#7a1c1c] text-base flex-shrink-0"></i>
+                  Control de Mesa
                 </div>
+                {onToggleSidebar && (
+                  <button
+                    type="button"
+                    onClick={onToggleSidebar}
+                    className="hidden lg:inline-flex p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded transition-colors"
+                    title="Contraer panel lateral para ampliar Combate"
+                  >
+                    <i className="ph-bold ph-caret-double-left text-sm"></i>
+                  </button>
+                )}
               </div>
               <div className="p-3 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#1a5c2a] hover:bg-[#144720] text-[#f2e0b6] text-xs font-bold shadow-sm transition-colors"
+                >
+                  <i className="ph-bold ph-plus-circle text-base"></i>
+                  Añadir Criatura / PJ
+                </button>
+                <button
+                  type="button"
+                  onClick={openReorderDialog}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1010] text-[#f2e0b6] text-xs font-bold shadow-sm transition-colors"
+                >
+                  <i className="ph-bold ph-sword text-base"></i>
+                  {viewMode === 'module' ? 'Iniciar Combate' : 'Iniciativas y Grupos'}
+                </button>
                 {viewMode !== 'module' && (
                   <button
                     type="button"

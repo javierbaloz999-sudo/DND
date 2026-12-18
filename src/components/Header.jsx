@@ -65,7 +65,7 @@ export default function Header({
                   { id: 'map',     label: 'VTT',          icon: 'ph-map-trifold', title: 'Tablero Táctico Interactivo VTT', live: tacticalMapLive },
                   { id: 'combat',  label: 'Herramientas', icon: 'ph-toolbox',     title: 'Herramientas del DM: PNJs, tienda, peanas, música y sesión online' },
                 ].map(v => {
-                  const isActive = activeView === v.id || (v.id === 'combat' && activeView === 'npcs');
+                  const isActive = activeView === v.id || (v.id === 'combat' && (activeView === 'npcs' || activeView === 'tabletop'));
                   return (
                     <button
                       key={v.id}
@@ -137,7 +137,7 @@ export default function Header({
           )}
 
           {/* Combat-only controls */}
-          {activeView === 'combat' && (
+          {(activeView === 'combat' || activeView === 'tabletop') && (
             <>
               {/* Combat mode badge */}
               {viewMode === 'combat' && (

@@ -867,7 +867,7 @@ export default function TacticalMapModal({
     if (nextMode === 'play') {
       setDraftWall(null);
       setPickingSpawnForPin(null);
-      setTool(cur => (['move', 'measure', 'ping', 'fog', 'cone', 'circle', 'line', 'cube'].includes(cur) ? cur : 'move'));
+      setTool(cur => (['move', 'ruler', 'ping', 'fog', 'cone', 'circle', 'ray', 'cube'].includes(cur) ? cur : 'move'));
     }
   }, []);
   const placements = useMemo(
@@ -1079,6 +1079,13 @@ export default function TacticalMapModal({
       const targetPlacements = boardsStore[targetMap.id] || {};
       const targetLayers = layersStore[targetMap.id] || {};
       const targetPinned = pinnedAreasStore[targetMap.id] || [];
+      const targetWalls = wallsStore[targetMap.id] || [];
+      const targetExpl = explorationStore[targetMap.id] || null;
+      const targetViewBounds = targetExpl?.enabled
+        ? (targetExpl.viewBounds
+          ? clampViewBounds(targetExpl.viewBounds)
+          : computeDefaultBoundsAroundPlayers(playerCreatures.map(p => targetPlacements[p.id]).filter(Boolean)))
+        : null;
       const res = await onPublishBoard({
         mapId: targetMap.id,
         title: targetMap.title,
@@ -1088,6 +1095,9 @@ export default function TacticalMapModal({
         tokens: buildPublicTokens(targetPlacements, creatures),
         cellLayers: targetLayers,
         pinnedAreas: targetPinned,
+        walls: targetWalls,
+        showWallsToPlayers,
+        viewBounds: targetViewBounds,
       });
       if (res && res.ok === false) {
         setPublishError(res.error || 'No se pudo proyectar el mapa.');
@@ -1224,6 +1234,13 @@ export default function TacticalMapModal({
             : src;
           const targetLayers = layersStore[targetMap.id] || {};
           const targetPinned = pinnedAreasStore[targetMap.id] || [];
+          const targetWalls = wallsStore[targetMap.id] || [];
+          const targetExpl = explorationStore[targetMap.id] || null;
+          const targetViewBounds = targetExpl?.enabled
+            ? (targetExpl.viewBounds
+              ? clampViewBounds(targetExpl.viewBounds)
+              : computeDefaultBoundsAroundPlayers(playerCreatures.map(p => updatedTargetPlacements[p.id]).filter(Boolean)))
+            : null;
           await onPublishBoard({
             mapId: targetMap.id,
             title: targetMap.title,
@@ -1233,6 +1250,9 @@ export default function TacticalMapModal({
             tokens: buildPublicTokens(updatedTargetPlacements, creatures),
             cellLayers: targetLayers,
             pinnedAreas: targetPinned,
+            walls: targetWalls,
+            showWallsToPlayers,
+            viewBounds: targetViewBounds,
           });
         }
       } catch (err) {
@@ -1989,7 +2009,11 @@ export default function TacticalMapModal({
 
         if (k === 'v') {
           e.preventDefault();
-          selectTool('move');
+          if (e.shiftKey && vttMode !== 'structure') {
+            setPlayerPreview(v => !v);
+          } else {
+            selectTool('move');
+          }
         } else if (k === 'r') {
           e.preventDefault();
           if (e.shiftKey) {
@@ -2055,9 +2079,6 @@ export default function TacticalMapModal({
         } else if (k === 'h' && vttMode !== 'structure') {
           e.preventDefault();
           handleCenterOnParty();
-        } else if (k === 'v' && e.shiftKey && vttMode !== 'structure') {
-          e.preventDefault();
-          setPlayerPreview(v => !v);
         } else if (e.key === 'ArrowRight' && onNextTurn) {
           e.preventDefault();
           onNextTurn();
@@ -2240,12 +2261,14 @@ export default function TacticalMapModal({
       let idx = Object.keys(cur || {}).length;
       for (const cid of creatureIds) {
         if (next[cid]) continue;
+        const target = creatures.find(c => c.id === cid);
+        const size = Math.max(1, Math.min(4, Number(target?.tokenSize) || 1));
         const baseX = Math.min(0.85, Math.max(0.15, 0.42 + (idx % 5) * 0.045));
         const baseY = Math.min(0.85, Math.max(0.15, 0.42 + Math.floor(idx / 5) * 0.06));
         const pos = snapEnabled && cfg.grid.type !== 'none'
-          ? snapPointToGrid(baseX, baseY, cfg.grid, refW, refH, 1)
+          ? snapPointToGrid(baseX, baseY, cfg.grid, refW, refH, size)
           : { x: baseX, y: baseY };
-        next[cid] = { x: pos.x, y: pos.y, size: 1, hidden: false };
+        next[cid] = { x: pos.x, y: pos.y, size, hidden: false };
         idx += 1;
       }
       return next;
@@ -2270,14 +2293,15 @@ export default function TacticalMapModal({
       let idx = 0;
       for (const c of list) {
         if (next[c.id]) continue;
+        const size = Math.max(1, Math.min(4, Number(c?.tokenSize) || 1));
         const colOffset = (idx % 6) * 0.06;
         const rowOffset = Math.floor(idx / 6) * 0.08;
         const rawX = Math.min(0.88, (c.type === 'player' ? 0.25 : 0.62) + colOffset);
         const rawY = Math.min(0.88, 0.30 + rowOffset);
         const pos = snapEnabled && cfg.grid.type !== 'none'
-          ? snapPointToGrid(rawX, rawY, cfg.grid, refW, refH, 1)
+          ? snapPointToGrid(rawX, rawY, cfg.grid, refW, refH, size)
           : { x: rawX, y: rawY };
-        next[c.id] = { x: pos.x, y: pos.y, size: 1, hidden: false };
+        next[c.id] = { x: pos.x, y: pos.y, size, hidden: false };
         idx += 1;
       }
       return next;
@@ -2300,7 +2324,7 @@ export default function TacticalMapModal({
       return next;
     });
     if (selectedCreatureId === creatureId) setSelectedCreatureId(null);
-    if (drawerCreatureId === creatureId) setDrawerCreatureId(null);
+    if (combatDrawerId === creatureId) setCombatDrawerId(null);
 
     // For non-players (enemies, bosses, NPCs): remove from active combat so they don't clutter the tracker
     // (Module NPCs remain safely in their Module roster and simply return to "Sin desplegar").
@@ -2984,6 +3008,7 @@ export default function TacticalMapModal({
 
   const handleTokenPointerDown = (e, creatureId) => {
     if (isAreaTool || isBrushTool || isWallTool || isPingTool) return;
+    if (spacePressed || e.altKey || (vttMode === 'design' && tool === 'pin') || Boolean(pickingSpawnForPin)) return;
     if (e.button !== 0) return;
     e.stopPropagation();
     const entry = placements[creatureId];
@@ -5823,8 +5848,8 @@ export default function TacticalMapModal({
                   if (playerPreview) {
                     if (entry.hidden) return null;
                     if (c.type !== 'player' && cfg.grid.type !== 'none') {
-                      const snapTok = snapPointToGrid(entry.x, entry.y, cfg.grid, refW, refH, 1);
-                      if (snapTok && cellLayers[cellKey(snapTok.col, snapTok.row)]?.fog) return null;
+                      const occKeys = getOccupiedCellKeys(entry.x, entry.y, entry.size || 1, cfg.grid, refW, refH);
+                      if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) return null;
                     }
                   }
                   const isDragging = draggingToken?.creatureId === c.id && draggingToken?.moved;
@@ -5859,7 +5884,11 @@ export default function TacticalMapModal({
                         filter: isDragging ? 'drop-shadow(0 12px 14px rgba(0,0,0,0.65))' : undefined,
                         willChange: isDragging ? 'left, top, transform' : undefined,
                       }}
-                      title={`${c.name} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`}
+                      title={
+                        playerPreview && c.type !== 'player'
+                          ? c.name
+                          : `${c.name} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`
+                      }
                       className="group cursor-grab active:cursor-grabbing"
                     >
                       {/* Active turn pulsing halo */}
