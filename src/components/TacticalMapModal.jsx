@@ -482,6 +482,7 @@ export default function TacticalMapModal({
   const [ctxSubmenu, setCtxSubmenu] = useState(null); // null | 'conditions' | 'clues'
   const [vttMode, setVttMode] = useState('play'); // 'play' | 'design' | 'structure'
   const [playerPreview, setPlayerPreview] = useState(false);
+  const [previewPlayerId, setPreviewPlayerId] = useState('');
   const [fullscreenVtt, setFullscreenVtt] = useState(false);
   const [mapPinsStore, setMapPinsStore] = useState(() => loadMapPinsStore());
   const [editingPin, setEditingPin] = useState(null); // pin draft for VttPinEditorModal
@@ -2216,7 +2217,8 @@ export default function TacticalMapModal({
     const existingCount = Object.keys(placementsRef.current || {}).length;
     const baseX = preferredNorm ? preferredNorm.x : Math.min(0.85, Math.max(0.15, 0.42 + (existingCount % 5) * 0.045));
     const baseY = preferredNorm ? preferredNorm.y : Math.min(0.85, Math.max(0.15, 0.42 + Math.floor(existingCount / 5) * 0.06));
-    const size = 1;
+    const target = creatures.find(c => c.id === creatureId);
+    const size = Math.max(1, Math.min(4, Number(target?.tokenSize) || 1));
     const pos = snapEnabled && cfg.grid.type !== 'none'
       ? snapPointToGrid(baseX, baseY, cfg.grid, refW, refH, size)
       : { x: baseX, y: baseY };
@@ -2224,7 +2226,6 @@ export default function TacticalMapModal({
       ...cur,
       [creatureId]: { x: pos.x, y: pos.y, size, hidden: false },
     }), { touchedIds: [creatureId] });
-    const target = creatures.find(c => c.id === creatureId);
     if (target && target.inCombat === false && combatActions?.onUpdate) {
       combatActions.onUpdate(creatureId, { inCombat: true });
     }
@@ -2299,6 +2300,22 @@ export default function TacticalMapModal({
       return next;
     });
     if (selectedCreatureId === creatureId) setSelectedCreatureId(null);
+    if (drawerCreatureId === creatureId) setDrawerCreatureId(null);
+
+    // For non-players (enemies, bosses, NPCs): remove from active combat so they don't clutter the tracker
+    // (Module NPCs remain safely in their Module roster and simply return to "Sin desplegar").
+    // If the creature is still placed on another map/scene, only remove it from combat (inCombat: false).
+    const target = creatures.find(c => c.id === creatureId);
+    if (target && target.type !== 'player') {
+      const placedElsewhere = Object.entries(boardsStore || {}).some(
+        ([mapId, mapPlacements]) => mapId !== activeMap?.id && Boolean(mapPlacements?.[creatureId])
+      );
+      if (placedElsewhere) {
+        combatActions?.onUpdate?.(creatureId, { inCombat: false });
+      } else {
+        combatActions?.onRemoveCreature?.(creatureId);
+      }
+    }
   };
 
   const setTokenSize = (creatureId, sizeSquares) => {
@@ -4097,6 +4114,7 @@ export default function TacticalMapModal({
                     <i className="ph-bold ph-x text-[8px] opacity-60 flex-shrink-0"></i>
                   </button>
                 )}
+                {!playerPreview && (
                 <select
                   value=""
                   onChange={e => {
@@ -4109,6 +4127,7 @@ export default function TacticalMapModal({
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
+                )}
 
                 {/* Quick Purse & Backpack buttons right next to + Estado */}
                 <div className="flex items-center gap-1 ml-auto">
@@ -4116,7 +4135,7 @@ export default function TacticalMapModal({
                     <>
                       <button
                         type="button"
-                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'purse' } }))}
+                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'purse', isPlayerView: playerPreview } }))}
                         title="Abrir Monedero"
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/55 text-[#f5d07a] text-[10px] font-bold transition-colors"
                       >
@@ -4125,7 +4144,7 @@ export default function TacticalMapModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'bag' } }))}
+                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'bag', isPlayerView: playerPreview } }))}
                         title="Abrir Mochila"
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f2e0b6] text-[10px] font-bold transition-colors"
                       >
@@ -4139,7 +4158,10 @@ export default function TacticalMapModal({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: drawerCreature.id } }))}
+                      onClick={() => {
+                        const simPlayerId = playerPreview ? (previewPlayerId || playerCreatures[0]?.id || null) : null;
+                        window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: drawerCreature.id, asPlayerId: simPlayerId } }));
+                      }}
                       title="Ver mochila / comprar objetos de este PNJ"
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/55 text-[#f5d07a] text-[10px] font-bold transition-colors"
                     >
@@ -4176,6 +4198,7 @@ export default function TacticalMapModal({
               <ExpandableDetails
                 inInspector
                 narrow
+                isPlayerView={playerPreview}
                 creature={drawerCreature}
                 allCreatures={creatures}
                 activeTab={drawerTab}
@@ -5047,14 +5070,43 @@ export default function TacticalMapModal({
             />
           )}
 
-          {/* Floating Player-View Preview indicator pill */}
+          {/* Floating Player-View Preview indicator pill (full simulation across map, sheet, bag & shop) */}
           {playerPreview && vttMode !== 'structure' && (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-[45] flex items-center gap-2 px-3 py-1 rounded-full bg-[#0c4a6e]/95 border border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-[11px] font-bold backdrop-blur-md"
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-[45] flex items-center gap-2 px-3 py-1 rounded-full bg-[#0c4a6e]/95 border border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-[11px] font-bold backdrop-blur-md flex-wrap justify-center"
             >
               <i className="ph-bold ph-eye text-sm text-[#7dd3fc]"></i>
-              <span>Vista de Jugador (Preview) — puedes mover PJs para probar la niebla</span>
+              <span>Vista PJ</span>
+              {playerCreatures.length > 0 && (
+                <>
+                  <select
+                    value={previewPlayerId || playerCreatures[0]?.id || ''}
+                    onChange={e => {
+                      const nextId = e.target.value;
+                      setPreviewPlayerId(nextId);
+                      if (combatDrawerId) setCombatDrawerId(nextId);
+                    }}
+                    className="bg-[#082f49] border border-[#38bdf8]/60 rounded-full px-2 py-0.5 text-[10.5px] font-bold text-[#e0f2fe] focus:outline-none"
+                    title="Elegir qué PJ estás simulando en Vista PJ"
+                  >
+                    {playerCreatures.map(p => (
+                      <option key={p.id} value={p.id} className="bg-[#082f49]">{p.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pid = previewPlayerId || playerCreatures[0]?.id;
+                      if (pid) openCombatDrawer(pid);
+                    }}
+                    className="px-2 py-0.5 rounded-full bg-[#38bdf8]/20 hover:bg-[#38bdf8]/35 border border-[#38bdf8]/50 text-[#e0f2fe] text-[10px] font-bold transition-colors"
+                    title="Abrir la ficha de este PJ en modo Vista PJ"
+                  >
+                    Ficha
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => setPlayerPreview(false)}
@@ -6144,7 +6196,7 @@ export default function TacticalMapModal({
                           type="button"
                           onClick={() => {
                             setContextMenu(null);
-                            window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: targetC.id, tab: 'purse' } }));
+                            window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: targetC.id, tab: 'purse', isPlayerView: playerPreview } }));
                           }}
                           className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/50 text-[#f5d07a] text-[11px] font-bold transition-colors"
                         >
@@ -6155,7 +6207,7 @@ export default function TacticalMapModal({
                           type="button"
                           onClick={() => {
                             setContextMenu(null);
-                            window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: targetC.id, tab: 'bag' } }));
+                            window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: targetC.id, tab: 'bag', isPlayerView: playerPreview } }));
                           }}
                           className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#f2e0b6] text-[11px] font-bold transition-colors"
                         >
@@ -6168,7 +6220,8 @@ export default function TacticalMapModal({
                         type="button"
                         onClick={() => {
                           setContextMenu(null);
-                          window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: targetC.id } }));
+                          const simPlayerId = playerPreview ? (previewPlayerId || playerCreatures[0]?.id || null) : null;
+                          window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: targetC.id, asPlayerId: simPlayerId } }));
                         }}
                         className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#2a1d0c] hover:bg-[#3d2910] border border-[#c9a227]/60 text-[#f5d07a] text-[11px] font-bold transition-colors"
                       >
@@ -6696,7 +6749,7 @@ export default function TacticalMapModal({
             return (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 flex-wrap px-3 py-2 rounded-xl bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-xs max-w-[94%]"
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 flex-wrap px-3 py-2 rounded-xl bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-xs max-w-[94%]"
             >
               <span className="font-cinzel font-bold text-[#f2e0b6]">{selectedCreature.name}</span>
               <span className="text-[11px] font-mono text-[#c9a96e]">
@@ -6912,7 +6965,8 @@ export default function TacticalMapModal({
               </div>
             )}
 
-            {/* Top 3-tab icon switcher */}
+            {/* Top 3-tab icon switcher (hidden in Vista PJ: only Chat/Log is visible) */}
+            {!playerPreview && (
             <div className="grid grid-cols-3 border-b border-[#8b6914]/35 bg-[#120b06] flex-shrink-0">
               {[
                 { id: 'log',    label: 'Log',     icon: 'ph-chat-circle-text', badge: rollLog.length || null },
@@ -6942,20 +6996,27 @@ export default function TacticalMapModal({
                 );
               })}
             </div>
-
-            {/* Tab 1: Game Log & Chat */}
-            {rightTab === 'log' && (
-              <VttGameLogTab
-                entries={rollLog}
-                senderName="DM"
-                isPlayer={false}
-                onSendEntry={onSendLogEntry}
-                onClear={onClearRolls}
-              />
             )}
 
+            {/* Tab 1: Game Log & Chat (sole right-panel tab in Vista PJ, simulating the selected PJ) */}
+            {(rightTab === 'log' || playerPreview) && (() => {
+              const simPlayer = playerPreview
+                ? (playerCreatures.find(p => p.id === (previewPlayerId || playerCreatures[0]?.id)) || playerCreatures[0] || null)
+                : null;
+              return (
+                <VttGameLogTab
+                  entries={playerPreview ? rollLog.filter(e => !e?.secret && !e?.dmOnly) : rollLog}
+                  senderName={playerPreview ? (simPlayer?.name || 'Jugador') : 'DM'}
+                  isPlayer={playerPreview}
+                  currentCreature={playerPreview ? simPlayer : null}
+                  onSendEntry={onSendLogEntry}
+                  onClear={playerPreview ? null : onClearRolls}
+                />
+              );
+            })()}
+
             {/* Tab 2: Tokens organized by folders */}
-            {rightTab === 'tokens' && (
+            {!playerPreview && rightTab === 'tokens' && (
               <VttTokensTab
                 creatures={creatures}
                 placements={placements}
@@ -6971,6 +7032,7 @@ export default function TacticalMapModal({
                 onSelectPlaced={(id) => openCombatDrawer(id)}
                 onToggleHide={(id) => toggleTokenHidden(id)}
                 onRemovePlacement={(id) => removeFromBoard(id)}
+                onRemoveCreature={combatActions?.onRemoveCreature}
                 onSpawnModuleNpc={onAddCreature ? handleSpawnModuleNpc : null}
                 onDeployModuleEncounter={onAddCreature ? handleDeployModuleEncounter : null}
                 onOpenDescription={(desc) => setVttPreviewResourceId(desc.id)}
@@ -6981,7 +7043,7 @@ export default function TacticalMapModal({
             )}
 
             {/* Tab 3: Scenes (DM vs Players visibility) */}
-            {rightTab === 'scenes' && (
+            {!playerPreview && rightTab === 'scenes' && (
               <VttScenesTab
                 allMaps={visibleMaps}
                 allModuleMaps={allMaps}
@@ -7015,7 +7077,7 @@ export default function TacticalMapModal({
             )}
 
             {/* Legacy encounter groups & linking view */}
-            {rightTab === 'groups' && (
+            {!playerPreview && rightTab === 'groups' && (
               <>
             <div className="p-3 border-b border-[#8b6914]/30 space-y-2">
               <div className="flex items-center justify-between gap-2">

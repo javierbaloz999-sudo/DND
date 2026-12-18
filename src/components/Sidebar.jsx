@@ -105,6 +105,7 @@ export default function Sidebar({
   onOpenMusic,
   onOpenTokenPrint,
   onOpenNpcs,
+  onOpenEncounterGenerator,
 }) {
   const [showAddModal,      setShowAddModal]      = useState(false);
   const [showCharCreator,   setShowCharCreator]   = useState(false);
@@ -649,7 +650,7 @@ export default function Sidebar({
               </div>
 
               {/* Dedicated Tools section */}
-              {(onOpenTokenPrint || onOpenNpcs) && (
+              {(onOpenTokenPrint || onOpenNpcs || onOpenEncounterGenerator) && (
                 <div className="sidebar-panel rounded-xl overflow-hidden">
                   <div className="sidebar-panel-header px-4 py-3">
                     <div className="sidebar-chapter-heading">
@@ -658,6 +659,19 @@ export default function Sidebar({
                     </div>
                   </div>
                   <div className="p-4 flex flex-col gap-2.5">
+                    {onOpenEncounterGenerator && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenEncounterGenerator()}
+                        className="util-btn util-btn-sort w-full justify-between"
+                      >
+                        <span className="flex items-center gap-2">
+                          <i className="ph-bold ph-compass-tool text-base text-[#f97316]"></i>
+                          <span>Taller de Encuentros Tácticos</span>
+                        </span>
+                        <span className="text-[10px] opacity-75">Mecánicas · Peligros</span>
+                      </button>
+                    )}
                     {onOpenNpcs && (
                       <button
                         type="button"
@@ -706,6 +720,9 @@ export default function Sidebar({
             <button onClick={() => onOpenShop && onOpenShop()} title="Tienda" className="p-2 text-[#8b6914] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-storefront text-lg"></i></button>
             {onOpenMusic && (
               <button onClick={() => onOpenMusic()} title="Música / Spotify" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-music-notes text-lg"></i></button>
+            )}
+            {onOpenEncounterGenerator && (
+              <button onClick={() => onOpenEncounterGenerator()} title="Taller de Encuentros Tácticos" className="p-2 text-[#c2410c] hover:text-[#9a3412] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-compass-tool text-lg"></i></button>
             )}
             {onOpenTokenPrint && (
               <button onClick={() => onOpenTokenPrint()} title="Imprimir Peanas (1:1)" className="p-2 text-[#1a5c2a] hover:text-[#0f3d1c] hover:bg-[#e0ccaa] rounded-lg transition-colors"><i className="ph-bold ph-printer text-lg"></i></button>
@@ -783,6 +800,12 @@ export default function Sidebar({
                     <button onClick={() => onOpenMusic()} className="util-btn util-btn-sort">
                       <i className="ph-bold ph-music-notes text-base text-[#1a5c2a]"></i>
                       Música / Spotify
+                    </button>
+                  )}
+                  {onOpenEncounterGenerator && (
+                    <button onClick={() => onOpenEncounterGenerator()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-compass-tool text-base text-[#c2410c]"></i>
+                      Taller de Encuentros
                     </button>
                   )}
                   {onOpenNpcs && (

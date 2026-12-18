@@ -97,6 +97,7 @@ export default function VttTokensTab({
   onSelectPlaced,
   onToggleHide,
   onRemovePlacement,
+  onRemoveCreature,
   onDeployModuleEncounter,
   onOpenDescription,
   onSelectAreaTool,
@@ -297,21 +298,33 @@ export default function VttTokensTab({
               <button
                 type="button"
                 onClick={() => onRemovePlacement?.(c.id)}
-                title="Quitar del mapa"
+                title={c.type === 'player' ? 'Quitar peana del mapa' : 'Quitar del mapa y del combate'}
                 className="p-1 rounded text-xs text-[#a08060] hover:text-[#ef4444] hover:bg-[#7a1c1c]/25 transition-colors"
               >
                 <i className="ph-bold ph-x"></i>
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={() => onPlaceCreature?.(c.id)}
-              title="Colocar en el mapa"
-              className="px-2 py-0.5 rounded-md bg-[#d4a84b]/20 hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] text-[10px] font-bold transition-colors"
-            >
-              + Mapa
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onPlaceCreature?.(c.id)}
+                title="Colocar en el mapa"
+                className="px-2 py-0.5 rounded-md bg-[#d4a84b]/20 hover:bg-[#d4a84b] text-[#f2d08b] hover:text-[#1a0e05] text-[10px] font-bold transition-colors"
+              >
+                + Mapa
+              </button>
+              {c.type !== 'player' && onRemoveCreature && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveCreature(c.id)}
+                  title="Quitar del combate"
+                  className="p-1 rounded text-xs text-[#a08060] hover:text-[#ef4444] hover:bg-[#7a1c1c]/25 transition-colors"
+                >
+                  <i className="ph-bold ph-trash"></i>
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -327,6 +340,17 @@ export default function VttTokensTab({
           <span className="font-cinzel font-bold text-xs text-[#f2e0b6]">Tokens</span>
         </div>
         <div className="flex items-center gap-1">
+          {creatures.some(c => c.type !== 'player' && !c.token) && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('dnd-auto-assign-tokens'))}
+              title="Asignar automáticamente peanas de la galería a todos los enemigos y PNJs sin imagen"
+              className="px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/60 text-[#f5d07a] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap"
+            >
+              <i className="ph-bold ph-sparkle text-xs"></i>
+              <span>Auto-peanas</span>
+            </button>
+          )}
           {onStartCombatFromMap && creatures.length > 0 && (
             <button
               type="button"

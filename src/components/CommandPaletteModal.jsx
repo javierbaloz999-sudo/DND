@@ -45,6 +45,7 @@ export default function CommandPaletteModal({
   onOpenCreature,
   onOpenShop,
   onOpenTokenPrint,
+  onOpenEncounterGenerator,
   onToggleMusic,
   onClose,
 }) {
@@ -69,6 +70,9 @@ export default function CommandPaletteModal({
 
     if (onOpenShop) {
       items.push({ id: 'tool_shop', group: 'Herramientas', label: 'Abrir Tienda', sub: 'Precios dinámicos y entrega a jugadores', icon: 'ph-storefront', color: '#fbbf24', run: () => onOpenShop() });
+    }
+    if (onOpenEncounterGenerator) {
+      items.push({ id: 'tool_encounter_gen', group: 'Herramientas', label: 'Taller de Encuentros Tácticos', sub: 'Mecánicas BG3/DOS2 · Peligros · Inyectar acciones', icon: 'ph-compass-tool', color: '#f97316', run: () => onOpenEncounterGenerator() });
     }
     if (onOpenTokenPrint) {
       items.push({ id: 'tool_tokens', group: 'Herramientas', label: 'Imprimir Peanas (1:1)', sub: 'Generador de hojas de tokens físicos', icon: 'ph-printer', color: '#34d399', run: () => onOpenTokenPrint() });

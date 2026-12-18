@@ -675,7 +675,7 @@ export default function Open5eItemPickerModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4">
       <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" />
       <div
         className="relative z-10 bg-[#18110c] border-2 border-[#c9a227]/70 rounded-2xl shadow-2xl w-full max-w-3xl flex flex-col overflow-hidden text-[#f3ead8]"

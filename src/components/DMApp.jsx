@@ -25,6 +25,7 @@ const ShopModal          = lazy(() => import('./ShopModal.jsx'));
 const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
 const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
 const TokenPrintModal    = lazy(() => import('./TokenPrintModal.jsx'));
+const EncounterGeneratorModal = lazy(() => import('./EncounterGeneratorModal.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -57,9 +58,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [tacticalMapMounted, setTacticalMapMounted] = useState(false);
   const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
-  const [merchantShopCreatureId, setMerchantShopCreatureId] = useState(null);
-  const [vttInventoryState, setVttInventoryState] = useState(null); // { creatureId, tab: 'bag' | 'purse' }
+  const [merchantShopState, setMerchantShopState] = useState(null); // { creatureId, asPlayerId?: string }
+  const [vttInventoryState, setVttInventoryState] = useState(null); // { creatureId, tab: 'bag' | 'purse', isPlayerView?: bool }
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
+  const [encounterGeneratorOpen, setEncounterGeneratorOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [playerSheetCreatureId, setPlayerSheetCreatureId] = useState(null);
   const [playerSheetTab, setPlayerSheetTab] = useState('combate');
@@ -159,20 +161,27 @@ export default function DMApp({ isDark, onToggleTheme }) {
   useEffect(() => {
     const onOpenMerchant = (e) => {
       const cid = e?.detail?.creatureId;
-      if (cid) setMerchantShopCreatureId(cid);
+      const asPlayerId = e?.detail?.asPlayerId || null;
+      if (cid) setMerchantShopState({ creatureId: cid, asPlayerId });
     };
     const onOpenVttInv = (e) => {
       const cid = e?.detail?.creatureId;
       const tab = e?.detail?.tab === 'purse' ? 'purse' : 'bag';
-      if (cid) setVttInventoryState({ creatureId: cid, tab });
+      const isPlayerView = Boolean(e?.detail?.isPlayerView);
+      if (cid) setVttInventoryState({ creatureId: cid, tab, isPlayerView });
+    };
+    const onAutoAssignTokens = () => {
+      combat.autoAssignMissingTokens?.();
     };
     window.addEventListener('dnd-open-merchant-shop', onOpenMerchant);
     window.addEventListener('dnd-open-vtt-inventory', onOpenVttInv);
+    window.addEventListener('dnd-auto-assign-tokens', onAutoAssignTokens);
     return () => {
       window.removeEventListener('dnd-open-merchant-shop', onOpenMerchant);
       window.removeEventListener('dnd-open-vtt-inventory', onOpenVttInv);
+      window.removeEventListener('dnd-auto-assign-tokens', onAutoAssignTokens);
     };
-  }, []);
+  }, [combat.autoAssignMissingTokens]);
 
   useEffect(() => {
     try { localStorage.setItem('dndTracker_FollowTurn', JSON.stringify(followTurn)); } catch {}
@@ -598,6 +607,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
           }}
           onOpenShop={() => setShopState({ open: true, attitude: 2, merchantName: '' })}
           onOpenTokenPrint={() => setTokenPrintOpen(true)}
+          onOpenEncounterGenerator={() => setEncounterGeneratorOpen(true)}
           onToggleMusic={() => setMusicOpen(v => !v)}
           onClose={() => setCommandPaletteOpen(false)}
         />
@@ -608,6 +618,18 @@ export default function DMApp({ isDark, onToggleTheme }) {
           <TokenPrintModal
             creatures={combat.creatures}
             onClose={() => setTokenPrintOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {encounterGeneratorOpen && (
+        <Suspense fallback={null}>
+          <EncounterGeneratorModal
+            players={players}
+            creatures={combat.creatures}
+            onUpdateCreature={handleCreatureUpdate}
+            onSendLogEntry={handleSendLogEntry}
+            onClose={() => setEncounterGeneratorOpen(false)}
           />
         </Suspense>
       )}
@@ -720,6 +742,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 onToggleCondition: handleToggleCondition,
                 onSetConditionDuration: (id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); },
                 onUpdate: handleCreatureUpdate,
+                onRemoveCreature: combat.removeCreature,
                 onToggleResistance: combat.toggleResistance,
                 onToggleImmunity: combat.toggleImmunity,
                 onToggleVulnerability: combat.toggleVulnerability,
@@ -830,6 +853,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onOpenMusic={() => setMusicOpen(v => !v)}
             onOpenTokenPrint={() => setTokenPrintOpen(true)}
             onOpenNpcs={() => setActiveView('npcs')}
+            onOpenEncounterGenerator={() => setEncounterGeneratorOpen(true)}
           />
         )}
         {activeView === 'npcs' && (
@@ -891,16 +915,21 @@ export default function DMApp({ isDark, onToggleTheme }) {
           <VttInventoryModal
             creature={invCreature}
             initialTab={vttInventoryState.tab}
+            isPlayerView={Boolean(vttInventoryState.isPlayerView)}
             onUpdateCreature={handleCreatureUpdate}
             onClose={() => setVttInventoryState(null)}
           />
         );
       })()}
 
-      {/* BG3-style visual Merchant Shop Modal (DM side + live projection to players) */}
-      {merchantShopCreatureId && (() => {
-        const merchantCreature = combat.creatures.find(c => c.id === merchantShopCreatureId);
+      {/* BG3-style visual Merchant Shop Modal (DM side or simulated Player Preview mode) */}
+      {merchantShopState?.creatureId && (() => {
+        const merchantCreature = combat.creatures.find(c => c.id === merchantShopState.creatureId);
         if (!merchantCreature) return null;
+        const previewBuyer = merchantShopState.asPlayerId
+          ? players.find(p => p.id === merchantShopState.asPlayerId) || players[0] || null
+          : null;
+        const isSimulatedPlayerMode = Boolean(merchantShopState.asPlayerId && previewBuyer);
         const forSaleOnly = getCreatureForSaleItems(merchantCreature);
         // If NPC has items marked for sale, show those; otherwise show their full backpack so DM/PJs can buy or loot directly.
         const shopItems = forSaleOnly.length > 0 ? forSaleOnly : getUnifiedCreatureItems(merchantCreature);
@@ -921,7 +950,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
         return (
           <MerchantShopModal
-            mode="dm"
+            mode={isSimulatedPlayerMode ? 'player' : 'dm'}
+            buyer={isSimulatedPlayerMode ? previewBuyer : null}
             merchant={{
               id: merchantCreature.id,
               name: merchantCreature.name,
@@ -973,10 +1003,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 ok: true,
                 text: isFree
                   ? `Entregado ${qty}× ${item.name || item.title} gratis a ${buyer.name}${built.equippedWeapon ? ' (equipada en Combate)' : ''}.`
-                  : `Vendido ${qty}× ${item.name || item.title} a ${buyer.name} por ${priceStr}${built.equippedWeapon ? ' (equipada en Combate)' : ''}.`,
+                  : `Comprado ${qty}× ${item.name || item.title} por ${priceStr}${built.equippedWeapon ? ' (equipada en Combate)' : ''}.`,
               };
             }}
-            onClose={() => setMerchantShopCreatureId(null)}
+            onClose={() => setMerchantShopState(null)}
           />
         );
       })()}

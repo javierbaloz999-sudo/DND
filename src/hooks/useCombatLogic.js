@@ -4,6 +4,7 @@ import { getClassResources, CLASS_PROF_DEFAULTS, CLASS_SAVE_PROFS, CLASS_SPELL_A
 import { getHomebrewClassByName, getHomebrewClassResources } from '../utils/homebrewStore.js';
 import { buildCompanionCreaturePayload } from '../data/companions.js';
 import { findZeroHpPassiveTrait, computeSyncedClassResources, isWeaponEntryEmpty } from '../utils/combatHelpers.js';
+import { resolveTokenForCreature } from '../utils/tokenGalleryMatcher.js';
 
 const load = (key, fallback) => {
   try {
@@ -289,6 +290,20 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       const hasFormSpells = Array.isArray(formSpells) && formSpells.length > 0;
       const parsedFormSpeed = formSpeed !== '' && formSpeed !== undefined ? parseInt(formSpeed, 10) : NaN;
 
+      const explicitToken = formToken || template?.token || '';
+      const shouldRotateGalleryVariant = Boolean(
+        i > 0 && type !== 'player' && explicitToken.startsWith('/token-gallery/')
+      );
+      const autoToken = ((!explicitToken || shouldRotateGalleryVariant) && type !== 'player')
+        ? resolveTokenForCreature({
+            name: qty > 1 ? `${name} ${i + 1}` : name,
+            type,
+            monsterType: formMonsterType || template?.monsterType || '',
+            characterClass: cls || template?.characterClass || '',
+            race: race || template?.race || '',
+          }, i)
+        : null;
+
       const base = {
         id:         generateId(),
         name:       qty > 1 ? `${name} ${i + 1}` : name,
@@ -315,9 +330,9 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         legendaryActionsText: form.legendaryActionsText || '',
         lairActionsText:      form.lairActionsText      || '',
         photoUrl:        '',
-        token:           formToken || template?.token || '',
-        tokenFrame:      formTokenFrame || template?.tokenFrame || 'auto',
-        tokenMode:       formTokenMode || template?.tokenMode || 'circle',
+        token:           explicitToken || autoToken?.token || '',
+        tokenFrame:      formTokenFrame || template?.tokenFrame || (autoToken ? autoToken.tokenFrame : 'auto'),
+        tokenMode:       formTokenMode || template?.tokenMode || (autoToken ? autoToken.tokenMode : 'circle'),
         backgroundLore:  formBackgroundLore || '',
         notes:           Array.isArray(formNotes) ? deepClone(formNotes) : [],
         customMechanics: Array.isArray(form.customMechanics)
@@ -377,6 +392,10 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           immunities:           template.immunities           ? [...template.immunities]             : base.immunities,
           vulnerabilities:      template.vulnerabilities      ? [...template.vulnerabilities]        : base.vulnerabilities,
           savingThrowProfs:     template.savingThrowProfs     ? { ...template.savingThrowProfs }     : base.savingThrowProfs,
+          skillProfs:           template.skillProfs           ? { ...base.skillProfs, ...template.skillProfs } : base.skillProfs,
+          senses:               template.senses               || base.senses || '',
+          size:                 template.size                 || base.size || '',
+          tokenSize:            Number(template.tokenSize)    || base.tokenSize || 1,
           profBonus:            template.profBonus            ?? base.profBonus,
           monsterType:          formMonsterType || template.monsterType || '',
           actionDescription:    formActionDesc || template.actionDescription || base.actionDescription,
@@ -1877,6 +1896,30 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     return creatures.findIndex(c => c.id === nextUnit.first.id);
   })();
 
+  const autoAssignMissingTokens = useCallback(() => {
+    const current = latestStateRef.current.creatures || [];
+    const missingCount = current.filter(c => c && c.type !== 'player' && !c.token).length;
+    if (missingCount === 0) return 0;
+
+    pushHistory(`Auto-peanas (${missingCount})`, { toast: true, kind: 'ok' });
+    const seenByBaseName = new Map();
+    setCreatures(prev => prev.map(c => {
+      if (!c || c.type === 'player' || c.token) return c;
+      const baseKey = String(c.name || '').replace(/\s+\d+\s*$/, '').trim().toLowerCase();
+      const idx = seenByBaseName.get(baseKey) || 0;
+      seenByBaseName.set(baseKey, idx + 1);
+      const match = resolveTokenForCreature(c, idx);
+      if (!match) return c;
+      return {
+        ...c,
+        token: match.token,
+        tokenFrame: match.tokenFrame,
+        tokenMode: match.tokenMode,
+      };
+    }));
+    return missingCount;
+  }, [pushHistory]);
+
   return {
     // State
     creatures, round, turnIndex, viewMode, skipDefeated, setSkipDefeated, hpFlash, concCheck, setConcCheck, fileInputRef,
@@ -1892,7 +1935,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     // Computed
     nextCreatureIndex, combatCreatures,
     // Creature handlers
-    handleAddCreature, removeCreature, duplicateCreature,
+    handleAddCreature, removeCreature, duplicateCreature, autoAssignMissingTokens,
     addMemberToGroup, removeGroup, updateGroupInitiative, updateGroupName, toggleGroupInCombat, restoreAllHp,
     updateCreature, updateStat, updateWeapon, addWeapon, removeWeapon, addSpell, addSpells, removeSpell,
     addItem, addItemToCreature, removeItem, updateItem,

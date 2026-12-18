@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import monstersData from '../data/monsters.json';
 import { monsterIcons } from '../icons/index.js';
 import TokenAvatar from './TokenAvatar.jsx';
+import { resolveTokenForCreature } from '../utils/tokenGalleryMatcher.js';
 import {
   loadCustomMonsters,
   deleteCustomMonster,
@@ -467,25 +468,47 @@ export default function MonsterPickerModal({ onSelect, onClose }) {
             </p>
           ) : (
             <>
-              {displayed.map((m, i) => (
+              {displayed.map((m, i) => {
+                const autoMatch = !m.token ? resolveTokenForCreature(m, 0) : null;
+                const displayToken = m.token || autoMatch?.token || '';
+                const displayFrame = m.token ? (m.tokenFrame || 'auto') : (autoMatch?.tokenFrame || 'none');
+                const displayMode = m.token ? (m.tokenMode || 'circle') : (autoMatch?.tokenMode || 'circle');
+                const handlePick = () => {
+                  onSelect(
+                    m.token || !autoMatch
+                      ? m
+                      : { ...m, token: autoMatch.token, tokenFrame: autoMatch.tokenFrame, tokenMode: autoMatch.tokenMode }
+                  );
+                };
+                return (
                 <div
                   key={m.id || `${m.name}-${i}`}
-                  onClick={() => onSelect(m)}
+                  onClick={handlePick}
                   role="button"
                   tabIndex={0}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(m); } }}
-                  className="w-full text-left px-3 py-2 rounded bg-[#faf4e8]/70 hover:bg-[#e8d4a8] border border-[#8b6914]/20 hover:border-[#8b6914]/60 transition-colors flex items-center justify-between gap-2 group cursor-pointer"
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlePick(); } }}
+                  className="w-full text-left px-3 py-1.5 rounded bg-[#faf4e8]/70 hover:bg-[#e8d4a8] border border-[#8b6914]/20 hover:border-[#8b6914]/60 transition-colors flex items-center justify-between gap-2 group cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    {m.token ? (
-                      <TokenAvatar
-                        token={m.token}
-                        tokenFrame={m.tokenFrame || 'auto'}
-                        tokenMode={m.tokenMode || 'circle'}
-                        creatureType={m.type || 'enemy'}
-                        name={m.name}
-                        size="xs"
-                      />
+                    {displayToken ? (
+                      displayToken.startsWith('/token-gallery/') && displayFrame === 'none' ? (
+                        <img
+                          src={displayToken}
+                          alt={m.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-8 h-8 object-contain flex-shrink-0 group-hover:scale-110 transition-transform"
+                        />
+                      ) : (
+                        <TokenAvatar
+                          token={displayToken}
+                          tokenFrame={displayFrame}
+                          tokenMode={displayMode}
+                          creatureType={m.type || 'enemy'}
+                          name={m.name}
+                          size="sm"
+                        />
+                      )
                     ) : m.monsterType && monsterIcons[m.monsterType] ? (
                       <img
                         src={monsterIcons[m.monsterType]}
@@ -527,7 +550,8 @@ export default function MonsterPickerModal({ onSelect, onClose }) {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {filtered.length > visibleLimit && (
                 <button

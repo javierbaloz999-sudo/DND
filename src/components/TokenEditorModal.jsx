@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   TOKEN_FRAMES,
@@ -12,6 +12,9 @@ import {
   exportTokenDataUrl,
 } from '../utils/tokenImage.js';
 import TokenAvatar from './TokenAvatar.jsx';
+import tokenGalleryIndex from '../data/tokenGalleryIndex.json';
+
+const GALLERY_PAGE_SIZE = 48;
 
 const FRAME_ORDER = [
   'gold', 'blue', 'crimson', 'purple', 'emerald', 'silver', 'bronze', 'obsidian', 'none',
@@ -47,6 +50,47 @@ export default function TokenEditorModal({
   const [panning, setPanning] = useState(false);
   const [imageDirty, setImageDirty] = useState(false);
   const [error, setError] = useState('');
+
+  // Token Gallery state (1,924 optimized WebP tokens across 54 categories)
+  const [modalTab, setModalTab] = useState('editor'); // 'editor' | 'gallery'
+  const [galleryCat, setGalleryCat] = useState('all');
+  const [gallerySearch, setGallerySearch] = useState('');
+  const [galleryPage, setGalleryPage] = useState(1);
+
+  const galleryCategories = tokenGalleryIndex?.categories || [];
+  const galleryItems = tokenGalleryIndex?.items || [];
+
+  const filteredGallery = useMemo(() => {
+    const q = gallerySearch.trim().toLowerCase();
+    return galleryItems.filter(it => {
+      if (galleryCat !== 'all' && it.c !== galleryCat) return false;
+      if (q && !it.n.toLowerCase().includes(q) && !it.c.includes(q)) return false;
+      return true;
+    });
+  }, [galleryItems, galleryCat, gallerySearch]);
+
+  const galleryTotalPages = Math.max(1, Math.ceil(filteredGallery.length / GALLERY_PAGE_SIZE));
+  const galleryPageItems = useMemo(
+    () => filteredGallery.slice((galleryPage - 1) * GALLERY_PAGE_SIZE, galleryPage * GALLERY_PAGE_SIZE),
+    [filteredGallery, galleryPage]
+  );
+
+  const handlePickGalleryToken = useCallback(async (item) => {
+    try {
+      setError('');
+      const img = await loadImageFromSrc(item.p);
+      setImgEl(img);
+      setZoom(1.0);
+      setOffsetX(0);
+      setOffsetY(0);
+      setMode('circle');
+      setFrame('none');
+      setImageDirty(true);
+      setModalTab('editor');
+    } catch {
+      setError('No se pudo cargar ese token de la galería.');
+    }
+  }, []);
 
   const fileInputRef = useRef(null);
   const previewCanvasRef = useRef(null);
@@ -230,7 +274,6 @@ export default function TokenEditorModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Peana de ${creatureName || 'criatura'}`}
-      onClick={onClose}
     >
       <div
         className="bg-[#f0e6cc] border border-[#8b6914] rounded-xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col"
@@ -238,24 +281,163 @@ export default function TokenEditorModal({
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 bg-[#e8d4a8]/85 border-b border-[#8b6914]/40">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 bg-[#e8d4a8]/85 border-b border-[#8b6914]/40 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
             <i className="ph-bold ph-user-circle text-[#8b6914] text-lg flex-shrink-0"></i>
             <h3 className="font-cinzel text-[#2c1a0e] text-sm font-black tracking-wide truncate">
               {titleLabel} {creatureName ? `— ${creatureName}` : ''}
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded transition-colors"
-            aria-label="Cerrar"
-          >
-            <i className="ph-bold ph-x text-base"></i>
-          </button>
+          <div className="flex items-center gap-2">
+            {galleryItems.length > 0 && (
+              <div className="inline-flex rounded-lg border border-[#8b6914]/45 overflow-hidden bg-[#faf4e8]">
+                <button
+                  type="button"
+                  onClick={() => setModalTab('editor')}
+                  className={`px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                    modalTab === 'editor'
+                      ? 'bg-[#2c1a0e] text-[#f5d07a]'
+                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                  }`}
+                >
+                  <i className="ph-bold ph-sliders-horizontal text-xs"></i>
+                  <span>Editor</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalTab('gallery')}
+                  className={`px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                    modalTab === 'gallery'
+                      ? 'bg-[#2c1a0e] text-[#f5d07a]'
+                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                  }`}
+                >
+                  <i className="ph-bold ph-images text-xs"></i>
+                  <span>Galería ({galleryItems.length})</span>
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa] rounded transition-colors"
+              aria-label="Cerrar"
+            >
+              <i className="ph-bold ph-x text-base"></i>
+            </button>
+          </div>
         </div>
 
         {/* Body */}
+        {modalTab === 'gallery' ? (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#18110c] text-[#f3ead8]">
+            {/* Gallery filters */}
+            <div className="p-3 border-b border-[#8b6914]/35 bg-[#140e0a] flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[160px]">
+                <i className="ph-bold ph-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-[#c9a227] text-xs"></i>
+                <input
+                  type="text"
+                  autoFocus
+                  value={gallerySearch}
+                  onChange={e => { setGallerySearch(e.target.value); setGalleryPage(1); }}
+                  placeholder="Buscar token (ej. dragon, elf, goblin, knight, vampire)..."
+                  className="w-full pl-7 pr-7 py-1.5 rounded-lg bg-[#100b07] border border-[#8b6914]/45 text-xs text-[#f3ead8] placeholder-[#8a6d50] focus:outline-none focus:border-[#f5d07a]"
+                />
+                {gallerySearch && (
+                  <button
+                    type="button"
+                    onClick={() => { setGallerySearch(''); setGalleryPage(1); }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#a08060] hover:text-white text-xs"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+              <select
+                value={galleryCat}
+                onChange={e => { setGalleryCat(e.target.value); setGalleryPage(1); }}
+                className="bg-[#100b07] border border-[#8b6914]/45 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#f3ead8] focus:outline-none focus:border-[#f5d07a] max-w-[210px]"
+              >
+                <option value="all">Todas las categorías ({galleryItems.length})</option>
+                {galleryCategories.map(cat => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label} ({cat.count})
+                  </option>
+                ))}
+              </select>
+              {creatureName && !gallerySearch && (
+                <button
+                  type="button"
+                  onClick={() => { setGallerySearch(creatureName.split(/\s+/)[0]); setGalleryCat('all'); setGalleryPage(1); }}
+                  className="px-2 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/50 text-[#f5d07a] text-[10.5px] font-bold"
+                  title={`Buscar "${creatureName.split(/\s+/)[0]}" en la galería`}
+                >
+                  Buscar “{creatureName.split(/\s+/)[0]}”
+                </button>
+              )}
+              <span className="text-[10.5px] text-[#a08060] ml-auto">
+                {filteredGallery.length} tokens
+              </span>
+            </div>
+
+            {/* Token Grid */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 custom-scrollbar">
+              {galleryPageItems.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[#8a6d50]">
+                  No se encontraron tokens con ese filtro.
+                </div>
+              ) : (
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                  {galleryPageItems.map(item => (
+                    <button
+                      key={item.p}
+                      type="button"
+                      onClick={() => handlePickGalleryToken(item)}
+                      title={`${item.n} — Clic para usar esta peana`}
+                      className="group flex flex-col items-center gap-1 p-1.5 rounded-xl bg-[#221710] hover:bg-[#332216] border border-[#8b6914]/30 hover:border-[#f5d07a] transition-all"
+                    >
+                      <div className="w-16 h-16 flex items-center justify-center">
+                        <img
+                          src={item.p}
+                          alt={item.n}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-16 h-16 object-contain group-hover:scale-110 transition-transform"
+                        />
+                      </div>
+                      <span className="w-full text-[9px] text-[#e8d4a8] font-semibold truncate text-center">
+                        {item.n}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Pagination */}
+            {galleryTotalPages > 1 && (
+              <div className="px-3 py-2 border-t border-[#8b6914]/35 bg-[#140e0a] flex items-center justify-between text-[11px] text-[#c9a96e]">
+                <button
+                  type="button"
+                  disabled={galleryPage <= 1}
+                  onClick={() => setGalleryPage(p => Math.max(1, p - 1))}
+                  className="px-2.5 py-0.5 rounded bg-[#221710] hover:bg-[#2f2015] disabled:opacity-35 border border-[#8b6914]/35 font-bold"
+                >
+                  ← Anterior
+                </button>
+                <span>Página {galleryPage} de {galleryTotalPages}</span>
+                <button
+                  type="button"
+                  disabled={galleryPage >= galleryTotalPages}
+                  onClick={() => setGalleryPage(p => Math.min(galleryTotalPages, p + 1))}
+                  className="px-2.5 py-0.5 rounded bg-[#221710] hover:bg-[#2f2015] disabled:opacity-35 border border-[#8b6914]/35 font-bold"
+                >
+                  Siguiente →
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="p-4 overflow-y-auto custom-scrollbar grid grid-cols-1 md:grid-cols-[240px_1fr] gap-4">
           <input
             ref={fileInputRef}
@@ -587,6 +769,7 @@ export default function TokenEditorModal({
             </div>
           </div>
         </div>
+        )}
 
         {/* Footer */}
         <div className="px-4 py-3 bg-[#e8d4a8]/65 border-t border-[#8b6914]/35 flex items-center justify-between gap-2">
