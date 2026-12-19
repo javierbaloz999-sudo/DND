@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import TokenAvatar from './TokenAvatar.jsx';
+import tokenGalleryIndex from '../data/tokenGalleryIndex.json';
 import {
   TOKEN_PRINT_PAPERS,
   TOKEN_PRINT_SHAPES,
@@ -10,6 +11,16 @@ import {
   packTokensIntoPages,
   openTokenPrintWindow,
 } from '../utils/tokenPrintSheet.js';
+
+const GALLERY_PRINT_PAGE_SIZE = 36;
+
+function resolvePrintImageUrl(url) {
+  if (!url) return '';
+  if (url.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}${url}`;
+  }
+  return url;
+}
 
 function guessCreatureSquares(c) {
   if (!c) return 1;
@@ -22,9 +33,32 @@ function guessCreatureSquares(c) {
 }
 
 export default function TokenPrintModal({ creatures = [], onClose }) {
-  const [sourceTab, setSourceTab] = useState('encounter'); // 'encounter' | 'upload'
+  const [sourceTab, setSourceTab] = useState('encounter'); // 'encounter' | 'gallery' | 'upload'
   const [filterType, setFilterType] = useState('all');
   const [search, setSearch] = useState('');
+
+  // Token gallery browser state (54 creature categories, 1,924 WebP tokens)
+  const [galleryCat, setGalleryCat] = useState('all');
+  const [gallerySearch, setGallerySearch] = useState('');
+  const [galleryPage, setGalleryPage] = useState(1);
+
+  const galleryCategories = tokenGalleryIndex?.categories || [];
+  const galleryItems = tokenGalleryIndex?.items || [];
+
+  const filteredGallery = useMemo(() => {
+    const q = gallerySearch.trim().toLowerCase();
+    return galleryItems.filter(it => {
+      if (galleryCat !== 'all' && it.c !== galleryCat) return false;
+      if (q && !it.n.toLowerCase().includes(q) && !it.c.includes(q)) return false;
+      return true;
+    });
+  }, [galleryItems, galleryCat, gallerySearch]);
+
+  const galleryTotalPages = Math.max(1, Math.ceil(filteredGallery.length / GALLERY_PRINT_PAGE_SIZE));
+  const galleryPageItems = useMemo(
+    () => filteredGallery.slice((galleryPage - 1) * GALLERY_PRINT_PAGE_SIZE, galleryPage * GALLERY_PRINT_PAGE_SIZE),
+    [filteredGallery, galleryPage]
+  );
 
   // Print queue items: { id, name, imageUrl, sizeSquares, quantity, frameColor }
   const [queue, setQueue] = useState([]);
@@ -40,12 +74,6 @@ export default function TokenPrintModal({ creatures = [], onClose }) {
   const [errorMsg, setErrorMsg] = useState('');
 
   const fileInputRef = useRef(null);
-
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   // Deduplicate encounter creatures by base name/token so grouped enemies appear cleanly with their count
   const encounterTemplates = useMemo(() => {
@@ -107,13 +135,24 @@ export default function TokenPrintModal({ creatures = [], onClose }) {
           id: `tp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           sourceKey: tpl.key,
           name: tpl.name,
-          imageUrl: tpl.imageUrl || '',
+          imageUrl: resolvePrintImageUrl(tpl.imageUrl || ''),
           sizeSquares: tpl.sizeSquares || 1,
           quantity: Math.min(60, Math.max(1, qtyToAdd)),
           frameColor: tpl.frameColor || '#991b1b',
         },
       ];
     });
+  };
+
+  const addGalleryTokenToQueue = (item) => {
+    addTemplateToQueue({
+      key: `gal:${item.p}`,
+      name: item.n,
+      imageUrl: resolvePrintImageUrl(item.p),
+      sizeSquares: item.c === 'dragons' || item.c === 'giants' ? 2 : 1,
+      count: 1,
+      frameColor: '#991b1b',
+    }, 1);
   };
 
   const addBatchByTypes = (types) => {
@@ -178,7 +217,6 @@ export default function TokenPrintModal({ creatures = [], onClose }) {
       role="dialog"
       aria-modal="true"
       aria-label="Impresor de Peanas a Escala 1:1"
-      onClick={onClose}
     >
       <div
         className="bg-[#faf4e8] border-2 border-[#8b6914] rounded-xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
@@ -212,30 +250,42 @@ export default function TokenPrintModal({ creatures = [], onClose }) {
           {/* LEFT: Add Tokens (From Encounter or Upload PC) */}
           <div className="w-full lg:w-80 xl:w-96 flex-shrink-0 border-b lg:border-b-0 lg:border-r border-[#8b6914]/35 bg-[#f0e6cc]/65 flex flex-col min-h-0 max-h-[38vh] lg:max-h-none">
             {/* Source tabs */}
-            <div className="grid grid-cols-2 gap-1 p-2 bg-[#e8d4a8]/60 border-b border-[#8b6914]/30 flex-shrink-0">
+            <div className="grid grid-cols-3 gap-1 p-2 bg-[#e8d4a8]/60 border-b border-[#8b6914]/30 flex-shrink-0">
               <button
                 type="button"
                 onClick={() => setSourceTab('encounter')}
-                className={`py-1.5 px-2 rounded-lg text-xs font-cinzel font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-1.5 px-1.5 rounded-lg text-[11px] font-cinzel font-bold flex items-center justify-center gap-1 transition-colors ${
                   sourceTab === 'encounter'
                     ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
                     : 'text-[#6b4c2a] hover:bg-[#d4a84b]/20'
                 }`}
               >
-                <i className="ph-bold ph-users-three text-sm"></i>
-                <span>Del Encuentro</span>
+                <i className="ph-bold ph-users-three text-xs"></i>
+                <span>Encuentro</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceTab('gallery')}
+                className={`py-1.5 px-1.5 rounded-lg text-[11px] font-cinzel font-bold flex items-center justify-center gap-1 transition-colors ${
+                  sourceTab === 'gallery'
+                    ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
+                    : 'text-[#6b4c2a] hover:bg-[#d4a84b]/20'
+                }`}
+              >
+                <i className="ph-bold ph-images text-xs"></i>
+                <span>Galería</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSourceTab('upload')}
-                className={`py-1.5 px-2 rounded-lg text-xs font-cinzel font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-1.5 px-1.5 rounded-lg text-[11px] font-cinzel font-bold flex items-center justify-center gap-1 transition-colors ${
                   sourceTab === 'upload'
                     ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
                     : 'text-[#6b4c2a] hover:bg-[#d4a84b]/20'
                 }`}
               >
-                <i className="ph-bold ph-upload-simple text-sm"></i>
-                <span>Subir Imagen</span>
+                <i className="ph-bold ph-upload-simple text-xs"></i>
+                <span>Subir</span>
               </button>
             </div>
 
@@ -320,6 +370,107 @@ export default function TokenPrintModal({ creatures = [], onClose }) {
                     ))
                   )}
                 </div>
+              </div>
+            ) : sourceTab === 'gallery' ? (
+              /* Token Gallery by creature type/category */
+              <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2">
+                <select
+                  value={galleryCat}
+                  onChange={e => { setGalleryCat(e.target.value); setGalleryPage(1); }}
+                  className="w-full px-2 py-1.5 rounded-lg bg-[#faf4e8] border border-[#8b6914]/40 text-xs font-bold text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                >
+                  <option value="all">Todas las categorías ({galleryItems.length})</option>
+                  {galleryCategories.map(cat => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label} ({cat.count})
+                    </option>
+                  ))}
+                </select>
+
+                <div className="relative">
+                  <i className="ph-bold ph-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8b6914] text-xs"></i>
+                  <input
+                    type="text"
+                    value={gallerySearch}
+                    onChange={e => { setGallerySearch(e.target.value); setGalleryPage(1); }}
+                    placeholder="Buscar peana (goblin, dragon, elf...)"
+                    className="w-full pl-7 pr-7 py-1.5 rounded-lg bg-[#faf4e8] border border-[#8b6914]/35 text-xs text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                  />
+                  {gallerySearch && (
+                    <button
+                      type="button"
+                      onClick={() => { setGallerySearch(''); setGalleryPage(1); }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#8b6914] hover:text-[#2c1a0e] text-xs"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+                  {galleryPageItems.length === 0 ? (
+                    <div className="text-center text-xs text-[#6b4c2a] py-8">
+                      No se encontraron peanas con ese filtro.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-1.5 pr-0.5">
+                      {galleryPageItems.map(item => {
+                        const queued = queue.find(q => q.sourceKey === `gal:${item.p}`);
+                        return (
+                          <button
+                            key={item.p}
+                            type="button"
+                            onClick={() => addGalleryTokenToQueue(item)}
+                            title={`${item.n} — Clic para añadir a la hoja de impresión`}
+                            className={`relative flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-all ${
+                              queued
+                                ? 'bg-[#e8d4a8] border-[#1a5c2a] shadow-sm'
+                                : 'bg-[#faf4e8] hover:bg-[#e8d4a8]/80 border-[#8b6914]/30 hover:border-[#8b6914]'
+                            }`}
+                          >
+                            {queued && (
+                              <span className="absolute top-1 right-1 px-1 py-px rounded-full bg-[#1a5c2a] text-white text-[8.5px] font-extrabold leading-none">
+                                ×{queued.quantity}
+                              </span>
+                            )}
+                            <img
+                              src={item.p}
+                              alt={item.n}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-14 h-14 object-contain"
+                            />
+                            <span className="w-full text-[9px] font-bold text-[#2c1a0e] truncate text-center">
+                              {item.n}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {galleryTotalPages > 1 && (
+                  <div className="flex items-center justify-between pt-1 border-t border-[#8b6914]/25 text-[10.5px] text-[#6b4c2a]">
+                    <button
+                      type="button"
+                      disabled={galleryPage <= 1}
+                      onClick={() => setGalleryPage(p => Math.max(1, p - 1))}
+                      className="px-2 py-0.5 rounded bg-[#faf4e8] border border-[#8b6914]/35 font-bold disabled:opacity-35"
+                    >
+                      ←
+                    </button>
+                    <span className="font-bold">Pág. {galleryPage}/{galleryTotalPages}</span>
+                    <button
+                      type="button"
+                      disabled={galleryPage >= galleryTotalPages}
+                      onClick={() => setGalleryPage(p => Math.min(galleryTotalPages, p + 1))}
+                      className="px-2 py-0.5 rounded bg-[#faf4e8] border border-[#8b6914]/35 font-bold disabled:opacity-35"
+                    >
+                      →
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               /* Upload from PC */

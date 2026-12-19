@@ -26,6 +26,7 @@ const COIN_FIELDS = [
 export default function VttInventoryModal({
   creature,
   initialTab = 'bag', // 'bag' | 'purse'
+  isPlayerView = false,
   onUpdateCreature,
   onClose,
 }) {
@@ -114,7 +115,6 @@ export default function VttInventoryModal({
   return (
     <div
       className="fixed inset-0 z-[74] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
-      onClick={onClose}
     >
       <div
         className="w-full max-w-2xl max-h-[88vh] rounded-2xl bg-[#18110c] border-2 border-[#c9a227]/65 shadow-2xl flex flex-col overflow-hidden text-[#f3ead8]"
@@ -228,43 +228,52 @@ export default function VttInventoryModal({
                       <div className="text-[10px] uppercase font-bold tracking-wider" style={{ color: c.color }}>
                         {c.label} ({c.abbr})
                       </div>
-                      <input
-                        type="number"
-                        min="0"
-                        value={val}
-                        onChange={e => handleCoinChange(c.key, e.target.value)}
-                        className="w-20 text-center bg-[#1e150e] border border-[#8b6914]/45 focus:border-[#f5d07a] rounded-lg py-1 text-lg font-extrabold focus:outline-none"
-                        style={{ color: c.color }}
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCoinChange(c.key, Math.max(0, val - 1))}
-                          className="w-6 h-6 rounded bg-[#3a1a1a] hover:bg-[#5a2424] text-[#fca5a5] font-bold text-xs"
-                        >
-                          −1
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCoinChange(c.key, val + 1)}
-                          className="w-6 h-6 rounded bg-[#163a20] hover:bg-[#1f552e] text-[#86efac] font-bold text-xs"
-                        >
-                          +1
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCoinChange(c.key, val + 10)}
-                          className="px-1.5 h-6 rounded bg-[#163a20] hover:bg-[#1f552e] text-[#86efac] font-bold text-[10px]"
-                        >
-                          +10
-                        </button>
-                      </div>
+                      {isPlayerView ? (
+                        <div className="py-1 text-xl font-extrabold" style={{ color: c.color }}>
+                          {val}
+                        </div>
+                      ) : (
+                        <>
+                          <input
+                            type="number"
+                            min="0"
+                            value={val}
+                            onChange={e => handleCoinChange(c.key, e.target.value)}
+                            className="w-20 text-center bg-[#1e150e] border border-[#8b6914]/45 focus:border-[#f5d07a] rounded-lg py-1 text-lg font-extrabold focus:outline-none"
+                            style={{ color: c.color }}
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleCoinChange(c.key, Math.max(0, val - 1))}
+                              className="w-6 h-6 rounded bg-[#3a1a1a] hover:bg-[#5a2424] text-[#fca5a5] font-bold text-xs"
+                            >
+                              −1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCoinChange(c.key, val + 1)}
+                              className="w-6 h-6 rounded bg-[#163a20] hover:bg-[#1f552e] text-[#86efac] font-bold text-xs"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCoinChange(c.key, val + 10)}
+                              className="px-1.5 h-6 rounded bg-[#163a20] hover:bg-[#1f552e] text-[#86efac] font-bold text-[10px]"
+                            >
+                              +10
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })}
               </div>
 
-              {/* Quick Add / Subtract coins calculator */}
+              {/* Quick Add / Subtract coins calculator (DM only) */}
+              {!isPlayerView && (
               <div className="rounded-xl p-3 bg-[#1e150e] border border-[#8b6914]/35 flex flex-wrap items-center gap-2">
                 <span className="text-[10.5px] uppercase font-bold tracking-wider text-[#c9a96e]">
                   Ajuste rápido:
@@ -307,14 +316,20 @@ export default function VttInventoryModal({
                   </button>
                 </div>
               </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
               {/* Quick Add Item bar */}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] uppercase font-bold tracking-wider text-[#c9a96e]">
-                  {isPlayer ? 'Mochila del personaje' : 'Inventario del PNJ (clic en un slot para editar o marcar En venta)'}
+                  {isPlayerView
+                    ? 'Mochila del personaje (Vista PJ)'
+                    : isPlayer
+                      ? 'Mochila del personaje'
+                      : 'Inventario del PNJ (clic en un slot para editar o marcar En venta)'}
                 </span>
+                {!isPlayerView && (
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   <button
                     type="button"
@@ -334,9 +349,10 @@ export default function VttInventoryModal({
                     <span>{addingItem ? 'Cancelar' : 'Manual'}</span>
                   </button>
                 </div>
+                )}
               </div>
 
-              {addingItem && (
+              {!isPlayerView && addingItem && (
                 <form
                   onSubmit={handleAddItem}
                   className="rounded-xl p-2.5 bg-[#1e150e] border border-[#c9a227]/45 flex flex-wrap items-center gap-2"
@@ -398,9 +414,11 @@ export default function VttInventoryModal({
               {/* BG3 Slot Grid */}
               <ItemSlotGrid
                 items={unifiedItems}
+                isPlayerView={isPlayerView}
                 showPrice={!isPlayer && Boolean(creature.isMerchant)}
-                canToggleForSale={!isPlayer}
+                canToggleForSale={!isPlayerView && !isPlayer}
                 emptyLabel="Mochila vacía"
+                isConsumable={(name) => /poci|potion|aceite|oil|venen|poison|pergamino|scroll|raci[oó]n|ant[ií]doto|bomba|vial/i.test(String(name || ''))}
                 isWeaponEquipped={(item) => isItemEquippedAsWeapon(creature, item)}
                 onToggleEquipWeapon={(item) => {
                   const patch = buildToggleWeaponEquipPatch(creature, item);

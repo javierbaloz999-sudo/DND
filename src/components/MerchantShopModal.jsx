@@ -151,7 +151,6 @@ export default function MerchantShopModal({
   return (
     <div
       className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
-      onClick={onClose}
     >
       <div
         className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-[#18110c] border-2 border-[#c9a227]/70 shadow-2xl flex flex-col overflow-hidden text-[#f3ead8]"

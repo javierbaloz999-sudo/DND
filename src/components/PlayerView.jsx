@@ -909,7 +909,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           <PlayerCombatPanel
             combatInfo={combatInfo}
             partyInfo={partyInfo}
-            enemies={enemies}
+            enemies={tacticalBoard?.active ? enemies.filter(e => Boolean(tacticalBoard.tokens?.[e.id])) : enemies}
           />
         </div>
 

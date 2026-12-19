@@ -12,6 +12,7 @@ import HealthOrb from './HealthOrb.jsx';
 import PlayerGoldBadge from './PlayerGoldBadge.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
+import { useFactions } from '../utils/factions.js';
 
 export function ConditionIconBadge({ cond, concSpell = '', onRemove }) {
   const [tooltipPos, setTooltipPos] = useState(null);
@@ -180,6 +181,8 @@ export default function CreatureCard({
   const [pendingDelete, setPendingDelete] = useState(false);
   const [editingName,   setEditingName]   = useState(false);
   const [nameDraft,     setNameDraft]     = useState(creature.name);
+  const { getFactionById } = useFactions();
+  const faction = getFactionById(creature.factionId);
 
   const startEditName = (e) => {
     e.stopPropagation();
@@ -322,6 +325,20 @@ export default function CreatureCard({
                 <h3 className="font-cinzel font-bold text-sm leading-snug text-[#2c1a0e] truncate">
                   {creature.name}
                 </h3>
+                {faction && (
+                  <span
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold flex-shrink-0 max-w-[110px] truncate"
+                    style={{
+                      backgroundColor: `${faction.color}22`,
+                      color: '#2c1a0e',
+                      border: `1px solid ${faction.color}88`,
+                    }}
+                    title={`Facción: ${faction.name}`}
+                  >
+                    <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: faction.color }} />
+                    <span className="truncate">{faction.name}</span>
+                  </span>
+                )}
                 {creature.themeSong?.url && (
                   <button
                     type="button"

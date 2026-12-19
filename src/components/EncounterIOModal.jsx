@@ -16,7 +16,8 @@ import {
   getLastCompendiumDest,
 } from '../utils/customMonsters.js';
 import { getEntryKind } from '../utils/combatActions.js';
-import { getActiveModuleExportBundle, restoreModuleFromBundle } from '../hooks/useModules.js';
+import { useModules, getActiveModuleExportBundle, restoreModuleFromBundle } from '../hooks/useModules.js';
+import { findOrCreateFactionByName } from '../utils/factions.js';
 import TokenAvatar from './TokenAvatar.jsx';
 
 const TYPE_BADGE = {
@@ -44,7 +45,21 @@ export default function EncounterIOModal({
   const [parsed, setParsed] = useState(null); // { encounterName, creatures, warnings, round, turnIndex }
   const [selectedIdx, setSelectedIdx] = useState(new Set());
   const [expandedIdx, setExpandedIdx] = useState(null);
-  const [destination, setDestination] = useState('append'); // 'append' | 'module' | 'replace'
+  const [destination, setDestination] = useState('roster'); // 'roster' | 'session' | 'append' | 'module' | 'replace'
+
+  // Campaign Module & Session destination state
+  const { modules: campaignModules, addScene, toggleSceneCreature } = useModules();
+  const [targetCampModId, setTargetCampModId] = useState(() => {
+    try { return localStorage.getItem('dndTracker_ActiveModuleId') || ''; } catch { return ''; }
+  });
+  const [targetSessionId, setTargetSessionId] = useState('');
+  const [targetBlockId, setTargetBlockId] = useState('');
+
+  const activeCampMod = campaignModules.find(m => m.id === targetCampModId) || campaignModules[0] || null;
+  const activeCampSessions = activeCampMod?.sessions || [];
+  const activeCampSession = activeCampSessions.find(s => s.id === targetSessionId) || activeCampSessions[activeCampSessions.length - 1] || null;
+  const activeCampBlocks = activeCampSession?.scenes || [];
+  const activeCampBlock = activeCampBlocks.find(b => b.id === targetBlockId) || activeCampBlocks[0] || null;
 
   // Module folder picker state
   const [modules, setModules] = useState(() => loadModuleCompendiums());
@@ -93,17 +108,67 @@ export default function EncounterIOModal({
     }
   };
 
-  const handleFile = async (file) => {
-    if (!file) return;
+  const handleFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
     setLoading(true);
     setError('');
     setSuccessMsg('');
     try {
-      const res = await parseEncounterFile(file);
-      loadParsedResult(res);
+      if (files.length === 1) {
+        const res = await parseEncounterFile(files[0]);
+        loadParsedResult(res);
+        return;
+      }
+
+      const allCreatures = [];
+      const allWarnings = [];
+      const loadedNames = [];
+      let firstModuleData = null;
+      let firstRound = 1;
+      let firstTurnIndex = -1;
+
+      for (const f of files) {
+        try {
+          const res = await parseEncounterFile(f);
+          if (res.creatures?.length) {
+            allCreatures.push(...res.creatures);
+          }
+          if (res.warnings?.length) {
+            res.warnings.forEach(w => allWarnings.push(`[${f.name}] ${w}`));
+          }
+          if (res.moduleData && !firstModuleData) {
+            firstModuleData = res.moduleData;
+          }
+          if (typeof res.round === 'number' && firstRound === 1) firstRound = res.round;
+          if (typeof res.turnIndex === 'number' && firstTurnIndex === -1) firstTurnIndex = res.turnIndex;
+          loadedNames.push(res.encounterName || f.name.replace(/\.[^.]+$/, ''));
+        } catch (fileErr) {
+          allWarnings.push(`[${f.name}] Error: ${fileErr?.message || 'No se pudo leer el archivo.'}`);
+        }
+      }
+
+      if (allCreatures.length === 0 && !firstModuleData) {
+        setParsed(null);
+        setError(allWarnings[0] || 'No se pudo leer ninguna criatura válida de los archivos seleccionados.');
+        return;
+      }
+
+      const combinedTitle = loadedNames.length <= 2
+        ? loadedNames.join(' + ')
+        : `${loadedNames.length} archivos (${loadedNames.slice(0, 2).join(', ')}…)`;
+
+      loadParsedResult({
+        encounterName: combinedTitle,
+        creatures: allCreatures,
+        warnings: allWarnings,
+        round: firstRound,
+        turnIndex: firstTurnIndex,
+        moduleData: firstModuleData,
+      });
     } catch (err) {
       setParsed(null);
-      setError(err.message || 'No se pudo leer el archivo.');
+      setError(err.message || 'No se pudieron leer los archivos.');
     } finally {
       setLoading(false);
     }
@@ -172,6 +237,25 @@ export default function EncounterIOModal({
       return;
     }
 
+    // Auto-resolve or create Factions by name before importing
+    const resolvedFactionsSet = new Set();
+    const chosenWithFactions = chosen.map(c => {
+      if (c.factionId) return c;
+      if (c.factionName) {
+        const fac = findOrCreateFactionByName(c.factionName);
+        if (fac) {
+          resolvedFactionsSet.add(fac.name);
+          const copy = { ...c, factionId: fac.id };
+          delete copy.factionName;
+          return copy;
+        }
+      }
+      return c;
+    });
+    const factionNote = resolvedFactionsSet.size > 0
+      ? ` · Facciones vinculadas: ${[...resolvedFactionsSet].join(', ')}.`
+      : '';
+
     if (destination === 'module') {
       let targetModId = selectedModuleId;
       let targetModName = modules.find(m => m.id === targetModId)?.name || '';
@@ -188,14 +272,14 @@ export default function EncounterIOModal({
       }
 
       let savedCount = 0;
-      for (const c of chosen) {
+      for (const c of chosenWithFactions) {
         const res = saveCreatureToModule(c, targetModId);
         if (res) savedCount++;
       }
       setModules(loadModuleCompendiums());
       setSelectedModuleId(targetModId);
       setCreatingFolder(false);
-      setSuccessMsg(`¡${savedCount} criatura(s) guardada(s) en la carpeta "${targetModName}" del Compendio!${moduleSummary}`);
+      setSuccessMsg(`¡${savedCount} criatura(s) guardada(s) en la carpeta "${targetModName}" del Compendio!${factionNote}${moduleSummary}`);
       setParsed(null);
       return;
     }
@@ -209,7 +293,57 @@ export default function EncounterIOModal({
       }
     }
 
-    const addedTotal = onImportCreatures(chosen, {
+    if (destination === 'session') {
+      if (!activeCampMod || !activeCampSession) {
+        setError('Selecciona un Módulo y una Sesión válidos para vincular estas criaturas.');
+        return;
+      }
+      let createdIds = [];
+      const payloadForSession = chosenWithFactions.map(c => ({ ...c, inCombat: false }));
+      const addedTotal = onImportCreatures(payloadForSession, {
+        mode: 'append',
+        round: parsed.round,
+        turnIndex: parsed.turnIndex,
+        onCreatedIds: (ids) => { createdIds = ids; },
+      });
+
+      let blockIdToUse = activeCampBlock?.id || null;
+      if (!blockIdToUse) {
+        const createdBlock = addScene(activeCampMod.id, activeCampSession.id, {
+          title: parsed.encounterName || 'Escena importada',
+        });
+        blockIdToUse = createdBlock?.id || null;
+      }
+      if (blockIdToUse && createdIds.length > 0) {
+        createdIds.forEach(cid => {
+          toggleSceneCreature(activeCampMod.id, activeCampSession.id, blockIdToUse, cid);
+        });
+      }
+
+      setSuccessMsg(
+        `¡${addedTotal} entidad(es) importadas y vinculadas a la sesión "${activeCampSession.title || 'Sesión'}"${activeCampBlock ? ` (${activeCampBlock.title || 'Bloque'})` : ''}!${factionNote}${moduleSummary}`
+      );
+      setParsed(null);
+      setAiText('');
+      return;
+    }
+
+    if (destination === 'roster') {
+      const payloadForModule = chosenWithFactions.map(c => ({ ...c, inCombat: false }));
+      const addedTotal = onImportCreatures(payloadForModule, {
+        mode: 'append',
+        round: parsed.round,
+        turnIndex: parsed.turnIndex,
+      });
+      setSuccessMsg(
+        `¡${addedTotal} entidad(es) añadidas al Módulo (sin meterlas todavía en combate ni en una sesión)!${factionNote}${moduleSummary}`
+      );
+      setParsed(null);
+      setAiText('');
+      return;
+    }
+
+    const addedTotal = onImportCreatures(chosenWithFactions, {
       mode: destination,
       round: parsed.round,
       turnIndex: parsed.turnIndex,
@@ -218,7 +352,7 @@ export default function EncounterIOModal({
     setSuccessMsg(
       (destination === 'replace'
         ? `Tablero reemplazado con ${addedTotal} entidad(es).`
-        : `¡${addedTotal} entidad(es) añadida(s) al tablero sin tocar tus PJ!`) + moduleSummary
+        : `¡${addedTotal} entidad(es) añadida(s) al combate sin tocar tus PJ!`) + factionNote + moduleSummary
     );
     setParsed(null);
     setAiText('');
@@ -360,11 +494,11 @@ export default function EncounterIOModal({
               <input
                 ref={fileRef}
                 type="file"
+                multiple
                 accept=".xlsx,.xls,.csv,.json"
                 className="hidden"
                 onChange={e => {
-                  const f = e.target.files?.[0];
-                  if (f) handleFile(f);
+                  if (e.target.files?.length) handleFiles(e.target.files);
                   e.target.value = '';
                 }}
               />
@@ -375,8 +509,7 @@ export default function EncounterIOModal({
                 onDrop={e => {
                   e.preventDefault();
                   setIsDragging(false);
-                  const f = e.dataTransfer.files?.[0];
-                  if (f) handleFile(f);
+                  if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
                 }}
                 onClick={() => fileRef.current?.click()}
                 className={`cursor-pointer rounded-xl border-2 border-dashed p-5 text-center transition-colors ${
@@ -387,7 +520,7 @@ export default function EncounterIOModal({
               >
                 <i className={`ph-bold ${loading ? 'ph-circle-notch animate-spin' : 'ph-cloud-arrow-up'} text-2xl text-[#8b6914] mb-1 block`}></i>
                 <p className="text-xs font-bold text-[#2c1a0e]">
-                  {loading ? 'Leyendo archivo…' : 'Haz clic o arrastra tu archivo aquí'}
+                  {loading ? 'Leyendo archivo(s)…' : 'Haz clic o arrastra uno o varios archivos aquí'}
                 </p>
                 <p className="text-[11px] text-[#6b4c2a] mt-0.5">
                   Formatos soportados: <span className="font-bold">Excel (.xlsx)</span>, <span className="font-bold">CSV (.csv)</span> o <span className="font-bold">JSON (.json)</span>
@@ -621,11 +754,10 @@ export default function EncounterIOModal({
                 <span className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider">
                   ¿Dónde quieres importar estas criaturas?
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {[
-                    { id: 'append',  label: 'Añadir al tablero',  desc: 'Mantiene tus PJ intactos',  icon: 'ph-plus-circle' },
-                    { id: 'module',  label: 'Carpeta de Módulo',  desc: 'Guardar en el Compendio',   icon: 'ph-folder-simple' },
-                    { id: 'replace', label: 'Reemplazar todo',    desc: 'Para restaurar un backup',  icon: 'ph-arrows-clockwise' },
+                    { id: 'roster',  label: 'Al Módulo (Roster)',  desc: 'Quedan listos en el módulo y su facción',  icon: 'ph-books' },
+                    { id: 'session', label: 'A una Sesión',        desc: 'Los añade y vincula a un bloque de sesión', icon: 'ph-calendar-check' },
                   ].map(opt => {
                     const active = destination === opt.id;
                     return (
@@ -635,9 +767,7 @@ export default function EncounterIOModal({
                         onClick={() => setDestination(opt.id)}
                         className={`text-left rounded-lg border px-2.5 py-2 transition-colors ${
                           active
-                            ? (opt.id === 'replace'
-                                ? 'bg-[#7a1c1c]/12 border-[#7a1c1c] text-[#7a1c1c]'
-                                : 'bg-[#3d2512] border-[#3d2512] text-[#f2e0b6]')
+                            ? 'bg-[#3d2512] border-[#3d2512] text-[#f2e0b6]'
                             : 'bg-[#faf4e8]/80 border-[#8b6914]/35 text-[#2c1a0e] hover:bg-[#faf4e8]'
                         }`}
                       >
@@ -652,6 +782,106 @@ export default function EncounterIOModal({
                     );
                   })}
                 </div>
+
+                {/* Secondary destinations */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'append',  label: 'Combate actual',     desc: 'Entran directo al combate', icon: 'ph-sword' },
+                    { id: 'module',  label: 'Compendio',          desc: 'Carpeta de monstruos',      icon: 'ph-folder-simple' },
+                    { id: 'replace', label: 'Reemplazar todo',    desc: 'Restaurar backup completo', icon: 'ph-arrows-clockwise' },
+                  ].map(opt => {
+                    const active = destination === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDestination(opt.id)}
+                        className={`text-left rounded-lg border px-2.5 py-1.5 transition-colors ${
+                          active
+                            ? (opt.id === 'replace'
+                                ? 'bg-[#7a1c1c]/12 border-[#7a1c1c] text-[#7a1c1c]'
+                                : 'bg-[#3d2512] border-[#3d2512] text-[#f2e0b6]')
+                            : 'bg-[#faf4e8]/80 border-[#8b6914]/35 text-[#2c1a0e] hover:bg-[#faf4e8]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                          <i className={`ph-bold ${opt.icon} text-xs`}></i>
+                          {opt.label}
+                        </div>
+                        <div className={`text-[9.5px] mt-0.5 ${active ? 'opacity-85' : 'text-[#6b4c2a]'}`}>
+                          {opt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Session & Block picker when destination === 'session' */}
+                {destination === 'session' && (
+                  <div className="pt-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {campaignModules.length === 0 ? (
+                      <p className="sm:col-span-3 text-[11px] text-[#7a1c1c] font-semibold">
+                        No tienes módulos creados todavía. Crea uno en la pestaña Módulos o importa "Al Módulo (Roster)".
+                      </p>
+                    ) : (
+                      <>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[9.5px] font-bold uppercase text-[#6b4c2a]">Módulo</span>
+                          <select
+                            value={activeCampMod?.id || ''}
+                            onChange={e => {
+                              setTargetCampModId(e.target.value);
+                              setTargetSessionId('');
+                              setTargetBlockId('');
+                            }}
+                            className="text-xs font-bold bg-[#faf4e8] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[#2c1a0e]"
+                          >
+                            {campaignModules.map(m => (
+                              <option key={m.id} value={m.id}>{m.title || m.name || 'Módulo'}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[9.5px] font-bold uppercase text-[#6b4c2a]">Sesión</span>
+                          <select
+                            value={activeCampSession?.id || ''}
+                            onChange={e => {
+                              setTargetSessionId(e.target.value);
+                              setTargetBlockId('');
+                            }}
+                            disabled={activeCampSessions.length === 0}
+                            className="text-xs font-semibold bg-[#faf4e8] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[#2c1a0e] disabled:opacity-50"
+                          >
+                            {activeCampSessions.length === 0 ? (
+                              <option value="">Sin sesiones en este módulo</option>
+                            ) : (
+                              activeCampSessions.map((s, idx) => (
+                                <option key={s.id} value={s.id}>{s.title || `Sesión ${idx + 1}`}</option>
+                              ))
+                            )}
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[9.5px] font-bold uppercase text-[#6b4c2a]">Bloque / Escena</span>
+                          <select
+                            value={activeCampBlock?.id || ''}
+                            onChange={e => setTargetBlockId(e.target.value)}
+                            disabled={activeCampBlocks.length === 0}
+                            className="text-xs font-semibold bg-[#faf4e8] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[#2c1a0e] disabled:opacity-50"
+                          >
+                            {activeCampBlocks.length === 0 ? (
+                              <option value="">Se creará un bloque nuevo</option>
+                            ) : (
+                              activeCampBlocks.map((b, idx) => (
+                                <option key={b.id} value={b.id}>#{idx + 1} {b.title || `Bloque ${idx + 1}`}</option>
+                              ))
+                            )}
+                          </select>
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {/* Folder selector when destination === 'module' */}
                 {destination === 'module' && (

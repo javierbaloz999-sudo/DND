@@ -1,6 +1,10 @@
-import { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, lazy, Suspense } from 'react';
 import CreatureCard from './CreatureCard.jsx';
 import CreatureGroupCard from './CreatureGroupCard.jsx';
+import { useFactions, FACTION_COLORS } from '../utils/factions.js';
+import { FACET_ICON_PRESETS } from './CustomMechanicsPanel.jsx';
+
+const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 
 function EmptyState() {
   return (
@@ -70,6 +74,86 @@ export default function CombatList({
   const [selectedKeys, setSelectedKeys] = useState(() => new Set());
   const [anchorKey, setAnchorKey] = useState(null);
   const [linkNameDraft, setLinkNameDraft] = useState('');
+  const { factions, addFaction, updateFaction, removeFaction } = useFactions();
+  const [groupByFaction, setGroupByFaction] = useState(false);
+  const [filterFactionId, setFilterFactionId] = useState(null); // null | 'unassigned' | factionId
+  const [dropFactionId, setDropFactionId] = useState(null);
+  const [facFormMode, setFacFormMode] = useState(null); // null | 'new' | factionId
+  const [facDraftName, setFacDraftName] = useState('');
+  const [facDraftColor, setFacDraftColor] = useState(FACTION_COLORS[0].hex);
+  const [facDraftIcon, setFacDraftIcon] = useState('ph-flag-banner');
+  const [facDraftImage, setFacDraftImage] = useState('');
+  const [facDraftFrame, setFacDraftFrame] = useState('gold');
+  const [facDraftMode, setFacDraftMode] = useState('circle');
+  const [facImgModalOpen, setFacImgModalOpen] = useState(false);
+
+  const openNewFacForm = () => {
+    setFacFormMode('new');
+    setFacDraftName('');
+    setFacDraftColor(FACTION_COLORS[factions.length % FACTION_COLORS.length]?.hex || FACTION_COLORS[0].hex);
+    setFacDraftIcon('ph-flag-banner');
+    setFacDraftImage('');
+    setFacDraftFrame('gold');
+    setFacDraftMode('circle');
+    setGroupByFaction(true);
+  };
+
+  const openEditFacForm = (fac) => {
+    if (!fac) return;
+    setFacFormMode(fac.id);
+    setFacDraftName(fac.name || '');
+    setFacDraftColor(fac.color || FACTION_COLORS[0].hex);
+    setFacDraftIcon(fac.icon || 'ph-flag-banner');
+    setFacDraftImage(fac.iconImage || '');
+    setFacDraftFrame(fac.iconFrame || 'gold');
+    setFacDraftMode(fac.iconMode || 'circle');
+  };
+
+  const handleSaveFacForm = (e) => {
+    e.preventDefault();
+    const clean = facDraftName.trim();
+    if (!clean) return;
+    if (facFormMode === 'new') {
+      const created = addFaction({
+        name: clean,
+        color: facDraftColor,
+        icon: facDraftIcon,
+        iconImage: facDraftImage,
+        iconFrame: facDraftFrame,
+        iconMode: facDraftMode,
+      });
+      if (created) {
+        setFilterFactionId(null);
+      }
+    } else if (facFormMode) {
+      updateFaction(facFormMode, {
+        name: clean,
+        color: facDraftColor,
+        icon: facDraftIcon,
+        iconImage: facDraftImage,
+        iconFrame: facDraftFrame,
+        iconMode: facDraftMode,
+      });
+    }
+    setFacFormMode(null);
+  };
+
+  const assignKeysToFaction = (keys, targetFacId) => {
+    if (!onUpdate || !keys?.length) return;
+    const nextFac = targetFacId === 'unassigned' ? null : targetFacId;
+    keys.forEach(k => {
+      if (k.startsWith('single:')) {
+        const cid = k.slice(7);
+        const c = creatures.find(x => x.id === cid);
+        if (c && c.type !== 'player') onUpdate(cid, { factionId: nextFac });
+      } else if (k.startsWith('group:')) {
+        const gid = k.slice(6);
+        creatures
+          .filter(x => x.groupId === gid && x.type !== 'player')
+          .forEach(x => onUpdate(x.id, { factionId: nextFac }));
+      }
+    });
+  };
 
   useEffect(() => {
     activeCreatureRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -205,7 +289,7 @@ export default function CombatList({
   };
 
   return (
-    <section className="flex-1 min-w-0 flex flex-col overflow-hidden combat-list-section rounded-xl shadow-2xl relative">
+    <section className="flex-1 min-w-0 flex flex-col overflow-x-clip combat-list-section rounded-xl shadow-2xl relative">
       {/* Mode-aware Combat / Preparation List Header */}
       <div
         className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 flex-shrink-0 ${
@@ -240,6 +324,28 @@ export default function CombatList({
         <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap justify-end">
           {isPrepMode ? (
             <>
+              <button
+                type="button"
+                onClick={() => setGroupByFaction(v => !v)}
+                title="Agrupar entidades en secciones colapsables por Facción"
+                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${
+                  groupByFaction
+                    ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                    : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/35 hover:border-[#8b6914]'
+                }`}
+              >
+                <i className="ph-bold ph-flag-banner text-[10px]"></i>
+                Facciones{factions.length > 0 ? ` (${factions.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => (facFormMode ? setFacFormMode(null) : openNewFacForm())}
+                title="Crear una nueva facción con título, color y símbolo"
+                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] border border-[#8b6914]/45 transition-colors"
+              >
+                <i className={`ph-bold ${facFormMode ? 'ph-x' : 'ph-plus'} text-[10px]`}></i>
+                Facción
+              </button>
               {onPartyRest && creatures.length > 0 && (
                 <>
                   <button
@@ -365,6 +471,25 @@ export default function CombatList({
             </span>
           )}
 
+          {factions.length > 0 && (
+            <select
+              defaultValue=""
+              onChange={e => {
+                if (!e.target.value) return;
+                assignKeysToFaction(activeSelectedKeys, e.target.value);
+                e.target.value = '';
+              }}
+              className="text-[11px] font-bold bg-[#faf4e8] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none"
+              title="Asignar todas las fichas seleccionadas a una facción"
+            >
+              <option value="">Asignar a facción…</option>
+              {factions.map(f => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+              <option value="unassigned">Quitar facción</option>
+            </select>
+          )}
+
           <button
             type="button"
             onClick={() => { setSelectedKeys(new Set()); setLinkNameDraft(''); }}
@@ -377,8 +502,102 @@ export default function CombatList({
         </form>
       )}
 
-      {/* Scrollable Compact Rows */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1.5 pb-20 custom-scrollbar">
+      {/* Inline Create / Edit Faction form in Prep mode */}
+      {isPrepMode && facFormMode && (
+        <form
+          onSubmit={handleSaveFacForm}
+          className="px-3 py-2.5 bg-[#f5ead4] border-b border-[#8b6914]/35 flex flex-col gap-2 flex-shrink-0"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-[#5c3317]">
+              {facFormMode === 'new' ? 'Nueva Facción (símbolo y color compartidos)' : 'Editar Facción'}
+            </span>
+            <button type="button" onClick={() => setFacFormMode(null)} className="text-[#6b4c2a] hover:text-[#2c1a0e]">
+              <i className="ph-bold ph-x text-xs"></i>
+            </button>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setFacImgModalOpen(true)}
+              title="Subir y recortar imagen para el símbolo de la facción"
+              className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border-2 overflow-hidden transition-transform hover:scale-105"
+              style={{ borderColor: facDraftColor, backgroundColor: `${facDraftColor}20`, color: facDraftColor }}
+            >
+              {facDraftImage ? (
+                <img src={facDraftImage} alt="Símbolo" className="w-full h-full object-cover" />
+              ) : (
+                <i className={`ph-bold ${facDraftIcon} text-base`}></i>
+              )}
+            </button>
+            <input
+              type="text"
+              value={facDraftName}
+              onChange={e => setFacDraftName(e.target.value)}
+              placeholder="Nombre de la facción (ej. Leones Azules, Culto de la Ceniza...)"
+              className="flex-1 min-w-[12rem] text-xs font-bold bg-white border border-[#8b6914]/45 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={() => setFacImgModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
+            >
+              <i className="ph-bold ph-crop text-xs"></i>
+              {facDraftImage ? 'Cambiar imagen' : 'Subir imagen'}
+            </button>
+            <button
+              type="submit"
+              disabled={!facDraftName.trim()}
+              className="px-3 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#144720] disabled:opacity-40 text-[#f2e0b6] text-[10.5px] font-bold shadow-sm transition-colors"
+            >
+              {facFormMode === 'new' ? 'Crear Facción' : 'Guardar'}
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {FACTION_COLORS.map(col => (
+                <button
+                  key={col.id}
+                  type="button"
+                  onClick={() => setFacDraftColor(col.hex)}
+                  title={col.label}
+                  className={`w-4 h-4 rounded-full transition-transform ${
+                    facDraftColor === col.hex ? 'ring-2 ring-[#2c1a0e] scale-110' : 'opacity-75 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: col.hex }}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {FACET_ICON_PRESETS.map(p => {
+                const selected = !facDraftImage && facDraftIcon === p.icon;
+                return (
+                  <button
+                    key={p.icon}
+                    type="button"
+                    onClick={() => { setFacDraftIcon(p.icon); setFacDraftImage(''); }}
+                    title={p.label}
+                    className={`w-6 h-6 rounded border flex items-center justify-center transition-all ${
+                      selected ? 'ring-2 ring-offset-1 scale-105' : 'hover:brightness-95'
+                    }`}
+                    style={selected
+                      ? { backgroundColor: facDraftColor, color: '#fff', borderColor: facDraftColor }
+                      : { backgroundColor: `${facDraftColor}16`, color: facDraftColor, borderColor: `${facDraftColor}55` }
+                    }
+                  >
+                    <i className={`ph-bold ${p.icon} text-xs`}></i>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Body: Scrollable Creature List + Sticky Right Factions Panel */}
+      <div className="flex-1 min-h-0 flex items-start">
+      <div className="flex-1 min-w-0 overflow-y-auto p-2 space-y-1.5 pb-20 custom-scrollbar">
         {creatures.length === 0 ? (
           <EmptyState />
         ) : visibleEntries.length === 0 ? (
@@ -400,8 +619,8 @@ export default function CombatList({
               </button>
             )}
           </div>
-        ) : (
-          renderItems.map(item => {
+        ) : (() => {
+          const renderItemRow = (item) => {
             const itemKey = item.kind === 'group' ? `group:${item.groupId}` : `single:${item.creature.id}`;
             const isMultiSelected = isPrepMode && selectedKeys.has(itemKey);
             const isDragging = isPrepMode && dragKeys.includes(itemKey);
@@ -549,9 +768,284 @@ export default function CombatList({
                 )}
               </div>
             );
-          })
-        )}
+          };
+
+          const getItemType = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.type : it.creature?.type);
+          const getItemFactionId = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.factionId : it.creature?.factionId);
+          const facIdSet = new Set(factions.map(f => f.id));
+
+          const activeItems = (isPrepMode && groupByFaction && filterFactionId)
+            ? renderItems.filter(it => {
+                if (getItemType(it) === 'player') return false;
+                const fid = getItemFactionId(it);
+                if (filterFactionId === 'unassigned') return !fid || !facIdSet.has(fid);
+                return fid === filterFactionId;
+              })
+            : renderItems;
+
+          if (activeItems.length === 0) {
+            return (
+              <div className="py-12 px-4 text-center text-xs text-[#6b4c2a] space-y-2">
+                <p className="font-semibold">No hay fichas en esta facción todavía.</p>
+                <p className="text-[11px] opacity-80">Haz clic en &quot;Todas&quot; o &quot;Sin facción&quot; a la derecha y arrastra tus personajes aquí.</p>
+                {filterFactionId && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterFactionId(null)}
+                    className="px-3 py-1 rounded-lg bg-[#3d2512] text-[#f2e0b6] text-[11px] font-bold"
+                  >
+                    Ver todas las fichas
+                  </button>
+                )}
+              </div>
+            );
+          }
+
+          return activeItems.map(renderItemRow);
+        })()}
       </div>
+
+      {/* Fixed Right Factions Drop-Zone Column (always visible while scrolling creatures) */}
+      {isPrepMode && groupByFaction && (() => {
+        const getItemType = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.type : it.creature?.type);
+        const getItemFactionId = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.factionId : it.creature?.factionId);
+        const facIdSet = new Set(factions.map(f => f.id));
+        const nonPlayerItems = renderItems.filter(it => getItemType(it) !== 'player');
+        const unassignedCount = nonPlayerItems.filter(it => {
+          const fid = getItemFactionId(it);
+          return !fid || !facIdSet.has(fid);
+        }).length;
+
+        const handleSectionDrop = (e, targetFacId) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setDropFactionId(null);
+          let sourceKeys = dragKeys;
+          if (!sourceKeys.length) {
+            try { sourceKeys = JSON.parse(e.dataTransfer.getData('text/plain') || '[]'); }
+            catch { sourceKeys = []; }
+          }
+          if (sourceKeys.length > 0) {
+            assignKeysToFaction(sourceKeys, targetFacId);
+          }
+          setDragKeys([]);
+          setDropTarget(null);
+        };
+
+        return (
+          <aside className="sticky top-2 self-start max-h-[calc(100vh-10rem)] w-52 sm:w-56 xl:w-64 flex-shrink-0 border-l border-[#8b6914]/35 bg-[#f0e6cc]/45 overflow-y-auto p-2 space-y-2 custom-scrollbar rounded-br-xl">
+            <div className="flex items-center justify-between gap-1 px-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#5c3317] flex items-center gap-1">
+                <i className="ph-bold ph-flag-banner text-[#8b6914]"></i>
+                Facciones
+              </span>
+              <button
+                type="button"
+                onClick={() => openNewFacForm()}
+                className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] transition-colors"
+                title="Crear nueva facción"
+              >
+                + Nueva
+              </button>
+            </div>
+
+            <p className="text-[9.5px] text-[#6b4c2a] px-1 leading-snug">
+              Arrastra fichas de la izquierda y suéltalas aquí. Haz clic en una facción para filtrar.
+            </p>
+
+            {/* All filter button */}
+            <button
+              type="button"
+              onClick={() => setFilterFactionId(null)}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                filterFactionId === null
+                  ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                  : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]/70'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <i className="ph-bold ph-list-bullets text-xs"></i>
+                Todas
+              </span>
+              <span className="text-[10px] opacity-80">{renderItems.length}</span>
+            </button>
+
+            {/* Faction Drop-Zone Cards */}
+            {factions.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[#8b6914]/45 p-2.5 text-center text-[10.5px] text-[#6b4c2a]">
+                Crea tu primera facción con <strong>+ Nueva</strong> para clasificar tus personajes.
+              </div>
+            ) : (
+              factions.map(fac => {
+                const count = nonPlayerItems.filter(it => getItemFactionId(it) === fac.id).length;
+                const isSelectedFilter = filterFactionId === fac.id;
+                const isDropTarget = dropFactionId === fac.id;
+
+                return (
+                  <div
+                    key={fac.id}
+                    onDragOver={e => {
+                      e.preventDefault();
+                      if (dropFactionId !== fac.id) setDropFactionId(fac.id);
+                    }}
+                    onDragLeave={e => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) {
+                        setDropFactionId(prev => (prev === fac.id ? null : prev));
+                      }
+                    }}
+                    onDrop={e => handleSectionDrop(e, fac.id)}
+                    className={`rounded-xl border border-l-4 transition-all p-2 flex flex-col gap-1 ${
+                      isDropTarget
+                        ? 'scale-[1.02] ring-2 ring-offset-1 bg-[#e8d4a8] border-[#d4a84b]'
+                        : isSelectedFilter
+                        ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-sm'
+                        : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:border-[#8b6914]/65'
+                    }`}
+                    style={{
+                      borderLeftColor: fac.color || '#8b6914',
+                      ...(isDropTarget ? { boxShadow: `0 0 0 2px ${fac.color || '#8b6914'}` } : {}),
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFilterFactionId(prev => (prev === fac.id ? null : fac.id))}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                      >
+                        {fac.iconImage ? (
+                          <img
+                            src={fac.iconImage}
+                            alt={fac.name}
+                            className="w-6 h-6 rounded-full object-cover flex-shrink-0 border"
+                            style={{ borderColor: fac.color || '#8b6914' }}
+                          />
+                        ) : (
+                          <span
+                            className="w-6 h-6 rounded-full inline-flex items-center justify-center flex-shrink-0"
+                            style={{
+                              backgroundColor: `${fac.color || '#8b6914'}24`,
+                              color: fac.color || '#8b6914',
+                              border: `1px solid ${fac.color || '#8b6914'}70`,
+                            }}
+                          >
+                            <i className={`ph-bold ${fac.icon || 'ph-flag-banner'} text-xs`}></i>
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="font-cinzel font-bold text-[11px] truncate">{fac.name}</div>
+                          <div className={`text-[9.5px] ${isSelectedFilter ? 'text-[#d4a84b]' : 'text-[#6b4c2a]'}`}>
+                            {count} {count === 1 ? 'ficha' : 'fichas'}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-0.5 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditFacForm(fac)}
+                          className={`p-1 rounded ${isSelectedFilter ? 'text-[#f2d08b] hover:bg-[#5c3317]' : 'text-[#6b4c2a] hover:text-[#1a3a6b]'}`}
+                          title="Editar facción"
+                        >
+                          <i className="ph-bold ph-pencil-simple text-[11px]"></i>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`¿Eliminar la facción "${fac.name}"? Sus personajes pasarán a "Sin facción".`)) {
+                              if (filterFactionId === fac.id) setFilterFactionId(null);
+                              removeFaction(fac.id);
+                            }
+                          }}
+                          className={`p-1 rounded ${isSelectedFilter ? 'text-[#fca5a5] hover:bg-[#5c3317]' : 'text-[#a08060] hover:text-[#7a1c1c]'}`}
+                          title="Eliminar facción"
+                        >
+                          <i className="ph-bold ph-trash text-[11px]"></i>
+                        </button>
+                      </div>
+                    </div>
+
+                    {isDropTarget && (
+                      <div className="text-[10px] font-bold text-center py-0.5 rounded bg-[#1a5c2a] text-white">
+                        Soltar para asignar
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+
+            {/* Unassigned Drop-Zone Card */}
+            <div
+              onDragOver={e => {
+                e.preventDefault();
+                if (dropFactionId !== 'unassigned') setDropFactionId('unassigned');
+              }}
+              onDragLeave={e => {
+                if (!e.currentTarget.contains(e.relatedTarget)) {
+                  setDropFactionId(prev => (prev === 'unassigned' ? null : prev));
+                }
+              }}
+              onDrop={e => handleSectionDrop(e, 'unassigned')}
+              className={`rounded-xl border border-l-4 border-l-[#64748b] transition-all p-2 ${
+                dropFactionId === 'unassigned'
+                  ? 'scale-[1.02] ring-2 ring-[#64748b] bg-[#e8d4a8]'
+                  : filterFactionId === 'unassigned'
+                  ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                  : 'bg-[#faf4e8]/90 text-[#2c1a0e] border-[#8b6914]/30 hover:border-[#8b6914]/60'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setFilterFactionId(prev => (prev === 'unassigned' ? null : 'unassigned'))}
+                className="w-full flex items-center justify-between gap-2 text-left"
+              >
+                <span className="flex items-center gap-1.5 text-[11px] font-cinzel font-bold truncate">
+                  <i className="ph-bold ph-users text-[#64748b] text-xs"></i>
+                  Sin facción
+                </span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
+                  filterFactionId === 'unassigned' ? 'bg-[#d4a84b]/25 text-[#f2d08b]' : 'bg-[#8b6914]/15 text-[#5c3317]'
+                }`}>
+                  {unassignedCount}
+                </span>
+              </button>
+              {dropFactionId === 'unassigned' && (
+                <div className="text-[10px] font-bold text-center py-0.5 mt-1 rounded bg-[#64748b] text-white">
+                  Soltar para quitar facción
+                </div>
+              )}
+            </div>
+          </aside>
+        );
+      })()}
+      </div>
+
+      {facImgModalOpen && (
+        <Suspense fallback={null}>
+          <TokenEditorModal
+            creatureName={facDraftName.trim() || 'Facción'}
+            creatureType="neutral"
+            initialToken={facDraftImage}
+            initialFrame={facDraftFrame}
+            initialMode={facDraftMode}
+            titleLabel="Símbolo / Emblema de Facción"
+            saveLabel="Usar símbolo"
+            removeLabel="Quitar imagen"
+            outputSize={128}
+            onSave={({ token, tokenFrame, tokenMode }) => {
+              setFacDraftImage(token);
+              setFacDraftFrame(tokenFrame);
+              setFacDraftMode(tokenMode);
+              setFacImgModalOpen(false);
+            }}
+            onRemove={() => {
+              setFacDraftImage('');
+              setFacImgModalOpen(false);
+            }}
+            onClose={() => setFacImgModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

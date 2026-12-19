@@ -6,6 +6,7 @@ import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 export default function VttScenesTab({
   allMaps = [],
   allModuleMaps = [],
+  groupedMaps = null,
   selectedMapId = null,
   liveMapId = null,
   sessionActive = false,
@@ -18,6 +19,7 @@ export default function VttScenesTab({
   placements = {},
   onSelectDmMap,
   onTogglePlayersMap,
+  onToggleMapRecurring = null,
   onActivateSceneBlock = null,
   onLaunchFullSceneBlock = null,
   onProjectSceneBlock = null,
@@ -33,6 +35,7 @@ export default function VttScenesTab({
   const [search, setSearch] = useState('');
   const [showAllMapsFallback, setShowAllMapsFallback] = useState(false);
   const [openMerchantId, setOpenMerchantId] = useState(null);
+  const [recurringOpen, setRecurringOpen] = useState(true);
 
   const hasSessionBlocks = Boolean(selectedModuleSession && sessionBlocks.length > 0 && !showAllMapsFallback);
 
@@ -46,6 +49,136 @@ export default function VttScenesTab({
     );
   });
 
+  const lookupMapPool = allModuleMaps.length ? allModuleMaps : allMaps;
+  const recurringMaps = lookupMapPool.filter(m => Boolean(m.pinnedToModule) || (hubMapId && m.id === hubMapId));
+  const sessionMapIds = new Set((groupedMaps?.sessionMaps || []).map(m => m.id));
+  const activeModMapIds = new Set((groupedMaps?.activeModuleMaps || []).map(m => m.id));
+
+  const renderMapCard = (map) => {
+    const isDmActive = map.id === selectedMapId;
+    const isPlayersActive = Boolean(sessionActive && liveMapId === map.id);
+    const isHub = Boolean(hubMapId && hubMapId === map.id);
+    const isRecurring = Boolean(map.pinnedToModule);
+    const playersInMap = players.filter(p => playerLocations?.get?.(p.id)?.mapId === map.id);
+
+    return (
+      <div
+        key={map.id}
+        className={`rounded-xl border p-2.5 transition-colors flex flex-col gap-1.5 ${
+          isDmActive || isPlayersActive
+            ? 'bg-[#2a1c10] border-[#d4a84b]/55 shadow-sm'
+            : isHub || isRecurring
+            ? 'bg-[#24190d]/95 border-[#f59e0b]/45 hover:border-[#f59e0b]/70'
+            : 'bg-[#1c120a]/90 border-[#8b6914]/30 hover:border-[#8b6914]/55'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate flex items-center gap-1.5">
+              <span className="truncate">{map.title || 'Escena sin título'}</span>
+              {isHub && (
+                <span className="text-[8.5px] font-sans font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#f59e0b]/20 text-[#fde68a] border border-[#f59e0b]/45 flex-shrink-0">
+                  🏛️ Principal
+                </span>
+              )}
+              {isRecurring && !isHub && (
+                <span className="text-[8.5px] font-sans font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 flex-shrink-0">
+                  Recurrente
+                </span>
+              )}
+            </div>
+            <div className="text-[9.5px] text-[#a08060] truncate mt-0.5">
+              {map.moduleName || 'Módulo'}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {onToggleMapRecurring && (
+              <button
+                type="button"
+                onClick={() => onToggleMapRecurring(map.id)}
+                title={
+                  isRecurring
+                    ? 'Mapa recurrente del módulo (visible en todas las sesiones) — clic para quitar pin'
+                    : 'Marcar como mapa recurrente del módulo (ej. pueblo, taberna, mapa base)'
+                }
+                className={`p-1 rounded-md text-xs transition-colors border ${
+                  isRecurring
+                    ? 'bg-emerald-900/70 border-emerald-500/60 text-emerald-200'
+                    : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/35 text-[#a08060] hover:text-[#f2e0b6]'
+                }`}
+              >
+                <i className={`${isRecurring ? 'ph-fill' : 'ph-bold'} ph-push-pin`}></i>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSelectDmMap?.(map.id)}
+              title={
+                isDmActive
+                  ? 'Escena activa en tu pantalla de DM'
+                  : 'Ver y preparar esta escena solo en tu pantalla de DM'
+              }
+              className={`px-2 py-1 rounded-md text-[10px] font-black tracking-wide transition-colors border ${
+                isDmActive
+                  ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
+                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
+              }`}
+            >
+              DM
+            </button>
+
+            <button
+              type="button"
+              disabled={!sessionActive || publishing}
+              onClick={() => onTogglePlayersMap?.(map)}
+              title={
+                !sessionActive
+                  ? 'Inicia una Sesión Online para proyectar a los jugadores'
+                  : isPlayersActive
+                  ? 'Visible para los jugadores (clic para ocultar proyección)'
+                  : 'Mostrar esta escena a todos los jugadores ahora'
+              }
+              className={`px-2 py-1 rounded-md text-xs font-bold transition-colors border disabled:opacity-35 ${
+                isPlayersActive
+                  ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
+                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
+              }`}
+            >
+              <i className="ph-bold ph-users-three"></i>
+            </button>
+          </div>
+        </div>
+
+        {playersInMap.length > 0 && (
+          <div className="flex items-center gap-1.5 pt-1 border-t border-[#8b6914]/20">
+            <div className="flex -space-x-1.5">
+              {playersInMap.slice(0, 6).map(p => (
+                <div
+                  key={p.id}
+                  title={`${p.name} está en esta escena`}
+                  className="rounded-full overflow-hidden border border-sky-400/80 bg-[#1a1008] flex items-center justify-center flex-shrink-0"
+                >
+                  <TokenAvatar
+                    name={p.name}
+                    type="player"
+                    token={p.token}
+                    tokenFrame={p.tokenFrame}
+                    tokenMode={p.tokenMode}
+                    size="xs"
+                  />
+                </div>
+              ))}
+            </div>
+            <span className="text-[9.5px] text-sky-300/90 truncate">
+              {playersInMap.map(p => p.name).join(', ')}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const filteredBlocks = sessionBlocks.filter(b => {
     if (!search.trim()) return true;
     const q = search.toLowerCase();
@@ -55,7 +188,6 @@ export default function VttScenesTab({
     );
   });
 
-  const lookupMapPool = allModuleMaps.length ? allModuleMaps : allMaps;
   const dmMap = lookupMapPool.find(m => m.id === selectedMapId);
   const playersMap = lookupMapPool.find(m => m.id === liveMapId);
   const isPreparingDifferentScene = Boolean(
@@ -132,7 +264,8 @@ export default function VttScenesTab({
               <p className="text-xs text-[#c9a96e]">No se encontraron bloques con ese texto.</p>
             </div>
           ) : (
-            filteredBlocks.map((block, idx) => {
+            <>
+            {filteredBlocks.map((block, idx) => {
               const blockRes = (block.resourceIds || [])
                 .map(id => moduleResources.find(r => r.id === id))
                 .filter(Boolean);
@@ -601,7 +734,24 @@ export default function VttScenesTab({
                   )}
                 </div>
               );
-            })
+            })}
+            {recurringMaps.length > 0 && (
+              <div className="pt-2 mt-1 border-t border-[#8b6914]/30 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRecurringOpen(v => !v)}
+                  className="w-full flex items-center justify-between gap-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-emerald-300/90 hover:text-emerald-200"
+                >
+                  <span className="flex items-center gap-1">
+                    <i className="ph-fill ph-push-pin text-[11px]"></i>
+                    <span>Mapas recurrentes del módulo ({recurringMaps.length})</span>
+                  </span>
+                  <i className={`ph-bold ${recurringOpen ? 'ph-caret-up' : 'ph-caret-down'} text-[10px]`}></i>
+                </button>
+                {recurringOpen && recurringMaps.map(renderMapCard)}
+              </div>
+            )}
+          </>
           )
         ) : filteredMaps.length === 0 ? (
           <div className="py-10 text-center px-3">
@@ -617,108 +767,37 @@ export default function VttScenesTab({
               </p>
             )}
           </div>
-        ) : (
-          filteredMaps.map(map => {
-            const isDmActive = map.id === selectedMapId;
-            const isPlayersActive = Boolean(sessionActive && liveMapId === map.id);
-            const isHub = Boolean(hubMapId && hubMapId === map.id);
-            const playersInMap = players.filter(p => playerLocations?.get?.(p.id)?.mapId === map.id);
+        ) : (() => {
+          const inSession = selectedModuleSession ? filteredMaps.filter(m => sessionMapIds.has(m.id)) : [];
+          const inSessionSet = new Set(inSession.map(m => m.id));
+          const recurring = filteredMaps.filter(m => !inSessionSet.has(m.id) && (Boolean(m.pinnedToModule) || (hubMapId && m.id === hubMapId)));
+          const recurringSet = new Set(recurring.map(m => m.id));
+          const restActiveMod = filteredMaps.filter(m => !inSessionSet.has(m.id) && !recurringSet.has(m.id) && (activeModMapIds.has(m.id) || !groupedMaps));
+          const restActiveSet = new Set(restActiveMod.map(m => m.id));
+          const otherMods = filteredMaps.filter(m => !inSessionSet.has(m.id) && !recurringSet.has(m.id) && !restActiveSet.has(m.id));
 
-            return (
-              <div
-                key={map.id}
-                className={`rounded-xl border p-2.5 transition-colors flex flex-col gap-1.5 ${
-                  isDmActive || isPlayersActive
-                    ? 'bg-[#2a1c10] border-[#d4a84b]/55 shadow-sm'
-                    : isHub
-                    ? 'bg-[#24190d]/95 border-[#f59e0b]/45 hover:border-[#f59e0b]/70'
-                    : 'bg-[#1c120a]/90 border-[#8b6914]/30 hover:border-[#8b6914]/55'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate flex items-center gap-1.5">
-                      <span className="truncate">{map.title || 'Escena sin título'}</span>
-                      {isHub && (
-                        <span className="text-[8.5px] font-sans font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#f59e0b]/20 text-[#fde68a] border border-[#f59e0b]/45 flex-shrink-0">
-                          🏛️ Principal
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[9.5px] text-[#a08060] truncate mt-0.5">
-                      {map.moduleName || 'Módulo'}
-                    </div>
-                  </div>
+          const sections = [
+            { id: 'session', label: 'En esta sesión', icon: 'ph-calendar-check', color: 'text-amber-300', items: inSession },
+            { id: 'recurring', label: 'Recurrentes del módulo', icon: 'ph-push-pin', color: 'text-emerald-300', items: recurring },
+            { id: 'module', label: 'Otros del módulo', icon: 'ph-books', color: 'text-[#c9a96e]', items: restActiveMod },
+            { id: 'other', label: 'Otros módulos', icon: 'ph-folder', color: 'text-[#a08060]', items: otherMods },
+          ].filter(s => s.items.length > 0);
 
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onSelectDmMap?.(map.id)}
-                      title={
-                        isDmActive
-                          ? 'Escena activa en tu pantalla de DM'
-                          : 'Ver y preparar esta escena solo en tu pantalla de DM'
-                      }
-                      className={`px-2 py-1 rounded-md text-[10px] font-black tracking-wide transition-colors border ${
-                        isDmActive
-                          ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
-                          : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
-                      }`}
-                    >
-                      DM
-                    </button>
+          if (sections.length <= 1) {
+            return filteredMaps.map(renderMapCard);
+          }
 
-                    <button
-                      type="button"
-                      disabled={!sessionActive || publishing}
-                      onClick={() => onTogglePlayersMap?.(map)}
-                      title={
-                        !sessionActive
-                          ? 'Inicia una Sesión Online para proyectar a los jugadores'
-                          : isPlayersActive
-                          ? 'Visible para los jugadores (clic para ocultar proyección)'
-                          : 'Mostrar esta escena a todos los jugadores ahora'
-                      }
-                      className={`px-2 py-1 rounded-md text-xs font-bold transition-colors border disabled:opacity-35 ${
-                        isPlayersActive
-                          ? 'bg-[#b91c1c] border-[#f87171]/60 text-white shadow'
-                          : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#c9a96e]'
-                      }`}
-                    >
-                      <i className="ph-bold ph-users-three"></i>
-                    </button>
-                  </div>
-                </div>
-
-                {playersInMap.length > 0 && (
-                  <div className="flex items-center gap-1.5 pt-1 border-t border-[#8b6914]/20">
-                    <div className="flex -space-x-1.5">
-                      {playersInMap.slice(0, 6).map(p => (
-                        <div
-                          key={p.id}
-                          title={`${p.name} está en esta escena`}
-                          className="rounded-full overflow-hidden border border-sky-400/80 bg-[#1a1008] flex items-center justify-center flex-shrink-0"
-                        >
-                          <TokenAvatar
-                            name={p.name}
-                            type="player"
-                            token={p.token}
-                            tokenFrame={p.tokenFrame}
-                            tokenMode={p.tokenMode}
-                            size="xs"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                    <span className="text-[9.5px] text-sky-300/90 truncate">
-                      {playersInMap.map(p => p.name).join(', ')}
-                    </span>
-                  </div>
-                )}
+          return sections.map(sec => (
+            <div key={sec.id} className="space-y-1.5">
+              <div className={`flex items-center gap-1.5 px-1 pt-1 text-[9.5px] font-bold uppercase tracking-wider ${sec.color}`}>
+                <i className={`ph-bold ${sec.icon} text-[11px]`}></i>
+                <span>{sec.label}</span>
+                <span className="opacity-70">({sec.items.length})</span>
               </div>
-            );
-          })
-        )}
+              {sec.items.map(renderMapCard)}
+            </div>
+          ));
+        })()}
       </div>
 
       {/* Legend footer */}

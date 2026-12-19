@@ -407,7 +407,7 @@ export default function PlayerTacticalMapPanel({
       isTurnActive &&
       (!inCombat || !isTacticalScale || remFt > 0)
     );
-    return { isSelf, isControlled, isTurnActive, immobilized, baseFt, maxFt, remFt, dashed, canMove };
+    return { isSelf, isControlled, isTurnActive, immobilized, baseFt, maxFt, movedFt, remFt, dashed, canMove };
   }, [myCreatureId, inCombat, activeCreatureId, activeGroupId, myConditions, myExhaustionLevel, mySpeedFt, dashedByToken, movedByToken, tacticalBoard?.allowPlayerMove, onMoveMyToken, isTacticalScale]);
 
   // Primary status token for the toolbar badge (currently dragged token, or active controlled token, or self)
@@ -433,7 +433,9 @@ export default function PlayerTacticalMapPanel({
     if (!target) return;
     const tx = (0.5 - target.pos.x) * fittedBox.width * zoom;
     const ty = (0.5 - target.pos.y) * fittedBox.height * zoom;
-    setPan({ x: Math.round(tx), y: Math.round(ty) });
+    const rawPan = { x: Math.round(tx), y: Math.round(ty) };
+    const bc = boundsCameraRef.current;
+    setPan(bc ? bc.clampPan(rawPan, zoom) : rawPan);
   }, [visibleTokens, activeCreatureId, activeGroupId, myCreatureId, fittedBox.width, fittedBox.height, zoom]);
 
   const activeViewBounds = useMemo(
@@ -960,7 +962,7 @@ export default function PlayerTacticalMapPanel({
                     : 'Puedes mover tus peanas'}
                 </span>
                 {inCombat && isTacticalScale && toolbarMoveInfo.baseFt > 0 && activeControlledToken && (() => {
-                  const cannotUndash = toolbarMoveInfo.dashed && toolbarMoveInfo.usedFt > toolbarMoveInfo.baseFt + 0.5;
+                  const cannotUndash = toolbarMoveInfo.dashed && toolbarMoveInfo.movedFt > toolbarMoveInfo.baseFt + 0.5;
                   return (
                     <button
                       type="button"
@@ -1192,17 +1194,45 @@ export default function PlayerTacticalMapPanel({
                   <div className="inline-flex items-center bg-[#2c1a0e] border border-[#8b6914]/45 rounded-lg overflow-hidden text-[11px]">
                     <button
                       type="button"
-                      onClick={() => setZoom(z => Math.max(0.6, +(z / 1.2).toFixed(2)))}
+                      onClick={() => {
+                        const bc = boundsCameraRef.current;
+                        const minZ = bc ? bc.minZoom : 0.6;
+                        setZoom(z => {
+                          const nextZ = Math.max(minZ, +(z / 1.2).toFixed(2));
+                          if (bc) setPan(p => bc.clampPan(p, nextZ));
+                          return nextZ;
+                        });
+                      }}
                       className="px-2 py-1 hover:bg-[#3d2512] font-bold"
                     >−</button>
                     <button
                       type="button"
-                      onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}
+                      onClick={() => {
+                        const bc = boundsCameraRef.current;
+                        if (bc) {
+                          const nextZ = +bc.minZoom.toFixed(3);
+                          setZoom(nextZ);
+                          setPan(bc.clampPan({
+                            x: (0.5 - bc.cx) * fittedBox.width * nextZ,
+                            y: (0.5 - bc.cy) * fittedBox.height * nextZ,
+                          }, nextZ));
+                        } else {
+                          setZoom(1);
+                          setPan({ x: 0, y: 0 });
+                        }
+                      }}
                       className="px-2 py-1 font-mono text-[10.5px] hover:bg-[#3d2512]"
                     >{Math.round(zoom * 100)}%</button>
                     <button
                       type="button"
-                      onClick={() => setZoom(z => Math.min(4.5, +(z * 1.2).toFixed(2)))}
+                      onClick={() => {
+                        const bc = boundsCameraRef.current;
+                        setZoom(z => {
+                          const nextZ = Math.min(4.5, +(z * 1.2).toFixed(2));
+                          if (bc) setPan(p => bc.clampPan(p, nextZ));
+                          return nextZ;
+                        });
+                      }}
                       className="px-2 py-1 hover:bg-[#3d2512] font-bold"
                     >+</button>
                   </div>
@@ -1370,7 +1400,21 @@ export default function PlayerTacticalMapPanel({
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setContextMenu(null); }}
+                    onClick={() => {
+                      const bc = boundsCameraRef.current;
+                      if (bc) {
+                        const nextZ = +bc.minZoom.toFixed(3);
+                        setZoom(nextZ);
+                        setPan(bc.clampPan({
+                          x: (0.5 - bc.cx) * fittedBox.width * nextZ,
+                          y: (0.5 - bc.cy) * fittedBox.height * nextZ,
+                        }, nextZ));
+                      } else {
+                        setZoom(1);
+                        setPan({ x: 0, y: 0 });
+                      }
+                      setContextMenu(null);
+                    }}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left text-[#c9a96e]"
                   >
                     <i className="ph-bold ph-arrows-in-simple text-sm"></i>
