@@ -6949,6 +6949,7 @@ export default function TacticalMapModal({
                 entries={rollLog}
                 senderName="DM"
                 isPlayer={false}
+                recipients={creatures.filter(c => c.type === 'player').map(p => ({ id: p.id, name: p.name }))}
                 onSendEntry={onSendLogEntry}
                 onClear={onClearRolls}
               />

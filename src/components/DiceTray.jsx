@@ -7,6 +7,19 @@ import { useAutoDice } from '../utils/dice.js';
 
 const DICE_TYPES = [4, 6, 8, 10, 12, 20, 100];
 const DICE_MODE_KEY = 'dndTracker_DiceMode';
+const DICE_POS_KEY = 'dndTracker_DiceTrayPos';
+
+function loadSavedDicePos() {
+  try {
+    const raw = localStorage.getItem(DICE_POS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.right === 'number' && typeof parsed?.bottom === 'number') {
+      return { right: parsed.right, bottom: parsed.bottom };
+    }
+  } catch { /* ignore */ }
+  return null;
+}
 
 function isCoarseOrMobile() {
   if (typeof window === 'undefined') return false;
@@ -79,8 +92,67 @@ const EMPTY_COUNTS = Object.fromEntries(DICE_TYPES.map(d => [d, 0]));
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function DiceTray() {
+export default function DiceTray({ defaultRightOffset = 16 }) {
   const [autoDice] = useAutoDice();
+  // Custom dragged position { right, bottom } in px (null = use smart defaultRightOffset)
+  const [customPos, setCustomPos] = useState(loadSavedDicePos);
+  const [isDraggingFab, setIsDraggingFab] = useState(false);
+  const dragStateRef = useRef(null);
+  const didDragRef = useRef(false);
+
+  const clampPos = useCallback((right, bottom) => {
+    const maxR = Math.max(16, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 64);
+    const maxB = Math.max(16, (typeof window !== 'undefined' ? window.innerHeight : 800) - 64);
+    return {
+      right: Math.max(12, Math.min(maxR, Math.round(right))),
+      bottom: Math.max(12, Math.min(maxB, Math.round(bottom))),
+    };
+  }, []);
+
+  const handleDragStart = (e) => {
+    if (e.button !== 0) return;
+    const startRight = customPos ? customPos.right : defaultRightOffset;
+    const startBottom = customPos ? customPos.bottom : 18;
+    didDragRef.current = false;
+    dragStateRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startRight,
+      startBottom,
+    };
+
+    const onMove = (ev) => {
+      const st = dragStateRef.current;
+      if (!st) return;
+      const dx = ev.clientX - st.startX;
+      const dy = ev.clientY - st.startY;
+      if (!didDragRef.current && Math.hypot(dx, dy) < 6) return;
+      didDragRef.current = true;
+      setIsDraggingFab(true);
+      const next = clampPos(st.startRight - dx, st.startBottom - dy);
+      setCustomPos(next);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (didDragRef.current) {
+        setCustomPos(prev => {
+          if (prev) {
+            try { localStorage.setItem(DICE_POS_KEY, JSON.stringify(prev)); } catch { /* ignore */ }
+          }
+          return prev;
+        });
+      }
+      dragStateRef.current = null;
+      setTimeout(() => setIsDraggingFab(false), 30);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
   // Panel UI
   const [panelOpen,     setPanelOpen]     = useState(false);
   const [diceMode,      setDiceMode]      = useState(getInitialDiceMode); // 'fast' | '3d'
@@ -492,16 +564,36 @@ export default function DiceTray() {
   const totalDice    = Object.values(diceCounts).reduce((a, b) => a + b, 0);
   const pendingLabel = buildLabel(diceCounts, modifier);
 
+  const resolvedPos = clampPos(
+    customPos ? customPos.right : defaultRightOffset,
+    customPos ? customPos.bottom : 18
+  );
+
   // ─────────────────────────────────────────────────────────────────────────
   return createPortal(
-    <div className="dp-float" style={{ zIndex: 8999 }}>
+    <div
+      className="dp-float"
+      style={{
+        zIndex: 8999,
+        right: `${resolvedPos.right}px`,
+        bottom: `${resolvedPos.bottom}px`,
+      }}
+    >
 
-      {/* ── Collapsed trigger ── */}
+      {/* ── Collapsed trigger (click to open, hold left-click to drag) ── */}
       {autoDice && !panelOpen && (
         <button
           className="dp-trigger"
-          onClick={() => setPanelOpen(true)}
-          title="Bandeja de dados"
+          onPointerDown={handleDragStart}
+          onClick={() => {
+            if (didDragRef.current) {
+              didDragRef.current = false;
+              return;
+            }
+            setPanelOpen(true);
+          }}
+          style={{ cursor: isDraggingFab ? 'grabbing' : 'grab', touchAction: 'none' }}
+          title="Bandeja de dados (clic para abrir · mantén clic izquierdo para mover)"
         >
           <DieIcon sides={20} size={28} />
           {totalDice > 0 && <span className="dp-trigger-badge">{totalDice}</span>}
@@ -524,13 +616,18 @@ export default function DiceTray() {
         }}
       >
 
-          {/* Header */}
-          <div className="dp-panel-header">
+          {/* Header (draggable) */}
+          <div
+            className="dp-panel-header"
+            onPointerDown={handleDragStart}
+            style={{ cursor: isDraggingFab ? 'grabbing' : 'grab', touchAction: 'none' }}
+            title="Arrastra para mover la bandeja de dados"
+          >
             <span className="dp-panel-title">
               <DieIcon sides={20} size={14} />
               Dados
             </span>
-            <div style={{ display: 'flex', gap: '.25rem', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '.25rem', alignItems: 'center' }} onPointerDown={e => e.stopPropagation()}>
               <button
                 type="button"
                 className={`dp-mode-pill${diceMode === 'fast' ? ' dp-mode-pill--fast' : ''}`}

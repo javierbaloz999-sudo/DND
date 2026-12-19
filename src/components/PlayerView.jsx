@@ -722,6 +722,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                           senderName={myCreature.name}
                           isPlayer={true}
                           currentCreature={myCreature}
+                          recipients={(partyInfo || []).filter(p => p.id !== myCreature.id).map(p => ({ id: p.id, name: p.name }))}
                           onSendEntry={appendRoll}
                         />
                       </div>
@@ -868,6 +869,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                       senderName={myCreature.name}
                       isPlayer={true}
                       currentCreature={myCreature}
+                      recipients={(partyInfo || []).filter(p => p.id !== myCreature.id).map(p => ({ id: p.id, name: p.name }))}
                       onSendEntry={appendRoll}
                     />
                   </div>
@@ -1020,6 +1022,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     senderName={myCreature.name}
                     isPlayer={true}
                     currentCreature={myCreature}
+                    recipients={(partyInfo || []).filter(p => p.id !== myCreature.id).map(p => ({ id: p.id, name: p.name }))}
                     onSendEntry={appendRoll}
                   />
                 </div>
@@ -1055,7 +1058,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       </main>
       )}
 
-      <DiceTray />
+      <DiceTray defaultRightOffset={isMapProjectedMode && chatDrawerOpen ? 336 : 16} />
 
       {/* Floating button to reopen DM-projected merchant shop when minimized */}
       {activeMerchantShop?.active && !merchantShopOpen && (

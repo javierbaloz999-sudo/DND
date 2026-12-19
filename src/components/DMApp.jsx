@@ -531,8 +531,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
   return (
     <div className="min-h-screen flex flex-col selection:bg-[#8b6914]/30">
 
-      <DiceTray />
-      <RollLog entries={rollLog} onClear={handleClearRolls} />
+      <DiceTray defaultRightOffset={activeView === 'map' ? 356 : 16} />
+      {activeView !== 'map' && (
+        <RollLog entries={rollLog} onClear={handleClearRolls} />
+      )}
       <ActionToast
         toast={combat.actionToast}
         onUndo={combat.undo}
