@@ -11,6 +11,9 @@ import ResourceShareBar from './ResourceShareBar.jsx';
 import SessionResourceAddModal from './SessionResourceAddModal.jsx';
 import QuickGiveItemModal from './QuickGiveItemModal.jsx';
 import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
+import ItemContainerFieldsEditor from './ItemContainerFieldsEditor.jsx';
+import CheckConsequencesEditor from './CheckConsequencesEditor.jsx';
+import { DND_CHECK_GROUPS, ALL_DND_CHECK_VALUES } from '../../constants/dndChecks.js';
 import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
 import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 import {
@@ -108,7 +111,9 @@ export default function ModuleSessionsPanel({
   const [giveItemMerchantId, setGiveItemMerchantId] = useState('');
   const [openMerchantShopKey, setOpenMerchantShopKey] = useState(null);
   const [checkDraftByScene, setCheckDraftByScene] = useState({});
+  const [expandedCheckKey, setExpandedCheckKey] = useState(null);
   const [openExitPickerSceneId, setOpenExitPickerSceneId] = useState(null);
+  const [containerModalState, setContainerModalState] = useState(null);
   const [sessionToast, setSessionToast] = useState('');
 
   const musicMoods = useMemo(() => loadMusicMoods(), []);
@@ -116,6 +121,80 @@ export default function ModuleSessionsPanel({
   const showSessionToast = (msg) => {
     setSessionToast(msg);
     setTimeout(() => setSessionToast(prev => (prev === msg ? '' : prev)), 2800);
+  };
+
+  const openNewContainerModal = (sc, presetRes = null) => {
+    setContainerModalState({
+      sceneId: sc.id,
+      editingContainerId: null,
+      title: presetRes?.title || '',
+      containerResourceId: presetRes?.id || '',
+      maxSlots: presetRes?.containerSlots ?? '',
+      maxWeight: presetRes?.containerMaxWeight ?? '',
+      itemIds: [],
+    });
+  };
+
+  const openEditContainerModal = (sc, ctr) => {
+    setContainerModalState({
+      sceneId: sc.id,
+      editingContainerId: ctr.id,
+      title: ctr.title || '',
+      containerResourceId: ctr.containerResourceId || '',
+      maxSlots: ctr.maxSlots ?? '',
+      maxWeight: ctr.maxWeight ?? '',
+      itemIds: [...(ctr.itemIds || [])],
+    });
+  };
+
+  const handleSaveContainerModal = () => {
+    if (!containerModalState || !selected) return;
+    const sc = scenes.find(s => s.id === containerModalState.sceneId);
+    if (!sc) return;
+    const cleanTitle = (containerModalState.title || '').trim() || 'Contenedor';
+    const selectedIds = new Set(containerModalState.itemIds || []);
+    const existingList = Array.isArray(sc.containers) ? sc.containers : [];
+    // Ensure items assigned to this container are removed from any other container in the same scene
+    const cleanedOthers = existingList
+      .filter(c => c.id !== containerModalState.editingContainerId)
+      .map(c => ({
+        ...c,
+        itemIds: (c.itemIds || []).filter(id => !selectedIds.has(id)),
+      }));
+    const nextEntry = {
+      id: containerModalState.editingContainerId || `ctr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: cleanTitle,
+      containerResourceId: containerModalState.containerResourceId || '',
+      maxSlots: containerModalState.maxSlots === '' ? '' : Number(containerModalState.maxSlots),
+      maxWeight: containerModalState.maxWeight === '' ? '' : Number(containerModalState.maxWeight),
+      itemIds: Array.from(selectedIds),
+    };
+    const nextContainers = containerModalState.editingContainerId
+      ? existingList.map(c => (
+          c.id === containerModalState.editingContainerId
+            ? nextEntry
+            : { ...c, itemIds: (c.itemIds || []).filter(id => !selectedIds.has(id)) }
+        ))
+      : [...cleanedOthers, nextEntry];
+    onUpdateScene?.(module.id, selected.id, sc.id, { containers: nextContainers });
+    setContainerModalState(null);
+    showSessionToast(`Contenedor "${cleanTitle}" guardado.`);
+  };
+
+  const handleDeleteContainer = (sc, containerId) => {
+    if (!selected) return;
+    const nextContainers = (sc.containers || []).filter(c => c.id !== containerId);
+    onUpdateScene?.(module.id, selected.id, sc.id, { containers: nextContainers });
+  };
+
+  const handleRemoveItemFromContainer = (sc, containerId, itemId) => {
+    if (!selected) return;
+    const nextContainers = (sc.containers || []).map(c => (
+      c.id === containerId
+        ? { ...c, itemIds: (c.itemIds || []).filter(id => id !== itemId) }
+        : c
+    ));
+    onUpdateScene?.(module.id, selected.id, sc.id, { containers: nextContainers });
   };
 
   // Left palette state (VTT Tokens-style accordions)
@@ -398,6 +477,11 @@ export default function ModuleSessionsPanel({
 
   const handleRemoveCheckFromScene = (sc, checkId) => {
     const nextChecks = (sc.checks || []).filter(c => c.id !== checkId);
+    onUpdateScene(module.id, selected.id, sc.id, { checks: nextChecks });
+  };
+
+  const handleUpdateCheckInScene = (sc, checkId, patch) => {
+    const nextChecks = (sc.checks || []).map(c => (c.id === checkId ? { ...c, ...patch } : c));
     onUpdateScene(module.id, selected.id, sc.id, { checks: nextChecks });
   };
 
@@ -1709,61 +1793,85 @@ export default function ModuleSessionsPanel({
                           </div>
                         ) : (
                           <div className="flex flex-col gap-3">
-                            {/* Escenario (Mapas) */}
+                            {/* Escenario (Mapas / Planos — vista amplia para preparación) */}
                             {blockMaps.length > 0 && (
-                              <div className="space-y-1.5">
-                                <div className="text-[9.5px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
-                                  <i className="ph-bold ph-map-trifold text-[#1a5c2a]"></i>
-                                  <span>Escenario ({blockMaps.length})</span>
+                              <div className="space-y-2">
+                                <div className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
+                                  <i className="ph-bold ph-map-trifold text-[#1a5c2a] text-xs"></i>
+                                  <span>Escenarios y Planos ({blockMaps.length})</span>
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div className={`grid gap-3 ${blockMaps.length === 1 ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'}`}>
                                   {blockMaps.map(m => {
                                     const thumbSrc = (m.localImageId && localThumbs[m.localImageId]) || m.imageUrl || '';
                                     return (
                                       <div
                                         key={m.id}
-                                        className="bg-[#f0e6cc]/60 border border-[#8b6914]/30 rounded-lg overflow-hidden flex items-center gap-2 pr-1.5"
+                                        className="group relative rounded-xl overflow-hidden border-2 border-[#8b6914]/35 hover:border-[#d4a84b] bg-[#1a1008] shadow-sm transition-all"
                                       >
-                                        {thumbSrc ? (
-                                          <img
-                                            src={thumbSrc}
-                                            alt={m.title || 'Mapa'}
-                                            className="w-16 h-12 object-cover flex-shrink-0 cursor-pointer"
-                                            onClick={() => setPreviewResourceId(m.id)}
-                                          />
-                                        ) : (
-                                          <div
-                                            onClick={() => setPreviewResourceId(m.id)}
-                                            className="w-16 h-12 bg-[#2c1a0e]/15 flex items-center justify-center flex-shrink-0 cursor-pointer"
-                                          >
-                                            <i className="ph-bold ph-map-trifold text-lg text-[#8b6914]"></i>
-                                          </div>
-                                        )}
-                                        <button
-                                          type="button"
+                                        <div
                                           onClick={() => setPreviewResourceId(m.id)}
-                                          className="flex-1 min-w-0 text-left font-cinzel font-bold text-xs text-[#2c1a0e] hover:text-[#1a3a6b] truncate"
+                                          className={`w-full cursor-pointer overflow-hidden relative ${
+                                            blockMaps.length === 1 ? 'h-48 sm:h-56' : 'h-44 sm:h-48'
+                                          }`}
+                                          title="Clic para ampliar y ver detalles del plano"
                                         >
-                                          {m.title || 'Mapa sin título'}
-                                        </button>
-                                        {onOpenTacticalSession && (
-                                          <button
-                                            type="button"
-                                            onClick={() => onOpenTacticalSession(selected, m)}
-                                            className="text-[10px] font-bold px-2 py-1 rounded bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8]"
-                                            title="Abrir este mapa en el VTT"
-                                          >
-                                            VTT
-                                          </button>
-                                        )}
+                                          {thumbSrc ? (
+                                            <img
+                                              src={thumbSrc}
+                                              alt={m.title || 'Mapa'}
+                                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                                            />
+                                          ) : (
+                                            <div className="w-full h-full bg-[#24160b] flex flex-col items-center justify-center gap-1.5 text-[#a08060]">
+                                              <i className="ph-bold ph-map-trifold text-3xl text-[#8b6914]/60"></i>
+                                              <span className="text-[11px]">Sin imagen de plano</span>
+                                            </div>
+                                          )}
+                                          <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent pointer-events-none" />
+                                        </div>
+
+                                        {/* Remove button top-right */}
                                         <button
                                           type="button"
                                           onClick={() => onToggleSceneResource?.(module.id, selected.id, sc.id, m.id)}
-                                          className="text-[#a08060] hover:text-[#7a1c1c] p-0.5"
-                                          title="Quitar de este bloque"
+                                          className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/65 hover:bg-[#7a1c1c] text-[#f2e0b6] hover:text-white flex items-center justify-center transition-colors border border-white/15"
+                                          title="Quitar plano de este bloque"
                                         >
                                           <i className="ph-bold ph-x text-xs"></i>
                                         </button>
+
+                                        {/* Bottom overlay bar: Title + Actions */}
+                                        <div className="absolute inset-x-0 bottom-0 px-3 py-2 flex items-center justify-between gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => setPreviewResourceId(m.id)}
+                                            className="min-w-0 flex-1 text-left font-cinzel font-bold text-sm text-[#f2e0b6] hover:text-[#fde68a] truncate drop-shadow"
+                                          >
+                                            {m.title || 'Mapa sin título'}
+                                          </button>
+                                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() => setPreviewResourceId(m.id)}
+                                              className="text-[10.5px] font-bold px-2 py-1 rounded-lg bg-black/65 hover:bg-black/85 text-[#f2e0b6] border border-[#d4a84b]/40 inline-flex items-center gap-1 transition-colors"
+                                              title="Ver plano ampliado / compartir a celulares"
+                                            >
+                                              <i className="ph-bold ph-magnifying-glass-plus text-xs"></i>
+                                              <span>Ver</span>
+                                            </button>
+                                            {onOpenTacticalSession && (
+                                              <button
+                                                type="button"
+                                                onClick={() => onOpenTacticalSession(selected, m)}
+                                                className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] border border-[#4ade80]/40 inline-flex items-center gap-1 shadow transition-colors"
+                                                title="Abrir este plano en el VTT"
+                                              >
+                                                <i className="ph-bold ph-map-pin-area text-xs"></i>
+                                                <span>Abrir VTT</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
                                       </div>
                                     );
                                   })}
@@ -1771,14 +1879,14 @@ export default function ModuleSessionsPanel({
                               </div>
                             )}
 
-                            {/* Personajes en esta escena */}
+                            {/* Personajes en esta escena (tarjetas limpias y uniformes) */}
                             {blockCreatures.length > 0 && (
-                              <div className="space-y-1.5">
-                                <div className="text-[9.5px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
-                                  <i className="ph-bold ph-users text-[#8b6914]"></i>
+                              <div className="space-y-2 pt-1 border-t border-[#8b6914]/15">
+                                <div className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
+                                  <i className="ph-bold ph-users text-[#8b6914] text-xs"></i>
                                   <span>Personajes presentes ({blockCreatures.length})</span>
                                 </div>
-                                <div className="flex flex-wrap gap-1.5">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   {blockCreatures.map(c => {
                                     const roleMeta = CREATURE_ROLE_META[c.type] || CREATURE_ROLE_META.neutral;
                                     const initials = (c.name || '?').slice(0, 2).toUpperCase();
@@ -1788,12 +1896,12 @@ export default function ModuleSessionsPanel({
                                     return (
                                       <div
                                         key={c.id}
-                                        className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-1 rounded-full bg-[#f0e6cc]/75 border border-[#8b6914]/35"
+                                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#f0e6cc]/55 border border-[#8b6914]/30 hover:border-[#8b6914]/60 transition-colors"
                                       >
                                         <button
                                           type="button"
                                           onClick={() => onOpenCreatureSheet?.(c.id)}
-                                          className="inline-flex items-center gap-1.5 text-left hover:text-[#1a3a6b]"
+                                          className="flex items-center gap-2 min-w-0 flex-1 text-left hover:text-[#1a3a6b]"
                                           title="Abrir ficha completa"
                                         >
                                           {c.token ? (
@@ -1803,41 +1911,45 @@ export default function ModuleSessionsPanel({
                                               tokenMode={c.tokenMode}
                                               creatureType={c.type}
                                               name={c.name}
-                                              size="badge"
+                                              size="sm"
                                             />
                                           ) : (
-                                            <span className="w-5 h-5 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center">
+                                            <span className="w-7 h-7 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[10px] font-bold inline-flex items-center justify-center flex-shrink-0">
                                               {initials}
                                             </span>
                                           )}
-                                          <span className="text-xs font-bold text-[#2c1a0e]">{c.name}</span>
-                                          <span className={`text-[8px] font-bold px-1.5 py-0.2 rounded-full border ${roleMeta.cls}`}>
-                                            {roleMeta.label}
-                                          </span>
+                                          <div className="min-w-0 flex-1">
+                                            <div className="text-xs font-bold text-[#2c1a0e] truncate">{c.name}</div>
+                                            <span className={`inline-block mt-0.5 text-[8.5px] font-bold px-1.5 py-0.2 rounded-full border ${roleMeta.cls}`}>
+                                              {roleMeta.label}
+                                            </span>
+                                          </div>
                                         </button>
-                                        {c.isMerchant && (
+                                        <div className="flex items-center gap-1 flex-shrink-0">
+                                          {c.isMerchant && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setOpenMerchantShopKey(isShopOpen ? null : shopKey)}
+                                              className={`text-[9.5px] font-bold px-2 py-1 rounded-lg border inline-flex items-center gap-1 transition-colors ${
+                                                isShopOpen
+                                                  ? 'bg-[#8b6914] text-white border-[#8b6914]'
+                                                  : 'bg-[#d4a84b]/20 hover:bg-[#d4a84b]/35 text-[#5c3a00] border-[#8b6914]/45'
+                                              }`}
+                                              title={merchantStock.length > 0 ? 'Ver tienda de este mercader' : 'Mercader sin artículos configurados aún (configúralos en su Perfil)'}
+                                            >
+                                              <i className="ph-bold ph-storefront text-[11px]"></i>
+                                              <span>{merchantStock.length > 0 ? `Tienda (${merchantStock.length})` : 'Mercader'}</span>
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
-                                            onClick={() => setOpenMerchantShopKey(isShopOpen ? null : shopKey)}
-                                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border inline-flex items-center gap-0.5 transition-colors ${
-                                              isShopOpen
-                                                ? 'bg-[#8b6914] text-white border-[#8b6914]'
-                                                : 'bg-[#d4a84b]/20 hover:bg-[#d4a84b]/35 text-[#5c3a00] border-[#8b6914]/45'
-                                            }`}
-                                            title={merchantStock.length > 0 ? 'Ver tienda de este mercader' : 'Mercader sin artículos configurados aún (configúralos en su Perfil)'}
+                                            onClick={() => onToggleSceneCreature?.(module.id, selected.id, sc.id, c.id)}
+                                            className="text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                            title="Quitar personaje de este bloque"
                                           >
-                                            <i className="ph-bold ph-storefront text-[10px]"></i>
-                                            <span>{merchantStock.length > 0 ? `Tienda (${merchantStock.length})` : 'Mercader'}</span>
+                                            <i className="ph-bold ph-x text-xs"></i>
                                           </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => onToggleSceneCreature?.(module.id, selected.id, sc.id, c.id)}
-                                          className="text-[#a08060] hover:text-[#7a1c1c] p-0.5"
-                                          title="Quitar personaje de este bloque"
-                                        >
-                                          <i className="ph-bold ph-x text-[10px]"></i>
-                                        </button>
+                                        </div>
                                       </div>
                                     );
                                   })}
@@ -2030,56 +2142,215 @@ export default function ModuleSessionsPanel({
                               </div>
                             )}
 
-                            {/* Objetos / Comida / Tienda del lugar */}
-                            {blockItems.length > 0 && (
-                              <div className="space-y-1.5">
-                                <div className="text-[9.5px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
-                                  <i className="ph-bold ph-backpack text-[#8b6914]"></i>
-                                  <span>Objetos / Menú / Tienda ({blockItems.length})</span>
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {blockItems.map(it => (
-                                    <div
-                                      key={it.id}
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#f0e6cc]/70 border border-[#8b6914]/30 text-xs"
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => setPreviewResourceId(it.id)}
-                                        className="font-semibold text-[#2c1a0e] hover:text-[#1a3a6b] flex items-center gap-1.5"
-                                      >
-                                        <span>{it.title || 'Objeto'}</span>
-                                        {it.price && (
-                                          <span className="text-[10px] font-bold text-[#8b6914] bg-[#8b6914]/15 px-1.5 py-0.2 rounded">
-                                            {it.price}
-                                          </span>
-                                        )}
-                                      </button>
-                                      {onGiveItemToPlayer && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setGiveItemMerchantId('');
-                                            setGiveItemResource(it);
-                                          }}
-                                          className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] inline-flex items-center gap-0.5"
-                                          title="Entregar o cobrar este ítem a un PJ o Tesorería"
-                                        >
-                                          <i className={`ph-bold ${it.price ? 'ph-coins' : 'ph-gift'} text-[10px]`}></i>
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => onToggleSceneResource?.(module.id, selected.id, sc.id, it.id)}
-                                        className="text-[#a08060] hover:text-[#7a1c1c]"
-                                      >
-                                        <i className="ph-bold ph-x text-[10px]"></i>
-                                      </button>
+                            {/* Objetos y Tesoros (con agrupación en contenedores, sin botones de venta/entrega) */}
+                            {(blockItems.length > 0 || (sc.containers || []).length > 0) && (() => {
+                              const sceneContainers = Array.isArray(sc.containers) ? sc.containers : [];
+                              const groupedItemIdSet = new Set();
+                              const usedAsContainerResSet = new Set();
+                              sceneContainers.forEach(c => {
+                                (c.itemIds || []).forEach(id => groupedItemIdSet.add(id));
+                                if (c.containerResourceId) usedAsContainerResSet.add(c.containerResourceId);
+                              });
+                              const looseItems = blockItems.filter(it => !groupedItemIdSet.has(it.id) && !usedAsContainerResSet.has(it.id));
+
+                              return (
+                                <div className="space-y-2.5 pt-1 border-t border-[#8b6914]/15">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
+                                      <i className="ph-bold ph-backpack text-[#8b6914] text-xs"></i>
+                                      <span>Objetos y Tesoros ({blockItems.length})</span>
                                     </div>
-                                  ))}
+                                    <button
+                                      type="button"
+                                      onClick={() => openNewContainerModal(sc)}
+                                      className="text-[10px] font-bold px-2 py-1 rounded-lg bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#5c3317] border border-[#8b6914]/40 inline-flex items-center gap-1 transition-colors"
+                                      title="Agrupar objetos de esta escena dentro de un contenedor (cofre, ropero, bolsa...)"
+                                    >
+                                      <i className="ph-bold ph-package text-xs text-[#8b6914]"></i>
+                                      <span>Agrupar en contenedor</span>
+                                    </button>
+                                  </div>
+
+                                  {/* Contenedores de esta escena */}
+                                  {sceneContainers.length > 0 && (
+                                    <div className="space-y-2">
+                                      {sceneContainers.map(ctr => {
+                                        const contained = (ctr.itemIds || [])
+                                          .map(id => blockItems.find(it => it.id === id) || resources.find(r => r.id === id))
+                                          .filter(Boolean);
+                                        const totalWeight = contained.reduce((sum, it) => sum + (Number(it.weight) || 0), 0);
+                                        const maxSlots = ctr.maxSlots !== '' && ctr.maxSlots !== undefined ? Number(ctr.maxSlots) : null;
+                                        const maxWeight = ctr.maxWeight !== '' && ctr.maxWeight !== undefined ? Number(ctr.maxWeight) : null;
+                                        const overSlots = maxSlots !== null && contained.length > maxSlots;
+                                        const overWeight = maxWeight !== null && totalWeight > maxWeight;
+
+                                        return (
+                                          <div
+                                            key={ctr.id}
+                                            className="rounded-xl border border-[#8b6914]/45 bg-[#f0e6cc]/45 overflow-hidden"
+                                          >
+                                            <div className="px-3 py-2 bg-[#f0e6cc]/65 border-b border-[#8b6914]/25 flex items-center justify-between gap-2 flex-wrap">
+                                              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                                <span className="w-6 h-6 rounded-lg bg-[#3d2512] text-[#f2c96d] inline-flex items-center justify-center flex-shrink-0">
+                                                  <i className="ph-bold ph-package text-xs"></i>
+                                                </span>
+                                                <span className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
+                                                  {ctr.title || 'Contenedor'}
+                                                </span>
+                                                <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border ${
+                                                  overSlots
+                                                    ? 'bg-[#7a1c1c]/15 text-[#9b1c1c] border-[#9b1c1c]/40'
+                                                    : 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/30'
+                                                }`}>
+                                                  {contained.length}{maxSlots !== null ? ` / ${maxSlots}` : ''} esp.
+                                                </span>
+                                                {(maxWeight !== null || totalWeight > 0) && (
+                                                  <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded-full border ${
+                                                    overWeight
+                                                      ? 'bg-[#7a1c1c]/15 text-[#9b1c1c] border-[#9b1c1c]/40'
+                                                      : 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/30'
+                                                  }`}>
+                                                    {totalWeight}{maxWeight !== null ? ` / ${maxWeight}` : ''} lb
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="flex items-center gap-1 flex-shrink-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => openEditContainerModal(sc, ctr)}
+                                                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#5c3317] border border-[#8b6914]/35 inline-flex items-center gap-1"
+                                                  title="Editar contenedor o agregar/quitar objetos"
+                                                >
+                                                  <i className="ph-bold ph-pencil-simple text-[10px]"></i>
+                                                  <span>Editar</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteContainer(sc, ctr.id)}
+                                                  className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
+                                                  title="Desagrupar contenedor (los objetos quedan sueltos en la escena)"
+                                                >
+                                                  <i className="ph-bold ph-trash text-xs"></i>
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div className="p-2">
+                                              {contained.length === 0 ? (
+                                                <p className="text-[10.5px] italic text-[#8b6914] px-1">
+                                                  Contenedor vacío. Pulsa <strong>Editar</strong> para meter objetos de la escena.
+                                                </p>
+                                              ) : (
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                                  {contained.map(it => (
+                                                    <div
+                                                      key={it.id}
+                                                      className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#faf4e8] border border-[#8b6914]/25"
+                                                    >
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setPreviewResourceId(it.id)}
+                                                        className="flex items-center gap-2 min-w-0 flex-1 text-left hover:text-[#1a3a6b]"
+                                                      >
+                                                        <span className="w-5 h-5 rounded bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                                          <ItemRpgIcon item={it} size={12} />
+                                                        </span>
+                                                        <div className="min-w-0 flex-1">
+                                                          <div className="text-[11px] font-bold text-[#2c1a0e] truncate">
+                                                            {it.title || 'Objeto'}
+                                                          </div>
+                                                          <div className="text-[9.5px] text-[#8b6914] flex items-center gap-1.5">
+                                                            {it.price && <span>{it.price}</span>}
+                                                            {Number(it.weight) > 0 && <span>{it.weight} lb</span>}
+                                                          </div>
+                                                        </div>
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveItemFromContainer(sc, ctr.id, it.id)}
+                                                        className="text-[9.5px] font-bold px-1.5 py-0.5 rounded text-[#8b6914] hover:text-[#7a1c1c] hover:bg-[#7a1c1c]/10"
+                                                        title="Sacar de este contenedor"
+                                                      >
+                                                        Sacar
+                                                      </button>
+                                                    </div>
+                                                  ))}
+                                                </div>
+                                              )}
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+
+                                  {/* Objetos sueltos (no agrupados en contenedor) */}
+                                  {looseItems.length > 0 && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                      {looseItems.map(it => (
+                                        <div
+                                          key={it.id}
+                                          className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#f0e6cc]/55 border border-[#8b6914]/30 hover:border-[#8b6914]/60 transition-colors"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => setPreviewResourceId(it.id)}
+                                            className="flex items-center gap-2 min-w-0 flex-1 text-left hover:text-[#1a3a6b]"
+                                          >
+                                            <span className="w-6 h-6 rounded-lg bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                              <ItemRpgIcon item={it} size={14} />
+                                            </span>
+                                            <div className="min-w-0 flex-1">
+                                              <div className="text-xs font-bold text-[#2c1a0e] truncate flex items-center gap-1.5">
+                                                <span className="truncate">{it.title || 'Objeto'}</span>
+                                                {it.isContainer && (
+                                                  <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/20 text-[#6b4c2a] border border-[#8b6914]/35 flex-shrink-0">
+                                                    Contenedor
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className="flex items-center gap-2 text-[10px] font-bold text-[#8b6914]">
+                                                {it.price && <span>{it.price}</span>}
+                                                {Number(it.weight) > 0 && <span>{it.weight} lb</span>}
+                                                {it.isContainer && (it.containerSlots || it.containerMaxWeight) && (
+                                                  <span className="font-normal text-[#6b4c2a]">
+                                                    {[
+                                                      it.containerSlots ? `${it.containerSlots} esp.` : '',
+                                                      it.containerMaxWeight ? `máx ${it.containerMaxWeight} lb` : '',
+                                                    ].filter(Boolean).join(' · ')}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          </button>
+                                          <div className="flex items-center gap-1 flex-shrink-0">
+                                            {it.isContainer && (
+                                              <button
+                                                type="button"
+                                                onClick={() => openNewContainerModal(sc, it)}
+                                                className="text-[9.5px] font-bold px-2 py-1 rounded-lg bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#5c3317] border border-[#8b6914]/35 inline-flex items-center gap-1"
+                                                title="Usar este objeto como contenedor para agrupar otros ítems"
+                                              >
+                                                <i className="ph-bold ph-package text-[11px]"></i>
+                                                <span>Llenar</span>
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => onToggleSceneResource?.(module.id, selected.id, sc.id, it.id)}
+                                              className="text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                              title="Quitar de este bloque"
+                                            >
+                                              <i className="ph-bold ph-x text-xs"></i>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            )}
+                              );
+                            })()}
 
                             {/* Monstruos y Encuentros */}
                             {(blockMonsters.length > 0 || blockEncounters.length > 0) && (
@@ -2153,45 +2424,99 @@ export default function ModuleSessionsPanel({
                             <span>Pruebas y CDs rápidas</span>
                           </div>
                           {(sc.checks || []).length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {(sc.checks || []).map(ch => (
-                                <span
-                                  key={ch.id}
-                                  className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-lg bg-[#1a3a6b]/10 border border-[#1a3a6b]/30 text-[#2c1a0e]"
-                                >
-                                  <strong className="text-[#1a3a6b]">{ch.skill} CD {ch.dc}</strong>
-                                  {ch.note && <span>· {ch.note}</span>}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoveCheckFromScene(sc, ch.id)}
-                                    className="text-[#a08060] hover:text-[#7a1c1c]"
+                            <div className="space-y-1.5">
+                              {(sc.checks || []).map(ch => {
+                                const checkKey = `${sc.id}_${ch.id}`;
+                                const isExpanded = expandedCheckKey === checkKey;
+                                const totalEffects = (ch.onSuccess?.length || 0) + (ch.onFailure?.length || 0);
+                                return (
+                                  <div
+                                    key={ch.id}
+                                    className="rounded-xl bg-[#f0e6cc]/55 border border-[#8b6914]/30 px-2.5 py-1.5 space-y-1.5"
                                   >
-                                    <i className="ph-bold ph-x text-[9px]"></i>
-                                  </button>
-                                </span>
-                              ))}
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                      <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[11px] text-[#2c1a0e]">
+                                        <strong className="text-[#1a3a6b] flex-shrink-0">{ch.skill} CD {ch.dc}</strong>
+                                        {ch.note && <span className="truncate">· {ch.note}</span>}
+                                      </div>
+                                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => setExpandedCheckKey(isExpanded ? null : checkKey)}
+                                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 transition-colors ${
+                                            isExpanded || totalEffects > 0
+                                              ? 'bg-[#faf4e8] border-[#8b6914]/50 text-[#5c3317]'
+                                              : 'bg-[#faf4e8]/70 border-[#8b6914]/30 text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                                          }`}
+                                          title="Configurar qué sucede si superan o fallan esta prueba"
+                                        >
+                                          <i className="ph-bold ph-sparkle text-[10px] text-[#8b6914]"></i>
+                                          <span>
+                                            {totalEffects > 0 ? `Consecuencias (${totalEffects})` : '+ Consecuencias'}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveCheckFromScene(sc, ch.id)}
+                                          className="text-[#a08060] hover:text-[#7a1c1c] p-0.5"
+                                          title="Eliminar prueba"
+                                        >
+                                          <i className="ph-bold ph-x text-[10px]"></i>
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {isExpanded && (
+                                      <CheckConsequencesEditor
+                                        check={ch}
+                                        resources={resources}
+                                        creatures={allCreatures}
+                                        onChange={patch => handleUpdateCheckInScene(sc, ch.id, patch)}
+                                      />
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                            {(() => {
+                              const currentSkill = (checkDraftByScene[sc.id]?.skill) ?? 'Percepción';
+                              const hasCustom = Boolean(currentSkill && !ALL_DND_CHECK_VALUES.has(currentSkill));
+                              return (
+                                <select
+                                  value={currentSkill}
+                                  onChange={e => setCheckDraftByScene(prev => ({
+                                    ...prev,
+                                    [sc.id]: { ...(prev[sc.id] || { dc: '14', note: '' }), skill: e.target.value },
+                                  }))}
+                                  className="w-44 text-[11px] font-semibold bg-[#faf4e8] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914] cursor-pointer"
+                                  title="Selecciona una prueba oficial de D&D"
+                                >
+                                  {hasCustom && <option value={currentSkill}>{currentSkill}</option>}
+                                  {DND_CHECK_GROUPS.map(group => (
+                                    <optgroup key={group.label} label={group.label}>
+                                      {group.options.map(opt => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  ))}
+                                </select>
+                              );
+                            })()}
                             <input
-                              type="text"
-                              value={(checkDraftByScene[sc.id]?.skill) ?? 'Percepción'}
-                              onChange={e => setCheckDraftByScene(prev => ({
-                                ...prev,
-                                [sc.id]: { ...(prev[sc.id] || { dc: '14', note: '' }), skill: e.target.value },
-                              }))}
-                              placeholder="Habilidad"
-                              className="w-28 text-[11px] bg-white/75 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
-                            />
-                            <input
-                              type="text"
+                              type="number"
+                              min="1"
+                              max="35"
                               value={(checkDraftByScene[sc.id]?.dc) ?? '14'}
                               onChange={e => setCheckDraftByScene(prev => ({
                                 ...prev,
                                 [sc.id]: { ...(prev[sc.id] || { skill: 'Percepción', note: '' }), dc: e.target.value },
                               }))}
                               placeholder="CD"
-                              className="w-12 text-center text-[11px] font-bold bg-white/75 border border-[#8b6914]/30 rounded px-1 py-1 text-[#2c1a0e]"
+                              className="w-14 text-center text-[11px] font-bold bg-[#faf4e8] border border-[#8b6914]/35 rounded px-1 py-1 text-[#2c1a0e]"
                             />
                             <input
                               type="text"
@@ -2201,8 +2526,8 @@ export default function ModuleSessionsPanel({
                                 [sc.id]: { ...(prev[sc.id] || { skill: 'Percepción', dc: '14' }), note: e.target.value },
                               }))}
                               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddCheckToScene(sc); } }}
-                              placeholder="Qué descubren o qué ocurre..."
-                              className="flex-1 min-w-[140px] text-[11px] bg-white/75 border border-[#8b6914]/30 rounded px-2 py-1 text-[#2c1a0e]"
+                              placeholder="Qué descubren o qué ocurre en esta zona..."
+                              className="flex-1 min-w-[140px] text-[11px] bg-[#faf4e8] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e]"
                             />
                             <button
                               type="button"
@@ -2424,6 +2749,10 @@ export default function ModuleSessionsPanel({
                     />
                   </div>
                 </div>
+                <ItemContainerFieldsEditor
+                  resource={editingResource}
+                  onChange={fields => onUpdateResource?.(module.id, editingResource.id, fields)}
+                />
                 <ItemWeaponStatsEditor
                   resource={editingResource}
                   onChange={fields => onUpdateResource?.(module.id, editingResource.id, fields)}
@@ -2740,6 +3069,213 @@ export default function ModuleSessionsPanel({
           </div>
         </div>
       )}
+      {containerModalState && (() => {
+        const modalScene = scenes.find(s => s.id === containerModalState.sceneId);
+        if (!modalScene) return null;
+        const sceneItems = (modalScene.resourceIds || [])
+          .map(id => resources.find(r => r.id === id))
+          .filter(r => r && r.type === 'item' && r.id !== containerModalState.containerResourceId);
+        const containerTemplates = resources.filter(r => r.type === 'item' && r.isContainer);
+        const chosenSet = new Set(containerModalState.itemIds || []);
+        const chosenItems = sceneItems.filter(it => chosenSet.has(it.id));
+        const totalWeight = chosenItems.reduce((sum, it) => sum + (Number(it.weight) || 0), 0);
+        const maxSlots = containerModalState.maxSlots !== '' ? Number(containerModalState.maxSlots) : null;
+        const maxWeight = containerModalState.maxWeight !== '' ? Number(containerModalState.maxWeight) : null;
+        const overSlots = maxSlots !== null && chosenItems.length > maxSlots;
+        const overWeight = maxWeight !== null && totalWeight > maxWeight;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setContainerModalState(null)}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="bg-[#faf4e8] border-2 border-[#8b6914] rounded-xl max-w-lg w-full p-4 shadow-2xl flex flex-col gap-3 max-h-[88vh] overflow-y-auto custom-scrollbar"
+            >
+              <div className="flex items-start justify-between gap-2 border-b border-[#8b6914]/25 pb-2">
+                <div>
+                  <div className="text-[9.5px] uppercase font-bold text-[#8b6914] tracking-wider flex items-center gap-1">
+                    <i className="ph-bold ph-package"></i>
+                    {containerModalState.editingContainerId ? 'Editar contenedor de escena' : 'Agrupar objetos en contenedor'}
+                  </div>
+                  <h3 className="font-cinzel font-bold text-base text-[#2c1a0e]">
+                    {modalScene.title || 'Bloque de escena'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setContainerModalState(null)}
+                  className="text-[#6b4c2a] hover:text-[#2c1a0e] p-1"
+                >
+                  <i className="ph-bold ph-x text-lg"></i>
+                </button>
+              </div>
+
+              {containerTemplates.length > 0 && (
+                <div>
+                  <label className="text-[9.5px] uppercase font-bold text-[#6b4c2a] block mb-1">
+                    Usar un objeto contenedor del módulo (opcional)
+                  </label>
+                  <select
+                    value={containerModalState.containerResourceId || ''}
+                    onChange={e => {
+                      const rid = e.target.value;
+                      const found = containerTemplates.find(t => t.id === rid);
+                      setContainerModalState(prev => ({
+                        ...prev,
+                        containerResourceId: rid,
+                        title: found ? (found.title || prev.title) : prev.title,
+                        maxSlots: found ? (found.containerSlots ?? '') : prev.maxSlots,
+                        maxWeight: found ? (found.containerMaxWeight ?? '') : prev.maxWeight,
+                        itemIds: (prev.itemIds || []).filter(id => id !== rid),
+                      }));
+                    }}
+                    className="w-full text-xs bg-[#f0e6cc] border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] font-semibold focus:outline-none focus:border-[#8b6914]"
+                  >
+                    <option value="">Contenedor personalizado (ropero, cofre, caja...)</option>
+                    {containerTemplates.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.title || 'Contenedor'}{t.containerSlots ? ` (${t.containerSlots} esp.)` : ''}{t.containerMaxWeight ? ` (máx ${t.containerMaxWeight} lb)` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="sm:col-span-3">
+                  <label className="text-[9.5px] uppercase font-bold text-[#6b4c2a] block mb-0.5">
+                    Nombre del contenedor
+                  </label>
+                  <input
+                    type="text"
+                    value={containerModalState.title}
+                    onChange={e => setContainerModalState(prev => ({ ...prev, title: e.target.value }))}
+                    placeholder="Ej. Cofre de roble, Ropero del posadero, Monedero caído..."
+                    className="w-full text-xs font-bold bg-[#f0e6cc] border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
+                    autoFocus
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">
+                    Espacios máx.
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={containerModalState.maxSlots}
+                    onChange={e => setContainerModalState(prev => ({ ...prev, maxSlots: e.target.value === '' ? '' : Math.max(1, Number(e.target.value)) }))}
+                    placeholder="Sin límite"
+                    className="w-full text-xs bg-[#f0e6cc] border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-[#2c1a0e]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-0.5">
+                    Peso máximo (lb)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={containerModalState.maxWeight}
+                    onChange={e => setContainerModalState(prev => ({ ...prev, maxWeight: e.target.value === '' ? '' : Math.max(0, Number(e.target.value)) }))}
+                    placeholder="Sin límite"
+                    className="w-full text-xs bg-[#f0e6cc] border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-[#2c1a0e]"
+                  />
+                </div>
+              </div>
+
+              {/* Capacity summary */}
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#f0e6cc]/70 border border-[#8b6914]/30 text-[10.5px]">
+                <span className={overSlots ? 'font-bold text-[#9b1c1c]' : 'font-semibold text-[#6b4c2a]'}>
+                  Espacios: {chosenItems.length}{maxSlots !== null ? ` / ${maxSlots}` : ''}
+                </span>
+                <span className={overWeight ? 'font-bold text-[#9b1c1c]' : 'font-semibold text-[#6b4c2a]'}>
+                  Peso total: {totalWeight}{maxWeight !== null ? ` / ${maxWeight}` : ''} lb
+                </span>
+              </div>
+              {(overSlots || overWeight) && (
+                <p className="text-[10.5px] font-semibold text-[#9b1c1c]">
+                  Aviso: se supera la capacidad configurada para este contenedor (aún puedes guardarlo si lo deseas).
+                </p>
+              )}
+
+              {/* Checkable list of scene objects */}
+              <div className="space-y-1.5">
+                <div className="text-[9.5px] uppercase font-bold text-[#6b4c2a]">
+                  Selecciona los objetos de esta escena que van dentro ({chosenItems.length})
+                </div>
+                {sceneItems.length === 0 ? (
+                  <p className="text-xs italic text-[#8b6914]">
+                    Aún no hay objetos sueltos en este bloque de escena.
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto custom-scrollbar space-y-1 pr-1">
+                    {sceneItems.map(it => {
+                      const checked = chosenSet.has(it.id);
+                      return (
+                        <label
+                          key={it.id}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-[#1a5c2a]/15 border-[#1a5c2a]/50'
+                              : 'bg-[#f0e6cc]/45 border-[#8b6914]/25 hover:border-[#8b6914]/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setContainerModalState(prev => {
+                                  const next = new Set(prev.itemIds || []);
+                                  if (next.has(it.id)) next.delete(it.id);
+                                  else next.add(it.id);
+                                  return { ...prev, itemIds: Array.from(next) };
+                                });
+                              }}
+                              className="accent-[#1a5c2a]"
+                            />
+                            <span className="w-5 h-5 rounded bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                              <ItemRpgIcon item={it} size={12} />
+                            </span>
+                            <span className="text-xs font-bold text-[#2c1a0e] truncate">
+                              {it.title || 'Objeto'}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-[#8b6914] flex-shrink-0">
+                            {[it.price, Number(it.weight) > 0 ? `${it.weight} lb` : ''].filter(Boolean).join(' · ')}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#8b6914]/25">
+                <button
+                  type="button"
+                  onClick={() => setContainerModalState(null)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-[#6b4c2a] hover:bg-[#e8d4a8]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveContainerModal}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] text-xs font-bold shadow-sm transition-colors"
+                >
+                  Guardar contenedor
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {facImageEditorOpen && (
         <Suspense fallback={null}>
           <TokenEditorModal

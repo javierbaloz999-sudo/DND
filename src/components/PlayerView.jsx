@@ -317,11 +317,17 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
 
   useEffect(() => () => clearTimeout(turnBannerTimerRef.current), []);
 
-  // Track unread chat messages & auto-open Chat when DM asks THIS player for a haggle roll
+  // Track unread chat messages & auto-open Chat when DM asks THIS player for a haggle or skill check roll
   const pendingHaggleReq = (rollLog || []).find(
-    e => e?.kind === 'haggle_request'
+    e => (
+      e?.kind === 'haggle_request'
       && e.targetCreatureId === myCreature?.id
       && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
+    ) || (
+      e?.kind === 'check_request'
+      && (!(Array.isArray(e.allowedCreatureIds) && e.allowedCreatureIds.length > 0) || e.allowedCreatureIds.includes(myCreature?.id))
+      && !(rollLog || []).some(r => r?.kind === 'check_result' && r.requestId === e.requestId && r.playerCreatureId === myCreature?.id)
+    )
   ) || null;
   const unreadChatCount = Math.max(0, (rollLog || []).length - lastSeenChatCount);
 
@@ -688,19 +694,11 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                             {sharedResources.length}
                           </span>
                         )}
-                        {tab.id === 'chat' && (() => {
-                  const hasPendingHaggle = (rollLog || []).some(
-                    e => e?.kind === 'haggle_request'
-                      && e.targetCreatureId === myCreature?.id
-                      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
-                  );
-                  if (!hasPendingHaggle) return null;
-                  return (
-                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada de regateo pendiente!">
+                        {tab.id === 'chat' && Boolean(pendingHaggleReq) && (
+                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada pendiente!">
                       d20
                     </span>
-                  );
-                })()}
+                )}
                 {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                           <span className={`text-[9px] px-1 rounded-full ${hasUnreadJournal ? 'bg-[#d4a84b] text-[#1a0e05] animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
                             {journalEntries.length}
@@ -948,19 +946,11 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     {sharedResources.length}
                   </span>
                 )}
-                {tab.id === 'chat' && (() => {
-                  const hasPendingHaggle = (rollLog || []).some(
-                    e => e?.kind === 'haggle_request'
-                      && e.targetCreatureId === myCreature?.id
-                      && !(rollLog || []).some(r => r?.kind === 'haggle_result' && r.requestId === e.requestId)
-                  );
-                  if (!hasPendingHaggle) return null;
-                  return (
-                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada de regateo pendiente!">
+                {tab.id === 'chat' && Boolean(pendingHaggleReq) && (
+                    <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada pendiente!">
                       d20
                     </span>
-                  );
-                })()}
+                )}
                 {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                   <span
                     className={`ml-0.5 text-[10px] px-1.5 rounded-full ${

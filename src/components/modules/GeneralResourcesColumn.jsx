@@ -117,7 +117,7 @@ export default function GeneralResourcesColumn({
             r.damageOrEffect || '',
           ].filter(Boolean).join(' · ')
         : r.type === 'item'
-        ? [r.itemCategory, r.price, r.rarity].filter(Boolean).join(' · ')
+        ? [r.isContainer ? 'Contenedor' : '', r.itemCategory, r.price, r.rarity].filter(Boolean).join(' · ')
         : r.type === 'encounter' && (r.enemies || []).length > 0
         ? (r.enemies || []).map(e => `${e.count || 1}x ${e.name || 'Enemigo'}`).join(', ')
         : r.tags || '';
@@ -384,7 +384,7 @@ export default function GeneralResourcesColumn({
                 category === c.id
                   ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/60'
                   : c.compendium
-                  ? 'bg-[#f4ebd8] text-[#5c3317] border-[#8b6914]/40 hover:bg-[#e8d4a8]'
+                  ? 'bg-[#f0e6cc] text-[#5c3317] border-[#8b6914]/45 hover:bg-[#e8d4a8]'
                   : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
               }`}
             >
