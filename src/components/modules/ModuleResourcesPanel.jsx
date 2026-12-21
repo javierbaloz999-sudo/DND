@@ -19,6 +19,7 @@ import {
 import { GRID_TYPES, hasCustomMapConfig, formatScaleLabel } from '../../utils/mapGrid.js';
 import GeneralResourcesColumn from './GeneralResourcesColumn.jsx';
 import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
+import ItemContainerFieldsEditor from './ItemContainerFieldsEditor.jsx';
 import ResourceShareBar from './ResourceShareBar.jsx';
 import MapCanvasView from './MapCanvasView.jsx';
 import MapEditorModal from './MapEditorModal.jsx';
@@ -289,6 +290,10 @@ export default function ModuleResourcesPanel({
       itemCategory: res.itemCategory,
       price: res.price,
       rarity: res.rarity,
+      weight: res.weight,
+      isContainer: Boolean(res.isContainer),
+      containerSlots: res.containerSlots ?? '',
+      containerMaxWeight: res.containerMaxWeight ?? '',
       difficulty: res.difficulty,
       enemies: res.enemies,
       dmNotes: res.dmNotes,
@@ -1280,6 +1285,10 @@ export default function ModuleResourcesPanel({
                     />
                   </div>
                 </div>
+                <ItemContainerFieldsEditor
+                  resource={selected}
+                  onChange={handleUpdateSelected}
+                />
                 <ItemWeaponStatsEditor
                   resource={selected}
                   onChange={handleUpdateSelected}

@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { rollDice } from '../../utils/dice.js';
+import { getCheckModifierDetails } from '../../constants/dndChecks.js';
+import { formatEffectSummary } from '../modules/CheckConsequencesEditor.jsx';
 import {
   evaluateHaggleRoll,
   formatCopperReadable,
@@ -32,13 +34,60 @@ export default function VttGameLogTab({
   senderName = 'DM',
   isPlayer = false,
   currentCreature = null,
+  recipients = [],
   onSendEntry,
+  onExecuteCheckEffect = null,
   onClear = null,
 }) {
   const [text, setText] = useState('');
+  // Recipient mode: 'all' | 'dm' | 'players' (when selectedIds.length > 0)
   const [dmOnly, setDmOnly] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [rollingReqId, setRollingReqId] = useState(null);
+  const [appliedEffects, setAppliedEffects] = useState({});
   const bottomRef = useRef(null);
+
+  const toggleRecipient = (id) => {
+    setDmOnly(false);
+    setSelectedIds(prev => (
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    ));
+  };
+
+  const selectAllRecipients = () => {
+    setDmOnly(false);
+    setSelectedIds([]);
+  };
+
+  const selectDmOnly = () => {
+    setSelectedIds([]);
+    setDmOnly(true);
+  };
+
+  const buildAudienceFields = () => {
+    if (dmOnly) {
+      return isPlayer
+        ? { toDmOnly: true, senderCreatureId: currentCreature?.id || null, targetNames: ['DM'] }
+        : { dmOnly: true, secret: true };
+    }
+    if (selectedIds.length > 0) {
+      const validRecipients = recipients.filter(r => selectedIds.includes(r.id));
+      if (validRecipients.length > 0) {
+        return {
+          dmOnly: false,
+          toDmOnly: false,
+          senderCreatureId: isPlayer ? (currentCreature?.id || null) : null,
+          targetCreatureIds: validRecipients.map(r => r.id),
+          targetNames: validRecipients.map(r => r.name),
+        };
+      }
+    }
+    return {
+      dmOnly: false,
+      toDmOnly: false,
+      senderCreatureId: isPlayer ? (currentCreature?.id || null) : null,
+    };
+  };
 
   const handlePlayerHaggleRoll = (entry) => {
     if (!currentCreature || !onSendEntry || rollingReqId === entry.requestId) return;
@@ -114,6 +163,79 @@ export default function VttGameLogTab({
     }, 450);
   };
 
+  const handlePlayerCheckRoll = (entry) => {
+    if (!isPlayer || !currentCreature || !onSendEntry || rollingReqId) return;
+    const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
+    if (allowed.length > 0 && !allowed.includes(currentCreature.id)) return;
+
+    const alreadyRolled = entries.some(
+      x => x?.kind === 'check_result'
+        && x.requestId === entry.requestId
+        && x.playerCreatureId === currentCreature.id
+    );
+    if (alreadyRolled) return;
+
+    const details = getCheckModifierDetails(currentCreature, entry.skill);
+    const mod = details.totalMod;
+    const notation = mod === 0 ? '1d20' : `1d20${mod > 0 ? '+' : ''}${mod}`;
+    setRollingReqId(entry.requestId);
+
+    let resolved = false;
+    let fallbackTimer = null;
+
+    const finishRoll = (total, rolls) => {
+      if (resolved) return;
+      resolved = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+
+      const d20Val = Array.isArray(rolls) && rolls.length > 0
+        ? Number(rolls[0]?.value ?? rolls[0] ?? (total - mod))
+        : (total - mod);
+
+      onSendEntry({
+        id: `cres_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'check_result',
+        requestId: entry.requestId,
+        name: `${currentCreature.name} · ${entry.skill}`,
+        playerCreatureId: currentCreature.id,
+        playerName: currentCreature.name,
+        senderCreatureId: currentCreature.id,
+        skill: entry.skill,
+        d20: d20Val,
+        totalMod: mod,
+        total,
+        breakdown: details.breakdown,
+        dc: Number(entry.dc) || 0,
+        dmEffects: entry.dmEffects || null,
+        isPrivate: Boolean(entry.isPrivate),
+        ...(entry.isPrivate ? { toDmOnly: true, toLabel: 'DM' } : {}),
+        label: `Prueba de ${entry.skill} (${currentCreature.name})`,
+        text: `${currentCreature.name} tiró ${entry.skill}: d20(${d20Val}) ${formatMod(mod)} = ${total} (${details.breakdown}).`,
+        ts: Date.now(),
+      });
+      setRollingReqId(null);
+    };
+
+    try {
+      rollDice(notation, `${entry.skill} (${currentCreature.name})`, (total, rolls) => {
+        finishRoll(total, rolls);
+      }, null, { force: true });
+    } catch {
+      const d20 = Math.floor(Math.random() * 20) + 1;
+      finishRoll(d20 + mod, [d20]);
+    }
+
+    fallbackTimer = setTimeout(() => {
+      if (!resolved) {
+        const d20 = Math.floor(Math.random() * 20) + 1;
+        finishRoll(d20 + mod, [d20]);
+      }
+    }, 450);
+  };
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [entries.length]);
@@ -144,7 +266,7 @@ export default function VttGameLogTab({
         rolls: Array.isArray(rolls) ? rolls.map(r => r?.value ?? r) : [],
         mod,
         label: label || compact,
-        dmOnly: !isPlayer && dmOnly,
+        ...buildAudienceFields(),
         ts: Date.now(),
       });
     };
@@ -184,7 +306,7 @@ export default function VttGameLogTab({
       kind: 'chat',
       name: senderName,
       text: trimmed,
-      dmOnly: !isPlayer && dmOnly,
+      ...buildAudienceFields(),
       ts: Date.now(),
     });
     setText('');
@@ -211,39 +333,6 @@ export default function VttGameLogTab({
         )}
       </div>
 
-      {/* Recipient selector (DM only) */}
-      {!isPlayer && (
-        <div className="px-3 py-1.5 border-b border-[#8b6914]/20 bg-[#140d07]/60 flex items-center justify-between text-[10px] flex-shrink-0">
-          <span className="text-[#a08060] font-semibold uppercase tracking-wider">Enviar a:</span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setDmOnly(false)}
-              className={`px-2 py-0.5 rounded font-bold transition-colors flex items-center gap-1 ${
-                !dmOnly
-                  ? 'bg-[#1a3a6b] text-[#e0f2fe]'
-                  : 'text-[#a08060] hover:text-[#f2e0b6]'
-              }`}
-            >
-              <i className="ph-bold ph-users text-[10px]"></i>
-              Todos
-            </button>
-            <button
-              type="button"
-              onClick={() => setDmOnly(true)}
-              className={`px-2 py-0.5 rounded font-bold transition-colors flex items-center gap-1 ${
-                dmOnly
-                  ? 'bg-[#7a1c1c] text-[#fecaca]'
-                  : 'text-[#a08060] hover:text-[#f2e0b6]'
-              }`}
-            >
-              <i className="ph-bold ph-lock-simple text-[10px]"></i>
-              Solo DM
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Feed */}
       <div className="flex-1 overflow-y-auto custom-scrollbar p-2.5 space-y-2 min-h-0">
         {entries.length === 0 ? (
@@ -258,10 +347,195 @@ export default function VttGameLogTab({
           entries.map((entry, idx) => {
             const isHaggleRequest = entry.kind === 'haggle_request';
             const isHaggleResult = entry.kind === 'haggle_result';
-            const isChat = !isHaggleRequest && !isHaggleResult && (entry.kind === 'chat' || (entry.text && entry.total == null));
+            const isCheckRequest = entry.kind === 'check_request';
+            const isCheckResult = entry.kind === 'check_result';
+            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && (entry.kind === 'chat' || (entry.text && entry.total == null));
             const displayName = entry.name || entry.sender || 'Jugador';
             const isDmSender = String(displayName).toUpperCase().startsWith('DM');
             const isPrivate = Boolean(entry.dmOnly);
+
+            if (isCheckRequest) {
+              const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
+              const canRoll = isPlayer && currentCreature?.id && (allowed.length === 0 || allowed.includes(currentCreature.id));
+              const myResult = canRoll
+                ? entries.find(x => x?.kind === 'check_result' && x.requestId === entry.requestId && x.playerCreatureId === currentCreature.id)
+                : null;
+              const allResults = entries.filter(x => x?.kind === 'check_result' && x.requestId === entry.requestId);
+              const myCheckDetails = canRoll ? getCheckModifierDetails(currentCreature, entry.skill) : null;
+              const isRollingThis = rollingReqId === entry.requestId;
+
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border-2 p-2.5 text-xs space-y-2 ${
+                    isPlayer
+                      ? 'bg-[#faf4e8] border-[#38bdf8] text-[#2c1a0e] shadow-sm'
+                      : 'bg-[#0c2436] border-[#38bdf8]/70 text-[#e0f2fe]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#0284c7] text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0">
+                        <i className="ph-bold ph-dice-twenty"></i>
+                      </span>
+                      <span className="font-cinzel font-bold text-[11px] truncate">
+                        Prueba: {entry.skill}
+                      </span>
+                      {entry.isPrivate && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#6b21a8]/80 text-[#f3e8ff] flex-shrink-0">
+                          Privada
+                        </span>
+                      )}
+                      {!isPlayer && Number(entry.dc) > 0 && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-[#38bdf8]/20 text-[#7dd3fc] border border-[#38bdf8]/40 flex-shrink-0">
+                          CD {entry.dc}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[9px] text-[#a08060] flex-shrink-0">
+                      {formatTime(entry.ts)}
+                    </span>
+                  </div>
+
+                  <p className={`text-xs leading-relaxed ${isPlayer ? 'text-[#2c1a0e]' : 'text-[#e0f2fe]'}`}>
+                    {entry.text}
+                  </p>
+
+                  {myResult ? (
+                    <div className="px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 bg-[#1a5c2a]/20 text-[#1a5c2a] border border-[#1a5c2a]/40">
+                      <i className="ph-bold ph-check-circle"></i>
+                      <span>
+                        Tirada enviada: {myResult.total} (d20: {myResult.d20} {formatMod(myResult.totalMod)})
+                      </span>
+                    </div>
+                  ) : canRoll ? (
+                    <button
+                      type="button"
+                      onClick={() => handlePlayerCheckRoll(entry)}
+                      disabled={isRollingThis}
+                      className="w-full py-2 px-3 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                    >
+                      <i className="ph-bold ph-dice-twenty text-sm"></i>
+                      <span>
+                        {isRollingThis
+                          ? 'Tirando dado...'
+                          : `Tirar ${entry.skill} (1d20 ${formatMod(myCheckDetails?.totalMod || 0)})`}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className={`text-[10px] italic flex items-center gap-1 ${isPlayer ? 'text-[#6b4c2a]' : 'text-[#7dd3fc]/80'}`}>
+                      <i className="ph-bold ph-hourglass-medium"></i>
+                      <span>
+                        {allResults.length > 0
+                          ? `Tiradas recibidas: ${allResults.map(r => `${r.playerName} (${r.total})`).join(', ')}`
+                          : (allowed.length > 0
+                              ? `Solo ${(entry.allowedCreatureNames || []).join(', ') || 'los jugadores elegidos'} pueden tirar...`
+                              : 'Esperando tiradas de los jugadores...')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (isCheckResult) {
+              const dcNum = Number(entry.dc) || 0;
+              const passed = dcNum > 0 && Number(entry.total) >= dcNum;
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border p-2.5 text-xs space-y-1 ${
+                    !isPlayer && dcNum > 0
+                      ? (passed
+                          ? 'bg-[#112418] border-[#2e6b3e]/60 text-[#dcfce7]'
+                          : 'bg-[#2a1212]/90 border-[#9b1c1c]/55 text-[#fecaca]')
+                      : (isPlayer ? 'bg-[#faf4e8] border-[#38bdf8]/45 text-[#2c1a0e]' : 'bg-[#0c2436]/80 border-[#38bdf8]/45 text-[#e0f2fe]')
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#0284c7] text-white flex items-center justify-center text-[9px] font-bold flex-shrink-0">
+                        {String(entry.playerName || entry.name || '?').slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="font-bold text-[11px] truncate">
+                        {entry.playerName || entry.name} · {entry.skill}
+                      </span>
+                      {entry.isPrivate && (
+                        <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded bg-[#6b21a8]/80 text-[#f3e8ff] flex-shrink-0">
+                          Privada
+                        </span>
+                      )}
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-lg font-mono font-black text-sm flex-shrink-0 ${
+                      !isPlayer && dcNum > 0
+                        ? (passed ? 'bg-[#1a5c2a] text-white' : 'bg-[#7a1c1c] text-white')
+                        : 'bg-[#0284c7] text-white'
+                    }`}>
+                      {entry.total}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] opacity-90">
+                    <span>
+                      d20 ({entry.d20}) {formatMod(entry.totalMod || 0)} = <strong>{entry.total}</strong>
+                      {entry.breakdown ? ` (${entry.breakdown})` : ''}
+                    </span>
+                    {!isPlayer && dcNum > 0 && (
+                      <span className={`font-bold flex-shrink-0 ${passed ? 'text-[#86efac]' : 'text-[#fca5a5]'}`}>
+                        {passed ? `✓ Supera CD ${dcNum}` : `✗ Falla CD ${dcNum}`}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* DM-only 1-click prepared consequences for Success or Failure */}
+                  {!isPlayer && onExecuteCheckEffect && (() => {
+                    const effSrc = entry.dmEffects
+                      || entries.find(x => x?.kind === 'check_request' && x.requestId === entry.requestId)?.dmEffects
+                      || null;
+                    const branchEffects = dcNum > 0
+                      ? (passed ? (effSrc?.onSuccess || []) : (effSrc?.onFailure || []))
+                      : [...(effSrc?.onSuccess || []), ...(effSrc?.onFailure || [])];
+                    if (branchEffects.length === 0) return null;
+                    return (
+                      <div className="pt-1.5 mt-1 border-t border-white/15 space-y-1">
+                        <div className="text-[9px] uppercase font-bold tracking-wider opacity-80 flex items-center gap-1">
+                          <i className="ph-bold ph-sparkle text-[#fde68a]"></i>
+                          <span>
+                            {passed ? 'Consecuencias de Éxito (1 clic):' : 'Consecuencias de Fallo (1 clic):'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {branchEffects.map(ef => {
+                            const efKey = `${entry.id || idx}_${ef.id}`;
+                            const isApplied = Boolean(appliedEffects[efKey]);
+                            return (
+                              <button
+                                key={ef.id}
+                                type="button"
+                                onClick={() => {
+                                  onExecuteCheckEffect(ef, entry);
+                                  setAppliedEffects(prev => ({ ...prev, [efKey]: true }));
+                                }}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                                  isApplied
+                                    ? 'bg-[#14532d]/80 border-[#4ade80]/60 text-[#dcfce7]'
+                                    : passed
+                                      ? 'bg-[#1a5c2a] hover:bg-[#134520] border-[#4ade80]/45 text-white'
+                                      : 'bg-[#7a1c1c] hover:bg-[#9b1c1c] border-[#f87171]/45 text-white'
+                                }`}
+                                title={`Ejecutar sobre ${entry.playerName || 'el jugador'}`}
+                              >
+                                <i className={`ph-bold ${isApplied ? 'ph-check-circle text-[#4ade80]' : 'ph-lightning'} text-[11px]`}></i>
+                                <span>{isApplied ? `Aplicado: ${formatEffectSummary(ef)}` : formatEffectSummary(ef)}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              );
+            }
 
             if (isHaggleRequest) {
               const resolvedResult = entries.find(
@@ -392,19 +666,25 @@ export default function VttGameLogTab({
               );
             }
 
+            const isWhisperToPlayers = Array.isArray(entry.targetCreatureIds) && entry.targetCreatureIds.length > 0;
+            const isWhisperToDm = Boolean(entry.toDmOnly);
+            const isAnyWhisper = isWhisperToPlayers || isWhisperToDm;
+
             return (
               <div
                 key={`${entry.ts || idx}_${idx}`}
                 className={`rounded-xl border p-2.5 text-xs ${
                   isPrivate
                     ? 'bg-[#2a1212]/90 border-[#7a1c1c]/60'
+                    : isAnyWhisper
+                    ? (isPlayer ? 'bg-[#f0e6cc] border-[#6b21a8]/55 text-[#2c1a0e]' : 'bg-[#23142c]/90 border-[#a855f7]/55 text-[#f2e0b6]')
                     : isPlayer
                     ? 'bg-[#faf4e8] border-[#8b6914]/30 text-[#2c1a0e]'
                     : 'bg-[#22160c]/95 border-[#8b6914]/35 text-[#f2e0b6]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5 mb-1">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span
                       className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold flex-shrink-0 ${
                         isDmSender
@@ -420,6 +700,18 @@ export default function VttGameLogTab({
                     {isPrivate && (
                       <span className="text-[8px] font-bold uppercase px-1.5 py-0.2 rounded bg-[#7a1c1c] text-[#fecaca] flex-shrink-0">
                         Solo DM
+                      </span>
+                    )}
+                    {isWhisperToDm && (
+                      <span className="text-[8px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#4a1c6b] text-[#f3e8ff] flex-shrink-0 inline-flex items-center gap-0.5">
+                        <i className="ph-bold ph-lock-simple text-[8px]"></i>
+                        Privado → DM
+                      </span>
+                    )}
+                    {isWhisperToPlayers && (
+                      <span className="text-[8px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#4a1c6b] text-[#f3e8ff] flex-shrink-0 inline-flex items-center gap-0.5">
+                        <i className="ph-bold ph-lock-simple text-[8px]"></i>
+                        Para: {Array.isArray(entry.targetNames) && entry.targetNames.length > 0 ? entry.targetNames.join(', ') : 'Privado'}
                       </span>
                     )}
                   </div>
@@ -474,17 +766,23 @@ export default function VttGameLogTab({
         <div ref={bottomRef} />
       </div>
 
-      {/* Chat input + quick dice bar */}
+      {/* Chat input + recipient selector (replaces redundant quick dice bar) */}
       <div className={`p-2 border-t flex-shrink-0 space-y-1.5 ${isPlayer ? 'border-[#8b6914]/25 bg-[#f0e6cc]/70' : 'border-[#8b6914]/35 bg-[#160f09]'}`}>
         <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
           <input
             type="text"
             value={text}
             onChange={e => setText(e.target.value)}
-            placeholder="Chat o /r 1d20+4..."
+            placeholder={
+              dmOnly
+                ? (isPlayer ? 'Mensaje privado solo para el DM...' : 'Nota privada (Solo DM)...')
+                : selectedIds.length > 0
+                ? `Susurro a ${recipients.filter(r => selectedIds.includes(r.id)).map(r => r.name).join(', ')}...`
+                : 'Escribir en el chat o /r 1d20+4...'
+            }
             className={`flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none ${
               isPlayer
-                ? 'bg-white border border-[#8b6914]/35 text-[#2c1a0e] focus:border-[#1a3a6b]'
+                ? 'bg-white/80 border border-[#8b6914]/35 text-[#2c1a0e] focus:border-[#1a3a6b]'
                 : 'bg-[#22160c] border border-[#8b6914]/45 text-[#f2e0b6] placeholder-[#8b6914] focus:border-[#d4a84b]'
             }`}
           />
@@ -492,28 +790,70 @@ export default function VttGameLogTab({
             type="submit"
             disabled={!text.trim()}
             className="px-2.5 py-1.5 rounded-lg bg-[#d4a84b] hover:bg-[#e5bd62] disabled:opacity-40 text-[#1a0e05] text-xs font-bold transition-colors flex-shrink-0"
-            title="Enviar mensaje o tirada"
+            title="Enviar mensaje"
           >
             <i className="ph-bold ph-paper-plane-right"></i>
           </button>
         </form>
 
-        <div className="flex items-center justify-between gap-1">
-          {QUICK_DICE.map(d => (
-            <button
-              key={d.label}
-              type="button"
-              onClick={() => emitRoll(d.formula, d.label.toUpperCase())}
-              className={`flex-1 py-1 rounded text-[10px] font-bold transition-colors border ${
-                isPlayer
-                  ? 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/30'
-                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] border-[#8b6914]/35'
-              }`}
-              title={`Tirar ${d.formula}`}
-            >
-              {d.label}
-            </button>
-          ))}
+        {/* Recipient chips: Todos | Solo DM / DM | Active PJs */}
+        <div className="flex items-center gap-1 flex-wrap">
+          <span className={`text-[9px] font-bold uppercase tracking-wider mr-0.5 ${isPlayer ? 'text-[#6b4c2a]' : 'text-[#a08060]'}`}>
+            Para:
+          </span>
+          <button
+            type="button"
+            onClick={selectAllRecipients}
+            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors inline-flex items-center gap-1 ${
+              !dmOnly && selectedIds.length === 0
+                ? 'bg-[#1a3a6b] text-[#e0f2fe] border-[#3b82f6]/50'
+                : isPlayer
+                ? 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border-[#8b6914]/30'
+                : 'bg-[#22160c] hover:bg-[#3d2512] text-[#a08060] border-[#8b6914]/35'
+            }`}
+            title="Enviar a todos en la mesa"
+          >
+            <i className="ph-bold ph-users text-[9.5px]"></i>
+            <span>Todos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={selectDmOnly}
+            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors inline-flex items-center gap-1 ${
+              dmOnly
+                ? 'bg-[#7a1c1c] text-[#fecaca] border-[#ef4444]/50'
+                : isPlayer
+                ? 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border-[#8b6914]/30'
+                : 'bg-[#22160c] hover:bg-[#3d2512] text-[#a08060] border-[#8b6914]/35'
+            }`}
+            title={isPlayer ? 'Enviar mensaje privado solo al DM' : 'Nota privada (Solo DM)'}
+          >
+            <i className="ph-bold ph-lock-simple text-[9.5px]"></i>
+            <span>{isPlayer ? 'Solo DM' : 'Solo DM'}</span>
+          </button>
+
+          {recipients.map(r => {
+            const active = !dmOnly && selectedIds.includes(r.id);
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => toggleRecipient(r.id)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                  active
+                    ? 'bg-[#4a1c6b] text-[#f3e8ff] border-[#a855f7]/60'
+                    : isPlayer
+                    ? 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/30'
+                    : 'bg-[#22160c] hover:bg-[#3d2512] text-[#c9a96e] border-[#8b6914]/35'
+                }`}
+                title={`Enviar mensaje privado a ${r.name} (puedes elegir varios)`}
+              >
+                <i className={`ph-bold ${active ? 'ph-check' : 'ph-user'} text-[9px]`}></i>
+                <span className="truncate max-w-[88px]">{r.name}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

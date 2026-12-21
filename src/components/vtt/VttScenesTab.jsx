@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import TokenAvatar from '../TokenAvatar.jsx';
 import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
 import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
+import { getLocalImage } from '../../utils/moduleImageStore.js';
 
 export default function VttScenesTab({
   allMaps = [],
@@ -27,6 +28,16 @@ export default function VttScenesTab({
   onGiveBlockItem = null,
   onSendReadAloud = null,
   onPlaceCreature = null,
+  mapPins = [],
+  onPlaceResourcePin = null,
+  onRemoveResourcePin = null,
+  onPlaceContainerPin = null,
+  onRemoveContainerPin = null,
+  checkZones = [],
+  drawingCheckZone = null,
+  onStartDrawCheckZone = null,
+  onFocusCheckZone = null,
+  onRemoveCheckZone = null,
   hubMapId = null,
   onToggleHubMap = null,
   players = [],
@@ -36,6 +47,40 @@ export default function VttScenesTab({
   const [showAllMapsFallback, setShowAllMapsFallback] = useState(false);
   const [openMerchantId, setOpenMerchantId] = useState(null);
   const [recurringOpen, setRecurringOpen] = useState(true);
+  const [activeSubTabByBlock, setActiveSubTabByBlock] = useState({});
+  const [mapThumbs, setMapThumbs] = useState({});
+
+  const lookupMapPool = allModuleMaps.length ? allModuleMaps : allMaps;
+  const mapThumbKey = lookupMapPool.map(m => `${m.id}:${m.imageId || ''}`).join('|');
+
+  useEffect(() => {
+    let cancelled = false;
+    const toLoad = lookupMapPool.filter(m => m.imageId && !mapThumbs[m.id]);
+    if (toLoad.length === 0) return undefined;
+    Promise.all(
+      toLoad.map(async m => {
+        try {
+          const data = await getLocalImage(m.imageId);
+          return [m.id, data?.dataUrl || ''];
+        } catch {
+          return [m.id, ''];
+        }
+      })
+    ).then(entries => {
+      if (cancelled) return;
+      const updates = {};
+      entries.forEach(([id, src]) => { if (src) updates[id] = src; });
+      if (Object.keys(updates).length > 0) {
+        setMapThumbs(prev => ({ ...prev, ...updates }));
+      }
+    });
+    return () => { cancelled = true; };
+  }, [mapThumbKey]);
+
+  const getMapThumb = (map) => (map ? (mapThumbs[map.id] || map.imageUrl || '') : '');
+  const placedResourceIds = new Set((mapPins || []).map(p => p.resourceId).filter(Boolean));
+  const placedContainerPinMap = new Map((mapPins || []).filter(p => p.containerId).map(p => [p.containerId, p]));
+  const placedCheckZoneMap = new Map((checkZones || []).filter(z => z.checkId).map(z => [z.checkId, z]));
 
   const hasSessionBlocks = Boolean(selectedModuleSession && sessionBlocks.length > 0 && !showAllMapsFallback);
 
@@ -49,7 +94,6 @@ export default function VttScenesTab({
     );
   });
 
-  const lookupMapPool = allModuleMaps.length ? allModuleMaps : allMaps;
   const recurringMaps = lookupMapPool.filter(m => Boolean(m.pinnedToModule) || (hubMapId && m.id === hubMapId));
   const sessionMapIds = new Set((groupedMaps?.sessionMaps || []).map(m => m.id));
   const activeModMapIds = new Set((groupedMaps?.activeModuleMaps || []).map(m => m.id));
@@ -73,6 +117,24 @@ export default function VttScenesTab({
         }`}
       >
         <div className="flex items-center justify-between gap-2">
+          {(() => {
+            const thumb = getMapThumb(map);
+            return thumb ? (
+              <img
+                src={thumb}
+                alt={map.title || 'Mapa'}
+                onClick={() => onSelectDmMap?.(map.id)}
+                className="w-11 h-9 rounded-lg object-cover border border-[#8b6914]/45 flex-shrink-0 cursor-pointer"
+              />
+            ) : (
+              <div
+                onClick={() => onSelectDmMap?.(map.id)}
+                className="w-11 h-9 rounded-lg bg-[#140d07] border border-[#8b6914]/35 flex items-center justify-center flex-shrink-0 text-[#8b6914]/70 cursor-pointer"
+              >
+                <i className="ph-bold ph-map-trifold text-sm"></i>
+              </div>
+            );
+          })()}
           <div className="min-w-0 flex-1">
             <div className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate flex items-center gap-1.5">
               <span className="truncate">{map.title || 'Escena sin título'}</span>
@@ -299,8 +361,23 @@ export default function VttScenesTab({
                     <button
                       type="button"
                       onClick={() => onActivateSceneBlock?.(block)}
-                      className="min-w-0 flex-1 text-left"
+                      className="min-w-0 flex-1 text-left flex items-start gap-2"
                     >
+                      {primaryMap && (() => {
+                        const thumb = getMapThumb(primaryMap);
+                        return thumb ? (
+                          <img
+                            src={thumb}
+                            alt={primaryMap.title || 'Mapa'}
+                            className="w-11 h-9 rounded-lg object-cover border border-[#8b6914]/50 flex-shrink-0 mt-0.5"
+                          />
+                        ) : (
+                          <div className="w-11 h-9 rounded-lg bg-[#140d07] border border-[#8b6914]/35 flex items-center justify-center flex-shrink-0 mt-0.5 text-[#8b6914]/70">
+                            <i className="ph-bold ph-map-trifold text-sm"></i>
+                          </div>
+                        );
+                      })()}
+                      <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-[#3d2512] text-[#f2c96d] flex-shrink-0">
                           #{idx + 1}
@@ -332,6 +409,7 @@ export default function VttScenesTab({
                         {blockMonsters.length > 0 && (
                           <span>· {blockMonsters.length} combates</span>
                         )}
+                      </div>
                       </div>
                     </button>
 
@@ -378,360 +456,662 @@ export default function VttScenesTab({
                     </div>
                   </div>
 
-                  {/* Expanded quick-access panel when this block is active */}
-                  {isDmActive && (
-                    <div className="px-2.5 pb-2.5 pt-2 border-t border-[#8b6914]/30 bg-[#140d07]/60 space-y-2">
-                      {/* 1-Click Full Scene Trigger (Map + Music Mood + Place Block NPCs) */}
-                      {(block.mood || blockCreatures.length > 0) && onLaunchFullSceneBlock && (
-                        <button
-                          type="button"
-                          onClick={() => onLaunchFullSceneBlock(block, primaryMap)}
-                          className="w-full py-1.5 px-2.5 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] border border-[#4ade80]/40 text-[#dcfce7] text-[10.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
-                          title="Carga el mapa, activa el ambiente musical del bloque y coloca las peanas de sus personajes en el tablero"
-                        >
-                          <i className="ph-bold ph-play-circle text-sm text-[#86efac]"></i>
-                          <span>
-                            Lanzar escena completa
-                            {block.mood ? ' (Mapa + Música + Peanas)' : ' (Mapa + Peanas)'}
-                          </span>
-                        </button>
-                      )}
+                  {/* Expanded quick-access panel when this block is active — clean tabbed layout */}
+                  {isDmActive && (() => {
+                    const blockChecks = Array.isArray(block.checks) ? block.checks : [];
+                    const hasGuion = Boolean(
+                      (block.readAloud || '').trim()
+                      || (block.connectedSceneIds || []).length > 0
+                      || (block.notes || '').trim()
+                    );
+                    const hazardAndCombatCount = blockHazards.length + blockMonsters.length;
+                    const blockContainers = Array.isArray(block.containers) ? block.containers : [];
+                    const availableTabs = [
+                      blockCreatures.length > 0 ? { id: 'pnj', label: 'PNJ', icon: 'ph-users', count: blockCreatures.length } : null,
+                      blockDescriptions.length > 0 ? { id: 'pistas', label: 'Pistas', icon: 'ph-scroll', count: blockDescriptions.length } : null,
+                      (blockItems.length > 0 || blockContainers.length > 0) ? { id: 'objetos', label: 'Objetos', icon: 'ph-backpack', count: blockItems.length } : null,
+                      blockChecks.length > 0 ? { id: 'pruebas', label: 'Pruebas', icon: 'ph-dice-twenty', count: blockChecks.length } : null,
+                      hazardAndCombatCount > 0 ? { id: 'peligros', label: 'Riesgos', icon: 'ph-warning-octagon', count: hazardAndCombatCount } : null,
+                      hasGuion ? { id: 'guion', label: 'Guion', icon: 'ph-book-open-text', count: null } : null,
+                    ].filter(Boolean);
 
-                      {/* Read-Aloud Narrative Box */}
-                      {(block.readAloud || '').trim() && (
-                        <div className="p-2 rounded-lg bg-[#2a1c10] border border-[#d4a84b]/40 border-l-4 border-l-[#d4a84b] space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-[8.5px] uppercase font-bold text-[#f2c96d] flex items-center gap-1">
-                              <i className="ph-bold ph-megaphone"></i>
-                              Leer en voz alta
-                            </span>
-                            {onSendReadAloud && (
-                              <button
-                                type="button"
-                                onClick={() => onSendReadAloud(block)}
-                                className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#234d8c] text-[#e0f2fe] flex items-center gap-1"
-                              >
-                                <i className="ph-bold ph-paper-plane-tilt text-[9px]"></i>
-                                <span>Al Chat</span>
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[10.5px] italic text-[#f2e0b6] whitespace-pre-wrap leading-snug">
-                            {block.readAloud}
-                          </p>
-                        </div>
-                      )}
+                    const savedTab = activeSubTabByBlock[block.id];
+                    const currentTab = availableTabs.some(t => t.id === savedTab)
+                      ? savedTab
+                      : (availableTabs[0]?.id || null);
 
-                      {/* Skill Checks / CDs */}
-                      {(block.checks || []).length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#93c5fd] tracking-wider">
-                            Pruebas / CDs
-                          </div>
-                          <div className="flex flex-col gap-1">
-                            {(block.checks || []).map(ch => (
-                              <div
-                                key={ch.id}
-                                className="px-2 py-1 rounded-md bg-[#0c4a6e]/30 border border-[#38bdf8]/35 text-[10px] text-[#e0f2fe]"
-                              >
-                                <strong className="text-[#7dd3fc]">{ch.skill} CD {ch.dc}</strong>
-                                {ch.note && <span className="text-[#bae6fd]"> · {ch.note}</span>}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Extra maps in this block */}
-                      {blockMaps.length > 1 && (
-                        <div className="flex flex-wrap gap-1">
-                          {blockMaps.map(m => (
+                    return (
+                      <div className="px-2.5 pb-2.5 pt-2 border-t border-[#8b6914]/30 bg-[#140d07]/75 space-y-2">
+                        {/* Compact 1-line action bar: Launch Scene + Map switcher */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {(block.mood || blockCreatures.length > 0) && onLaunchFullSceneBlock && (
                             <button
-                              key={m.id}
                               type="button"
-                              onClick={() => onSelectDmMap?.(m.id)}
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                                m.id === selectedMapId
-                                  ? 'bg-[#d4a84b] text-[#1a0e05] border-[#d4a84b]'
-                                  : 'bg-[#22160c] text-[#c9a96e] border-[#8b6914]/40 hover:text-white'
-                              }`}
+                              onClick={() => onLaunchFullSceneBlock(block, primaryMap)}
+                              className="flex-1 min-w-[140px] py-1.5 px-2.5 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] border border-[#4ade80]/40 text-[#dcfce7] text-[10.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors whitespace-nowrap"
+                              title={block.mood ? 'Carga el mapa, activa la música del bloque y coloca las peanas' : 'Carga el mapa y coloca las peanas del bloque'}
                             >
-                              <i className="ph-bold ph-map-trifold mr-1"></i>
-                              {m.title}
+                              <i className="ph-bold ph-play-circle text-sm text-[#86efac] flex-shrink-0"></i>
+                              <span>Lanzar escena</span>
                             </button>
-                          ))}
-                        </div>
-                      )}
+                          )}
 
-                      {/* Characters in this block */}
-                      {blockCreatures.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#d4a84b] tracking-wider">
-                            Personajes en escena
+                          {blockMaps.length > 1 && (
+                            <div className="grid grid-cols-2 gap-1.5 w-full pt-0.5">
+                              {blockMaps.map(m => {
+                                const thumb = getMapThumb(m);
+                                const isSel = m.id === selectedMapId;
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() => onSelectDmMap?.(m.id)}
+                                    className={`p-1 rounded-lg border flex items-center gap-1.5 text-left transition-colors min-w-0 ${
+                                      isSel
+                                        ? 'bg-[#d4a84b]/25 text-[#fde68a] border-[#d4a84b]'
+                                        : 'bg-[#22160c] text-[#c9a96e] border-[#8b6914]/40 hover:border-[#d4a84b]/60 hover:text-white'
+                                    }`}
+                                  >
+                                    {thumb ? (
+                                      <img
+                                        src={thumb}
+                                        alt={m.title || 'Mapa'}
+                                        className="w-8 h-6 rounded object-cover flex-shrink-0 border border-black/40"
+                                      />
+                                    ) : (
+                                      <span className="w-8 h-6 rounded bg-[#140d07] flex items-center justify-center flex-shrink-0 text-[#8b6914]">
+                                        <i className="ph-bold ph-map-trifold text-[11px]"></i>
+                                      </span>
+                                    )}
+                                    <span className="text-[10px] font-bold truncate">{m.title}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Segmented sub-tabs for clean, uncluttered navigation */}
+                        {availableTabs.length > 0 && (
+                          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0d0804] border border-[#8b6914]/25 overflow-x-auto custom-scrollbar">
+                            {availableTabs.map(tab => {
+                              const active = currentTab === tab.id;
+                              return (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  onClick={() => setActiveSubTabByBlock(prev => ({ ...prev, [block.id]: tab.id }))}
+                                  className={`flex-1 min-w-fit px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                                    active
+                                      ? 'bg-[#3d2512] text-[#f2d08b] border border-[#d4a84b]/50 shadow-sm'
+                                      : 'text-[#a08060] hover:text-[#f2e0b6] border border-transparent'
+                                  }`}
+                                >
+                                  <i className={`ph-bold ${tab.icon} text-[10px]`}></i>
+                                  <span>{tab.label}</span>
+                                  {tab.count !== null && (
+                                    <span className={`text-[9px] px-1 rounded-full ${active ? 'bg-[#d4a84b]/25 text-[#fde68a]' : 'bg-[#22160c] text-[#a08060]'}`}>
+                                      {tab.count}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
-                          <div className="flex flex-wrap gap-1">
+                        )}
+
+                        {/* TAB: PNJ (uniform list rows + merchant shop drawer) */}
+                        {currentTab === 'pnj' && blockCreatures.length > 0 && (
+                          <div className="space-y-1">
                             {blockCreatures.map(c => {
                               const isPlaced = Boolean(placements?.[c.id]);
                               const initials = (c.name || '?').slice(0, 2).toUpperCase();
                               const stock = c.isMerchant ? getCreatureForSaleItems(c) : [];
                               const isShopOpen = openMerchantId === `${block.id}_${c.id}`;
                               return (
-                                <div key={c.id} className="inline-flex items-center gap-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => onPlaceCreature?.(c.id)}
-                                    className={`inline-flex items-center gap-1 pl-1 pr-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors ${
-                                      isPlaced
-                                        ? 'bg-[#1a5c2a]/35 text-[#86efac] border-[#4ade80]/45'
-                                        : 'bg-[#22160c] hover:bg-[#3d2512] text-[#f2e0b6] border-[#8b6914]/40'
-                                    }`}
-                                    title={isPlaced ? 'Ya está en el mapa (clic para recolocar)' : 'Colocar peana en el mapa'}
-                                  >
-                                    {c.token ? (
-                                      <TokenAvatar
-                                        token={c.token}
-                                        tokenFrame={c.tokenFrame}
-                                        tokenMode={c.tokenMode}
-                                        creatureType={c.type}
-                                        name={c.name}
-                                        size="xxs"
-                                      />
-                                    ) : (
-                                      <span className="w-4 h-4 rounded-full bg-[#3d2512] text-[#f2c96d] text-[8px] inline-flex items-center justify-center">
-                                        {initials}
+                                <div key={c.id} className="space-y-1">
+                                  <div className="px-2 py-1.5 rounded-lg bg-[#22160c] border border-[#8b6914]/30 flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {c.token ? (
+                                        <TokenAvatar
+                                          token={c.token}
+                                          tokenFrame={c.tokenFrame}
+                                          tokenMode={c.tokenMode}
+                                          creatureType={c.type}
+                                          name={c.name}
+                                          size="xs"
+                                        />
+                                      ) : (
+                                        <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2c96d] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                                          {initials}
+                                        </span>
+                                      )}
+                                      <span className="text-[11px] font-bold text-[#f2e0b6] truncate">
+                                        {c.name}
                                       </span>
-                                    )}
-                                    <span>{c.name}</span>
-                                    <i className={`ph-bold ${isPlaced ? 'ph-check' : 'ph-plus'} text-[9px]`}></i>
-                                  </button>
-                                  {c.isMerchant && stock.length > 0 && onGiveBlockItem && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setOpenMerchantId(isShopOpen ? null : `${block.id}_${c.id}`)}
-                                      className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold border transition-colors inline-flex items-center gap-0.5 ${
-                                        isShopOpen
-                                          ? 'bg-[#d4a84b] text-[#1a0e05] border-[#d4a84b]'
-                                          : 'bg-[#2a1d0c] hover:bg-[#3d2512] text-[#f2d08b] border-[#d4a84b]/45'
-                                      }`}
-                                      title={`Abrir tienda de ${c.name}`}
-                                    >
-                                      <i className="ph-bold ph-storefront text-[9px]"></i>
-                                      <span>{stock.length}</span>
-                                    </button>
+                                    </div>
+
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      {c.isMerchant && stock.length > 0 && onGiveBlockItem && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setOpenMerchantId(isShopOpen ? null : `${block.id}_${c.id}`)}
+                                          className={`px-1.5 py-1 rounded-md text-[9.5px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                                            isShopOpen
+                                              ? 'bg-[#d4a84b] text-[#1a0e05] border-[#d4a84b]'
+                                              : 'bg-[#2a1d0c] hover:bg-[#3d2512] text-[#f2d08b] border-[#d4a84b]/45'
+                                          }`}
+                                          title={`Abrir tienda de ${c.name}`}
+                                        >
+                                          <i className="ph-bold ph-storefront text-[10px]"></i>
+                                          <span>{stock.length}</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => onPlaceCreature?.(c.id)}
+                                        className={`px-2 py-1 rounded-md text-[9.5px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                                          isPlaced
+                                            ? 'bg-[#1a5c2a]/35 text-[#86efac] border-[#4ade80]/45'
+                                            : 'bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2e0b6] border-[#8b6914]/45'
+                                        }`}
+                                        title={isPlaced ? 'Ya está en el mapa (clic para recolocar)' : 'Colocar peana en el mapa'}
+                                      >
+                                        <i className={`ph-bold ${isPlaced ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                        <span>{isPlaced ? 'En mapa' : 'Colocar'}</span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {isShopOpen && c.isMerchant && (
+                                    <div className="ml-2 p-2 rounded-lg bg-[#100a05] border border-[#d4a84b]/40 space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[9.5px] font-bold uppercase text-[#d4a84b] flex items-center gap-1">
+                                          <i className="ph-bold ph-storefront"></i>
+                                          Tienda de {c.name}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: c.id } }))}
+                                          className="px-1.5 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#4a2e16] text-[#f5d07a] border border-[#c9a227]/50 text-[9px] font-bold inline-flex items-center gap-1"
+                                        >
+                                          <i className="ph-fill ph-storefront text-[10px]"></i>
+                                          Vista gráfica
+                                        </button>
+                                      </div>
+                                      {c.haggleNote && (
+                                        <p className="text-[9.5px] italic text-[#c9a96e]">{c.haggleNote}</p>
+                                      )}
+                                      <div className="space-y-1">
+                                        {stock.map(it => (
+                                          <div key={it.id} className="px-2 py-1 rounded bg-[#22160c] border border-[#8b6914]/30 flex items-center justify-between gap-1.5 text-[10px]">
+                                            <span className="inline-flex items-center gap-1.5 truncate text-[#f2e0b6] font-semibold">
+                                              <span className="w-4 h-4 rounded bg-[#140d07] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                                <ItemRpgIcon item={it} size={11} />
+                                              </span>
+                                              <span className="truncate">{it.title}</span>
+                                              {(Number(it.quantity) || 1) > 1 && (
+                                                <span className="text-[9px] text-[#f5d07a] font-bold">×{it.quantity}</span>
+                                              )}
+                                              {(it.price || it.subtitle) && (
+                                                <span className="text-[#86efac] font-normal">({it.price || it.subtitle})</span>
+                                              )}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => onGiveBlockItem({
+                                                id: it.id,
+                                                title: it.title,
+                                                price: it.price || it.subtitle || '',
+                                                subtitle: it.subtitle || it.price || '',
+                                                content: it.content || it.description || '',
+                                                description: it.description || it.content || '',
+                                                itemCategory: it.itemCategory || it.category || '',
+                                                rarity: it.rarity || '',
+                                                icon: it.icon || '',
+                                              }, c.id)}
+                                              className="px-1.5 py-0.5 rounded bg-[#2e6b3e] hover:bg-[#3a824d] text-white text-[9px] font-bold flex-shrink-0"
+                                            >
+                                              Vender
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
                                   )}
                                 </div>
                               );
                             })}
                           </div>
-                          {blockCreatures.map(c => {
-                            if (openMerchantId !== `${block.id}_${c.id}` || !c.isMerchant) return null;
-                            const stock = getCreatureForSaleItems(c);
-                            return (
-                              <div key={`vtt_shop_${c.id}`} className="mt-1.5 p-2 rounded-lg bg-[#140d07] border border-[#d4a84b]/40 space-y-1.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="text-[9.5px] font-bold uppercase text-[#d4a84b] flex items-center gap-1">
-                                    <i className="ph-bold ph-storefront"></i>
-                                    <span>Tienda de {c.name}</span>
-                                  </div>
+                        )}
+
+                        {/* TAB: PISTAS / LORE (colocables en escena + vista rápida) */}
+                        {currentTab === 'pistas' && blockDescriptions.length > 0 && (
+                          <div className="space-y-1">
+                            {blockDescriptions.map(d => {
+                              const isPlaced = placedResourceIds.has(d.id);
+                              return (
+                                <div
+                                  key={d.id}
+                                  className="px-2 py-1.5 rounded-lg bg-[#22160c] border border-[#8b6914]/30 flex items-center justify-between gap-1.5"
+                                >
                                   <button
                                     type="button"
-                                    onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: c.id } }))}
-                                    className="px-1.5 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#4a2e16] text-[#f5d07a] border border-[#c9a227]/50 text-[9px] font-bold flex items-center gap-1"
+                                    onClick={() => onOpenResourcePreview?.(d)}
+                                    className="min-w-0 flex-1 text-left inline-flex items-center gap-2 text-[11px] text-[#f2e0b6] hover:text-[#93c5fd] transition-colors"
+                                    title="Leer pista o compartir a celulares"
                                   >
-                                    <i className="ph-fill ph-storefront text-[10px]"></i>
-                                    <span>Vista gráfica</span>
+                                    <i className="ph-bold ph-scroll text-[#93c5fd] text-xs flex-shrink-0"></i>
+                                    <span className="truncate font-semibold">{d.title || 'Sin título'}</span>
                                   </button>
-                                </div>
-                                {c.haggleNote && (
-                                  <p className="text-[9.5px] italic text-[#c9a96e]">{c.haggleNote}</p>
-                                )}
-                                <div className="flex flex-col gap-1">
-                                  {stock.map(it => (
-                                    <div key={it.id} className="px-2 py-1 rounded bg-[#22160c] border border-[#8b6914]/35 flex items-center justify-between gap-1.5 text-[10px]">
-                                      <span className="inline-flex items-center gap-1.5 truncate text-[#f2e0b6] font-semibold">
-                                        <span className="w-4 h-4 rounded bg-[#140d07] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
-                                          <ItemRpgIcon item={it} size={11} />
-                                        </span>
-                                        <span className="truncate">{it.title}</span>
-                                        {(Number(it.quantity) || 1) > 1 && (
-                                          <span className="text-[9px] text-[#f5d07a] font-bold">×{it.quantity}</span>
-                                        )}
-                                        {(it.price || it.subtitle) && (
-                                          <span className="text-[#86efac] font-normal">({it.price || it.subtitle})</span>
-                                        )}
-                                      </span>
+                                  <div className="flex items-center gap-1 flex-shrink-0">
+                                    {onGiveBlockItem && (
                                       <button
                                         type="button"
-                                        onClick={() => onGiveBlockItem({
-                                          id: it.id,
-                                          title: it.title,
-                                          price: it.price || it.subtitle || '',
-                                          subtitle: it.subtitle || it.price || '',
-                                          content: it.content || it.description || '',
-                                          description: it.description || it.content || '',
-                                          itemCategory: it.itemCategory || it.category || '',
-                                          rarity: it.rarity || '',
-                                          icon: it.icon || '',
-                                        }, c.id)}
-                                        className="px-1.5 py-0.5 rounded bg-[#2e6b3e] hover:bg-[#3a824d] text-white text-[9px] font-bold flex-shrink-0"
+                                        onClick={() => onGiveBlockItem(d)}
+                                        className="p-1 rounded-md bg-[#2c1a0e] hover:bg-[#1a5c2a] text-[#86efac] border border-[#4ade80]/35 transition-colors"
+                                        title="Entregar esta pista al inventario de un jugador"
                                       >
-                                        Vender / Regatear
+                                        <i className="ph-bold ph-gift text-[11px]"></i>
                                       </button>
-                                    </div>
-                                  ))}
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenResourcePreview?.(d)}
+                                      className="p-1 rounded-md bg-[#1a3a6b]/45 hover:bg-[#1a3a6b] text-[#bfdbfe] border border-[#60a5fa]/35 transition-colors"
+                                      title="Ver detalle o enviar a celulares"
+                                    >
+                                      <i className="ph-bold ph-paper-plane-tilt text-[10px]"></i>
+                                    </button>
+                                    {onPlaceResourcePin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onPlaceResourcePin(d)}
+                                        className={`px-2 py-1 rounded-md text-[9.5px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                                          isPlaced
+                                            ? 'bg-[#1a5c2a]/35 text-[#86efac] border-[#4ade80]/45'
+                                            : 'bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2e0b6] border-[#8b6914]/45'
+                                        }`}
+                                        title={isPlaced ? 'Pista colocada en el mapa (clic para abrir)' : 'Colocar esta pista como marcador en la escena'}
+                                      >
+                                        <i className={`ph-bold ${isPlaced ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                        <span>{isPlaced ? 'En mapa' : 'Colocar'}</span>
+                                      </button>
+                                    )}
+                                    {isPlaced && onRemoveResourcePin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onRemoveResourcePin(d.id)}
+                                        className="p-1 rounded-md text-[#a08060] hover:text-[#fca5a5] transition-colors"
+                                        title="Quitar marcador de la escena"
+                                      >
+                                        <i className="ph-bold ph-x text-[10px]"></i>
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {/* Hazards & Traps (DMG 2024) */}
-                      {blockHazards.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#fca5a5] tracking-wider flex items-center gap-1">
-                            <i className="ph-bold ph-warning-octagon"></i>
-                            <span>Peligros y Trampas</span>
+                              );
+                            })}
                           </div>
-                          <div className="flex flex-col gap-1">
+                        )}
+
+                        {/* TAB: OBJETOS / TESOROS (contenedores colocables + entrega individual + sueltos) */}
+                        {currentTab === 'objetos' && (blockItems.length > 0 || blockContainers.length > 0) && (() => {
+                          const groupedIds = new Set();
+                          const usedContainerResIds = new Set();
+                          blockContainers.forEach(c => {
+                            (c.itemIds || []).forEach(id => groupedIds.add(id));
+                            if (c.containerResourceId) usedContainerResIds.add(c.containerResourceId);
+                          });
+                          const looseItems = blockItems.filter(it => !groupedIds.has(it.id) && !usedContainerResIds.has(it.id));
+
+                          return (
+                            <div className="space-y-1.5">
+                              {/* Contenedores agrupados */}
+                              {blockContainers.map(ctr => {
+                                const contained = (ctr.itemIds || [])
+                                  .map(id => blockItems.find(it => it.id === id) || moduleResources.find(r => r.id === id))
+                                  .filter(Boolean);
+                                const placedPin = placedContainerPinMap.get(ctr.id) || null;
+                                const isPlaced = Boolean(placedPin);
+                                return (
+                                  <div
+                                    key={ctr.id}
+                                    className="rounded-lg bg-[#1d130a] border border-[#d4a84b]/40 overflow-hidden"
+                                  >
+                                    <div className="px-2 py-1.5 bg-[#2a1c10] border-b border-[#8b6914]/30 flex items-center justify-between gap-1.5">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <i className="ph-bold ph-package text-[#f59e0b] text-xs flex-shrink-0"></i>
+                                        <span className="text-[11px] font-bold text-[#fde68a] truncate">
+                                          {ctr.title || 'Contenedor'}
+                                        </span>
+                                        <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#3d2512] text-[#c9a96e] flex-shrink-0">
+                                          {contained.length}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1 flex-shrink-0">
+                                        {onPlaceContainerPin && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onPlaceContainerPin(ctr, contained)}
+                                            className={`px-2 py-0.5 rounded-md text-[9.5px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                                              isPlaced
+                                                ? 'bg-[#1a5c2a]/35 text-[#86efac] border-[#4ade80]/45'
+                                                : 'bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2e0b6] border-[#8b6914]/45'
+                                            }`}
+                                            title={isPlaced ? 'Contenedor colocado en el mapa (clic para abrir su contenido)' : 'Colocar este contenedor con todos sus objetos en el mapa'}
+                                          >
+                                            <i className={`ph-bold ${isPlaced ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                            <span>{isPlaced ? 'En mapa' : 'Colocar'}</span>
+                                          </button>
+                                        )}
+                                        {isPlaced && onRemoveContainerPin && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onRemoveContainerPin(ctr.id)}
+                                            className="p-0.5 text-[#a08060] hover:text-[#fca5a5]"
+                                            title="Quitar contenedor del mapa"
+                                          >
+                                            <i className="ph-bold ph-x text-[10px]"></i>
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {contained.length > 0 && (
+                                      <div className="p-1.5 space-y-1">
+                                        {contained.map(it => {
+                                          const deliveredTo = placedPin?.deliveredItems?.[it.id] || '';
+                                          return (
+                                            <div
+                                              key={it.id}
+                                              className="px-2 py-1 rounded bg-[#22160c] border border-[#8b6914]/25 flex items-center justify-between gap-1.5"
+                                            >
+                                              <button
+                                                type="button"
+                                                onClick={() => onOpenResourcePreview?.(it)}
+                                                className="min-w-0 flex-1 text-left inline-flex items-center gap-1.5 hover:text-[#f2c96d]"
+                                              >
+                                                <span className="w-4 h-4 rounded bg-[#140d07] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                                  <ItemRpgIcon item={it} size={11} />
+                                                </span>
+                                                <span className={`text-[10.5px] font-semibold truncate ${deliveredTo ? 'text-[#86efac]' : 'text-[#f2e0b6]'}`}>
+                                                  {it.title || 'Objeto'}
+                                                </span>
+                                              </button>
+                                              {deliveredTo ? (
+                                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#14532d]/60 text-[#dcfce7] border border-[#4ade80]/40 flex-shrink-0 truncate max-w-[110px]">
+                                                  → {deliveredTo}
+                                                </span>
+                                              ) : onGiveBlockItem ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => onGiveBlockItem(it, '', placedPin?.id || '', it.id)}
+                                                  className="px-1.5 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#1a5c2a] text-[#86efac] border border-[#4ade80]/35 text-[9px] font-bold inline-flex items-center gap-1 flex-shrink-0 transition-colors"
+                                                  title="Entregar este objeto individualmente a un jugador o al grupo"
+                                                >
+                                                  <i className="ph-bold ph-gift text-[10px]"></i>
+                                                  <span>Dar</span>
+                                                </button>
+                                              ) : null}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+
+                              {/* Objetos sueltos */}
+                              {looseItems.map(it => {
+                                const isPlaced = placedResourceIds.has(it.id);
+                                return (
+                                  <div
+                                    key={it.id}
+                                    className="px-2 py-1.5 rounded-lg bg-[#22160c] border border-[#8b6914]/30 flex items-center justify-between gap-1.5"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenResourcePreview?.(it)}
+                                      className="min-w-0 flex-1 text-left inline-flex items-center gap-2 hover:text-[#f2c96d] transition-colors"
+                                      title="Ver detalle del objeto"
+                                    >
+                                      <span className="w-5 h-5 rounded bg-[#140d07] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                        <ItemRpgIcon item={it} size={13} />
+                                      </span>
+                                      <span className="text-[11px] font-semibold text-[#f2e0b6] truncate">
+                                        {it.title || 'Objeto'}
+                                      </span>
+                                    </button>
+                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                      {onGiveBlockItem && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onGiveBlockItem(it)}
+                                          className="p-1 rounded-md bg-[#2c1a0e] hover:bg-[#1a5c2a] text-[#86efac] border border-[#4ade80]/35 transition-colors"
+                                          title="Entregar este objeto encontrado a un jugador"
+                                        >
+                                          <i className="ph-bold ph-gift text-[11px]"></i>
+                                        </button>
+                                      )}
+                                      {onPlaceResourcePin && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onPlaceResourcePin(it)}
+                                          className={`px-2 py-1 rounded-md text-[9.5px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                                            isPlaced
+                                              ? 'bg-[#1a5c2a]/35 text-[#86efac] border-[#4ade80]/45'
+                                              : 'bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2e0b6] border-[#8b6914]/45'
+                                          }`}
+                                          title={isPlaced ? 'Objeto colocado en el mapa (clic para abrir)' : 'Colocar este objeto como marcador en la escena'}
+                                        >
+                                          <i className={`ph-bold ${isPlaced ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                          <span>{isPlaced ? 'En mapa' : 'Colocar'}</span>
+                                        </button>
+                                      )}
+                                      {isPlaced && onRemoveResourcePin && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onRemoveResourcePin(it.id)}
+                                          className="p-1 rounded-md text-[#a08060] hover:text-[#fca5a5] transition-colors"
+                                          title="Quitar marcador de la escena"
+                                        >
+                                          <i className="ph-bold ph-x text-[10px]"></i>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+
+                        {/* TAB: PRUEBAS / CDs (áreas en el mapa: círculo, cuadrado o forma libre — nunca entregables) */}
+                        {currentTab === 'pruebas' && blockChecks.length > 0 && (
+                          <div className="space-y-1.5">
+                            {blockChecks.map(ch => {
+                              const placedZone = placedCheckZoneMap.get(ch.id) || null;
+                              const isDrawingThis = drawingCheckZone?.check?.id === ch.id;
+                              return (
+                                <div
+                                  key={ch.id}
+                                  className={`px-2 py-1.5 rounded-lg border space-y-1.5 ${
+                                    isDrawingThis
+                                      ? 'bg-[#0c4a6e]/45 border-[#38bdf8]'
+                                      : 'bg-[#22160c] border-[#38bdf8]/35'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-[11px] font-bold text-[#7dd3fc] flex items-center gap-1.5">
+                                        <i className="ph-bold ph-dice-twenty text-xs flex-shrink-0"></i>
+                                        <span className="truncate">{ch.skill} · CD {ch.dc}</span>
+                                      </div>
+                                      {ch.note && (
+                                        <p className="text-[10px] text-[#bae6fd]/90 leading-snug mt-0.5">
+                                          {ch.note}
+                                        </p>
+                                      )}
+                                    </div>
+                                    {placedZone && (
+                                      <div className="flex items-center gap-1 flex-shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => onFocusCheckZone?.(placedZone)}
+                                          className="px-2 py-0.5 rounded-md bg-[#1a5c2a]/35 text-[#86efac] border border-[#4ade80]/45 text-[9.5px] font-bold inline-flex items-center gap-1"
+                                          title="Ver opciones de esta zona en el mapa"
+                                        >
+                                          <i className="ph-bold ph-check text-[10px]"></i>
+                                          <span>En mapa</span>
+                                        </button>
+                                        {onRemoveCheckZone && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onRemoveCheckZone(placedZone.id)}
+                                            className="p-0.5 text-[#a08060] hover:text-[#fca5a5]"
+                                            title="Quitar zona de prueba del mapa"
+                                          >
+                                            <i className="ph-bold ph-x text-[10px]"></i>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {onStartDrawCheckZone && (
+                                    <div className="flex items-center gap-1 pt-0.5">
+                                      <span className="text-[9px] text-[#a08060] mr-0.5">
+                                        {placedZone ? 'Redibujar:' : 'Dibujar área:'}
+                                      </span>
+                                      {[
+                                        { id: 'circle', label: 'Círculo', icon: 'ph-circle-dashed' },
+                                        { id: 'rect', label: 'Cuadrado', icon: 'ph-square' },
+                                        { id: 'freehand', label: 'Libre', icon: 'ph-scribble-loop' },
+                                      ].map(sh => (
+                                        <button
+                                          key={sh.id}
+                                          type="button"
+                                          onClick={() => onStartDrawCheckZone(ch, sh.id, placedZone?.id || null)}
+                                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                                            isDrawingThis && drawingCheckZone?.shape === sh.id
+                                              ? 'bg-[#38bdf8] text-[#082f49] border-[#7dd3fc]'
+                                              : 'bg-[#140d07] hover:bg-[#0c4a6e]/60 text-[#bae6fd] border-[#38bdf8]/35'
+                                          }`}
+                                          title={`Dibujar zona (${sh.label}) en el mapa para esta prueba`}
+                                        >
+                                          <i className={`ph-bold ${sh.icon} text-[10px]`}></i>
+                                          <span>{sh.label}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* TAB: PELIGROS Y COMBATE */}
+                        {currentTab === 'peligros' && hazardAndCombatCount > 0 && (
+                          <div className="space-y-1.5">
                             {blockHazards.map(hz => (
                               <button
                                 key={hz.id}
                                 type="button"
                                 onClick={() => onOpenResourcePreview?.(hz)}
-                                className="w-full text-left px-2 py-1.5 rounded-lg bg-[#2a1212] hover:bg-[#3d1818] border border-[#ef4444]/40 text-[10px] text-[#fecaca] space-y-0.5"
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#2a1212] hover:bg-[#3d1818] border border-[#ef4444]/40 text-[10.5px] text-[#fecaca] space-y-0.5"
                               >
-                                <div className="font-bold truncate">{hz.title || 'Peligro / Trampa'}</div>
-                                <div className="text-[9px] text-[#fca5a5] flex flex-wrap gap-x-2">
+                                <div className="font-bold truncate flex items-center gap-1.5">
+                                  <i className="ph-bold ph-warning-octagon text-[#f87171] text-xs flex-shrink-0"></i>
+                                  <span className="truncate">{hz.title || 'Peligro / Trampa'}</span>
+                                </div>
+                                <div className="text-[9.5px] text-[#fca5a5] flex flex-wrap gap-x-2 pl-4">
                                   {hz.detectDc && <span>Detectar CD {hz.detectDc}</span>}
                                   {hz.disarmDc && <span>Desarme/Salv. {hz.disarmDc}</span>}
                                   {hz.damageOrEffect && <span>{hz.damageOrEffect}</span>}
                                 </div>
                               </button>
                             ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Descriptions / Notes */}
-                      {blockDescriptions.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#93c5fd] tracking-wider">
-                            Descripciones y Pistas
-                          </div>
-                          <div className="flex flex-col gap-1">
-                            {blockDescriptions.map(d => (
-                              <button
-                                key={d.id}
-                                type="button"
-                                onClick={() => onOpenResourcePreview?.(d)}
-                                className="w-full text-left px-2 py-1 rounded-lg bg-[#22160c] hover:bg-[#3d2512] border border-[#8b6914]/35 text-[10.5px] text-[#f2e0b6] flex items-center justify-between gap-2"
-                              >
-                                <span className="truncate font-semibold">{d.title || 'Sin título'}</span>
-                                <i className="ph-bold ph-paper-plane-tilt text-[#93c5fd] text-xs flex-shrink-0"></i>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Items / Menu / Shop with Give/Charge action */}
-                      {blockItems.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#f2c96d] tracking-wider">
-                            Objetos / Menú / Tienda
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {blockItems.map(it => (
-                              <div
-                                key={it.id}
-                                className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md bg-[#22160c] border border-[#8b6914]/35 text-[10px] text-[#f2e0b6]"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenResourcePreview?.(it)}
-                                  className="hover:text-[#f2c96d] inline-flex items-center gap-1"
-                                >
-                                  <span>{it.title || 'Objeto'}</span>
-                                  {it.price && <span className="text-[#d4a84b] font-bold">{it.price}</span>}
-                                </button>
-                                {onGiveBlockItem && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onGiveBlockItem(it)}
-                                    className="px-1 py-0.5 rounded bg-[#1a5c2a] hover:bg-[#134520] text-[#dcfce7] text-[9px]"
-                                    title="Entregar o cobrar este ítem a un PJ"
-                                  >
-                                    <i className={`ph-bold ${it.price ? 'ph-coins' : 'ph-gift'}`}></i>
-                                  </button>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Monsters & Encounters */}
-                      {blockMonsters.length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#fca5a5] tracking-wider">
-                            Monstruos y Encuentros
-                          </div>
-                          <div className="flex flex-wrap gap-1">
                             {blockMonsters.map(m => (
                               <button
                                 key={m.id}
                                 type="button"
                                 onClick={() => onOpenResourcePreview?.(m)}
-                                className="text-[10px] px-2 py-0.5 rounded-md bg-[#7a1c1c]/25 hover:bg-[#7a1c1c]/45 border border-[#ef4444]/40 text-[#fecaca] inline-flex items-center gap-1"
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#22160c] hover:bg-[#3d2512] border border-[#ef4444]/35 text-[10.5px] text-[#fecaca] flex items-center justify-between gap-2"
                               >
-                                <i className={`ph-bold ${m.type === 'monster' ? 'ph-skull' : 'ph-swords'} text-[10px]`}></i>
-                                <span>{m.title || 'Sin título'}</span>
-                                {m.cr && <span className="opacity-80">VD {m.cr}</span>}
+                                <span className="inline-flex items-center gap-1.5 truncate font-semibold">
+                                  <i className={`ph-bold ${m.type === 'monster' ? 'ph-skull' : 'ph-swords'} text-[#f87171] text-xs`}></i>
+                                  <span className="truncate">{m.title || 'Encuentro'}</span>
+                                </span>
+                                {m.cr && <span className="text-[9.5px] opacity-80 flex-shrink-0">VD {m.cr}</span>}
                               </button>
                             ))}
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {/* Non-linear Connected Exits / Next Blocks */}
-                      {(block.connectedSceneIds || []).length > 0 && (
-                        <div className="space-y-1">
-                          <div className="text-[9px] uppercase font-bold text-[#c9a96e] tracking-wider">
-                            Salidas / Caminos
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {(block.connectedSceneIds || []).map(targetId => {
-                              const tIdx = sessionBlocks.findIndex(x => x.id === targetId);
-                              const targetBlock = sessionBlocks[tIdx];
-                              if (!targetBlock) return null;
-                              return (
-                                <button
-                                  key={targetId}
-                                  type="button"
-                                  onClick={() => onActivateSceneBlock?.(targetBlock)}
-                                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#3d2512] hover:bg-[#5c3317] border border-[#d4a84b]/45 text-[#f2c96d] inline-flex items-center gap-1 transition-colors"
-                                >
-                                  <i className="ph-bold ph-arrow-right text-[9px]"></i>
-                                  <span>#{tIdx + 1} {targetBlock.title || `Bloque ${tIdx + 1}`}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
+                        {/* TAB: GUION (Leer en voz alta, CDs, Salidas y Notas) */}
+                        {currentTab === 'guion' && hasGuion && (
+                          <div className="space-y-2">
+                            {(block.readAloud || '').trim() && (
+                              <div className="p-2 rounded-lg bg-[#2a1c10] border border-[#d4a84b]/40 border-l-4 border-l-[#d4a84b] space-y-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[8.5px] uppercase font-bold text-[#f2c96d] flex items-center gap-1">
+                                    <i className="ph-bold ph-megaphone"></i>
+                                    Leer en voz alta
+                                  </span>
+                                  {onSendReadAloud && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onSendReadAloud(block)}
+                                      className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#234d8c] text-[#e0f2fe] flex items-center gap-1"
+                                    >
+                                      <i className="ph-bold ph-paper-plane-tilt text-[9px]"></i>
+                                      <span>Al Chat</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="text-[10.5px] italic text-[#f2e0b6] whitespace-pre-wrap leading-snug">
+                                  {block.readAloud}
+                                </p>
+                              </div>
+                            )}
 
-                      {/* DM Block Notes */}
-                      {block.notes && (
-                        <div className="p-2 rounded-lg bg-[#22160c]/85 border border-[#8b6914]/30 text-[10.5px] text-[#e2cfa9] whitespace-pre-wrap">
-                          <div className="text-[8.5px] uppercase font-bold text-[#d4a84b] mb-0.5">
-                            Notas del bloque (DM)
+                            {(block.connectedSceneIds || []).length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {(block.connectedSceneIds || []).map(targetId => {
+                                  const tIdx = sessionBlocks.findIndex(x => x.id === targetId);
+                                  const targetBlock = sessionBlocks[tIdx];
+                                  if (!targetBlock) return null;
+                                  return (
+                                    <button
+                                      key={targetId}
+                                      type="button"
+                                      onClick={() => onActivateSceneBlock?.(targetBlock)}
+                                      className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#3d2512] hover:bg-[#5c3317] border border-[#d4a84b]/45 text-[#f2c96d] inline-flex items-center gap-1 transition-colors"
+                                    >
+                                      <i className="ph-bold ph-arrow-right text-[9px]"></i>
+                                      <span>#{tIdx + 1} {targetBlock.title || `Bloque ${tIdx + 1}`}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {(block.notes || '').trim() && (
+                              <div className="p-2 rounded-lg bg-[#22160c]/85 border border-[#8b6914]/30 text-[10.5px] text-[#e2cfa9] whitespace-pre-wrap">
+                                <div className="text-[8.5px] uppercase font-bold text-[#d4a84b] mb-0.5">
+                                  Notas (Solo DM)
+                                </div>
+                                {block.notes}
+                              </div>
+                            )}
                           </div>
-                          {block.notes}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

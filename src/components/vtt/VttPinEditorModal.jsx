@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CLUE_CATEGORIES } from '../../utils/journalUtils.js';
+import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 
 export const MAP_PINS_STORAGE_KEY = 'dndTracker_TacticalMapPins';
 
@@ -454,6 +455,12 @@ export function VttPinPlayPopover({
   onToggleTriggered,
   onSendToJournal,
   onSendToChat,
+  onGiveItem = null,
+  onOpenResource = null,
+  onRemovePin = null,
+  containerItems = null,
+  onGiveContainerItem = null,
+  onResetContainerItem = null,
   onEdit,
   onClose,
 }) {
@@ -503,12 +510,91 @@ export function VttPinPlayPopover({
             </div>
           )}
 
-          {pin.description ? (
+          {pin.description && !containerItems ? (
             <p className="text-xs text-[#f2e0b6] whitespace-pre-wrap leading-relaxed bg-[#120b05]/70 border border-[#8b6914]/30 rounded-xl p-3">
               {pin.description}
             </p>
-          ) : (
+          ) : !containerItems ? (
             <p className="text-[11px] text-[#a08060] italic">Sin descripción añadida.</p>
+          ) : null}
+
+          {Array.isArray(containerItems) && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[10px] uppercase font-bold tracking-wider text-[#c9a96e]">
+                <span className="inline-flex items-center gap-1">
+                  <i className="ph-bold ph-package text-[#f59e0b]"></i>
+                  Contenido ({containerItems.length})
+                </span>
+                <span className="text-[9.5px] font-normal text-[#a08060]">
+                  Entrega cada objeto por separado
+                </span>
+              </div>
+              {containerItems.length === 0 ? (
+                <p className="text-[11px] text-[#a08060] italic bg-[#120b05]/70 border border-[#8b6914]/30 rounded-xl p-3">
+                  Este contenedor está vacío.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar pr-0.5">
+                  {containerItems.map(it => {
+                    const deliveredTo = pin.deliveredItems?.[it.id] || '';
+                    return (
+                      <div
+                        key={it.id}
+                        className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 ${
+                          deliveredTo
+                            ? 'bg-[#14532d]/20 border-[#4ade80]/35'
+                            : 'bg-[#120b05]/80 border-[#8b6914]/35'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span className="w-6 h-6 rounded-lg bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                            <ItemRpgIcon item={it} size={13} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className={`text-xs font-bold truncate ${deliveredTo ? 'text-[#86efac]' : 'text-[#f2e0b6]'}`}>
+                              {it.title || 'Objeto'}
+                            </div>
+                            <div className="text-[10px] text-[#a08060] flex items-center gap-1.5">
+                              {it.price && <span>{it.price}</span>}
+                              {Number(it.weight) > 0 && <span>{it.weight} lb</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        {deliveredTo ? (
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-[#14532d]/70 border border-[#4ade80]/45 text-[#dcfce7] inline-flex items-center gap-1">
+                              <i className="ph-bold ph-check-circle text-[#4ade80] text-[11px]"></i>
+                              <span>Entregado a {deliveredTo}</span>
+                            </span>
+                            {onResetContainerItem && (
+                              <button
+                                type="button"
+                                onClick={() => onResetContainerItem(it.id)}
+                                className="p-1 text-[#a08060] hover:text-[#fca5a5]"
+                                title="Desmarcar entrega"
+                              >
+                                <i className="ph-bold ph-arrow-counter-clockwise text-xs"></i>
+                              </button>
+                            )}
+                          </div>
+                        ) : onGiveContainerItem ? (
+                          <button
+                            type="button"
+                            onClick={() => onGiveContainerItem(it)}
+                            className="px-2.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] border border-[#4ade80]/45 text-[#dcfce7] text-[10.5px] font-bold inline-flex items-center gap-1 flex-shrink-0 transition-colors"
+                            title="Entregar este objeto a un jugador o al grupo"
+                          >
+                            <i className="ph-bold ph-gift text-xs"></i>
+                            <span>Entregar</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="flex items-center gap-1.5 flex-wrap pt-1">
@@ -522,7 +608,7 @@ export function VttPinPlayPopover({
               }`}
             >
               <i className={`ph-bold ${pin.triggered ? 'ph-check-circle text-[#4ade80]' : 'ph-circle'} text-xs`}></i>
-              <span>{pin.triggered ? 'Completado' : 'Marcar usado'}</span>
+              <span>{pin.triggered ? (pin.deliveredTo ? `Entregado a ${pin.deliveredTo}` : 'Completado') : 'Marcar usado'}</span>
             </button>
 
             {onSendToJournal && (
@@ -556,6 +642,30 @@ export function VttPinPlayPopover({
               </button>
             )}
 
+            {onGiveItem && (
+              <button
+                type="button"
+                onClick={onGiveItem}
+                title="Entregar este objeto encontrado al inventario de un jugador"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] border border-[#4ade80]/45 text-[#dcfce7] text-[11px] font-bold transition-colors"
+              >
+                <i className="ph-bold ph-gift text-xs"></i>
+                <span>Entregar a PJ</span>
+              </button>
+            )}
+
+            {onOpenResource && (
+              <button
+                type="button"
+                onClick={onOpenResource}
+                title="Abrir ficha completa del recurso o compartir a celulares"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/45 text-[#f2d08b] text-[11px] font-bold transition-colors"
+              >
+                <i className="ph-bold ph-paper-plane-tilt text-xs"></i>
+                <span>Celulares</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onEdit?.(pin)}
@@ -564,6 +674,17 @@ export function VttPinPlayPopover({
             >
               <i className="ph-bold ph-pencil-simple text-xs"></i>
             </button>
+
+            {onRemovePin && (
+              <button
+                type="button"
+                onClick={() => onRemovePin(pin.id)}
+                title="Quitar este marcador de la escena"
+                className="p-1.5 rounded-lg bg-[#2c1a0e] hover:bg-[#7a1c1c] border border-[#8b6914]/40 text-[#a08060] hover:text-white transition-colors"
+              >
+                <i className="ph-bold ph-trash text-xs"></i>
+              </button>
+            )}
           </div>
         </div>
       </div>

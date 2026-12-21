@@ -130,10 +130,22 @@ export function usePlayerSession(sessionId, shareToken) {
           .sort((a, b) => (b.revealedAt || 0) - (a.revealedAt || 0));
         setJournalEntries(myJournal);
 
-        // Public roll log & chat messages (never show dmOnly / secret entries)
+        // Public & targeted roll log / chat messages (strict whisper privacy)
         const rawLog = data.rollLog || {};
         const publicLog = Object.values(rawLog)
-          .filter(entry => entry && !entry.dmOnly && !entry.secret)
+          .filter(entry => {
+            if (!entry || entry.dmOnly || entry.secret) return false;
+            if (entry.toDmOnly) {
+              return entry.senderCreatureId === result.creatureId;
+            }
+            if (Array.isArray(entry.targetCreatureIds) && entry.targetCreatureIds.length > 0) {
+              return (
+                entry.senderCreatureId === result.creatureId
+                || entry.targetCreatureIds.includes(result.creatureId)
+              );
+            }
+            return true;
+          })
           .sort((a, b) => (a.ts || 0) - (b.ts || 0));
         setRollLog(publicLog);
 

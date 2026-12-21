@@ -775,6 +775,15 @@ export function useModules() {
             resourceIds: exists
               ? current.filter(id => id !== resourceId)
               : [...current, resourceId],
+            ...(exists && Array.isArray(sc.containers)
+              ? {
+                  containers: sc.containers.map(c => ({
+                    ...c,
+                    containerResourceId: c.containerResourceId === resourceId ? '' : c.containerResourceId,
+                    itemIds: (c.itemIds || []).filter(id => id !== resourceId),
+                  })),
+                }
+              : {}),
           };
         });
         const currentLinked = s.linkedResourceIds || [];

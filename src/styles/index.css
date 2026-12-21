@@ -1584,7 +1584,7 @@ html[data-theme="dark"] :is(
 ) { background-color: #16100b !important; }
 
 html[data-theme="dark"] :is(
-  .bg-\[\#f0e6cc\], .bg-\[\#f0e6cc\]\/90, .bg-\[\#f0e6cc\]\/85, .bg-\[\#f0e6cc\]\/80,
+  .bg-\[\#f0e6cc\], .bg-\[\#f0e6cc\]\/90, .bg-\[\#f0e6cc\]\/85, .bg-\[\#f0e6cc\]\/80, .bg-\[\#f0e6cc\]\/75,
   .bg-\[\#f0e6cc\]\/70, .bg-\[\#f0e6cc\]\/65, .bg-\[\#f0e6cc\]\/60, .bg-\[\#f0e6cc\]\/55,
   .bg-\[\#f0e6cc\]\/50, .bg-\[\#f0e6cc\]\/45, .bg-\[\#f0e6cc\]\/40
 ) { background-color: #211811 !important; }

@@ -20,6 +20,8 @@ export default function QuickGiveItemModal({
   players = [],
   merchants = [],
   initialMerchantId = '',
+  defaultFree = false,
+  onDelivered = null,
   rollLog = [],
   partyTreasury = null,
   onGiveItemToPlayer = null,
@@ -29,10 +31,11 @@ export default function QuickGiveItemModal({
   onSendLogEntry = null,
   onClose,
 }) {
-  const unitCp = parseCopperPrice(itemResource?.price);
+  const isClue = itemResource?.type === 'description';
+  const unitCp = isClue ? 0 : parseCopperPrice(itemResource?.price);
   const [target, setTarget] = useState(() => players[0]?.id || (partyTreasury ? 'party' : ''));
   const [qty, setQty] = useState(1);
-  const [isFree, setIsFree] = useState(() => unitCp <= 0);
+  const [isFree, setIsFree] = useState(() => Boolean(defaultFree || isClue || unitCp <= 0));
   const [showHaggle, setShowHaggle] = useState(false);
   const [merchantId, setMerchantId] = useState(() => initialMerchantId || '');
   const [hagglerId, setHagglerId] = useState(() => players[0]?.id || '');
@@ -240,13 +243,13 @@ export default function QuickGiveItemModal({
     id: generateId(),
     name: itemName,
     quantity: safeQty,
-    value: priceStringToGold(itemResource.price || priceInput),
+    value: isClue ? 0 : priceStringToGold(itemResource.price || priceInput),
     weight: Number(itemResource.weight) || 0,
     description: itemResource.content || itemResource.description || notesText || '',
-    category: itemResource.itemCategory || itemResource.category || '',
-    itemCategory: itemResource.itemCategory || itemResource.category || '',
+    category: itemResource.itemCategory || itemResource.category || (isClue ? 'Pista / Documento' : ''),
+    itemCategory: itemResource.itemCategory || itemResource.category || (isClue ? 'Pista / Documento' : ''),
     rarity: itemResource.rarity || '',
-    icon: itemResource.icon || '',
+    icon: itemResource.icon || (isClue ? 'scroll' : ''),
     notes: notesText,
   });
 
@@ -278,6 +281,7 @@ export default function QuickGiveItemModal({
     }
 
     setAskPartyPay(false);
+    onDelivered?.({ recipientId: player.id, recipientName: player.name, quantity: safeQty });
     setFeedback({
       ok: true,
       text: `Pagado con la Tesorería del Grupo (${formatCopperReadable(finalTotalCp)}) y entregado ${safeQty}x ${itemName} a ${player.name}${equippedWeapon ? ' (equipada en Combate)' : ''}.`,
@@ -312,6 +316,7 @@ export default function QuickGiveItemModal({
         notes: notesText,
       });
       decrementMerchantStock(safeQty);
+      onDelivered?.({ recipientId: 'party', recipientName: 'Tesorería del Grupo', quantity: safeQty });
       setFeedback({
         ok: true,
         text: !isFree
@@ -361,6 +366,7 @@ export default function QuickGiveItemModal({
 
     onGiveItemToPlayer?.(player.id, buildPlayerInventoryPayload(safeQty, itemName, notesText));
     decrementMerchantStock(safeQty);
+    onDelivered?.({ recipientId: player.id, recipientName: player.name, quantity: safeQty });
 
     setFeedback({
       ok: true,
@@ -384,12 +390,12 @@ export default function QuickGiveItemModal({
         <div className="flex items-start justify-between gap-2 border-b border-[#8b6914]/25 pb-2">
           <div>
             <div className="text-[9.5px] uppercase font-bold text-[#8b6914] tracking-wider">
-              Entregar / Regatear Ítem
+              {isClue ? 'Entregar Pista al Inventario' : defaultFree ? 'Entregar Objeto Encontrado' : 'Entregar / Regatear Ítem'}
             </div>
             <h3 className="font-cinzel font-bold text-base text-[#2c1a0e]">
-              {itemResource.title || 'Objeto'}
+              {itemResource.title || (isClue ? 'Pista' : 'Objeto')}
             </h3>
-            {itemResource.price && (
+            {!isClue && itemResource.price && (
               <span className="text-xs font-bold text-[#1a5c2a]">
                 Precio base: {itemResource.price}
               </span>
@@ -401,6 +407,7 @@ export default function QuickGiveItemModal({
         </div>
 
         {/* Top action buttons: Regatear (Charisma roll) vs Entregar gratis */}
+        {!isClue && (
         <div className="grid grid-cols-2 gap-1.5 bg-[#f0e6cc] p-1 rounded-lg border border-[#8b6914]/30">
           <button
             type="button"
@@ -435,6 +442,7 @@ export default function QuickGiveItemModal({
             <span>Entregar gratis</span>
           </button>
         </div>
+        )}
 
         {/* Charisma Haggling Panel */}
         {!isFree && showHaggle && (

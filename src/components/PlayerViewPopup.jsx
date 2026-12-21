@@ -37,6 +37,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
     loading, error, ended,
     myCreature, canEdit,
     combatInfo,
+    partyInfo,
     rollLog,
     myRequests,
     updateMyCreature,
@@ -568,6 +569,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
                     senderName={myCreature.name}
                     isPlayer={true}
                     currentCreature={myCreature}
+                    recipients={(partyInfo || []).filter(p => p.id !== myCreature.id).map(p => ({ id: p.id, name: p.name }))}
                     onSendEntry={appendRoll}
                   />
                 </div>
