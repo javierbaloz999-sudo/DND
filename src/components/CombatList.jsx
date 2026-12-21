@@ -289,7 +289,7 @@ export default function CombatList({
   };
 
   return (
-    <section className="flex-1 min-w-0 flex flex-col overflow-x-clip combat-list-section rounded-xl shadow-2xl relative">
+    <section className="flex-1 min-w-0 min-h-0 lg:h-full flex flex-col overflow-x-clip combat-list-section rounded-xl shadow-2xl relative">
       {/* Mode-aware Combat / Preparation List Header */}
       <div
         className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 flex-shrink-0 ${
@@ -596,7 +596,7 @@ export default function CombatList({
       )}
 
       {/* Body: Scrollable Creature List + Sticky Right Factions Panel */}
-      <div className="flex-1 min-h-0 flex items-start">
+      <div className="flex-1 min-h-0 flex items-stretch">
       <div className="flex-1 min-w-0 overflow-y-auto p-2 space-y-1.5 pb-20 custom-scrollbar">
         {creatures.length === 0 ? (
           <EmptyState />

@@ -27,6 +27,7 @@ const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
 const TokenPrintModal    = lazy(() => import('./TokenPrintModal.jsx'));
 const EncounterGeneratorModal = lazy(() => import('./EncounterGeneratorModal.jsx'));
 const TabletopSessionDrawer   = lazy(() => import('./TabletopSessionDrawer.jsx'));
+const TabletopCombatPickerModal = lazy(() => import('./TabletopCombatPickerModal.jsx'));
 const AddCreatureModal        = lazy(() => import('./AddCreatureModal.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
@@ -41,6 +42,7 @@ function PanelFallback({ label = 'Cargando…' }) {
 export default function DMApp({ isDark, onToggleTheme }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [tabletopAddOpen, setTabletopAddOpen] = useState(false);
+  const [tabletopPickerOpen, setTabletopPickerOpen] = useState(false);
   const [tabletopScriptOpen, setTabletopScriptOpen] = useState(() => {
     try { return localStorage.getItem('dndTracker_TabletopScriptOpen') === 'true'; } catch { return false; }
   });
@@ -912,24 +914,35 @@ export default function DMApp({ isDark, onToggleTheme }) {
                   {combat.viewMode === 'module' ? (
                     <button
                       type="button"
-                      onClick={() => combat.startCombatFromMap([])}
+                      onClick={() => setTabletopPickerOpen(true)}
                       disabled={combat.creatures.length === 0}
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-[#7a1c1c] hover:bg-[#5c1010] disabled:opacity-40 text-[#f2e0b6] border border-[#f2d08b]/30 shadow-sm transition-colors"
-                      title="Lanzar iniciativa automática para enemigos e iniciar combate"
+                      title="Elegir solo quiénes pelearán e iniciar el combate"
                     >
                       <i className="ph-bold ph-sword text-sm"></i>
                       <span>Iniciar Combate</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={combat.exitCombat}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#5c3317] hover:bg-[#703f1d] text-[#f2e0b6] border border-[#d4a84b]/35 transition-colors"
-                      title="Volver a preparación"
-                    >
-                      <i className="ph-bold ph-arrow-u-up-left text-sm"></i>
-                      <span>Finalizar Combate</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setTabletopPickerOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#3d2512] hover:bg-[#5c3317] text-[#f2d08b] border border-[#d4a84b]/40 transition-colors"
+                        title="Añadir refuerzos o cambiar quiénes participan en el combate"
+                      >
+                        <i className="ph-bold ph-users-three text-sm"></i>
+                        <span>Participantes</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={combat.exitCombat}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#5c3317] hover:bg-[#703f1d] text-[#f2e0b6] border border-[#d4a84b]/35 transition-colors"
+                        title="Volver a preparación"
+                      >
+                        <i className="ph-bold ph-arrow-u-up-left text-sm"></i>
+                        <span>Finalizar Combate</span>
+                      </button>
+                    </>
                   )}
                 </div>
 
@@ -991,6 +1004,17 @@ export default function DMApp({ isDark, onToggleTheme }) {
                   <AddCreatureModal
                     onAddCreature={combat.handleAddCreature}
                     onClose={() => setTabletopAddOpen(false)}
+                  />
+                </Suspense>
+              )}
+
+              {tabletopPickerOpen && (
+                <Suspense fallback={null}>
+                  <TabletopCombatPickerModal
+                    creatures={combat.creatures}
+                    viewMode={combat.viewMode}
+                    onConfirm={(cfg) => combat.startOrReorderCombat(cfg, true)}
+                    onClose={() => setTabletopPickerOpen(false)}
                   />
                 </Suspense>
               )}

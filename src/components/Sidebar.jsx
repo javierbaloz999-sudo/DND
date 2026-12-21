@@ -5,6 +5,7 @@ import { getTypeIcon } from '../utils/index.jsx';
 import { TYPE_STYLES } from '../constants/index.js';
 import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
 import { exportFullBackup, importFullBackup } from '../utils/fullBackup.js';
+import { useFactions } from '../utils/factions.js';
 
 const AddCreatureModal = lazy(() => import('./AddCreatureModal.jsx'));
 const CharacterCreatorModal = lazy(() => import('./CharacterCreatorModal.jsx'));
@@ -33,6 +34,7 @@ function buildCombatEntries(list) {
           stats: c.stats,
           initiative: c.initiative ?? 0,
           inCombat: Boolean(c.inCombat),
+          factionId: c.factionId || null,
         };
         seenGroups.set(c.groupId, entry);
         entries.push(entry);
@@ -54,6 +56,7 @@ function buildCombatEntries(list) {
           g.tokenFrame = c.tokenFrame || 'auto';
           g.tokenMode = c.tokenMode || 'circle';
         }
+        if (!g.factionId && c.factionId) g.factionId = c.factionId;
         g.isMixed = g.hasPlayer || g._baseNames.size > 1;
       }
     } else {
@@ -72,6 +75,7 @@ function buildCombatEntries(list) {
         stats: c.stats,
         initiative: c.initiative ?? 0,
         inCombat: Boolean(c.inCombat),
+        factionId: c.factionId || null,
       });
     }
   }
@@ -116,6 +120,8 @@ export default function Sidebar({
   const [showReorderDialog, setShowReorderDialog] = useState(false);
   const [draftConfig,       setDraftConfig]       = useState({});
   const [backupBusy,        setBackupBusy]        = useState(false);
+  const [factionFilter,     setFactionFilter]     = useState('all');
+  const { factions } = useFactions();
   const fullBackupInputRef = useRef(null);
 
   const handleExportFullBackup = async () => {
@@ -152,6 +158,31 @@ export default function Sidebar({
   };
 
   const combatEntries = buildCombatEntries(creatures);
+  const facIdSet = new Set(factions.map(f => f.id));
+  const filteredCombatEntries = factionFilter === 'all'
+    ? combatEntries
+    : combatEntries.filter(e => (
+        factionFilter === 'unassigned'
+          ? (e.type !== 'player' && (!e.factionId || !facIdSet.has(e.factionId)))
+          : e.factionId === factionFilter
+      ));
+
+  const includeFactionMembers = (facId) => {
+    setDraftConfig(prev => {
+      const next = { ...prev };
+      for (const entry of combatEntries) {
+        if (entry.factionId !== facId) continue;
+        const cur = next[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
+        let nextInit = cur.initiative;
+        const numInit = parseInt(nextInit, 10);
+        if (!entry.hasPlayer && entry.type !== 'player' && (nextInit === '' || Number.isNaN(numInit) || numInit === 0)) {
+          nextInit = String(rollQuickInitiative(entry.stats));
+        }
+        next[entry.key] = { ...cur, included: true, initiative: nextInit };
+      }
+      return next;
+    });
+  };
 
   const openReorderDialog = () => {
     const entries = buildCombatEntries(creatures);
@@ -347,6 +378,74 @@ export default function Sidebar({
               </div>
             </div>
 
+            {/* Faction filter chips */}
+            {factions.length > 0 && combatEntries.length > 0 && (
+              <div className="px-4 py-2 bg-[#f5ead4] border-b border-[#8b6914]/25 flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#6b4c2a] mr-0.5 flex items-center gap-1">
+                    <i className="ph-bold ph-flag-banner text-[#8b6914]"></i>
+                    Facción:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFactionFilter('all')}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-colors ${
+                      factionFilter === 'all'
+                        ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                        : 'bg-[#faf4e8] text-[#5c3317] border-[#8b6914]/35 hover:bg-[#e8d4a8]'
+                    }`}
+                  >
+                    Todas
+                  </button>
+                  {factions.map(f => {
+                    const active = factionFilter === f.id;
+                    const count = combatEntries.filter(e => e.factionId === f.id).length;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setFactionFilter(active ? 'all' : f.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-colors"
+                        style={active
+                          ? { backgroundColor: f.color, borderColor: f.color, color: '#fff' }
+                          : { backgroundColor: `${f.color}18`, borderColor: `${f.color}70`, color: '#2c1a0e' }
+                        }
+                      >
+                        {f.iconImage ? (
+                          <img src={f.iconImage} alt="" className="w-3.5 h-3.5 rounded-full object-cover" />
+                        ) : (
+                          <i className={`ph-bold ${f.icon || 'ph-flag-banner'} text-[10px]`}></i>
+                        )}
+                        {f.name}
+                        <span className="opacity-75">({count})</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setFactionFilter(factionFilter === 'unassigned' ? 'all' : 'unassigned')}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-colors ${
+                      factionFilter === 'unassigned'
+                        ? 'bg-[#64748b] text-white border-[#64748b]'
+                        : 'bg-[#faf4e8] text-[#5c3317] border-[#8b6914]/35 hover:bg-[#e8d4a8]'
+                    }`}
+                  >
+                    Sin facción
+                  </button>
+                </div>
+                {factionFilter !== 'all' && factionFilter !== 'unassigned' && (
+                  <button
+                    type="button"
+                    onClick={() => includeFactionMembers(factionFilter)}
+                    className="self-start inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1010] text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
+                  >
+                    <i className="ph-bold ph-plus-circle text-xs"></i>
+                    Meter toda la facción al combate
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Column labels + Select/Deselect all */}
             {combatEntries.length > 0 && (
               <div className="px-4 py-1.5 bg-[#e8d4a8]/35 border-b border-[#8b6914]/20 flex items-center gap-2 text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#6b4c2a]">
@@ -390,7 +489,12 @@ export default function Sidebar({
                 </p>
               ) : (
                 <div className="flex flex-col gap-1.5">
-                  {combatEntries.map(entry => {
+                  {filteredCombatEntries.length === 0 && (
+                    <p className="text-[#6b4c2a] text-xs text-center py-6 italic">
+                      No hay criaturas en esta facción.
+                    </p>
+                  )}
+                  {filteredCombatEntries.map(entry => {
                     const ts = TYPE_STYLES[entry.type] || TYPE_STYLES.enemy;
                     const cfg = draftConfig[entry.key] || { included: false, initiative: '', quantity: String(entry.count) };
                     const isPlayer = entry.type === 'player';
