@@ -18,6 +18,7 @@ import {
 import { getEntryKind } from '../utils/combatActions.js';
 import { useModules, getActiveModuleExportBundle, restoreModuleFromBundle } from '../hooks/useModules.js';
 import { findOrCreateFactionByName } from '../utils/factions.js';
+import { parseObsidianVaultFiles, OBSIDIAN_AI_PROMPT } from '../utils/obsidianImport.js';
 import TokenAvatar from './TokenAvatar.jsx';
 
 const TYPE_BADGE = {
@@ -84,6 +85,12 @@ export default function EncounterIOModal({
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const fileRef = useRef(null);
+
+  // Obsidian vault import state
+  const [obsidianParsed, setObsidianParsed] = useState(null);
+  const [obsidianLoading, setObsidianLoading] = useState(false);
+  const [obsidianPromptCopied, setObsidianPromptCopied] = useState(false);
+  const obsidianFolderRef = useRef(null);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -194,6 +201,100 @@ export default function EncounterIOModal({
     } catch {
       setShowPromptPreview(true);
       setError('No se pudo copiar automáticamente; puedes copiar el prompt manualmente abajo.');
+    }
+  };
+
+  const handleCopyObsidianPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(OBSIDIAN_AI_PROMPT);
+      setObsidianPromptCopied(true);
+      setTimeout(() => setObsidianPromptCopied(false), 2200);
+    } catch {
+      setError('No se pudo copiar automáticamente el prompt de Obsidian.');
+    }
+  };
+
+  const handleObsidianFolder = async (fileList) => {
+    setError('');
+    setSuccessMsg('');
+    setObsidianParsed(null);
+    setObsidianLoading(true);
+    try {
+      const res = await parseObsidianVaultFiles(fileList);
+      setObsidianParsed(res);
+    } catch (err) {
+      setError(err.message || 'No se pudo leer la carpeta de Obsidian.');
+    } finally {
+      setObsidianLoading(false);
+    }
+  };
+
+  const handleConfirmObsidianImport = async () => {
+    if (!obsidianParsed) return;
+    setError('');
+    setSuccessMsg('');
+    setObsidianLoading(true);
+    try {
+      // 1. Resolve factions and import NPCs/Enemies/Bosses (preserving existing PJs)
+      const idMap = new Map();
+      const rawCreatures = obsidianParsed.creatures || [];
+      if (rawCreatures.length > 0 && onImportCreatures) {
+        const prepared = rawCreatures.map(c => {
+          if (c.factionName) {
+            const fac = findOrCreateFactionByName(c.factionName);
+            if (fac) {
+              const copy = { ...c, factionId: fac.id };
+              delete copy.factionName;
+              return copy;
+            }
+          }
+          const copy = { ...c };
+          delete copy.factionName;
+          return copy;
+        });
+        let createdIds = [];
+        onImportCreatures(prepared, {
+          mode: 'append',
+          onCreatedIds: (ids) => { createdIds = ids || []; },
+        });
+        rawCreatures.forEach((orig, idx) => {
+          if (createdIds[idx]) idMap.set(orig.id, createdIds[idx]);
+        });
+      }
+
+      // 2. Remap creatureIds in scene blocks & check consequences
+      const remapCid = (id) => idMap.get(id) || id;
+      const srcMod = obsidianParsed.moduleBundle.module;
+      const remappedBundle = {
+        ...obsidianParsed.moduleBundle,
+        module: {
+          ...srcMod,
+          sessions: (srcMod.sessions || []).map(sess => ({
+            ...sess,
+            scenes: (sess.scenes || []).map(sc => ({
+              ...sc,
+              creatureIds: (sc.creatureIds || []).map(remapCid),
+              checks: (sc.checks || []).map(ch => ({
+                ...ch,
+                onSuccess: (ch.onSuccess || []).map(ef => (ef.type === 'creature' ? { ...ef, creatureId: remapCid(ef.creatureId) } : ef)),
+                onFailure: (ch.onFailure || []).map(ef => (ef.type === 'creature' ? { ...ef, creatureId: remapCid(ef.creatureId) } : ef)),
+              })),
+            })),
+          })),
+        },
+      };
+
+      // 3. Restore active module + local images into IndexedDB
+      const resMod = await restoreModuleFromBundle(remappedBundle);
+      const s = obsidianParsed.summary;
+      setSuccessMsg(
+        `¡Módulo "${resMod?.name || s.moduleName}" importado desde Obsidian! (${s.maps} mapas, ${s.items} objetos, ${s.containers} contenedores, ${s.clues} pistas, ${s.hazards} peligros, ${s.creatures} personajes, ${s.sessions} sesiones y ${s.blocks} bloques).`
+      );
+      setObsidianParsed(null);
+    } catch (err) {
+      setError(err.message || 'Ocurrió un error al importar el módulo desde Obsidian.');
+    } finally {
+      setObsidianLoading(false);
     }
   };
 
@@ -448,9 +549,10 @@ export default function EncounterIOModal({
         {/* Tabs */}
         <div className="flex border-b border-[#8b6914]/30 bg-[#e8d4a8]/40 px-3 pt-2 gap-1">
           {[
-            { id: 'file',   label: 'Excel / CSV / JSON', icon: 'ph-file-xls' },
-            { id: 'ai',     label: 'Pegar desde IA',     icon: 'ph-sparkle' },
-            { id: 'export', label: 'Exportar y Plantilla', icon: 'ph-download-simple' },
+            { id: 'file',     label: 'Excel / CSV / JSON', icon: 'ph-file-xls' },
+            { id: 'ai',       label: 'Pegar desde IA',     icon: 'ph-sparkle' },
+            { id: 'obsidian', label: 'Obsidian (.md)',     icon: 'ph-books' },
+            { id: 'export',   label: 'Exportar y Plantilla', icon: 'ph-download-simple' },
           ].map(t => {
             const active = activeTab === t.id;
             return (
@@ -485,6 +587,131 @@ export default function EncounterIOModal({
             <div className="flex items-start gap-2 rounded-lg bg-[#1a5c2a]/12 border border-[#1a5c2a]/40 px-3 py-2 text-xs text-[#1a5c2a] font-semibold">
               <i className="ph-bold ph-check-circle text-sm mt-0.5 flex-shrink-0"></i>
               <span>{successMsg}</span>
+            </div>
+          )}
+
+          {/* ── TAB 3: OBSIDIAN VAULT IMPORT ── */}
+          {activeTab === 'obsidian' && (
+            <div className="flex flex-col gap-3">
+              <div className="rounded-xl bg-[#faf4e8] border border-[#8b6914]/35 p-3 space-y-2">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <div className="text-xs font-bold text-[#2c1a0e] flex items-center gap-1.5">
+                      <i className="ph-bold ph-books text-[#8b6914]"></i>
+                      Importar Módulo desde una Bóveda de Obsidian
+                    </div>
+                    <p className="text-[11px] text-[#6b4c2a] mt-0.5">
+                      Selecciona tu carpeta de Obsidian con archivos <code>.md</code> y mapas (<code>.jpg/.png/.webp</code>). Se importan mapas, objetos, contenedores, pistas, peligros, personajes, facciones y bloques de sesión con sus pruebas y consecuencias.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyObsidianPrompt}
+                    className="text-[10.5px] font-bold px-2.5 py-1.5 rounded-lg bg-[#3d2512] hover:bg-[#5c3317] text-[#f2e0b6] border border-[#d4a84b]/45 inline-flex items-center gap-1.5 flex-shrink-0 transition-colors"
+                  >
+                    <i className={`ph-bold ${obsidianPromptCopied ? 'ph-check' : 'ph-copy'} text-xs`}></i>
+                    <span>{obsidianPromptCopied ? 'Prompt copiado' : 'Copiar prompt para IA'}</span>
+                  </button>
+                </div>
+                <p className="text-[10px] text-[#8b6914]">
+                  Plantillas listas incluidas en la carpeta <code>obsidian-template/</code> del proyecto.
+                </p>
+              </div>
+
+              <input
+                ref={obsidianFolderRef}
+                type="file"
+                webkitdirectory=""
+                directory=""
+                multiple
+                className="hidden"
+                onChange={e => {
+                  if (e.target.files?.length) handleObsidianFolder(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
+              <button
+                type="button"
+                disabled={obsidianLoading}
+                onClick={() => obsidianFolderRef.current?.click()}
+                className="cursor-pointer rounded-xl border-2 border-dashed border-[#8b6914]/50 bg-[#faf4e8]/75 hover:bg-[#faf4e8] hover:border-[#8b6914] p-5 text-center transition-colors disabled:opacity-50"
+              >
+                <i className={`ph-bold ${obsidianLoading ? 'ph-circle-notch animate-spin' : 'ph-folder-open'} text-2xl text-[#8b6914] mb-1 block`}></i>
+                <p className="text-xs font-bold text-[#2c1a0e]">
+                  {obsidianLoading ? 'Analizando bóveda de Obsidian...' : 'Seleccionar carpeta del Vault de Obsidian'}
+                </p>
+                <p className="text-[11px] text-[#6b4c2a] mt-0.5">
+                  Lee automáticamente todas las subcarpetas e ignora <code>.obsidian/</code> y <code>Plantillas/</code>.
+                </p>
+              </button>
+
+              {obsidianParsed && (
+                <div className="rounded-xl bg-[#faf4e8] border border-[#1a5c2a]/45 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[9.5px] uppercase font-bold tracking-wider text-[#1a5c2a]">
+                        Módulo listo para importar
+                      </div>
+                      <h4 className="font-cinzel font-bold text-sm text-[#2c1a0e]">
+                        {obsidianParsed.summary.moduleName}
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setObsidianParsed(null)}
+                      className="text-xs text-[#6b4c2a] hover:text-[#7a1c1c]"
+                    >
+                      Limpiar
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center text-[11px]">
+                    {[
+                      { label: 'Mapas', val: obsidianParsed.summary.maps, icon: 'ph-map-trifold' },
+                      { label: 'Objetos', val: obsidianParsed.summary.items, icon: 'ph-backpack' },
+                      { label: 'Contenedores', val: obsidianParsed.summary.containers, icon: 'ph-package' },
+                      { label: 'Pistas', val: obsidianParsed.summary.clues, icon: 'ph-scroll' },
+                      { label: 'Peligros', val: obsidianParsed.summary.hazards, icon: 'ph-warning-octagon' },
+                      { label: 'Personajes', val: obsidianParsed.summary.creatures, icon: 'ph-users' },
+                      { label: 'Sesiones', val: obsidianParsed.summary.sessions, icon: 'ph-calendar-blank' },
+                      { label: 'Bloques', val: obsidianParsed.summary.blocks, icon: 'ph-squares-four' },
+                    ].map(stat => (
+                      <div key={stat.label} className="rounded-lg bg-[#f0e6cc] border border-[#8b6914]/30 px-2 py-1.5">
+                        <div className="text-sm font-black text-[#2c1a0e]">{stat.val}</div>
+                        <div className="text-[10px] font-semibold text-[#6b4c2a] inline-flex items-center gap-1">
+                          <i className={`ph-bold ${stat.icon} text-[10px] text-[#8b6914]`}></i>
+                          {stat.label}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {obsidianParsed.warnings.length > 0 && (
+                    <div className="rounded-lg bg-[#7a3c10]/10 border border-[#8b6914]/40 p-2 text-[10.5px] text-[#6b4c2a] space-y-0.5 max-h-24 overflow-y-auto custom-scrollbar">
+                      <div className="font-bold text-[#7a3c10]">Avisos ({obsidianParsed.warnings.length}):</div>
+                      {obsidianParsed.warnings.map((w, idx) => (
+                        <div key={idx}>• {w}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#8b6914]/25">
+                    <span className="text-[10px] text-[#6b4c2a]">
+                      Reemplaza el módulo activo y añade los PNJs/Enemigos sin borrar tus PJs.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={obsidianLoading}
+                      onClick={handleConfirmObsidianImport}
+                      className="px-3.5 py-2 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] disabled:opacity-50 text-[#faf4e8] text-xs font-bold inline-flex items-center gap-1.5 shadow transition-colors flex-shrink-0"
+                    >
+                      <i className="ph-bold ph-download-simple text-sm"></i>
+                      <span>Importar Módulo</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

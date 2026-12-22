@@ -11,6 +11,8 @@ import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
 
+const PLAYER_VIEW_MODE_KEY = 'dndTracker_PlayerViewMode';
+
 const DETAIL_TABS = [
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword'            },
   { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'       },
@@ -73,7 +75,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
     sendBoardPing,
   } = usePlayerSession(sessionId, shareToken);
 
-  const [activeTab,   setActiveTab]   = useState(null);
+  const [activeTab,   setActiveTab]   = useState('combate');
   const [drawerTab,   setDrawerTab]   = useState('combate');
   const [sheetDrawerOpen, setSheetDrawerOpen] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -82,7 +84,20 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
   const prevPendingHaggleIdRef = useRef(null);
   const [selectedSheetId, setSelectedSheetId] = useState(null);
-  const [preferClassicView, setPreferClassicView] = useState(false);
+  const [preferClassicView, setPreferClassicView] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PLAYER_VIEW_MODE_KEY);
+      if (saved === 'sheet') return true;
+      if (saved === 'map') return false;
+    } catch { /* ignore */ }
+    return typeof window !== 'undefined' ? window.innerWidth < 768 : false;
+  });
+  const setViewModePreference = (wantSheet) => {
+    setPreferClassicView(wantSheet);
+    try {
+      localStorage.setItem(PLAYER_VIEW_MODE_KEY, wantSheet ? 'sheet' : 'map');
+    } catch { /* ignore */ }
+  };
   const [coinToast,   setCoinToast]   = useState(null);
   const [popOutDone,  setPopOutDone]  = useState(false);
   const [openResource, setOpenResource] = useState(null);
@@ -164,14 +179,16 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
     };
   };
 
-  // Auto-switch the entire player session into Interactive Map mode whenever the DM projects a map
+  // Auto-switch desktop players into Map mode when a new map is projected (respects explicit Sheet preference and mobile default)
   useEffect(() => {
     const boardKey = tacticalBoard?.active ? `${tacticalBoard.mapId || 'map'}` : '';
+    let savedPref = null;
+    try { savedPref = localStorage.getItem(PLAYER_VIEW_MODE_KEY); } catch { /* ignore */ }
+    const isDesktop = typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
     if (boardKey && boardKey !== prevBoardKeyRef.current) {
-      setPreferClassicView(false);
-    }
-    if (!boardKey) {
-      setPreferClassicView(false);
+      if (savedPref === 'map' || (savedPref !== 'sheet' && isDesktop)) {
+        setPreferClassicView(false);
+      }
     }
     prevBoardKeyRef.current = boardKey;
   }, [tacticalBoard?.active, tacticalBoard?.mapId]);
@@ -694,10 +711,16 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                             {sharedResources.length}
                           </span>
                         )}
-                        {tab.id === 'chat' && Boolean(pendingHaggleReq) && (
+                        {tab.id === 'chat' && (
+                  pendingHaggleReq ? (
                     <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada pendiente!">
                       d20
                     </span>
+                  ) : activeTab !== 'chat' && unreadChatCount > 0 ? (
+                    <span className="ml-0.5 px-1.5 rounded-full bg-[#7a1c1c] text-white text-[9px] font-black">
+                      {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                    </span>
+                  ) : null
                 )}
                 {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                           <span className={`text-[9px] px-1 rounded-full ${hasUnreadJournal ? 'bg-[#d4a84b] text-[#1a0e05] animate-pulse' : 'bg-[#8b6914]/25 text-[#6b4c2a]'}`}>
@@ -835,12 +858,13 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                 )}
                 <button
                   type="button"
-                  onClick={() => setPreferClassicView(true)}
+                  onClick={() => setViewModePreference(true)}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#8b6914]/45 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#c9a96e] hover:text-[#f2e0b6] text-[10.5px] font-bold transition-colors"
-                  title="Ver temporalmente la hoja clásica"
+                  title="Cambiar a Modo Hoja (ideal para celular)"
                 >
                   <i className="ph-bold ph-article text-xs"></i>
-                  <span className="hidden xl:inline">Vista clásica</span>
+                  <span className="xl:hidden">Hoja</span>
+                  <span className="hidden xl:inline">Modo Hoja</span>
                 </button>
               </>
             }
@@ -887,11 +911,11 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             </div>
             <button
               type="button"
-              onClick={() => setPreferClassicView(false)}
+              onClick={() => setViewModePreference(false)}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#f2e0b6] hover:bg-white text-[#1a0e05] text-xs font-bold flex-shrink-0 transition-colors"
             >
               <i className="ph-bold ph-map-trifold text-xs"></i>
-              <span>Volver al Mapa</span>
+              <span>Ver Mapa</span>
             </button>
           </div>
         )}
@@ -946,10 +970,16 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     {sharedResources.length}
                   </span>
                 )}
-                {tab.id === 'chat' && Boolean(pendingHaggleReq) && (
+                {tab.id === 'chat' && (
+                  pendingHaggleReq ? (
                     <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada pendiente!">
                       d20
                     </span>
+                  ) : activeTab !== 'chat' && unreadChatCount > 0 ? (
+                    <span className="ml-0.5 px-1.5 rounded-full bg-[#7a1c1c] text-white text-[9px] font-black">
+                      {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                    </span>
+                  ) : null
                 )}
                 {tab.id === 'diario' && (journalEntries || []).length > 0 && (
                   <span
@@ -992,7 +1022,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                 'dnd-tracker-popup',
                 'width=400,height=700,resizable=yes,scrollbars=yes'
               )}
-              className="p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa]/60 rounded transition-colors flex-shrink-0"
+              className="hidden md:inline-flex p-1 text-[#6b4c2a] hover:text-[#2c1a0e] hover:bg-[#e0ccaa]/60 rounded transition-colors flex-shrink-0"
               title="Abrir en ventana flotante"
             >
               <i className="ph-bold ph-arrow-square-out text-xs"></i>
