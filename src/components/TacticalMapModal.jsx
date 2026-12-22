@@ -52,6 +52,7 @@ import { CONDITIONS, CONDITION_ICONS, PROF_BONUS } from '../constants/index.js';
 import { rollDice } from '../utils/dice.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
+import VttOnMapTab from './vtt/VttOnMapTab.jsx';
 import VttTokensTab from './vtt/VttTokensTab.jsx';
 import VttScenesTab from './vtt/VttScenesTab.jsx';
 import {
@@ -1917,6 +1918,7 @@ export default function TacticalMapModal({
           ? `⚔️ Combate iniciado con ${placedIds.length} peanas (${nonPlayers} iniciativas tiradas)`
           : `⚔️ Combate iniciado (${nonPlayers} iniciativas tiradas)`
       );
+      if (placedIds.length > 0) setRightTab('onmap');
       window.setTimeout(() => setInitRollToast(''), 3000);
       return;
     }
@@ -2301,9 +2303,8 @@ export default function TacticalMapModal({
     };
   }, [isVisible, vttMode, tool, openFlyout, brushSize, brushShape, selectTool, handleDmUndo, draggingToken, lastAreaTool, lastTerrainTool, lastWallTool, cfg.grid.type, onNextTurn, onPrevTurn]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Non-passive wheel zoom centered on cursor position
-  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
-  zoomPanRef.current = { zoom, pan };
+  // Non-passive wheel zoom centered on cursor position (clamped to map bounds when locked)
+  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 }, mapLocked: true, clampLockedPan: null });
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return undefined;
@@ -2312,16 +2313,17 @@ export default function TacticalMapModal({
       const rect = el.getBoundingClientRect();
       const cx = e.clientX - (rect.left + rect.width / 2);
       const cy = e.clientY - (rect.top + rect.height / 2);
-      const { zoom: oldZoom, pan: oldPan } = zoomPanRef.current;
+      const { zoom: oldZoom, pan: oldPan, mapLocked: locked, clampLockedPan: clampFn } = zoomPanRef.current;
       const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
       const nextZoom = Math.max(0.6, Math.min(4.5, +(oldZoom * factor).toFixed(3)));
       if (nextZoom === oldZoom) return;
       const ratio = nextZoom / oldZoom;
-      setZoom(nextZoom);
-      setPan({
+      const rawPan = {
         x: Math.round(cx - (cx - oldPan.x) * ratio),
         y: Math.round(cy - (cy - oldPan.y) * ratio),
-      });
+      };
+      setZoom(nextZoom);
+      setPan(locked && clampFn ? clampFn(rawPan, nextZoom) : rawPan);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -2373,6 +2375,26 @@ export default function TacticalMapModal({
     const maxH = Math.max(200, (availSize.h || 600) - 24);
     return fitRectToBounds(maxW, maxH, metrics.aspect);
   }, [availSize.w, availSize.h, metrics.aspect]);
+
+  // Clamp pan within the map's edges when mapLocked is active so zoom in/out never drifts off-center
+  const clampLockedPan = useCallback((rawPan, targetZoom) => {
+    const vp = viewportRef.current;
+    const vpW = vp?.clientWidth || availSize.w || 0;
+    const vpH = vp?.clientHeight || availSize.h || 0;
+    const fw = fittedBox.width || 0;
+    const fh = fittedBox.height || 0;
+    if (!vpW || !vpH || !fw || !fh || targetZoom <= 1) {
+      return { x: 0, y: 0 };
+    }
+    const maxPanX = Math.max(0, Math.round((fw * targetZoom - vpW) / 2));
+    const maxPanY = Math.max(0, Math.round((fh * targetZoom - vpH) / 2));
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, Math.round(rawPan.x))),
+      y: Math.max(-maxPanY, Math.min(maxPanY, Math.round(rawPan.y))),
+    };
+  }, [availSize.w, availSize.h, fittedBox.width, fittedBox.height]);
+
+  zoomPanRef.current = { zoom, pan, mapLocked, clampLockedPan };
 
   const effectiveGrid = showGrid && cfg.grid.type !== 'none' ? cfg.grid : null;
   const gridGeom = useMemo(
@@ -3476,10 +3498,11 @@ export default function TacticalMapModal({
     const d = panDragRef.current;
     if (!d) return;
     if (d.kind === 'pan') {
-      setPan({
+      const nextPan = {
         x: d.origPan.x + (e.clientX - d.startX),
         y: d.origPan.y + (e.clientY - d.startY),
-      });
+      };
+      setPan(mapLocked ? clampLockedPan(nextPan, zoom) : nextPan);
     } else if (d.kind === 'area') {
       const p = clientToNorm(e.clientX, e.clientY);
       if (p) setRuler(prev => (prev ? { ...prev, p2: p } : null));
@@ -4325,7 +4348,11 @@ export default function TacticalMapModal({
                   <div className="inline-flex items-center bg-[#2c1a0e] border border-[#8b6914]/45 rounded-lg overflow-hidden text-[11px]">
                     <button
                       type="button"
-                      onClick={() => setZoom(z => Math.max(0.6, +(z / 1.2).toFixed(2)))}
+                      onClick={() => setZoom(z => {
+                        const nextZ = Math.max(0.6, +(z / 1.2).toFixed(2));
+                        if (mapLocked) setPan(p => clampLockedPan(p, nextZ));
+                        return nextZ;
+                      })}
                       className="px-2 py-1 hover:bg-[#3d2512] font-bold"
                       title="Alejar"
                     >−</button>
@@ -5587,7 +5614,11 @@ export default function TacticalMapModal({
             >
               <button
                 type="button"
-                onClick={() => setZoom(z => Math.max(0.6, +(z / 1.2).toFixed(2)))}
+                onClick={() => setZoom(z => {
+                  const nextZ = Math.max(0.6, +(z / 1.2).toFixed(2));
+                  if (mapLocked) setPan(p => clampLockedPan(p, nextZ));
+                  return nextZ;
+                })}
                 className="px-2 py-1.5 text-[#f2d08b] hover:bg-[#2c1a0e] font-bold transition-colors"
                 title="Alejar zoom"
               >−</button>
@@ -7581,12 +7612,13 @@ export default function TacticalMapModal({
               </div>
             )}
 
-            {/* Top 3-tab icon switcher (hidden in Vista PJ: only Chat/Log is visible) */}
+            {/* Top 4-tab icon switcher (hidden in Vista PJ: only Chat/Log is visible) */}
             {!playerPreview && (
-            <div className="grid grid-cols-3 border-b border-[#8b6914]/35 bg-[#120b06] flex-shrink-0">
+            <div className="grid grid-cols-4 border-b border-[#8b6914]/35 bg-[#120b06] flex-shrink-0">
               {[
                 { id: 'log',    label: 'Log',     icon: 'ph-chat-circle-text', badge: rollLog.length || null },
-                { id: 'tokens', label: 'Tokens',  icon: 'ph-user-circle',      badge: placedCreatures.length || null },
+                { id: 'onmap',  label: 'En Mapa', icon: 'ph-swords',           badge: placedCreatures.length || null },
+                { id: 'tokens', label: 'Tokens',  icon: 'ph-user-circle',      badge: null },
                 { id: 'scenes', label: 'Escenas', icon: 'ph-images',           badge: visibleMaps.length || null },
               ].map(t => {
                 const isActive = rightTab === t.id || (t.id === 'tokens' && rightTab === 'groups');
@@ -7595,19 +7627,25 @@ export default function TacticalMapModal({
                     key={t.id}
                     type="button"
                     onClick={() => setRightTab(t.id)}
-                    className={`py-2 px-2 flex items-center justify-center gap-1.5 text-[11px] font-bold border-b-2 transition-colors ${
+                    className={`py-2 px-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold border-b-2 transition-colors relative ${
                       isActive
                         ? 'border-[#b91c1c] bg-[#22160c] text-[#f2e0b6]'
                         : 'border-transparent text-[#a08060] hover:text-[#f2e0b6] hover:bg-[#1c120a]'
                     }`}
                   >
-                    <i className={`ph-bold ${t.icon} text-sm`}></i>
-                    <span>{t.label}</span>
-                    {t.badge != null && (
-                      <span className="text-[9px] px-1.5 rounded-full bg-[#8b6914]/25 text-[#d4a84b]">
-                        {t.badge}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      <i className={`ph-bold ${t.icon} text-sm`}></i>
+                      {t.badge != null && (
+                        <span className={`text-[9px] px-1 rounded-full leading-tight ${
+                          t.id === 'onmap' && isActive
+                            ? 'bg-[#b91c1c]/80 text-[#f2e0b6]'
+                            : 'bg-[#8b6914]/25 text-[#d4a84b]'
+                        }`}>
+                          {t.badge}
+                        </span>
+                      )}
+                    </div>
+                    <span className="leading-none truncate max-w-full">{t.label}</span>
                   </button>
                 );
               })}
@@ -7646,7 +7684,29 @@ export default function TacticalMapModal({
               );
             })()}
 
-            {/* Tab 2: Tokens organized by folders */}
+            {/* Tab 2: On-Map Combat Roster (only placed tokens, filterable by faction) */}
+            {!playerPreview && rightTab === 'onmap' && (
+              <VttOnMapTab
+                placedCreatures={placedCreatures}
+                placements={placements}
+                round={round}
+                turnIndex={turnIndex}
+                activeCreatureId={activeCreatureId}
+                selectedCreatureId={selectedCreatureId}
+                combatDrawerId={combatDrawerId}
+                factions={factions}
+                onOpenCombatDrawer={(id) => openCombatDrawer(id)}
+                onCenterToken={(id) => handleCenterOnToken(id)}
+                onToggleHide={(id) => toggleTokenHidden(id)}
+                onRemovePlacement={(id) => removeFromBoard(id)}
+                onStartCombatFromMap={combatActions?.onStartCombatFromMap ? handleRollNonPlayerInitiatives : null}
+                onNextTurn={onNextTurn}
+                onPrevTurn={onPrevTurn}
+                onSwitchToTokens={() => setRightTab('tokens')}
+              />
+            )}
+
+            {/* Tab 3: Tokens organized by folders */}
             {!playerPreview && rightTab === 'tokens' && (
               <VttTokensTab
                 creatures={creatures}

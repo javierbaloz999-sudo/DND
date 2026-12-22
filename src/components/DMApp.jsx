@@ -583,6 +583,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onSetPartyCoinDirect={party.setPartyCoinDirect}
             onTransferPartyToPlayer={party.transferPartyToPlayer}
             onTransferPlayerToParty={party.transferPlayerToParty}
+            onTransferBetweenPlayers={party.transferBetweenPlayers}
+            onConsolidatePartyCoins={party.consolidatePartyCoins}
+            onConvertPartyElectrum={party.convertPartyElectrum}
             onSplitCoinsAmongPlayers={party.splitCoinsAmongPlayers}
             onAddPartyItem={party.addPartyItem}
             onUpdatePartyItemQty={party.updatePartyItemQty}
@@ -835,6 +838,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onUndo={combat.undo}
         onRedo={combat.redo}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenTreasury={() => setTreasuryOpen(true)}
       />
 
       <main

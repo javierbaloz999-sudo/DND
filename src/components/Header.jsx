@@ -29,6 +29,7 @@ export default function Header({
   onUndo = null,
   onRedo = null,
   onOpenCommandPalette = null,
+  onOpenTreasury = null,
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -248,6 +249,20 @@ export default function Header({
               {pendingRequestsCount > 0 && (
                 <span className="font-mono text-[10px] font-black">{pendingRequestsCount}</span>
               )}
+            </button>
+          )}
+
+          {/* Quick global Treasury / Purse button (always accessible from any tab) */}
+          {onOpenTreasury && (
+            <button
+              type="button"
+              onClick={onOpenTreasury}
+              title="Monedero y Tesorería (dar/cobrar monedas, transferencias entre PJs y reparto de botín)"
+              aria-label="Abrir Monedero"
+              className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#d4a84b]/20 hover:bg-[#d4a84b]/35 border border-[#d4a84b]/55 text-[#f2d08b] transition-colors shadow-sm text-xs font-bold"
+            >
+              <i className="ph-fill ph-coins text-sm text-[#f5d07a]" />
+              <span className="hidden lg:inline">Monedero</span>
             </button>
           )}
 

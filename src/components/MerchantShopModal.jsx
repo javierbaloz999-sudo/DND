@@ -1,8 +1,21 @@
 import { useState, useMemo, useEffect } from 'react';
 import TokenAvatar from './TokenAvatar.jsx';
 import { generateId } from '../utils/index.jsx';
-import { deductFromPurse, formatCoinsSummary } from '../hooks/usePartyTreasury.js';
+import {
+  cpToCoins,
+  deductFromPurse,
+  formatCoinsSummary,
+  formatCpSummary,
+} from '../hooks/usePartyTreasury.js';
 import { parseCopperPrice, formatCopperReadable } from '../utils/haggleUtils.js';
+import {
+  loadShopSalesLog,
+  recordShopSale,
+  removeShopSale,
+  clearShopSalesLog,
+  getLastSaleForItem,
+  formatSaleTime,
+} from '../utils/shopSalesLog.js';
 import { buildCreatureWeaponFromResource } from '../utils/generalResourcesStore.js';
 import {
   ITEM_FILTER_BUCKETS,
@@ -37,9 +50,13 @@ export default function MerchantShopModal({
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [buyQty, setBuyQty] = useState(1);
   const [discountPct, setDiscountPct] = useState(0);
+  const [customCoins, setCustomCoins] = useState(null); // { gold, silver, copper } | null (DM arbitrary price)
   const [selectedBuyerId, setSelectedBuyerId] = useState(() => players[0]?.id || '');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [showSalesLog, setShowSalesLog] = useState(false);
+  const [salesLog, setSalesLog] = useState(loadShopSalesLog);
+  const [salesSearch, setSalesSearch] = useState('');
 
   const items = useMemo(
     () => (Array.isArray(merchant?.items) ? merchant.items.filter(it => it && (Number(it.quantity ?? 1) || 0) > 0) : []),
@@ -88,17 +105,50 @@ export default function MerchantShopModal({
   const maxStock = Math.max(1, Number(selectedItem?.quantity ?? 1) || 1);
   useEffect(() => {
     setBuyQty(prev => Math.min(Math.max(1, prev), maxStock));
+    setCustomCoins(null);
   }, [selectedItem?.id, maxStock]);
+
+  const filteredSales = useMemo(() => {
+    const q = salesSearch.trim().toLowerCase();
+    if (!q) return salesLog;
+    return salesLog.filter(s =>
+      (s.itemName || '').toLowerCase().includes(q) ||
+      (s.buyerName || '').toLowerCase().includes(q) ||
+      (s.merchantName || '').toLowerCase().includes(q)
+    );
+  }, [salesLog, salesSearch]);
 
   if (!merchant) return null;
 
+  const selectedItemName = selectedItem ? (selectedItem.name || selectedItem.title || 'Objeto') : '';
+  const lastSaleForSelected = mode === 'dm' && selectedItemName
+    ? getLastSaleForItem(salesLog, selectedItemName)
+    : null;
+
   const unitPriceStr = selectedItem ? (formatItemPrice(selectedItem) || '1 po') : '0 po';
   const unitCp = parseCopperPrice(unitPriceStr);
-  const rawTotalCp = unitCp * Math.max(1, Number(buyQty) || 1);
-  const finalTotalCp = discountPct > 0
+  const effectiveQty = Math.max(1, Number(buyQty) || 1);
+  const rawTotalCp = unitCp * effectiveQty;
+  const recommendedTotalCp = discountPct > 0
     ? Math.max(1, Math.round(rawTotalCp * (1 - discountPct / 100)))
     : rawTotalCp;
+  const recCoins = cpToCoins(recommendedTotalCp);
+  const customTotalCp = customCoins
+    ? Math.max(0, parseInt(customCoins.gold, 10) || 0) * 100 +
+      Math.max(0, parseInt(customCoins.silver, 10) || 0) * 10 +
+      Math.max(0, parseInt(customCoins.copper, 10) || 0)
+    : null;
+  const isCustomPrice = mode === 'dm' && customTotalCp !== null && customTotalCp !== recommendedTotalCp;
+  const finalTotalCp = mode === 'dm' && customTotalCp !== null ? customTotalCp : recommendedTotalCp;
   const finalPriceStr = finalTotalCp > 0 ? formatCopperReadable(finalTotalCp) : 'Gratis';
+
+  const buyerTotalCp = activeBuyer
+    ? (Math.max(0, Number(activeBuyer.gold) || 0) * 100 +
+       Math.max(0, Number(activeBuyer.electrum) || 0) * 50 +
+       Math.max(0, Number(activeBuyer.silver) || 0) * 10 +
+       Math.max(0, Number(activeBuyer.copper) || 0))
+    : 0;
+  const remainingCp = Math.max(0, buyerTotalCp - finalTotalCp);
 
   const canAfford = Boolean(
     activeBuyer && (finalTotalCp <= 0 || deductFromPurse(activeBuyer, 'copper', finalTotalCp))
@@ -119,20 +169,38 @@ export default function MerchantShopModal({
       return;
     }
 
+    const qtyToBuy = Math.min(effectiveQty, maxStock);
     setBusy(true);
     setFeedback(null);
     try {
       const res = await onExecutePurchase?.({
         buyer: activeBuyer,
         item: selectedItem,
-        qty: Math.min(Math.max(1, Number(buyQty) || 1), maxStock),
+        qty: qtyToBuy,
         totalCp: costCp,
         priceStr: isFree ? 'Gratis' : finalPriceStr,
         isFree,
       });
       if (res?.ok) {
+        if (mode === 'dm') {
+          setSalesLog(
+            recordShopSale({
+              itemName: selectedItemName,
+              qty: qtyToBuy,
+              unitCp: Math.round(costCp / qtyToBuy),
+              totalCp: costCp,
+              buyerName: activeBuyer.name || 'PJ',
+              merchantName: merchant.name || 'Mercader',
+              category: selectedItem.itemCategory || selectedItem.category || '',
+              isFree: isFree || costCp === 0,
+              isCustomPrice: !isFree && isCustomPrice,
+              source: 'merchant',
+            })
+          );
+        }
         setFeedback({ ok: true, text: res.text || 'Compra realizada.' });
         setBuyQty(1);
+        setCustomCoins(null);
       } else {
         setFeedback({ ok: false, text: res?.text || 'No se pudo completar la compra.' });
       }
@@ -197,6 +265,30 @@ export default function MerchantShopModal({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {/* DM: Toggle Recent Sales History */}
+            {mode === 'dm' && (
+              <button
+                type="button"
+                onClick={() => setShowSalesLog(v => !v)}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors flex items-center gap-1.5 ${
+                  showSalesLog
+                    ? 'bg-[#c9a227] text-[#1a0e05] border-[#f5d07a]'
+                    : 'bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#e8d4a8] border-[#8b6914]/45'
+                }`}
+                title="Ver qué objetos vendiste recientemente y a qué precio"
+              >
+                <i className="ph-bold ph-clock-counter-clockwise text-sm"></i>
+                <span>Ventas</span>
+                {salesLog.length > 0 && (
+                  <span className={`text-[10px] px-1.5 rounded-full ${
+                    showSalesLog ? 'bg-[#1a0e05]/20 text-[#1a0e05]' : 'bg-[#8b6914]/30 text-[#f5d07a]'
+                  }`}>
+                    {salesLog.length}
+                  </span>
+                )}
+              </button>
+            )}
+
             {/* DM: Project / Hide from online players */}
             {mode === 'dm' && sessionActive && typeof onToggleProjectLive === 'function' && (
               <button
@@ -235,8 +327,104 @@ export default function MerchantShopModal({
 
         {/* Body: Left BG3 Slot Grid + Right Inspector/Checkout */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 overflow-hidden">
-          {/* Left: Merchant Inventory Grid */}
+          {/* Left: Merchant Inventory Grid OR Recent Sales Log (DM) */}
           <div className="md:col-span-7 p-3 sm:p-4 flex flex-col gap-2.5 overflow-y-auto custom-scrollbar border-b md:border-b-0 md:border-r border-[#8b6914]/35">
+            {mode === 'dm' && showSalesLog ? (
+              <div className="flex flex-col gap-2.5 h-full">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-cinzel font-bold text-sm text-[#f5d07a] flex items-center gap-1.5">
+                    <i className="ph-bold ph-clock-counter-clockwise"></i>
+                    Ventas recientes ({salesLog.length})
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {salesLog.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm('¿Vaciar todo el historial de ventas recientes?')) {
+                            setSalesLog(clearShopSalesLog());
+                          }
+                        }}
+                        className="px-2 py-1 rounded-md bg-[#3a1515] hover:bg-[#521e1e] text-[#fecaca] text-[10px] font-bold border border-[#ef4444]/35"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowSalesLog(false)}
+                      className="px-2 py-1 rounded-md bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#e8d4a8] text-[10px] font-bold border border-[#8b6914]/40"
+                    >
+                      Volver al stock
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <i className="ph-bold ph-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-[#c9a227]"></i>
+                  <input
+                    type="text"
+                    value={salesSearch}
+                    onChange={e => setSalesSearch(e.target.value)}
+                    placeholder="Buscar objeto, jugador o mercader..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#120c08] border border-[#8b6914]/40 text-xs text-[#f3ead8] placeholder-[#8a6d50] focus:outline-none focus:border-[#f5d07a]"
+                  />
+                </div>
+
+                <div className="flex-1 overflow-y-auto custom-scrollbar rounded-xl bg-[#100b07] border border-[#8b6914]/35 divide-y divide-[#8b6914]/20">
+                  {filteredSales.length === 0 ? (
+                    <div className="text-center py-10 px-4 text-xs text-[#8a6d50] space-y-1">
+                      <i className="ph-duotone ph-receipt text-3xl text-[#8b6914]/50 block mx-auto"></i>
+                      <p>Sin ventas registradas todavía.</p>
+                    </div>
+                  ) : (
+                    filteredSales.map(s => (
+                      <div key={s.id} className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#1e150e]/70 transition-colors">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-[#f5e6c8] truncate">{s.itemName}</span>
+                            {s.qty > 1 && (
+                              <span className="text-[10px] font-bold px-1.5 rounded bg-[#2a1d13] text-[#f5d07a]">×{s.qty}</span>
+                            )}
+                            {s.isCustomPrice && !s.isFree && (
+                              <span className="text-[9px] font-bold px-1.5 rounded-full bg-[#0c4a6e]/60 text-[#bae6fd] border border-[#38bdf8]/40">
+                                Precio libre
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-[#b89b72] flex items-center gap-1.5 flex-wrap mt-0.5">
+                            {s.buyerName && <span className="font-semibold text-[#e8d4a8]">{s.buyerName}</span>}
+                            {s.merchantName && <span>· {s.merchantName}</span>}
+                            {s.ts && <span className="text-[#8a6d50]">· {formatSaleTime(s.ts)}</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <div className="text-right">
+                            <div className={`text-xs font-extrabold ${s.isFree ? 'text-[#4ade80]' : 'text-[#fde68a]'}`}>
+                              {s.isFree ? 'Gratis' : formatCopperReadable(s.totalCp)}
+                            </div>
+                            {!s.isFree && s.qty > 1 && (
+                              <div className="text-[9.5px] text-[#b89b72]">
+                                {formatCopperReadable(s.unitCp)} /u
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSalesLog(removeShopSale(s.id))}
+                            title="Eliminar registro"
+                            className="p-1 text-[#8a6d50] hover:text-[#fca5a5] transition-colors"
+                          >
+                            <i className="ph-bold ph-x text-xs"></i>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+            <>
             {/* Filters + Search */}
             <div className="flex items-center gap-1 flex-wrap">
               {ITEM_FILTER_BUCKETS.map(b => {
@@ -343,6 +531,8 @@ export default function MerchantShopModal({
                 </div>
               ))}
             </div>
+            </>
+            )}
           </div>
 
           {/* Right: Selected Item Detail & Direct Purchase */}
@@ -426,7 +616,7 @@ export default function MerchantShopModal({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setBuyQty(q => Math.max(1, q - 1))}
+                        onClick={() => { setBuyQty(q => Math.max(1, q - 1)); setCustomCoins(null); }}
                         disabled={buyQty <= 1}
                         className="w-6 h-6 rounded bg-[#2a1d13] hover:bg-[#3d2a1b] disabled:opacity-40 border border-[#8b6914]/40 font-bold text-sm flex items-center justify-center"
                       >
@@ -437,7 +627,7 @@ export default function MerchantShopModal({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setBuyQty(q => Math.min(maxStock, q + 1))}
+                        onClick={() => { setBuyQty(q => Math.min(maxStock, q + 1)); setCustomCoins(null); }}
                         disabled={buyQty >= maxStock}
                         className="w-6 h-6 rounded bg-[#2a1d13] hover:bg-[#3d2a1b] disabled:opacity-40 border border-[#8b6914]/40 font-bold text-sm flex items-center justify-center"
                       >
@@ -445,6 +635,23 @@ export default function MerchantShopModal({
                       </button>
                     </div>
                   </div>
+
+                  {/* DM: Last sale consistency reminder */}
+                  {lastSaleForSelected && (
+                    <div className="rounded-lg bg-[#0c4a6e]/35 border border-[#38bdf8]/35 px-2 py-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-[#bae6fd] leading-tight">
+                        Última venta: <strong>{formatCopperReadable(lastSaleForSelected.unitCp)}/u</strong>
+                        {lastSaleForSelected.buyerName ? ` (${lastSaleForSelected.buyerName})` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomCoins(cpToCoins(lastSaleForSelected.unitCp * effectiveQty))}
+                        className="px-2 py-0.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-[9.5px] font-bold flex-shrink-0"
+                      >
+                        Usar
+                      </button>
+                    </div>
+                  )}
 
                   {/* DM quick haggle discount buttons */}
                   {mode === 'dm' && (
@@ -455,9 +662,9 @@ export default function MerchantShopModal({
                           <button
                             key={pct}
                             type="button"
-                            onClick={() => setDiscountPct(pct)}
+                            onClick={() => { setDiscountPct(pct); setCustomCoins(null); }}
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors ${
-                              discountPct === pct
+                              discountPct === pct && !isCustomPrice
                                 ? 'bg-[#1a5c2a] text-white border-[#4ade80]/60'
                                 : 'bg-[#120c08] text-[#c9a96e] border-[#8b6914]/30 hover:text-white'
                             }`}
@@ -469,8 +676,67 @@ export default function MerchantShopModal({
                     </div>
                   )}
 
+                  {/* DM arbitrary / custom total price override */}
+                  {mode === 'dm' && (
+                    <div className="pt-1.5 border-t border-[#8b6914]/20 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-[#c9a96e] font-bold">
+                          Precio a cobrar {isCustomPrice && <span className="text-[#38bdf8]">(libre)</span>}
+                        </span>
+                        {isCustomPrice && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomCoins(null)}
+                            className="text-[9.5px] font-bold text-[#38bdf8] hover:underline"
+                          >
+                            Restaurar ({formatCopperReadable(recommendedTotalCp)})
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                          { key: 'gold',   label: 'po', cls: 'text-[#f5d07a]' },
+                          { key: 'silver', label: 'pp', cls: 'text-[#cbd5e1]' },
+                          { key: 'copper', label: 'pc', cls: 'text-[#fdba74]' },
+                        ].map(f => {
+                          const shown = customCoins ? customCoins[f.key] : recCoins[f.key];
+                          return (
+                            <div
+                              key={f.key}
+                              className={`flex items-center bg-[#120c08] border rounded-lg px-2 py-1 ${
+                                isCustomPrice ? 'border-[#38bdf8]/65' : 'border-[#8b6914]/35'
+                              }`}
+                            >
+                              <input
+                                type="number"
+                                min="0"
+                                value={shown ?? 0}
+                                onChange={e => {
+                                  const val = e.target.value;
+                                  setCustomCoins(prev => ({
+                                    ...(prev || recCoins),
+                                    [f.key]: val === '' ? '' : Math.max(0, parseInt(val, 10) || 0),
+                                  }));
+                                }}
+                                className="w-full bg-transparent text-xs text-right font-bold text-[#f3ead8] focus:outline-none"
+                              />
+                              <span className={`text-[10px] font-bold ml-1 ${f.cls}`}>{f.label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between pt-2 border-t border-[#8b6914]/30">
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#f3ead8]">Total</span>
+                    <div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#f3ead8] block">Total</span>
+                      {activeBuyer && canAfford && (
+                        <span className="text-[10px] text-[#86efac]">
+                          Quedará: {formatCpSummary(remainingCp)}
+                        </span>
+                      )}
+                    </div>
                     <span className={`text-base font-extrabold ${canAfford ? 'text-[#f5d07a]' : 'text-[#fca5a5]'}`}>
                       {finalPriceStr}
                     </span>

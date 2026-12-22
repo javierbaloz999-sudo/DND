@@ -15,7 +15,6 @@ const Open5eItemPickerModal = lazy(() => import('../Open5eItemPickerModal.jsx'))
 const COIN_FIELDS = [
   { key: 'gold', label: 'Oro', abbr: 'po', color: '#f5d07a', border: '#c9a227' },
   { key: 'silver', label: 'Plata', abbr: 'pp', color: '#e2e8f0', border: '#94a3b8' },
-  { key: 'electrum', label: 'Electrum', abbr: 'pe', color: '#7dd3fc', border: '#38bdf8' },
   { key: 'copper', label: 'Cobre', abbr: 'pc', color: '#fdba74', border: '#c2410c' },
 ];
 
@@ -215,8 +214,8 @@ export default function VttInventoryModal({
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 custom-scrollbar">
           {tab === 'purse' && isPlayer ? (
             <div className="space-y-4">
-              {/* 4 Coin Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {/* 3 Coin Cards (po / pp / pc) */}
+              <div className="grid grid-cols-3 gap-2.5">
                 {COIN_FIELDS.map(c => {
                   const val = Math.max(0, parseInt(creature[c.key], 10) || 0);
                   return (
