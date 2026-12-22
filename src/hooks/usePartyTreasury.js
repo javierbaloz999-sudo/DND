@@ -43,6 +43,45 @@ export function formatCoinsSummary(entity) {
   return parts.length > 0 ? parts.join(' · ') : '0 po';
 }
 
+export function consolidatePurse(purse) {
+  const totalCp =
+    Math.max(0, parseInt(purse?.gold, 10) || 0) * 100 +
+    Math.max(0, parseInt(purse?.electrum, 10) || 0) * 50 +
+    Math.max(0, parseInt(purse?.silver, 10) || 0) * 10 +
+    Math.max(0, parseInt(purse?.copper, 10) || 0);
+  const gold = Math.floor(totalCp / 100);
+  const rem = totalCp % 100;
+  const silver = Math.floor(rem / 10);
+  const copper = rem % 10;
+  return { gold, silver, copper, electrum: 0 };
+}
+
+export function convertElectrumPurse(purse) {
+  const ep = Math.max(0, parseInt(purse?.electrum, 10) || 0);
+  const addGold = Math.floor(ep / 2);
+  const addSilver = (ep % 2) * 5;
+  return {
+    gold: Math.max(0, parseInt(purse?.gold, 10) || 0) + addGold,
+    silver: Math.max(0, parseInt(purse?.silver, 10) || 0) + addSilver,
+    copper: Math.max(0, parseInt(purse?.copper, 10) || 0),
+    electrum: 0,
+  };
+}
+
+export function cpToCoins(totalCp) {
+  const safe = Math.max(0, Math.floor(totalCp || 0));
+  const gold = Math.floor(safe / 100);
+  const rem = safe % 100;
+  const silver = Math.floor(rem / 10);
+  const copper = rem % 10;
+  return { gold, silver, copper };
+}
+
+export function formatCpSummary(totalCp) {
+  const { gold, silver, copper } = cpToCoins(totalCp);
+  return formatCoinsSummary({ gold, silver, copper, electrum: 0 });
+}
+
 export function totalInGold(entity) {
   const cp =
     (entity?.gold || 0) * 100 +
@@ -261,6 +300,54 @@ export function usePartyTreasury() {
     return { ok: true };
   }, []);
 
+  const transferBetweenPlayers = useCallback((fromPlayer, toPlayer, coin, amount, onUpdateCreature, note = '') => {
+    const qty = Math.max(0, parseInt(amount, 10) || 0);
+    if (!fromPlayer || !toPlayer || qty <= 0) return { ok: false, error: 'Cantidad o PJ inválido' };
+    if (fromPlayer.id === toPlayer.id) return { ok: false, error: 'El origen y el destino deben ser distintos' };
+    const nextFromPurse = deductFromPurse(fromPlayer, coin, qty);
+    if (!nextFromPurse) return { ok: false, error: `${fromPlayer.name} no tiene fondos suficientes` };
+
+    onUpdateCreature(fromPlayer.id, nextFromPurse);
+    onUpdateCreature(toPlayer.id, { [coin]: (toPlayer[coin] || 0) + qty });
+    setTreasury(prev => ({
+      ...prev,
+      log: appendLogEntry(prev.log, {
+        kind: 'transfer',
+        amountStr: `${qty} ${COIN_LABELS[coin]}`,
+        text: `${fromPlayer.name} → ${toPlayer.name}${note.trim() ? ` · ${note.trim()}` : ''}`,
+      }),
+    }));
+    return { ok: true };
+  }, []);
+
+  const consolidatePartyCoins = useCallback(() => {
+    setTreasury(prev => ({
+      ...prev,
+      ...consolidatePurse(prev),
+      log: appendLogEntry(prev.log, {
+        kind: 'transfer',
+        amountStr: 'Cambio',
+        text: 'Monedas del Fondo Común consolidadas',
+      }),
+    }));
+  }, []);
+
+  const convertPartyElectrum = useCallback(() => {
+    setTreasury(prev => {
+      if (!(prev.electrum > 0)) return prev;
+      const converted = convertElectrumPurse(prev);
+      return {
+        ...prev,
+        ...converted,
+        log: appendLogEntry(prev.log, {
+          kind: 'transfer',
+          amountStr: `${prev.electrum} pe`,
+          text: 'Electrum antiguo del Fondo Común convertido a po/pp',
+        }),
+      };
+    });
+  }, []);
+
   const addPartyItem = useCallback((itemObj, note = '') => {
     const cleanName = String(itemObj?.name || '').trim();
     const qty = Math.max(1, parseInt(itemObj?.quantity, 10) || 1);
@@ -298,17 +385,69 @@ export function usePartyTreasury() {
     }));
   }, []);
 
-  const splitCoinsAmongPlayers = useCallback((playersList, coin, amount, source, onUpdateCreature, note = '') => {
+  const splitCoinsAmongPlayers = useCallback((playersList, coin, amount, source, onUpdateCreature, note = '', { exactChange = false } = {}) => {
     const validPlayers = Array.isArray(playersList) ? playersList : [];
-    if (validPlayers.length === 0) return { ok: false, error: 'No hay PJs en el encuentro para repartir' };
+    if (validPlayers.length === 0) return { ok: false, error: 'Selecciona al menos un PJ para repartir' };
     const qty = Math.max(0, parseInt(amount, 10) || 0);
     if (qty <= 0) return { ok: false, error: 'Ingresa una cantidad mayor a 0' };
+
+    const lbl = COIN_LABELS[coin] || 'po';
+    const noteSuffix = note.trim() ? ` · ${note.trim()}` : '';
+
+    if (exactChange) {
+      const totalCp = qty * (COIN_CP[coin] || 100);
+      const perPlayerCp = Math.floor(totalCp / validPlayers.length);
+      const remCp = totalCp % validPlayers.length;
+      if (perPlayerCp <= 0) {
+        return { ok: false, error: 'La cantidad es demasiado pequeña para repartir entre los elegidos' };
+      }
+      const perCoins = cpToCoins(perPlayerCp);
+      const perStr = formatCpSummary(perPlayerCp);
+
+      if (source === 'party') {
+        const preview = deductFromPurse(treasury, coin, qty);
+        if (!preview) return { ok: false, error: 'Fondos insuficientes en el Fondo Común' };
+        setTreasury(prev => {
+          const updated = deductFromPurse(prev, coin, qty);
+          if (!updated) return prev;
+          return {
+            ...prev,
+            ...updated,
+            ...(remCp > 0 ? { copper: (updated.copper || 0) + remCp } : {}),
+            log: appendLogEntry(prev.log, {
+              kind: 'transfer',
+              amountStr: `${qty} ${lbl}`,
+              text: `Reparto exacto desde Party (${validPlayers.length} PJs): ${perStr} c/u${noteSuffix}`,
+            }),
+          };
+        });
+      } else {
+        setTreasury(prev => ({
+          ...prev,
+          ...(remCp > 0 ? { copper: (prev.copper || 0) + remCp } : {}),
+          log: appendLogEntry(prev.log, {
+            kind: 'in',
+            amountStr: `+${qty} ${lbl}`,
+            text: `Botín repartido (${validPlayers.length} PJs): ${perStr} c/u${remCp > 0 ? ` (+${remCp} pc a Party)` : ''}${noteSuffix}`,
+          }),
+        }));
+      }
+
+      if (onUpdateCreature) {
+        validPlayers.forEach(p => {
+          onUpdateCreature(p.id, {
+            gold: (p.gold || 0) + perCoins.gold,
+            silver: (p.silver || 0) + perCoins.silver,
+            copper: (p.copper || 0) + perCoins.copper,
+          });
+        });
+      }
+      return { ok: true, exactStr: perStr, remainderCp: remCp };
+    }
 
     const perPlayer = Math.floor(qty / validPlayers.length);
     const remainder = qty % validPlayers.length;
     const distributedTotal = perPlayer * validPlayers.length;
-    const lbl = COIN_LABELS[coin] || 'po';
-    const noteSuffix = note.trim() ? ` · ${note.trim()}` : '';
 
     if (source === 'party') {
       if (perPlayer <= 0) {
@@ -394,6 +533,9 @@ export function usePartyTreasury() {
     setPartyCoinDirect,
     transferPartyToPlayer,
     transferPlayerToParty,
+    transferBetweenPlayers,
+    consolidatePartyCoins,
+    convertPartyElectrum,
     splitCoinsAmongPlayers,
     addPartyItem,
     updatePartyItemQty,

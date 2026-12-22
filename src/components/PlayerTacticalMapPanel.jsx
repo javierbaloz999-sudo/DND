@@ -501,9 +501,27 @@ export default function PlayerTacticalMapPanel({
     }
   }, [boundsCamera, tacticalBoard?.mapId, fittedBox.width, fittedBox.height]);
 
+  // Clamp pan within map edges when mapLocked is active (prevents zoom drift off-center)
+  const clampLockedPan = useCallback((rawPan, targetZoom) => {
+    const vp = viewportRef.current;
+    const vpW = vp?.clientWidth || availSize.w || 0;
+    const vpH = vp?.clientHeight || availSize.h || 0;
+    const fw = fittedBox.width || 0;
+    const fh = fittedBox.height || 0;
+    if (!vpW || !vpH || !fw || !fh || targetZoom <= 1) {
+      return { x: 0, y: 0 };
+    }
+    const maxPanX = Math.max(0, Math.round((fw * targetZoom - vpW) / 2));
+    const maxPanY = Math.max(0, Math.round((fh * targetZoom - vpH) / 2));
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, Math.round(rawPan.x))),
+      y: Math.max(-maxPanY, Math.min(maxPanY, Math.round(rawPan.y))),
+    };
+  }, [availSize.w, availSize.h, fittedBox.width, fittedBox.height]);
+
   // Non-passive wheel zoom centered on cursor position
-  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 } });
-  zoomPanRef.current = { zoom, pan };
+  const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 }, mapLocked: true, clampLockedPan: null });
+  zoomPanRef.current = { zoom, pan, mapLocked, clampLockedPan };
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return undefined;
@@ -512,7 +530,7 @@ export default function PlayerTacticalMapPanel({
       const rect = el.getBoundingClientRect();
       const cx = e.clientX - (rect.left + rect.width / 2);
       const cy = e.clientY - (rect.top + rect.height / 2);
-      const { zoom: oldZoom, pan: oldPan } = zoomPanRef.current;
+      const { zoom: oldZoom, pan: oldPan, mapLocked: locked, clampLockedPan: clampFn } = zoomPanRef.current;
       const bc = boundsCameraRef.current;
       const minZ = bc ? bc.minZoom : 0.6;
       const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
@@ -524,7 +542,7 @@ export default function PlayerTacticalMapPanel({
         y: Math.round(cy - (cy - oldPan.y) * ratio),
       };
       setZoom(nextZoom);
-      setPan(bc ? bc.clampPan(rawPan, nextZoom) : rawPan);
+      setPan(bc ? bc.clampPan(rawPan, nextZoom) : (locked && clampFn ? clampFn(rawPan, nextZoom) : rawPan));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);

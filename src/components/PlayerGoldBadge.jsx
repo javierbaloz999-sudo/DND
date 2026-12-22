@@ -216,9 +216,11 @@ export default function PlayerGoldBadge({
               onChange={e => setCoin(e.target.value)}
               className="bg-[#e8d4a8] border border-[#8b6914]/45 rounded-lg px-1.5 py-1 text-xs font-bold text-[#2c1a0e] focus:outline-none"
             >
-              {Object.entries(COIN_LABELS).map(([k, lbl]) => (
-                <option key={k} value={k}>{lbl}</option>
-              ))}
+              {Object.entries(COIN_LABELS)
+                .filter(([k]) => k !== 'electrum')
+                .map(([k, lbl]) => (
+                  <option key={k} value={k}>{lbl}</option>
+                ))}
             </select>
           </div>
 
