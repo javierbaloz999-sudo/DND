@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
+import { rollDice } from '../utils/dice.js';
 import { CONDITION_ICONS, DAMAGE_TYPE_STYLES, CONDITIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
@@ -9,6 +10,10 @@ const STAT_DEFS = [
   { key: 'str', label: 'FUE' }, { key: 'dex', label: 'DES' }, { key: 'con', label: 'CON' },
   { key: 'int', label: 'INT' }, { key: 'wis', label: 'SAB' }, { key: 'cha', label: 'CAR' },
 ];
+const STAT_FULL_NAMES = {
+  str: 'Fuerza', dex: 'Destreza', con: 'Constitución',
+  int: 'Inteligencia', wis: 'Sabiduría', cha: 'Carisma',
+};
 
 function HpTrack({ currentHp, maxHp }) {
   const pct = Math.max(0, Math.min(100, ((currentHp || 0) / Math.max(maxHp || 1, 1)) * 100));
@@ -33,6 +38,12 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
   const hpPct  = ((creature.currentHp || 0) / Math.max(creature.maxHp || 1, 1)) * 100;
   const isDead = (creature.currentHp || 0) <= 0;
   const classPool = CLASS_SKILL_POOL[creature.characterClass] || [];
+
+  const rollCheck = (modNum, label) => {
+    if (Number.isNaN(modNum)) return;
+    const notation = modNum === 0 ? '1d20' : `1d20${modNum > 0 ? '+' : ''}${modNum}`;
+    rollDice(notation, `${label} (${creature.name})`);
+  };
 
   const applyHp = (isDamage) => {
     if (!canEdit) return;
@@ -193,7 +204,8 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                 const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
                 const modStr   = isNaN(v) ? '—' : (mod >= 0 ? `+${mod}` : `${mod}`);
                 const saveProf = creature.savingThrowProfs?.[stat.key] || false;
-                const save     = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod);
+                const saveNum  = isNaN(v) ? NaN : (saveProf ? mod + pb : mod);
+                const save     = isNaN(v) ? '—' : (saveNum >= 0 ? `+${saveNum}` : `${saveNum}`);
                 return (
                   <div
                     key={stat.key}
@@ -205,11 +217,25 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                         : `${stat.label} (${v}): Modificador (${modStr})`}
                   >
                     <span className="text-[8px] font-bold text-[#6b4c2a] uppercase leading-tight">{stat.label}</span>
-                    <span className="w-6 h-5 flex items-center justify-center font-bold text-[10px] text-[#2c1a0e]">{creature.stats?.[stat.key] || '—'}</span>
-                    <div className="flex items-center gap-1 mt-0.5">
+                    <button
+                      type="button"
+                      disabled={isNaN(v)}
+                      onClick={() => rollCheck(mod, STAT_FULL_NAMES[stat.key])}
+                      title={isNaN(v) ? stat.label : `Tirar prueba de ${STAT_FULL_NAMES[stat.key]} (1d20${modStr})`}
+                      className="w-6 h-5 flex items-center justify-center rounded font-bold text-[10px] text-[#2c1a0e] hover:bg-[#d4a84b]/30 transition-colors cursor-pointer disabled:cursor-default"
+                    >
+                      {creature.stats?.[stat.key] || '—'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isNaN(v)}
+                      onClick={() => rollCheck(saveNum, `Salvación de ${STAT_FULL_NAMES[stat.key]}`)}
+                      title={isNaN(v) ? stat.label : `Tirar salvación de ${STAT_FULL_NAMES[stat.key]} (1d20${save})`}
+                      className="flex items-center gap-1 mt-0.5 px-1 rounded hover:bg-[#1a3a6b]/15 transition-colors cursor-pointer disabled:cursor-default"
+                    >
                       <div className={`w-2.5 h-2.5 rounded-sm border ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50'}`} />
                       <span className={`text-[10px] font-mono font-bold leading-tight ${saveProf ? 'text-[#1a3a6b]' : 'text-[#5c3317]'}`}>{save}</span>
-                    </div>
+                    </button>
                   </div>
                 );
               })}
@@ -239,35 +265,55 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                 const v        = parseInt(creature.stats?.[stat.key]);
                 const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
                 const saveProf = creature.savingThrowProfs?.[stat.key] || false;
+                const saveNum  = isNaN(v) ? NaN : (saveProf ? mod + pb : mod);
+                const saveStr  = isNaN(v) ? '—' : (saveNum >= 0 ? `+${saveNum}` : `${saveNum}`);
                 const statSkills = SKILLS.filter(s => s.ability === stat.key);
                 return (
                   <div key={stat.key} className="flex gap-2 py-0.5 border-b last:border-b-0 border-[#8b6914]/12">
                     <div className="flex items-center gap-1 flex-shrink-0 w-[80px]">
                       <span className="text-[9px] font-bold text-[#6b4c2a] uppercase w-6 flex-shrink-0">{stat.label}</span>
-                      <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={isNaN(v)}
+                        onClick={() => rollCheck(saveNum, `Salvación de ${STAT_FULL_NAMES[stat.key]}`)}
+                        title={isNaN(v) ? stat.label : `Tirar salvación de ${STAT_FULL_NAMES[stat.key]} (1d20${saveStr})`}
+                        className="flex items-center gap-0.5 px-0.5 rounded hover:bg-[#1a3a6b]/15 transition-colors cursor-pointer disabled:cursor-default"
+                      >
                         <div className={`w-2.5 h-2.5 rounded-sm border ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-[#e8d4a8] border-[#8b6914]/50'}`} />
-                        <span className={`text-[9px] font-mono font-bold w-6 ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]/60'}`}>
-                          {isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(saveProf ? mod + pb : mod)}
+                        <span className={`text-[9px] font-mono font-bold w-6 text-left ${saveProf ? 'text-[#1a3a6b]' : 'text-[#8b6914]/60'}`}>
+                          {saveStr}
                         </span>
-                      </div>
+                      </button>
                     </div>
                     <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                       {statSkills.map(skill => {
                         const skillProf    = creature.skillProfs?.[skill.key] || false;
+                        const profMult     = skillProf === 'expert' || skillProf === 2 ? 2 : (skillProf ? 1 : 0);
                         const isClassSkill = classPool.includes(skill.key);
-                        const skillMod     = isNaN(v) ? '—' : (s => s >= 0 ? `+${s}` : `${s}`)(skillProf ? mod + pb : mod);
+                        const skillModNum  = isNaN(v) ? NaN : (mod + profMult * pb);
+                        const skillMod     = isNaN(v) ? '—' : (skillModNum >= 0 ? `+${skillModNum}` : `${skillModNum}`);
                         return (
-                          <div key={skill.key} className="flex items-center gap-1 min-w-0">
+                          <button
+                            key={skill.key}
+                            type="button"
+                            disabled={isNaN(v)}
+                            onClick={() => rollCheck(skillModNum, skill.label)}
+                            title={isNaN(v) ? skill.label : `Tirar ${skill.label} (1d20${skillMod})`}
+                            className="flex items-center gap-1 min-w-0 hover:bg-[#d4a84b]/20 rounded px-1 py-0.5 transition-colors text-left cursor-pointer disabled:cursor-default"
+                          >
                             <div className={`flex-shrink-0 w-2.5 h-2.5 rounded-sm border ${
-                              skillProf ? 'bg-[#1a5c2a] border-[#1a5c2a]'
+                              profMult > 0 ? 'bg-[#1a5c2a] border-[#1a5c2a]'
                               : isClassSkill ? 'bg-[#1a5c2a]/10 border-[#1a5c2a]/50'
                               : 'bg-[#e8d4a8] border-[#8b6914]/40'
                             }`} />
-                            <span className={`text-[9px] truncate leading-tight ${skillProf ? 'font-bold text-[#1a5c2a]' : isClassSkill ? 'text-[#2c6b3a]' : 'text-[#6b4c2a]'}`}>
+                            <span className={`text-[9px] truncate leading-tight ${profMult > 0 ? 'font-bold text-[#1a5c2a]' : isClassSkill ? 'text-[#2c6b3a]' : 'text-[#6b4c2a]'}`}>
                               {skill.label}
                             </span>
-                            <span className={`text-[9px] font-mono font-bold ml-auto flex-shrink-0 ${skillProf ? 'text-[#1a5c2a]' : 'text-[#8b6914]'}`}>{skillMod}</span>
-                          </div>
+                            {profMult === 2 && (
+                              <span className="text-[7px] font-black text-[#1a5c2a] bg-[#1a5c2a]/15 rounded px-0.5 flex-shrink-0">×2</span>
+                            )}
+                            <span className={`text-[9px] font-mono font-bold ml-auto flex-shrink-0 ${profMult > 0 ? 'text-[#1a5c2a]' : 'text-[#8b6914]'}`}>{skillMod}</span>
+                          </button>
                         );
                       })}
                       {statSkills.length === 0 && <span className="text-[8px] text-[#a08060] italic leading-tight">—</span>}

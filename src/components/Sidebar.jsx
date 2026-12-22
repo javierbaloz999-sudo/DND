@@ -568,7 +568,7 @@ export default function Sidebar({
             <div>
               <h2 className="font-cinzel font-black text-xl text-[#f2e0b6] flex items-center gap-2">
                 <i className="ph-bold ph-sliders-horizontal text-[#d4a84b]"></i>
-                Ajustes y Control de Sesión
+                Herramientas y Control de Sesión
               </h2>
               <p className="text-xs text-[#a08060] mt-0.5">
                 Administra la sesión online con tus jugadores, respaldos completos, importación y utilidades de mesa.
@@ -617,7 +617,7 @@ export default function Sidebar({
                     className="util-btn util-btn-export w-full"
                   >
                     <i className="ph-bold ph-file-xls text-base"></i>
-                    Importar / Exportar (Módulo, Excel, JSON e IA)
+                    Importar / Exportar (Módulo, Obsidian, Excel, JSON e IA)
                   </button>
                 </div>
               </div>

@@ -131,7 +131,7 @@ export function getCheckModifierDetails(creature, checkName) {
     const val = creature.skillProfs?.[meta.key];
     profMult = val === 'expert' || val === 2 ? 2 : (val ? 1 : 0);
   } else if (meta.type === 'save') {
-    const explicitSave = creature.saveProfs?.[ability];
+    const explicitSave = creature.savingThrowProfs?.[ability] ?? creature.saveProfs?.[ability];
     const classSaves = CLASS_SAVE_PROFS[creature.characterClass] || [];
     const hasSaveProf = explicitSave !== undefined ? Boolean(explicitSave) : classSaves.includes(ability);
     profMult = hasSaveProf ? 1 : 0;
