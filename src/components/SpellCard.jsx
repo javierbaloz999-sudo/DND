@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { SCHOOL_COLORS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
-import { computeSpellAction } from '../utils/spellMath.js';
+import { computeSpellAction, parseSpellAreaOfEffect, parseSpellRangeFt, normalizeSaveAbilityKey, parseSpellTargeting } from '../utils/spellMath.js';
 import { rollDice } from '../utils/dice.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 
@@ -63,9 +63,93 @@ export default function SpellCard({
     ? (castOptions.find(o => o.key === selectedSlotKey) || castOptions[0])
     : null;
   const activeCastLevel = activeOpt?.slotLevel ?? (spellData.level ?? 0);
-  const action = computeSpellAction(spellName, spellData, creature, activeCastLevel);
+  const targeting = parseSpellTargeting(spellName, spellData, creature, activeCastLevel);
+  const action = targeting.action;
   const dmgStyle = action.damageType ? DAMAGE_TYPE_STYLES[action.damageType] : null;
   const hasCombatBar = action.isAttack || action.isSave || action.area || action.hasRoll;
+  const effectiveSlots = activeOpt ? activeOpt.current : slotsAvailable;
+  const effectiveRest = activeOpt ? activeOpt.restType : restType;
+  const hasSlotToCast = onCast === null || (effectiveSlots != null ? effectiveSlots > 0 : true);
+  const parsedArea = targeting.parsedArea;
+
+  const handleUnifiedCast = (e) => {
+    if (e) e.stopPropagation();
+    if (!hasSlotToCast) return;
+
+    const commitCast = () => {
+      if (onCast !== null) {
+        onCast(activeOpt?.key);
+      }
+      if (spellData.concentration && creature?.id) {
+        window.dispatchEvent(new CustomEvent('dnd-set-concentration', {
+          detail: { creatureId: creature.id, spellName: spellData.name || spellName },
+        }));
+      }
+    };
+
+    // 1. Area of Effect spells → aim AoE template on VTT map (slot spent on confirm)
+    if (parsedArea) {
+      const detail = {
+        casterId: creature?.id || null,
+        spellName: spellData.name || spellName,
+        areaKind: parsedArea.kind,
+        sizeFt: parsedArea.sizeFt,
+        areaLabel: action.area,
+        rangeFt: parseSpellRangeFt(spellData.range),
+        rangeLabel: spellData.range || '',
+        saveAbility: action.isSave ? normalizeSaveAbilityKey(action.saveStat) : 'none',
+        dc: Number(action.profile?.spellDC) || 14,
+        dice: action.rollNotation || '',
+        damageType: action.damageType || '',
+        onConfirmCast: commitCast,
+        handled: false,
+      };
+      window.dispatchEvent(new CustomEvent('dnd-cast-spell-aoe', { detail }));
+      if (detail.handled) return;
+    }
+
+    // 2. Targeted spells (single, multi-projectile, multi-creature, self) → pick target(s) on VTT map (slot spent on confirm)
+    const targetDetail = {
+      casterId: creature?.id || null,
+      casterName: creature?.name || '',
+      spellName: spellData.name || spellName,
+      mode: targeting.mode,
+      maxTargets: targeting.maxTargets,
+      repeatable: targeting.repeatable,
+      autoHit: targeting.autoHit,
+      ignoreWalls: targeting.ignoreWalls,
+      isHealing: targeting.isHealing,
+      isAttack: targeting.isAttack,
+      isSave: targeting.isSave,
+      isBuff: targeting.isBuff,
+      attackBonus: Number(action.profile?.spellAtk) || 0,
+      saveAbility: action.isSave ? normalizeSaveAbilityKey(action.saveStat) : 'none',
+      dc: Number(action.profile?.spellDC) || 14,
+      perHitDice: targeting.perHitDice || '',
+      damageType: targeting.damageType || '',
+      projectileLabel: targeting.projectileLabel || 'rayo',
+      rangeFt: targeting.rangeFt,
+      rangeLabel: spellData.range || '',
+      scaledNote: action.scaledNote || '',
+      onConfirmCast: commitCast,
+      handled: false,
+    };
+    window.dispatchEvent(new CustomEvent('dnd-cast-spell-target', { detail: targetDetail }));
+    if (targetDetail.handled) return;
+
+    // 3. Fallback outside VTT: spend slot + set concentration + roll in 3D DiceTray if applicable
+    commitCast();
+    if (action.isAttack && action.attackNotation) {
+      rollDice(action.attackNotation, `Ataque de conjuro — ${spellName}`);
+    } else if (action.hasRoll && action.rollNotation) {
+      rollDice(
+        action.rollNotation,
+        `${action.isHealing ? 'Curación' : 'Daño'} — ${spellName}${action.scaledNote ? ` (${action.scaledNote})` : ''}`,
+        null,
+        action.damageComponents && action.damageComponents.length > 0 ? action.damageComponents : null
+      );
+    }
+  };
 
   return (
     <div className="bg-[#faf4e8]/85 rounded border border-[#8b6914]/30 overflow-hidden">
@@ -107,6 +191,28 @@ export default function SpellCard({
           </span>
           <span className="text-[9px] flex-shrink-0 hidden sm:inline" style={{ color: schoolStyle.color }}>{spellData.school}</span>
           <i className={`ph-bold ${open ? 'ph-caret-up' : 'ph-caret-down'} text-[#6b4c2a] text-xs flex-shrink-0`}></i>
+        </button>
+
+        {/* Unified "Castear" button right next to the spell name */}
+        <button
+          type="button"
+          disabled={!hasSlotToCast}
+          onClick={handleUnifiedCast}
+          title={
+            !hasSlotToCast
+              ? `Sin espacios disponibles — necesitas un descanso ${effectiveRest === 'short' ? 'corto' : 'largo'}`
+              : parsedArea
+                ? `Castear ${spellName}: traza ${formatDistances(action.area, distanceUnit)} en el mapa y gasta espacio al confirmar`
+                : `Castear ${spellName}${onCast !== null ? ' (gasta espacio de conjuro)' : ''}`
+          }
+          className={`px-2 py-1 rounded-md text-[10px] font-extrabold border transition-colors inline-flex items-center gap-1 flex-shrink-0 ${
+            hasSlotToCast
+              ? 'bg-[#4a1c6b] hover:bg-[#5e2687] text-[#f2e0b6] border-[#c084fc]/50 shadow-sm'
+              : 'bg-[#e8d4a8]/60 text-[#a08060] border-[#8b6914]/25 cursor-not-allowed opacity-60'
+          }`}
+        >
+          <i className="ph-bold ph-sparkle text-[10px]"></i>
+          <span>Castear</span>
         </button>
         {spellData.isCustom && onEditCustom && (
           <button
@@ -189,19 +295,12 @@ export default function SpellCard({
               )}
 
               {action.hasRoll && (
-                <button
-                  type="button"
-                  onClick={() => rollDice(
-                    action.rollNotation,
-                    `${action.isHealing ? 'Curación' : 'Daño'} — ${spellName}${action.scaledNote ? ` (${action.scaledNote})` : ''}`,
-                    null,
-                    action.damageComponents && action.damageComponents.length > 0 ? action.damageComponents : null
-                  )}
-                  title={`Clic para tirar ${action.formulaDisplay} en dados 3D`}
-                  className={`flex-1 min-w-[7.5rem] px-2.5 py-1.5 rounded-lg border text-left flex flex-col justify-center leading-tight transition-all active:scale-[0.98] ${
+                <div
+                  title={`${action.isHealing ? 'Curación' : 'Daño'}: ${action.formulaDisplay}`}
+                  className={`flex-1 min-w-[7.5rem] px-2.5 py-1.5 rounded-lg border text-left flex flex-col justify-center leading-tight ${
                     action.isHealing
-                      ? 'bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/22 border-[#1a5c2a]/35 text-[#1a5c2a]'
-                      : 'bg-[#7a1c1c]/8 hover:bg-[#7a1c1c]/16 border-[#7a1c1c]/30 text-[#7a1c1c]'
+                      ? 'bg-[#1a5c2a]/10 border-[#1a5c2a]/30 text-[#1a5c2a]'
+                      : 'bg-[#7a1c1c]/8 border-[#7a1c1c]/30 text-[#7a1c1c]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5 text-xs font-mono font-black">
@@ -215,7 +314,7 @@ export default function SpellCard({
                     {action.isHealing ? 'Curación' : 'Daño'}
                     {action.scaledNote ? ` · ${action.scaledNote}` : ''}
                   </span>
-                </button>
+                </div>
               )}
 
               {action.area && (
@@ -248,13 +347,8 @@ export default function SpellCard({
             </div>
           )}
 
-          {/* Action row: cast (with optional upcasting) + prepare/unprepare + add as attack */}
-          {(onCast !== null || onAddAsAttack || onTogglePrepare) && (() => {
-            const effectiveSlots = activeOpt ? activeOpt.current : slotsAvailable;
-            const effectiveRest = activeOpt ? activeOpt.restType : restType;
-            const effectiveLabel = activeOpt ? `Conjurar (${activeOpt.label})` : castLabel;
-
-            return (
+          {/* Action row: upcasting slot selector + prepare/unprepare + add as attack */}
+          {(hasMultiOptions || (onCast !== null && effectiveSlots <= 0) || onAddAsAttack || onTogglePrepare) && (
             <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-[#8b6914]/20">
               {onCast !== null && (
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -272,17 +366,7 @@ export default function SpellCard({
                       ))}
                     </select>
                   )}
-                  {effectiveSlots > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => onCast(activeOpt?.key)}
-                      className="flex items-center gap-1.5 bg-[#4a1c6b]/15 hover:bg-[#4a1c6b]/30 text-[#4a1c6b] border border-[#4a1c6b]/35 rounded px-3 py-1 text-[10px] font-bold transition-colors"
-                    >
-                      <i className="ph-bold ph-sparkle text-xs"></i>
-                      {effectiveLabel}
-                      <span className="opacity-65">({effectiveSlots} restante{effectiveSlots !== 1 ? 's' : ''})</span>
-                    </button>
-                  ) : (
+                  {effectiveSlots <= 0 && (
                     <span className="inline-flex items-center gap-1 text-[10px] text-[#a08060] italic">
                       <i className="ph-bold ph-moon-stars text-xs"></i>
                       Sin espacios — necesitas un descanso {effectiveRest === 'short' ? 'corto' : 'largo'}
@@ -323,8 +407,7 @@ export default function SpellCard({
                 )
               )}
             </div>
-            );
-          })()}
+          )}
         </div>
       )}
     </div>

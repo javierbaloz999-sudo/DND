@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   getCellPolygon,
   parseCellKey,
+  getAllVisibleCellKeys,
   measureMapDistance,
   SCALE_UNITS,
 } from '../utils/mapGrid.js';
@@ -35,9 +36,30 @@ export function TacticalCellLayersSvg({
   vh,
   isPlayerView = false,
   mode = 'terrain', // 'terrain' (below tokens) | 'fog' (above tokens)
+  liveVisibleCells = null, // Set<cellKey> | null — when set in player fog mode, enables dynamic per-PJ vision
+  exploredCells = null, // Set<cellKey> | null — cells visited by this PJ (rendered in memory penumbra)
 }) {
+  const dynamicFogActive = Boolean(mode === 'fog' && isPlayerView && liveVisibleCells);
+
   const entries = useMemo(() => {
-    if (!grid || grid.type === 'none' || !cellLayers) return [];
+    if (!grid || grid.type === 'none') return [];
+    if (dynamicFogActive) {
+      const allKeys = getAllVisibleCellKeys(grid, vw, vh);
+      const out = [];
+      for (const key of allKeys) {
+        // Currently in live LOS/vision: 100% clear
+        if (liveVisibleCells.has(key)) continue;
+        const parsed = parseCellKey(key);
+        if (!parsed) continue;
+        const poly = getCellPolygon(parsed.col, parsed.row, grid, vw, vh);
+        if (!poly) continue;
+        const hasBaseFog = Boolean(cellLayers?.[key]?.fog);
+        const wasExplored = Boolean(exploredCells?.has(key)) || !hasBaseFog;
+        out.push({ key, poly, kind: wasExplored ? 'dim' : 'opaque' });
+      }
+      return out;
+    }
+    if (!cellLayers) return [];
     const out = [];
     for (const [key, data] of Object.entries(cellLayers)) {
       if (!data) continue;
@@ -47,10 +69,10 @@ export function TacticalCellLayersSvg({
       if (!parsed) continue;
       const poly = getCellPolygon(parsed.col, parsed.row, grid, vw, vh);
       if (!poly) continue;
-      out.push({ key, data, poly });
+      out.push({ key, data, poly, kind: 'opaque' });
     }
     return out;
-  }, [cellLayers, grid, vw, vh, mode]);
+  }, [cellLayers, grid, vw, vh, mode, dynamicFogActive, liveVisibleCells, exploredCells]);
 
   if (entries.length === 0) return null;
 
@@ -159,7 +181,36 @@ export function TacticalCellLayersSvg({
         );
       })}
 
-      {mode === 'fog' && (
+      {mode === 'fog' && dynamicFogActive ? (
+        <>
+          {/* Explored memory penumbra (architecture visible, creatures hidden) */}
+          <g>
+            {entries.map(({ key, poly, kind }) => kind === 'dim' ? (
+              <polygon
+                key={`dim-${key}`}
+                points={poly.points}
+                fill="rgba(10, 14, 22, 0.68)"
+                stroke="rgba(10, 14, 22, 0.32)"
+                strokeWidth={0.8}
+                strokeLinejoin="round"
+              />
+            ) : null)}
+          </g>
+          {/* Unexplored opaque fog */}
+          <g opacity={1}>
+            {entries.map(({ key, poly, kind }) => kind === 'opaque' ? (
+              <polygon
+                key={`fog-${key}`}
+                points={poly.points}
+                fill="url(#fogMistPlayer)"
+                stroke="#1a2130"
+                strokeWidth={2.2}
+                strokeLinejoin="round"
+              />
+            ) : null)}
+          </g>
+        </>
+      ) : mode === 'fog' && (
         <g opacity={isPlayerView ? 1 : 0.68}>
           {entries.map(({ key, poly }) => (
             <polygon

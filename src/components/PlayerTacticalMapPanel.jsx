@@ -15,9 +15,12 @@ import {
   snapPointToGrid,
   cellKey,
   getOccupiedCellKeys,
+  computeCreatureVisionCells,
+  computeVisibleCellKeys,
 } from '../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import VttViewBoundsOverlay, { clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
+import VttInitiativeBar from './vtt/VttInitiativeBar.jsx';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import {
   AREA_TOOLS,
@@ -357,7 +360,72 @@ export default function PlayerTacticalMapPanel({
   }, [partyInfo, enemies, controlledCreatures]);
 
   const cellLayers = useMemo(() => tacticalBoard?.cellLayers || {}, [tacticalBoard?.cellLayers]);
+  const boardWalls = useMemo(
+    () => (Array.isArray(tacticalBoard?.walls) ? tacticalBoard.walls : []),
+    [tacticalBoard?.walls]
+  );
+  const showWallsToPlayers = Boolean(tacticalBoard?.showWallsToPlayers);
   const isAreaTool = AREA_TOOLS.some(t => t.id === tool);
+
+  // Per-PJ Dynamic Vision & Memory Penumbra (when DM enables dynamic vision in tacticalBoard.visionConfig)
+  const visionConfig = tacticalBoard?.visionConfig?.dynamic ? tacticalBoard.visionConfig : null;
+  const exploredMemoryRef = useRef({ key: '', set: new Set() });
+
+  const { myLiveVisibleCells, myExploredCells } = useMemo(() => {
+    if (!visionConfig || !myCreatureId || cfg.grid.type === 'none') {
+      return { myLiveVisibleCells: null, myExploredCells: null };
+    }
+    const rawTokens = tacticalBoard?.tokens || {};
+    const vis = new Set();
+
+    // Compute live LOS/vision ONLY from this player's own token + any summons/creatures they control
+    for (const [id, rawPos] of Object.entries(rawTokens)) {
+      if (!rawPos) continue;
+      if (id !== myCreatureId && rawPos.controlledBy !== myCreatureId) continue;
+      const entity = entityLookup.get(id) || { id, type: 'player' };
+      const pos = optimisticPositions[id]
+        ? { ...rawPos, x: optimisticPositions[id].x, y: optimisticPositions[id].y }
+        : rawPos;
+      const rad = computeCreatureVisionCells(entity, visionConfig, cfg.grid);
+      const cells = computeVisibleCellKeys(pos, rad, cfg.grid, refW, refH, boardWalls);
+      cells.forEach(k => vis.add(k));
+    }
+
+    const memKey = `dndTracker_PlayerExplored_${tacticalBoard?.mapId || 'map'}_${myCreatureId}_${visionConfig.resetNonce || 0}`;
+    if (exploredMemoryRef.current.key !== memKey) {
+      let restored = new Set();
+      try {
+        const saved = localStorage.getItem(memKey);
+        if (saved) {
+          const arr = JSON.parse(saved);
+          if (Array.isArray(arr)) restored = new Set(arr);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      exploredMemoryRef.current = { key: memKey, set: restored };
+    }
+
+    let added = false;
+    vis.forEach(k => {
+      if (!exploredMemoryRef.current.set.has(k)) {
+        exploredMemoryRef.current.set.add(k);
+        added = true;
+      }
+    });
+    if (added) {
+      try {
+        localStorage.setItem(memKey, JSON.stringify([...exploredMemoryRef.current.set]));
+      } catch {
+        // ignore quota errors
+      }
+    }
+
+    return {
+      myLiveVisibleCells: vis,
+      myExploredCells: new Set(exploredMemoryRef.current.set),
+    };
+  }, [visionConfig, myCreatureId, cfg.grid, tacticalBoard?.tokens, tacticalBoard?.mapId, entityLookup, optimisticPositions, refW, refH, boardWalls]);
 
   const visibleTokens = useMemo(() => {
     const raw = tacticalBoard?.tokens || {};
@@ -365,16 +433,21 @@ export default function PlayerTacticalMapPanel({
       .map(([id, pos]) => {
         const entity = entityLookup.get(id);
         if (!entity || !pos) return null;
-        // Strict Fog-of-War: hide non-party/non-controlled tokens only if ALL occupied cells are fogged
+        // Allied PJs & own controlled tokens are ALWAYS visible to each other
         const isOwned = id === myCreatureId || pos.controlledBy === myCreatureId || entity.isParty;
-        if (!isOwned && cfg.grid.type !== 'none' && Object.keys(cellLayers).length > 0) {
+        if (!isOwned && cfg.grid.type !== 'none') {
           const occKeys = getOccupiedCellKeys(pos.x, pos.y, pos.size || 1, cfg.grid, refW, refH);
-          if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) return null;
+          if (myLiveVisibleCells) {
+            // Dynamic vision: non-party creatures are strictly hidden outside this PJ's live vision (including memory penumbra)
+            if (occKeys.length > 0 && !occKeys.some(k => myLiveVisibleCells.has(k))) return null;
+          } else if (Object.keys(cellLayers).length > 0) {
+            if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) return null;
+          }
         }
         return { id, pos, entity };
       })
       .filter(Boolean);
-  }, [tacticalBoard?.tokens, entityLookup, myCreatureId, cfg.grid, refW, refH, cellLayers]);
+  }, [tacticalBoard?.tokens, entityLookup, myCreatureId, cfg.grid, refW, refH, cellLayers, myLiveVisibleCells]);
 
   // Per-token speed & turn authorization helper (supports own PC + assigned summons/NPCs/groups)
   const getTokenMoveInfo = useCallback((tokenId, pos, entity) => {
@@ -659,12 +732,6 @@ export default function PlayerTacticalMapPanel({
       { x: draggingSelf.curX, y: draggingSelf.curY },
     ];
   }, [draggingSelf]);
-
-  const boardWalls = useMemo(
-    () => (Array.isArray(tacticalBoard?.walls) ? tacticalBoard.walls : []),
-    [tacticalBoard?.walls]
-  );
-  const showWallsToPlayers = Boolean(tacticalBoard?.showWallsToPlayers);
 
   const directWallCheck = useMemo(() => {
     if (!draggingSelf || dragPathPoints.length < 2 || boardWalls.length === 0) {
@@ -1304,6 +1371,30 @@ export default function PlayerTacticalMapPanel({
           }`}
           style={{ touchAction: 'none' }}
         >
+        {/* BG3-style Top Initiative Portrait Bar (strict Fog-of-War: only visible tokens) */}
+        {turnIndex >= 0 && visibleTokens.length > 0 && (
+          <VttInitiativeBar
+            creatures={visibleTokens.map(v => ({
+              ...v.entity,
+              initiative: v.entity.initiative ?? v.pos?.initiative ?? 0,
+            }))}
+            round={round}
+            turnIndex={turnIndex}
+            activeCreatureId={activeCreatureId}
+            activeGroupId={activeGroupId}
+            isPlayerView={true}
+            onSelectCreature={(cid) => {
+              const target = visibleTokens.find(v => v.id === cid);
+              if (!target || !fittedBox.width || !fittedBox.height) return;
+              const tx = (0.5 - target.pos.x) * fittedBox.width * zoom;
+              const ty = (0.5 - target.pos.y) * fittedBox.height * zoom;
+              const rawPan = { x: Math.round(tx), y: Math.round(ty) };
+              const bc = boundsCameraRef.current;
+              setPan(bc ? bc.clampPan(rawPan, zoom) : (mapLocked ? clampLockedPan(rawPan, zoom) : rawPan));
+            }}
+          />
+        )}
+
         <TacticalTerrainLegend
           cellLayers={cellLayers}
           showTerrainLayers={showTerrainLayers}
@@ -1603,7 +1694,7 @@ export default function PlayerTacticalMapPanel({
               climbWallIds={dragWallCheck.climbWallIds}
             />
 
-            {/* Opaque Fog of War (above tokens, hides unexplored areas completely) */}
+            {/* Opaque Fog of War + Dynamic Per-PJ Memory Penumbra (above tokens) */}
             <TacticalCellLayersSvg
               cellLayers={cellLayers}
               grid={cfg.grid}
@@ -1611,6 +1702,8 @@ export default function PlayerTacticalMapPanel({
               vh={refH}
               isPlayerView={true}
               mode="fog"
+              liveVisibleCells={myLiveVisibleCells}
+              exploredCells={myExploredCells}
             />
 
             {/* Spell Area / Ruler Measurement Template */}

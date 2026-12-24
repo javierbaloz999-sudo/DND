@@ -32,6 +32,9 @@ export default function VttOnMapTab({
   onOpenCombatDrawer,
   onCenterToken,
   onToggleHide,
+  onRevealAllHidden = null,
+  onApplyHpChange = null,
+  onOpenAoeModal = null,
   onRemovePlacement,
   onStartCombatFromMap = null,
   onNextTurn = null,
@@ -40,8 +43,9 @@ export default function VttOnMapTab({
 }) {
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState('initiative'); // 'initiative' | 'faction' | 'role'
-  const [factionFilter, setFactionFilter] = useState('all'); // 'all' | 'players' | 'unassigned' | factionId
+  const [factionFilter, setFactionFilter] = useState('all'); // 'all' | 'players' | 'hidden' | 'unassigned' | factionId
   const [collapsedGroups, setCollapsedGroups] = useState({});
+  const [hpDrafts, setHpDrafts] = useState({}); // { [creatureId]: string }
 
   const toggleGroup = (key) =>
     setCollapsedGroups(prev => ({ ...prev, [key]: !prev[key] }));
@@ -57,10 +61,12 @@ export default function VttOnMapTab({
     const counts = {
       all: placedCreatures.length,
       players: 0,
+      hidden: 0,
       unassigned: 0,
       byFaction: new Map(),
     };
     placedCreatures.forEach(c => {
+      if (placements[c.id]?.hidden) counts.hidden += 1;
       if (c.type === 'player') {
         counts.players += 1;
       } else if (c.factionId && factionMap.has(c.factionId)) {
@@ -73,12 +79,13 @@ export default function VttOnMapTab({
       .filter(f => (counts.byFaction.get(f.id) || 0) > 0)
       .map(f => ({ ...f, count: counts.byFaction.get(f.id) || 0 }));
     return { counts, activeFactions };
-  }, [placedCreatures, factions, factionMap]);
+  }, [placedCreatures, placements, factions, factionMap]);
 
   // Reset invalid faction filter if that faction left the map
   const effectiveFilter = useMemo(() => {
     if (factionFilter === 'all') return 'all';
     if (factionFilter === 'players') return filterChips.counts.players > 0 ? 'players' : 'all';
+    if (factionFilter === 'hidden') return filterChips.counts.hidden > 0 ? 'hidden' : 'all';
     if (factionFilter === 'unassigned') return filterChips.counts.unassigned > 0 ? 'unassigned' : 'all';
     return filterChips.counts.byFaction.has(factionFilter) ? factionFilter : 'all';
   }, [factionFilter, filterChips]);
@@ -88,11 +95,20 @@ export default function VttOnMapTab({
     return placedCreatures.filter(c => {
       if (q && !(c.name || '').toLowerCase().includes(q)) return false;
       if (effectiveFilter === 'players') return c.type === 'player';
+      if (effectiveFilter === 'hidden') return Boolean(placements[c.id]?.hidden);
       if (effectiveFilter === 'unassigned') return c.type !== 'player' && (!c.factionId || !factionMap.has(c.factionId));
       if (effectiveFilter !== 'all') return c.type !== 'player' && c.factionId === effectiveFilter;
       return true;
     });
-  }, [placedCreatures, search, effectiveFilter, factionMap]);
+  }, [placedCreatures, placements, search, effectiveFilter, factionMap]);
+
+  const applyInlineHp = (creatureId, isDamage) => {
+    if (!onApplyHpChange) return;
+    const raw = parseInt(hpDrafts[creatureId], 10);
+    if (!raw || raw <= 0) return;
+    onApplyHpChange(creatureId, isDamage, raw);
+    setHpDrafts(prev => ({ ...prev, [creatureId]: '' }));
+  };
 
   // Initiative-sorted list (active turn stays visible in natural initiative order)
   const initiativeList = useMemo(() => {
@@ -295,29 +311,31 @@ export default function VttOnMapTab({
                 <i className="ph-fill ph-coins"></i>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent(isNpc ? 'dnd-open-merchant-shop' : 'dnd-open-vtt-inventory', {
-                    detail: isNpc ? { creatureId: c.id } : { creatureId: c.id, tab: 'bag' },
-                  })
-                )
-              }
-              title={
-                isNpc
-                  ? `Ver mochila / comprar de ${c.name} (${itemCount})`
-                  : `Mochila de ${c.name} (${itemCount})`
-              }
-              className="relative p-1 rounded text-xs text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className={`ph-fill ${isNpc && c.isMerchant ? 'ph-storefront' : 'ph-backpack'}`}></i>
-              {itemCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[12px] h-[12px] px-0.5 rounded-full bg-[#2c1a0e] border border-[#c9a227]/70 text-[7.5px] font-bold text-[#f5d07a] flex items-center justify-center leading-none">
-                  {itemCount}
-                </span>
-              )}
-            </button>
+            {(c.type === 'player' || c.isMerchant || itemCount > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent(isNpc ? 'dnd-open-merchant-shop' : 'dnd-open-vtt-inventory', {
+                      detail: isNpc ? { creatureId: c.id } : { creatureId: c.id, tab: 'bag' },
+                    })
+                  )
+                }
+                title={
+                  isNpc
+                    ? `Ver mochila / comprar de ${c.name} (${itemCount})`
+                    : `Mochila de ${c.name} (${itemCount})`
+                }
+                className="relative p-1 rounded text-xs text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
+              >
+                <i className={`ph-fill ${isNpc && c.isMerchant ? 'ph-storefront' : 'ph-backpack'}`}></i>
+                {itemCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[12px] h-[12px] px-0.5 rounded-full bg-[#2c1a0e] border border-[#c9a227]/70 text-[7.5px] font-bold text-[#f5d07a] flex items-center justify-center leading-none">
+                    {itemCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onToggleHide?.(c.id)}
@@ -341,7 +359,7 @@ export default function VttOnMapTab({
           </div>
         </div>
 
-        {/* Bottom row: HP Bar + AC + Conditions */}
+        {/* Bottom row: HP Bar + AC + Inline Quick Damage/Heal */}
         <div className="mt-1.5 flex items-center gap-2">
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between text-[9.5px] mb-0.5">
@@ -362,6 +380,42 @@ export default function VttOnMapTab({
               />
             </div>
           </div>
+
+          {onApplyHpChange && (
+            <div className="flex items-center gap-0.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+              <input
+                type="number"
+                min="1"
+                placeholder="PG"
+                value={hpDrafts[c.id] || ''}
+                onChange={e => setHpDrafts(prev => ({ ...prev, [c.id]: e.target.value }))}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyInlineHp(c.id, !e.shiftKey);
+                  }
+                }}
+                title="Escribe cantidad y pulsa − (Enter) para daño o + (Shift+Enter) para curar"
+                className="w-10 bg-[#120b06] border border-[#8b6914]/45 rounded px-1 py-0.5 text-[10px] font-mono font-bold text-center text-[#f2e0b6] placeholder-[#7a5d3b] focus:outline-none focus:border-[#d4a84b]"
+              />
+              <button
+                type="button"
+                onClick={() => applyInlineHp(c.id, true)}
+                title="Aplicar daño"
+                className="w-5 h-5 rounded bg-[#7a1c1c]/80 hover:bg-[#991b1b] text-[#fecaca] text-[11px] font-black flex items-center justify-center transition-colors"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => applyInlineHp(c.id, false)}
+                title="Aplicar curación"
+                className="w-5 h-5 rounded bg-[#14532d]/80 hover:bg-[#1a6b35] text-[#bbf7d0] text-[11px] font-black flex items-center justify-center transition-colors"
+              >
+                +
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Conditions strip */}
@@ -401,6 +455,17 @@ export default function VttOnMapTab({
         </div>
 
         <div className="flex items-center gap-1 flex-shrink-0">
+          {onOpenAoeModal && placedCreatures.length > 0 && (
+            <button
+              type="button"
+              onClick={onOpenAoeModal}
+              title="Daño en Área y Salvaciones en Grupo (Bola de Fuego, Aliento, etc.)"
+              className="px-2 py-0.5 rounded bg-[#3a1515] hover:bg-[#5c1d1d] border border-[#f87171]/50 text-[#fecaca] text-[10px] font-bold transition-colors inline-flex items-center gap-1"
+            >
+              <i className="ph-bold ph-fire text-xs"></i>
+              <span>AoE</span>
+            </button>
+          )}
           {combatActive ? (
             <>
               {onPrevTurn && (
@@ -504,8 +569,8 @@ export default function VttOnMapTab({
               ))}
             </div>
 
-            {/* Quick Faction Filter Chips */}
-            {(filterChips.activeFactions.length > 0 || (filterChips.counts.players > 0 && filterChips.counts.unassigned > 0)) && (
+            {/* Quick Faction + Hidden Filter Chips & Batch Reveal */}
+            {(filterChips.activeFactions.length > 0 || filterChips.counts.hidden > 0 || (filterChips.counts.players > 0 && filterChips.counts.unassigned > 0)) && (
               <div className="flex items-center gap-1 flex-wrap">
                 <button
                   type="button"
@@ -518,6 +583,34 @@ export default function VttOnMapTab({
                 >
                   Todos ({filterChips.counts.all})
                 </button>
+
+                {filterChips.counts.hidden > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setFactionFilter(prev => (prev === 'hidden' ? 'all' : 'hidden'))}
+                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold border transition-colors inline-flex items-center gap-1 ${
+                        effectiveFilter === 'hidden'
+                          ? 'bg-[#4c1d95] text-[#f3e8ff] border-[#c084fc]'
+                          : 'bg-[#22160c] text-[#e9d5ff] border-[#c084fc]/40 hover:border-[#c084fc]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-eye-slash text-[9px]"></i>
+                      <span>Ocultos ({filterChips.counts.hidden})</span>
+                    </button>
+                    {onRevealAllHidden && (
+                      <button
+                        type="button"
+                        onClick={onRevealAllHidden}
+                        title="Revelar a la vez todas las peanas ocultas en este mapa (emboscada)"
+                        className="px-2 py-0.5 rounded-full text-[9.5px] font-bold border bg-[#4c1d95]/55 hover:bg-[#6b21a8] border-[#c084fc]/60 text-[#f3e8ff] transition-colors inline-flex items-center gap-1"
+                      >
+                        <i className="ph-bold ph-eye text-[9px]"></i>
+                        <span>Revelar todos</span>
+                      </button>
+                    )}
+                  </>
+                )}
 
                 {filterChips.counts.players > 0 && (
                   <button

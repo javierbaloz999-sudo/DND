@@ -27,6 +27,7 @@ export default function VttScenesTab({
   onOpenResourcePreview = null,
   onGiveBlockItem = null,
   onSendReadAloud = null,
+  onUpdateBlockNotes = null,
   onPlaceCreature = null,
   mapPins = [],
   onPlaceResourcePin = null,
@@ -46,6 +47,8 @@ export default function VttScenesTab({
   const [search, setSearch] = useState('');
   const [showAllMapsFallback, setShowAllMapsFallback] = useState(false);
   const [openMerchantId, setOpenMerchantId] = useState(null);
+  const [editingNotesBlockId, setEditingNotesBlockId] = useState(null);
+  const [notesDraft, setNotesDraft] = useState('');
   const [recurringOpen, setRecurringOpen] = useState(true);
   const [activeSubTabByBlock, setActiveSubTabByBlock] = useState({});
   const [mapThumbs, setMapThumbs] = useState({});
@@ -463,6 +466,7 @@ export default function VttScenesTab({
                       (block.readAloud || '').trim()
                       || (block.connectedSceneIds || []).length > 0
                       || (block.notes || '').trim()
+                      || onUpdateBlockNotes
                     );
                     const hazardAndCombatCount = blockHazards.length + blockMonsters.length;
                     const blockContainers = Array.isArray(block.containers) ? block.containers : [];
@@ -1099,14 +1103,76 @@ export default function VttScenesTab({
                               </div>
                             )}
 
-                            {(block.notes || '').trim() && (
+                            {editingNotesBlockId === block.id ? (
+                              <div className="p-2 rounded-lg bg-[#22160c] border border-[#d4a84b]/60 space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[8.5px] uppercase font-bold text-[#f2c96d]">
+                                    Editando notas (Solo DM)
+                                  </span>
+                                </div>
+                                <textarea
+                                  value={notesDraft}
+                                  onChange={e => setNotesDraft(e.target.value)}
+                                  rows={4}
+                                  autoFocus
+                                  placeholder="Anota decisiones, nombres improvisados, secretos..."
+                                  className="w-full bg-[#140d07] border border-[#8b6914]/45 rounded-md p-1.5 text-[10.5px] text-[#f2e0b6] placeholder-[#8b6914] focus:outline-none focus:border-[#d4a84b] resize-y leading-snug"
+                                />
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingNotesBlockId(null)}
+                                    className="px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] text-[#c9a96e] text-[9.5px] font-bold"
+                                  >
+                                    Cancelar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onUpdateBlockNotes?.(block.id, notesDraft);
+                                      setEditingNotesBlockId(null);
+                                    }}
+                                    className="px-2.5 py-0.5 rounded bg-[#1a5c2a] hover:bg-[#237a38] text-white text-[9.5px] font-bold"
+                                  >
+                                    Guardar
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (block.notes || '').trim() ? (
                               <div className="p-2 rounded-lg bg-[#22160c]/85 border border-[#8b6914]/30 text-[10.5px] text-[#e2cfa9] whitespace-pre-wrap">
-                                <div className="text-[8.5px] uppercase font-bold text-[#d4a84b] mb-0.5">
-                                  Notas (Solo DM)
+                                <div className="flex items-center justify-between gap-1 mb-0.5">
+                                  <span className="text-[8.5px] uppercase font-bold text-[#d4a84b]">
+                                    Notas (Solo DM)
+                                  </span>
+                                  {onUpdateBlockNotes && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setNotesDraft(block.notes || '');
+                                        setEditingNotesBlockId(block.id);
+                                      }}
+                                      className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#3d2512] hover:bg-[#5c3317] text-[#f2d08b] inline-flex items-center gap-0.5"
+                                    >
+                                      <i className="ph-bold ph-pencil-simple text-[9px]"></i>
+                                      <span>Editar</span>
+                                    </button>
+                                  )}
                                 </div>
                                 {block.notes}
                               </div>
-                            )}
+                            ) : onUpdateBlockNotes ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNotesDraft('');
+                                  setEditingNotesBlockId(block.id);
+                                }}
+                                className="w-full py-1.5 px-2 rounded-lg border border-dashed border-[#8b6914]/45 hover:border-[#d4a84b] bg-[#22160c]/50 hover:bg-[#2a1c10] text-[10px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] transition-colors inline-flex items-center justify-center gap-1"
+                              >
+                                <i className="ph-bold ph-note-pencil text-xs"></i>
+                                <span>+ Añadir nota en vivo (Solo DM)</span>
+                              </button>
+                            ) : null}
                           </div>
                         )}
                       </div>

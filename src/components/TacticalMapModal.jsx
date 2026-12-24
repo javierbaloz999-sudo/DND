@@ -8,6 +8,7 @@ import {
   measureWaypointPathWithTerrain,
   isPointInSpellArea,
   checkPathAgainstWalls,
+  clampPointToFirstWall,
   findPathAroundWalls,
   formatScaleLabel,
   fitRectToBounds,
@@ -28,8 +29,12 @@ import {
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import MapEditorModal from './modules/MapEditorModal.jsx';
 import VttViewBoundsOverlay, { computeDefaultBoundsAroundPlayers, clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
+import VttTokenActionMenu from './vtt/VttTokenActionMenu.jsx';
 import { getLocalImage, saveLocalImage, storeOriginalImageFile, compressDataUrlForShare } from '../utils/moduleImageStore.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
+import SpellTargetModal from './SpellTargetModal.jsx';
+import WeaponAttackModal from './WeaponAttackModal.jsx';
+import { parseWeaponRangeFt, parseCreatureSpeedFt } from '../utils/vttWeaponAttack.js';
 import HealthOrb from './HealthOrb.jsx';
 import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
 import TokenAvatar from './TokenAvatar.jsx';
@@ -52,6 +57,7 @@ import { CONDITIONS, CONDITION_ICONS, PROF_BONUS } from '../constants/index.js';
 import { rollDice } from '../utils/dice.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
+import VttInitiativeBar from './vtt/VttInitiativeBar.jsx';
 import VttOnMapTab from './vtt/VttOnMapTab.jsx';
 import VttTokensTab from './vtt/VttTokensTab.jsx';
 import VttScenesTab from './vtt/VttScenesTab.jsx';
@@ -389,6 +395,8 @@ export default function TacticalMapModal({
   onClose,
   partyTreasury = null,
   onOpenTreasury = null,
+  onOpenDmScreen = null,
+  onOpenAoeModal = null,
   onGiveItemToPlayer = null,
   onAddPartyItem = null,
   onSpendPartyCoins = null,
@@ -1171,6 +1179,15 @@ export default function TacticalMapModal({
         walls,
         showWallsToPlayers,
         viewBounds: explorationCfg.enabled ? activeViewBounds : null,
+        visionConfig: explorationCfg.enabled
+          ? {
+              dynamic: explorationCfg.dynamicVision,
+              lighting: explorationCfg.lighting,
+              radiusCells: explorationCfg.radiusCells,
+              torches: explorationCfg.torches,
+              resetNonce: explorationCfg.resetNonce,
+            }
+          : null,
       });
       if (res && res.ok === false) {
         setPublishError(res.error || 'No se pudo proyectar el mapa.');
@@ -1226,6 +1243,15 @@ export default function TacticalMapModal({
         walls: targetWalls,
         showWallsToPlayers,
         viewBounds: targetViewBounds,
+        visionConfig: targetExpl?.enabled
+          ? {
+              dynamic: targetExpl.dynamicVision !== false,
+              lighting: targetExpl.lighting === 'dark' ? 'dark' : 'bright',
+              radiusCells: Number(targetExpl.radiusCells) || 6,
+              torches: targetExpl.torches && typeof targetExpl.torches === 'object' ? targetExpl.torches : {},
+              resetNonce: Number(targetExpl.resetNonce) || 0,
+            }
+          : null,
       });
       if (res && res.ok === false) {
         setPublishError(res.error || 'No se pudo proyectar el mapa.');
@@ -1381,6 +1407,15 @@ export default function TacticalMapModal({
             walls: targetWalls,
             showWallsToPlayers,
             viewBounds: targetViewBounds,
+            visionConfig: targetExpl?.enabled
+              ? {
+                  dynamic: targetExpl.dynamicVision !== false,
+                  lighting: targetExpl.lighting === 'dark' ? 'dark' : 'bright',
+                  radiusCells: Number(targetExpl.radiusCells) || 6,
+                  torches: targetExpl.torches && typeof targetExpl.torches === 'object' ? targetExpl.torches : {},
+                  resetNonce: Number(targetExpl.resetNonce) || 0,
+                }
+              : null,
           });
         }
       } catch (err) {
@@ -1464,6 +1499,13 @@ export default function TacticalMapModal({
   const [ruler, setRuler] = useState(null); // { kind, p1, p2 }
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
   const [combatDrawerId, setCombatDrawerId] = useState(null);
+  const [actionMenuCreatureId, setActionMenuCreatureId] = useState(null);
+  const [placingCreatureId, setPlacingCreatureId] = useState(null);
+  const [pendingSpellAoe, setPendingSpellAoe] = useState(null); // { spellName, areaKind, sizeFt, areaLabel, saveAbility, dc, dice, damageType }
+  const [pendingSpellTarget, setPendingSpellTarget] = useState(null); // { spellName, mode, maxTargets, repeatable, autoHit, ignoreWalls, ..., casterPos, selections }
+  const [spellTargetModalConfig, setSpellTargetModalConfig] = useState(null);
+  const [pendingWeaponAttack, setPendingWeaponAttack] = useState(null); // { attackerId, weapon, rangeInfo, speedFt, attackerPos, hoveredTargetId, proposedApproach }
+  const [weaponAttackModalState, setWeaponAttackModalState] = useState(null);
   const [drawerTab, setDrawerTab] = useState('combate');
   const [drawerHpInput, setDrawerHpInput] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -1558,22 +1600,40 @@ export default function TacticalMapModal({
     handleTogglePlayersMap(primaryMap);
   }, [handleTogglePlayersMap]);
 
+  const pendingBlockPlaceRef = useRef(null);
+  const placeCreatureGroupRef = useRef(null);
+
   const handleLaunchFullSceneBlock = useCallback((block, primaryMap) => {
     if (!block) return;
     setSelectedSceneBlockId(block.id);
-    if (primaryMap) {
-      setSelectedMapId(primaryMap.id);
-    }
     if (block.mood) {
       window.dispatchEvent(new CustomEvent('dnd-activate-music-mood', { detail: { moodId: block.mood } }));
     }
-    const unplacedBlockCreatureIds = (block.creatureIds || []).filter(cid => !placementsRef.current?.[cid]);
-    if (unplacedBlockCreatureIds.length > 0) {
-      setTimeout(() => {
-        placeCreatureGroup(unplacedBlockCreatureIds);
-      }, 120);
+    const blockIds = Array.isArray(block.creatureIds) ? block.creatureIds : [];
+    const targetMapId = primaryMap?.id || activeMap?.id || null;
+    if (primaryMap && primaryMap.id !== activeMap?.id) {
+      if (blockIds.length > 0) {
+        pendingBlockPlaceRef.current = { mapId: primaryMap.id, creatureIds: blockIds };
+      }
+      setSelectedMapId(primaryMap.id);
+    } else if (blockIds.length > 0 && targetMapId) {
+      const unplaced = blockIds.filter(cid => !placementsRef.current?.[cid]);
+      if (unplaced.length > 0) {
+        placeCreatureGroupRef.current?.(unplaced);
+      }
     }
-  }, []);
+  }, [activeMap?.id]);
+
+  // Execute deferred block token placement once the destination map has finished switching
+  useEffect(() => {
+    const pending = pendingBlockPlaceRef.current;
+    if (!pending || !activeMap?.id || pending.mapId !== activeMap.id) return;
+    pendingBlockPlaceRef.current = null;
+    const unplaced = (pending.creatureIds || []).filter(cid => !placementsRef.current?.[cid]);
+    if (unplaced.length > 0) {
+      placeCreatureGroupRef.current?.(unplaced);
+    }
+  }, [activeMap?.id]);
 
   const handleSendBlockReadAloud = useCallback((block) => {
     if (!onSendLogEntry || !(block?.readAloud || '').trim()) return;
@@ -1659,6 +1719,41 @@ export default function TacticalMapModal({
       // ignore storage errors
     }
   }, [activeModuleSnap?.id, selectedModuleSession?.id, activeSceneBlock?.id]);
+
+  // Edit scene block DM notes live from inside VttScenesTab without leaving the VTT
+  const handleUpdateBlockNotes = useCallback((blockId, nextNotes) => {
+    if (!blockId || !activeModuleSnap?.id || !selectedModuleSession?.id) return;
+    try {
+      const raw = localStorage.getItem(MODULES_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      const isArr = Array.isArray(parsed);
+      const list = isArr ? parsed : (parsed?.modules || []);
+      let changed = false;
+      const nextList = list.map(mod => {
+        if (mod?.id !== activeModuleSnap.id) return mod;
+        return {
+          ...mod,
+          sessions: (mod.sessions || []).map(ses => {
+            if (ses?.id !== selectedModuleSession.id) return ses;
+            return {
+              ...ses,
+              scenes: (ses.scenes || []).map(sc => {
+                if (sc?.id !== blockId) return sc;
+                changed = true;
+                return { ...sc, notes: String(nextNotes ?? '') };
+              }),
+            };
+          }),
+        };
+      });
+      if (!changed) return;
+      localStorage.setItem(MODULES_STORAGE_KEY, JSON.stringify(isArr ? nextList : { ...parsed, modules: nextList }));
+      window.dispatchEvent(new Event('dnd-modules-updated'));
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeModuleSnap?.id, selectedModuleSession?.id]);
 
   const visibleMaps = useMemo(() => {
     if (!selectedModuleSession) return allMaps;
@@ -1976,6 +2071,7 @@ export default function TacticalMapModal({
     }
     setRuler(null);
     setDraggingToken(null);
+    setActionMenuCreatureId(null);
     const sessionCam = activeMap?.id ? sessionCameraRef.current[activeMap.id] : null;
     const savedView = activeMap?.id ? loadBoardViewsStore()[activeMap.id] : null;
     if (sessionCam) {
@@ -2329,12 +2425,118 @@ export default function TacticalMapModal({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  // Listen for "Castear" from any AoE SpellCard inside the combat drawer
+  const combatDrawerIdRef = useRef(null);
+  combatDrawerIdRef.current = combatDrawerId;
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
+  const creaturesRef = useRef(creatures);
+  creaturesRef.current = creatures;
+  const activeMapIdRef = useRef(activeMap?.id || null);
+  activeMapIdRef.current = activeMap?.id || null;
+  useEffect(() => {
+    const onCastSpellAoe = (e) => {
+      const detail = e?.detail;
+      if (!detail?.areaKind || !detail?.sizeFt) return;
+      if (!isVisibleRef.current || !activeMapIdRef.current) return;
+      detail.handled = true;
+      const cid = detail.casterId || combatDrawerIdRef.current || null;
+      const casterPos = cid ? placementsRef.current?.[cid] : null;
+      const casterPt = casterPos ? { x: casterPos.x, y: casterPos.y } : null;
+      const isSelfOrDirectional = detail.rangeFt === 0 || detail.areaKind === 'cone' || detail.areaKind === 'ray';
+      const origin = isSelfOrDirectional && casterPt ? casterPt : null;
+      setPendingSpellAoe({ ...detail, casterPos: casterPt, origin });
+      setPendingSpellTarget(null);
+      setTool(detail.areaKind);
+      setRuler(null);
+      setCombatDrawerId(null);
+      setOpenFlyout(null);
+    };
+    const onCastSpellTarget = (e) => {
+      const detail = e?.detail;
+      if (!detail?.spellName) return;
+      if (!isVisibleRef.current || !activeMapIdRef.current) return;
+      detail.handled = true;
+      const cid = detail.casterId || combatDrawerIdRef.current || null;
+      const casterPos = cid ? placementsRef.current?.[cid] : null;
+      const casterPt = casterPos ? { x: casterPos.x, y: casterPos.y } : null;
+      if (detail.mode === 'self') {
+        detail.onConfirmCast?.();
+        const casterObj = cid ? creaturesRef.current?.find(c => c.id === cid) : null;
+        if (casterObj) {
+          setSpellTargetModalConfig({
+            ...detail,
+            targets: [{ creature: casterObj, count: 1 }],
+          });
+        }
+        return;
+      }
+      setPendingSpellTarget({ ...detail, casterPos: casterPt, selections: {} });
+      setPendingSpellAoe(null);
+      setRuler(null);
+      setTool('move');
+      setCombatDrawerId(null);
+      setOpenFlyout(null);
+    };
+    const onAttackWeaponTarget = (e) => {
+      const detail = e?.detail;
+      if (!detail?.attackerId || !detail?.weapon) return;
+      if (!isVisibleRef.current || !activeMapIdRef.current) return;
+      const attackerObj = creaturesRef.current?.find(c => c.id === detail.attackerId);
+      const attackerEntry = placementsRef.current?.[detail.attackerId];
+      if (!attackerObj || !attackerEntry) return;
+      detail.handled = true;
+      setPendingWeaponAttack({
+        attackerId: detail.attackerId,
+        weapon: detail.weapon,
+        rangeInfo: parseWeaponRangeFt(detail.weapon),
+        speedFt: parseCreatureSpeedFt(attackerObj),
+        attackerPos: { x: attackerEntry.x, y: attackerEntry.y, size: attackerEntry.size || 1 },
+        hoveredTargetId: null,
+        proposedApproach: null,
+      });
+      setPendingSpellAoe(null);
+      setPendingSpellTarget(null);
+      setActionMenuCreatureId(null);
+      setRuler(null);
+      setTool('move');
+      setCombatDrawerId(null);
+      setOpenFlyout(null);
+    };
+    const onClearSpellAoe = () => {
+      setRuler(null);
+      setPendingSpellAoe(null);
+      setPendingSpellTarget(null);
+      setPendingWeaponAttack(null);
+    };
+    window.addEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
+    window.addEventListener('dnd-cast-spell-target', onCastSpellTarget);
+    window.addEventListener('dnd-attack-weapon-target', onAttackWeaponTarget);
+    window.addEventListener('dnd-clear-spell-aoe', onClearSpellAoe);
+    return () => {
+      window.removeEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
+      window.removeEventListener('dnd-cast-spell-target', onCastSpellTarget);
+      window.removeEventListener('dnd-attack-weapon-target', onAttackWeaponTarget);
+      window.removeEventListener('dnd-clear-spell-aoe', onClearSpellAoe);
+    };
+  }, []);
+
   // Keyboard Escape: close context menu -> close open menu/flyout -> exit active tool -> clear multi-selection -> close combat drawer -> return to combat
   useEffect(() => {
     if (!isVisible) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        if (contextMenu) {
+        if (pendingWeaponAttack) {
+          setPendingWeaponAttack(null);
+        } else if (pendingSpellTarget) {
+          setPendingSpellTarget(null);
+        } else if (pendingSpellAoe) {
+          setPendingSpellAoe(null);
+          setRuler(null);
+          setTool('move');
+        } else if (placingCreatureId) {
+          setPlacingCreatureId(null);
+        } else if (contextMenu) {
           setContextMenu(null);
         } else if (draftWall) {
           setDraftWall(null);
@@ -2357,7 +2559,7 @@ export default function TacticalMapModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVisible, onClose, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
+  }, [isVisible, onClose, pendingWeaponAttack, pendingSpellTarget, pendingSpellAoe, placingCreatureId, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -2810,6 +3012,8 @@ export default function TacticalMapModal({
     setSelectedCreatureId(creatureIds[0]);
   }, [snapEnabled, cfg.grid, refW, refH, updatePlacements, creatures, combatActions]);
 
+  placeCreatureGroupRef.current = placeCreatureGroup;
+
   // Place all creatures currently in the encounter in a clean formation
   const placeAllEncounter = useCallback(() => {
     const inCombat = creatures.filter(c => c.inCombat !== false);
@@ -3010,6 +3214,9 @@ export default function TacticalMapModal({
       keys.forEach(k => { next[k] = { ...(next[k] || {}), fog: true }; });
       return next;
     }, { syncNow: true });
+    if (explorationCfg.enabled) {
+      updateExplorationCfg({ resetNonce: Date.now() });
+    }
   };
 
   const handleRevealAllFog = () => {
@@ -3026,22 +3233,24 @@ export default function TacticalMapModal({
     }, { syncNow: true });
   };
 
-  // Progressive Exploration (BG3-style optional per-map fog auto-reveal with LOS + per-PJ darkvision)
+  // Progressive Exploration (BG3-style optional per-map fog with LOS + per-PJ dynamic vision & memory penumbra)
   const explorationCfg = useMemo(() => {
     const raw = activeMap?.id ? explorationStore[activeMap.id] : null;
     return {
       enabled: Boolean(raw?.enabled),
+      dynamicVision: raw?.dynamicVision !== false, // default true: per-PJ live vision + memory penumbra
       radiusCells: Number(raw?.radiusCells) || 6,
       lighting: raw?.lighting === 'dark' ? 'dark' : 'bright',
       torches: raw?.torches && typeof raw.torches === 'object' ? raw.torches : {},
       viewBounds: raw?.viewBounds ? clampViewBounds(raw.viewBounds) : null,
+      resetNonce: Number(raw?.resetNonce) || 0,
     };
   }, [explorationStore, activeMap?.id]);
 
   const updateExplorationCfg = useCallback((patch) => {
     if (!activeMap?.id) return;
     setExplorationStore(prev => {
-      const cur = prev[activeMap.id] || { enabled: false, radiusCells: 6, lighting: 'bright', torches: {} };
+      const cur = prev[activeMap.id] || { enabled: false, dynamicVision: true, radiusCells: 6, lighting: 'bright', torches: {}, resetNonce: 0 };
       const next = { ...prev, [activeMap.id]: { ...cur, ...patch } };
       try {
         localStorage.setItem('dndTracker_TacticalExploration', JSON.stringify(next));
@@ -3051,6 +3260,25 @@ export default function TacticalMapModal({
       return next;
     });
   }, [activeMap?.id]);
+
+  // Sync visionConfig live to Firestore whenever exploration settings change on the projected map
+  const lastVisionSyncSigRef = useRef('');
+  useEffect(() => {
+    if (!isThisMapLive || !onSetBoardSettings) return;
+    const payload = explorationCfg.enabled
+      ? {
+          dynamic: explorationCfg.dynamicVision,
+          lighting: explorationCfg.lighting,
+          radiusCells: explorationCfg.radiusCells,
+          torches: explorationCfg.torches,
+          resetNonce: explorationCfg.resetNonce,
+        }
+      : null;
+    const sig = `${activeMap?.id}::${JSON.stringify(payload)}`;
+    if (sig === lastVisionSyncSigRef.current) return;
+    lastVisionSyncSigRef.current = sig;
+    onSetBoardSettings({ visionConfig: payload });
+  }, [isThisMapLive, onSetBoardSettings, activeMap?.id, explorationCfg]);
 
   const activeViewBounds = useMemo(() => {
     if (!explorationCfg.enabled) return null;
@@ -3125,11 +3353,13 @@ export default function TacticalMapModal({
       })
       .filter(Boolean);
     const visibleSet = new Set();
-    const curWalls = wallsRef.current || [];
-    for (const { creature, pos } of pjEntries) {
-      const rad = computeCreatureVisionCells(creature, explorationCfg, cfg.grid);
-      const vis = computeVisibleCellKeys(pos, rad, cfg.grid, refW, refH, curWalls);
-      vis.forEach(k => visibleSet.add(k));
+    if (!explorationCfg.dynamicVision) {
+      const curWalls = wallsRef.current || [];
+      for (const { creature, pos } of pjEntries) {
+        const rad = computeCreatureVisionCells(creature, explorationCfg, cfg.grid);
+        const vis = computeVisibleCellKeys(pos, rad, cfg.grid, refW, refH, curWalls);
+        vis.forEach(k => visibleSet.add(k));
+      }
     }
     updateCellLayers(cur => {
       const next = { ...cur };
@@ -3147,27 +3377,29 @@ export default function TacticalMapModal({
       }
       return next;
     }, { syncNow: true });
-    if (!explorationCfg.enabled) {
-      const nextBounds = explorationCfg.viewBounds || computeDefaultBoundsAroundPlayers(pjEntries.map(e => e.pos));
-      updateExplorationCfg({ enabled: true, viewBounds: nextBounds });
-      syncViewBoundsLive(nextBounds);
-    } else if (!explorationCfg.viewBounds) {
-      const nextBounds = computeDefaultBoundsAroundPlayers(pjEntries.map(e => e.pos));
-      updateExplorationCfg({ viewBounds: nextBounds });
+    const nextBounds = explorationCfg.viewBounds || computeDefaultBoundsAroundPlayers(pjEntries.map(e => e.pos));
+    updateExplorationCfg({
+      enabled: true,
+      resetNonce: Date.now(),
+      ...(explorationCfg.viewBounds ? {} : { viewBounds: nextBounds }),
+    });
+    if (!explorationCfg.enabled || !explorationCfg.viewBounds) {
       syncViewBoundsLive(nextBounds);
     }
     setPortalToast(
-      pjEntries.length > 0
-        ? `Exploración activa: mapa cubierto y visión revelada para ${pjEntries.length} PJ${pjEntries.length > 1 ? 's' : ''}`
-        : 'Mapa cubierto · Coloca PJs para revelar su visión al moverse'
+      explorationCfg.dynamicVision
+        ? 'Visión dinámica activa: cada PJ solo ve su propio radio y deja penumbra de memoria al alejarse'
+        : pjEntries.length > 0
+          ? `Exploración activa: mapa cubierto y visión revelada para ${pjEntries.length} PJ${pjEntries.length > 1 ? 's' : ''}`
+          : 'Mapa cubierto · Coloca PJs para revelar su visión al moverse'
     );
     setTimeout(() => setPortalToast(''), 3200);
-  }, [cfg.grid, activeMap?.id, refW, refH, playerCreatures, explorationCfg, pushDmUndo, updateCellLayers, updateExplorationCfg]);
+  }, [cfg.grid, activeMap?.id, refW, refH, playerCreatures, explorationCfg, pushDmUndo, updateCellLayers, updateExplorationCfg, syncViewBoundsLive]);
 
-  // Auto-reveal fog permanently around PJs whenever they move, open a door, or toggle torch/lighting (BG3-style)
+  // Auto-reveal fog permanently around PJs ONLY in persistent mode (when dynamicVision is OFF)
   const lastExplorationSigRef = useRef('');
   useEffect(() => {
-    if (!explorationCfg.enabled || !activeMap?.id || cfg.grid.type === 'none') {
+    if (!explorationCfg.enabled || explorationCfg.dynamicVision || !activeMap?.id || cfg.grid.type === 'none') {
       lastExplorationSigRef.current = '';
       return;
     }
@@ -3220,13 +3452,44 @@ export default function TacticalMapModal({
     }, { syncNow: true });
   }, [explorationCfg, activeMap?.id, cfg.grid, refW, refH, playerCreatures, placements, walls, updateCellLayers]);
 
+  // DM Vista PJ: individual dynamic vision & per-PJ memory penumbra for the simulated player
+  const previewExploredRef = useRef(new Map());
+  const previewSimPlayerId = playerPreview ? (previewPlayerId || playerCreatures[0]?.id || null) : null;
+  const { previewLiveVisibleCells, previewExploredCells } = useMemo(() => {
+    if (!playerPreview || !explorationCfg.enabled || !explorationCfg.dynamicVision || cfg.grid.type === 'none' || !previewSimPlayerId) {
+      return { previewLiveVisibleCells: null, previewExploredCells: null };
+    }
+    const vis = new Set();
+    const sources = creatures.filter(c => {
+      const pos = placements[c.id];
+      if (!pos) return false;
+      return c.id === previewSimPlayerId || pos.controlledBy === previewSimPlayerId;
+    });
+    for (const c of sources) {
+      const pos = placements[c.id];
+      const rad = computeCreatureVisionCells(c, explorationCfg, cfg.grid);
+      const cells = computeVisibleCellKeys(pos, rad, cfg.grid, refW, refH, walls);
+      cells.forEach(k => vis.add(k));
+    }
+    const memKey = `${activeMap?.id || ''}::${previewSimPlayerId}::${explorationCfg.resetNonce || 0}`;
+    let memSet = previewExploredRef.current.get(memKey);
+    if (!memSet) {
+      memSet = new Set();
+      previewExploredRef.current.set(memKey, memSet);
+    }
+    vis.forEach(k => memSet.add(k));
+    return { previewLiveVisibleCells: vis, previewExploredCells: new Set(memSet) };
+  }, [playerPreview, explorationCfg, cfg.grid, previewSimPlayerId, creatures, placements, refW, refH, walls, activeMap?.id]);
+
   const handleCenterOnToken = useCallback((creatureId) => {
     const entry = placementsRef.current?.[creatureId];
     if (!entry) return;
-    const targetX = (0.5 - entry.x) * fittedBox.width * zoom;
-    const targetY = (0.5 - entry.y) * fittedBox.height * zoom;
-    setPan({ x: Math.round(targetX), y: Math.round(targetY) });
-  }, [fittedBox.width, fittedBox.height, zoom]);
+    const rawPan = {
+      x: Math.round((0.5 - entry.x) * fittedBox.width * zoom),
+      y: Math.round((0.5 - entry.y) * fittedBox.height * zoom),
+    };
+    setPan(mapLocked ? clampLockedPan(rawPan, zoom) : rawPan);
+  }, [fittedBox.width, fittedBox.height, zoom, mapLocked, clampLockedPan]);
 
   const handleCenterOnParty = useCallback(() => {
     const pjs = playerCreatures
@@ -3253,6 +3516,39 @@ export default function TacticalMapModal({
     e.stopPropagation();
     // Right-click while dragging drops a waypoint (handled in pointerDown); never open menu
     if (draggingToken) return;
+    if (placingCreatureId) {
+      setPlacingCreatureId(null);
+      return;
+    }
+    if (pendingWeaponAttack) {
+      setPendingWeaponAttack(null);
+      return;
+    }
+    if (pendingSpellTarget) {
+      if (forcedCreatureId && (pendingSpellTarget.selections?.[forcedCreatureId] || 0) > 0) {
+        setPendingSpellTarget(prev => {
+          if (!prev) return null;
+          const nextSel = { ...(prev.selections || {}) };
+          const nextCount = (nextSel[forcedCreatureId] || 0) - 1;
+          if (nextCount <= 0) delete nextSel[forcedCreatureId];
+          else nextSel[forcedCreatureId] = nextCount;
+          return { ...prev, selections: nextSel };
+        });
+        return;
+      }
+      setPendingSpellTarget(null);
+      return;
+    }
+    if (pendingSpellAoe) {
+      setPendingSpellAoe(null);
+      setRuler(null);
+      setTool('move');
+      return;
+    }
+    if (ruler && !forcedCreatureId) {
+      setRuler(null);
+      return;
+    }
     // Right-click while any non-default tool is active: if mid-wall chain cut chain, else return to Move mode!
     if (tool !== 'move') {
       if (draftWall) {
@@ -3313,7 +3609,139 @@ export default function TacticalMapModal({
 
   const handleViewportPointerDown = (e) => {
     if (contextMenu) setContextMenu(null);
+    if (actionMenuCreatureId) setActionMenuCreatureId(null);
     if (openFlyout) setOpenFlyout(null);
+    // Fixed-size spell AoE placement (no manual resize — exact spell dimensions)
+    if (pendingSpellAoe && activeMap) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 2) {
+        setPendingSpellAoe(null);
+        setRuler(null);
+        setTool('move');
+        return;
+      }
+      if (e.button === 0) {
+        const p = clientToNorm(e.clientX, e.clientY);
+        if (!p) return;
+        const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
+        const cellPx = cfg.grid?.type === 'hex-flat'
+          ? (refW / cols / 1.5) * Math.sqrt(3)
+          : refW / cols;
+        const scaleFt = cfg.grid?.scaleUnit === 'm'
+          ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+          : (Number(cfg.grid?.scaleValue) || 5);
+        const radiusPx = Math.max(10, (pendingSpellAoe.sizeFt / scaleFt) * cellPx);
+        const isDirectional = pendingSpellAoe.areaKind === 'cone' || pendingSpellAoe.areaKind === 'ray';
+
+        // Constrain non-self spell origin by exact grid measureMapDistance (rangeFt) + solid wall LOS from caster
+        const constrainTarget = (rawPt) => {
+          if (pendingSpellAoe.rangeFt === 0 && pendingSpellAoe.casterPos) {
+            return pendingSpellAoe.casterPos;
+          }
+          if (!pendingSpellAoe.casterPos) return rawPt;
+          let pt = rawPt;
+          if (pendingSpellAoe.rangeFt != null && pendingSpellAoe.rangeFt > 0) {
+            const maxCells = pendingSpellAoe.rangeFt / scaleFt;
+            const curDist = measureMapDistance(pendingSpellAoe.casterPos, pt, cfg.grid, refW, refH);
+            if (curDist.cells > maxCells) {
+              // Binary search along caster -> pt for exact furthest point within maxCells on square/hex grids
+              let lo = 0;
+              let hi = 1;
+              for (let iter = 0; iter < 12; iter += 1) {
+                const mid = (lo + hi) / 2;
+                const cand = {
+                  x: pendingSpellAoe.casterPos.x + (pt.x - pendingSpellAoe.casterPos.x) * mid,
+                  y: pendingSpellAoe.casterPos.y + (pt.y - pendingSpellAoe.casterPos.y) * mid,
+                };
+                if (measureMapDistance(pendingSpellAoe.casterPos, cand, cfg.grid, refW, refH).cells <= maxCells) {
+                  lo = mid;
+                } else {
+                  hi = mid;
+                }
+              }
+              pt = {
+                x: pendingSpellAoe.casterPos.x + (pt.x - pendingSpellAoe.casterPos.x) * lo,
+                y: pendingSpellAoe.casterPos.y + (pt.y - pendingSpellAoe.casterPos.y) * lo,
+              };
+            }
+          }
+          const wallRes = clampPointToFirstWall(pendingSpellAoe.casterPos, pt, walls);
+          return wallRes.point;
+        };
+
+        if (isDirectional && !pendingSpellAoe.origin) {
+          // First click sets origin for cone/line when caster wasn't on the map
+          const constrainedOrigin = constrainTarget(p);
+          setPendingSpellAoe(prev => (prev ? { ...prev, origin: constrainedOrigin } : null));
+          setRuler({
+            kind: pendingSpellAoe.areaKind,
+            p1: constrainedOrigin,
+            p2: { x: constrainedOrigin.x + radiusPx / refW, y: constrainedOrigin.y },
+            spellMeta: pendingSpellAoe,
+          });
+          return;
+        }
+
+        const origin = isDirectional ? pendingSpellAoe.origin : constrainTarget(p);
+        let p2 = { x: origin.x + radiusPx / refW, y: origin.y };
+        if (isDirectional) {
+          const dx = (p.x - origin.x) * refW;
+          const dy = (p.y - origin.y) * refH;
+          const ang = Math.hypot(dx, dy) > 2 ? Math.atan2(dy, dx) : 0;
+          p2 = {
+            x: origin.x + (Math.cos(ang) * radiusPx) / refW,
+            y: origin.y + (Math.sin(ang) * radiusPx) / refH,
+          };
+        }
+        const finalRuler = { kind: pendingSpellAoe.areaKind, p1: origin, p2, spellMeta: pendingSpellAoe };
+        setRuler(finalRuler);
+        // Spend spell slot + set concentration only upon confirming the cast on the map
+        pendingSpellAoe.onConfirmCast?.();
+        setPendingSpellAoe(null);
+        setTool('move');
+
+        // Auto-open Group Saves modal if 1 or more non-covered tokens are caught inside the spell area
+        if (onOpenAoeModal) {
+          const hitCreatures = placedCreatures.filter(c => {
+            const pos = placementsRef.current?.[c.id];
+            if (!pos) return false;
+            if (!isPointInSpellArea({ x: pos.x, y: pos.y }, finalRuler, cfg.grid, refW, refH)) return false;
+            // D&D 5e Total Cover: a solid wall / closed door between the spell's origin (p1) and target blocks the effect
+            if (checkPathAgainstWalls([finalRuler.p1, { x: pos.x, y: pos.y }], walls).blocked) return false;
+            return true;
+          });
+          if (hitCreatures.length > 0) {
+            onOpenAoeModal(hitCreatures, {
+              title: pendingSpellAoe.spellName,
+              ability: pendingSpellAoe.saveAbility || 'dex',
+              dc: pendingSpellAoe.dc || 14,
+              diceExpr: pendingSpellAoe.dice || '',
+              damageType: pendingSpellAoe.damageType || '',
+            });
+          }
+        }
+        return;
+      }
+    }
+    // Click-to-place mode for an unplaced token
+    if (placingCreatureId && activeMap) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 2) {
+        setPlacingCreatureId(null);
+        return;
+      }
+      if (e.button === 0) {
+        const p = clientToNorm(e.clientX, e.clientY);
+        if (p) {
+          placeCreature(placingCreatureId, p);
+          setSelectedCreatureId(placingCreatureId);
+          setPlacingCreatureId(null);
+        }
+        return;
+      }
+    }
     // Drawing a Skill Check Zone (circle, rect, freehand)
     if (drawingCheckZone && e.button === 0 && activeMap) {
       e.preventDefault();
@@ -3468,6 +3896,73 @@ export default function TacticalMapModal({
   };
 
   const handleViewportPointerMove = (e) => {
+    // Live fixed-size spell AoE hover preview (no resize — exact spell dimensions)
+    if (pendingSpellAoe && activeMap) {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (p) {
+        const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
+        const cellPx = cfg.grid?.type === 'hex-flat'
+          ? (refW / cols / 1.5) * Math.sqrt(3)
+          : refW / cols;
+        const scaleFt = cfg.grid?.scaleUnit === 'm'
+          ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+          : (Number(cfg.grid?.scaleValue) || 5);
+        const radiusPx = Math.max(10, (pendingSpellAoe.sizeFt / scaleFt) * cellPx);
+        const isDirectional = pendingSpellAoe.areaKind === 'cone' || pendingSpellAoe.areaKind === 'ray';
+        if (isDirectional && pendingSpellAoe.origin) {
+          const origin = pendingSpellAoe.origin;
+          const dx = (p.x - origin.x) * refW;
+          const dy = (p.y - origin.y) * refH;
+          const ang = Math.hypot(dx, dy) > 2 ? Math.atan2(dy, dx) : 0;
+          setRuler({
+            kind: pendingSpellAoe.areaKind,
+            p1: origin,
+            p2: {
+              x: origin.x + (Math.cos(ang) * radiusPx) / refW,
+              y: origin.y + (Math.sin(ang) * radiusPx) / refH,
+            },
+            spellMeta: pendingSpellAoe,
+          });
+        } else {
+          let targetPt = p;
+          if (pendingSpellAoe.rangeFt === 0 && pendingSpellAoe.casterPos) {
+            targetPt = pendingSpellAoe.casterPos;
+          } else if (pendingSpellAoe.casterPos) {
+            if (pendingSpellAoe.rangeFt != null && pendingSpellAoe.rangeFt > 0) {
+              const maxCells = pendingSpellAoe.rangeFt / scaleFt;
+              if (measureMapDistance(pendingSpellAoe.casterPos, targetPt, cfg.grid, refW, refH).cells > maxCells) {
+                let lo = 0;
+                let hi = 1;
+                for (let iter = 0; iter < 12; iter += 1) {
+                  const mid = (lo + hi) / 2;
+                  const cand = {
+                    x: pendingSpellAoe.casterPos.x + (targetPt.x - pendingSpellAoe.casterPos.x) * mid,
+                    y: pendingSpellAoe.casterPos.y + (targetPt.y - pendingSpellAoe.casterPos.y) * mid,
+                  };
+                  if (measureMapDistance(pendingSpellAoe.casterPos, cand, cfg.grid, refW, refH).cells <= maxCells) {
+                    lo = mid;
+                  } else {
+                    hi = mid;
+                  }
+                }
+                targetPt = {
+                  x: pendingSpellAoe.casterPos.x + (targetPt.x - pendingSpellAoe.casterPos.x) * lo,
+                  y: pendingSpellAoe.casterPos.y + (targetPt.y - pendingSpellAoe.casterPos.y) * lo,
+                };
+              }
+            }
+            targetPt = clampPointToFirstWall(pendingSpellAoe.casterPos, targetPt, walls).point;
+          }
+          setRuler({
+            kind: pendingSpellAoe.areaKind,
+            p1: targetPt,
+            p2: { x: targetPt.x + radiusPx / refW, y: targetPt.y },
+            spellMeta: pendingSpellAoe,
+          });
+        }
+      }
+      return;
+    }
     if (draftWall && isWallDrawTool) {
       const rawP = clientToNorm(e.clientX, e.clientY);
       if (rawP) {
@@ -3505,7 +4000,30 @@ export default function TacticalMapModal({
       setPan(mapLocked ? clampLockedPan(nextPan, zoom) : nextPan);
     } else if (d.kind === 'area') {
       const p = clientToNorm(e.clientX, e.clientY);
-      if (p) setRuler(prev => (prev ? { ...prev, p2: p } : null));
+      if (p) {
+        if (d.fixedRadiusPx) {
+          setRuler(prev => {
+            if (!prev) return null;
+            // For sphere/cube, dragging repositions the center while keeping exact spell size;
+            // for cone/line, dragging rotates the aim direction while keeping exact spell length.
+            if (d.fixedShape === 'circle' || d.fixedShape === 'cube') {
+              return { ...prev, p1: p, p2: { x: p.x + d.fixedRadiusPx / refW, y: p.y } };
+            }
+            const dx = (p.x - prev.p1.x) * refW;
+            const dy = (p.y - prev.p1.y) * refH;
+            const ang = Math.hypot(dx, dy) > 2 ? Math.atan2(dy, dx) : 0;
+            return {
+              ...prev,
+              p2: {
+                x: prev.p1.x + (Math.cos(ang) * d.fixedRadiusPx) / refW,
+                y: prev.p1.y + (Math.sin(ang) * d.fixedRadiusPx) / refH,
+              },
+            };
+          });
+        } else {
+          setRuler(prev => (prev ? { ...prev, p2: p } : null));
+        }
+      }
     } else if (d.kind === 'brush') {
       const p = clientToNorm(e.clientX, e.clientY);
       if (p) {
@@ -3533,8 +4051,8 @@ export default function TacticalMapModal({
           return { ...cur, [creatureId]: { ...entry, x: curX, y: curY } };
         }, { touchedIds: [creatureId] });
       } else {
-        // Clean single-click (no drag): open/switch Combat drawer to this creature
-        openCombatDrawer(creatureId);
+        // Clean single-click (no drag): toggle Expedition 33 floating action menu beside token
+        setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
       }
       setDraggingToken(null);
     }
@@ -3549,7 +4067,219 @@ export default function TacticalMapModal({
     panDragRef.current = null;
   };
 
+  const checkSpellTargetValidity = useCallback((creatureId, targetState) => {
+    if (!targetState) return { valid: true };
+    const pos = placements[creatureId];
+    if (!pos) return { valid: false, reason: 'No está en el mapa' };
+    if (targetState.casterPos) {
+      if (targetState.rangeFt != null && targetState.rangeFt > 0) {
+        const scaleFt = cfg.grid?.scaleUnit === 'm'
+          ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+          : (Number(cfg.grid?.scaleValue) || 5);
+        const maxCells = targetState.rangeFt / scaleFt;
+        const dist = measureMapDistance(targetState.casterPos, pos, cfg.grid, refW, refH);
+        if (dist.cells > maxCells + 0.15) {
+          return { valid: false, reason: `Fuera de alcance (máx. ${targetState.rangeLabel || `${targetState.rangeFt} ft`})` };
+        }
+      }
+      if (!targetState.ignoreWalls && walls.length > 0 && creatureId !== targetState.casterId) {
+        if (checkPathAgainstWalls([targetState.casterPos, pos], walls).blocked) {
+          return { valid: false, reason: 'Bloqueado por un muro' };
+        }
+      }
+    }
+    return { valid: true };
+  }, [placements, cfg.grid, refW, refH, walls]);
+
+  const confirmPendingSpellTarget = useCallback((targetState, finalSelections) => {
+    if (!targetState) return;
+    const list = creaturesRef.current || [];
+    const entries = Object.entries(finalSelections || {})
+      .filter(([, count]) => count > 0)
+      .map(([id, count]) => ({ creature: list.find(c => c.id === id), count }))
+      .filter(t => Boolean(t.creature));
+    if (entries.length === 0) return;
+
+    // Spend spell slot + set concentration upon confirming targets
+    targetState.onConfirmCast?.();
+    setPendingSpellTarget(null);
+
+    // Save-only spells (e.g. Sacred Flame, Bane, Hold Person) open AoeSaveModal directly
+    if (targetState.isSave && !targetState.isAttack && !targetState.isHealing && onOpenAoeModal) {
+      onOpenAoeModal(entries.map(t => t.creature), {
+        title: targetState.spellName,
+        ability: targetState.saveAbility || 'dex',
+        dc: targetState.dc || 14,
+        diceExpr: targetState.perHitDice || '',
+        damageType: targetState.damageType || '',
+      });
+      return;
+    }
+
+    setSpellTargetModalConfig({
+      ...targetState,
+      targets: entries,
+    });
+  }, [onOpenAoeModal]);
+
+  const computeWeaponApproachPlan = useCallback((targetId, attackState) => {
+    if (!attackState || !targetId || targetId === attackState.attackerId) return null;
+    const targetPos = placements[targetId];
+    const attackerPos = attackState.attackerPos;
+    if (!targetPos || !attackerPos) return null;
+
+    const scaleFt = cfg.grid?.scaleUnit === 'm'
+      ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+      : (Number(cfg.grid?.scaleValue) || 5);
+    const { normalFt, longFt } = attackState.rangeInfo;
+    const dist = measureMapDistance(attackerPos, targetPos, cfg.grid, refW, refH);
+    const distFt = dist.cells * scaleFt;
+    const blockedByWall = walls.length > 0 && checkPathAgainstWalls([attackerPos, targetPos], walls).blocked;
+
+    // Already within weapon range & clear LOS
+    if (distFt <= longFt + 0.5 && !blockedByWall) {
+      return {
+        inRange: true,
+        needsMove: false,
+        unreachable: false,
+        longRangeDisadvantage: distFt > normalFt + 0.5,
+        path: [attackerPos, targetPos],
+        dest: attackerPos,
+        moveFt: 0,
+        withinSpeed: true,
+      };
+    }
+
+    // Out of range or behind wall → BG3 Auto-Approach Path Proposal!
+    const attackerSize = attackerPos.size || 1;
+    const pathRes = findPathAroundWalls(
+      attackerPos,
+      targetPos,
+      cfg.grid,
+      refW,
+      refH,
+      cellLayers,
+      walls,
+      attackerSize
+    );
+    if (!pathRes.found || !Array.isArray(pathRes.path) || pathRes.path.length < 2) {
+      return { inRange: false, needsMove: true, unreachable: true };
+    }
+
+    // Find the earliest cell along path that is within normal weapon reach & has clear LOS to target
+    let stopIdx = pathRes.path.length - 2; // default: adjacent cell right before target
+    for (let i = 1; i < pathRes.path.length - 1; i++) {
+      const pt = pathRes.path[i];
+      const dToTargetFt = measureMapDistance(pt, targetPos, cfg.grid, refW, refH).cells * scaleFt;
+      if (dToTargetFt <= normalFt + 0.5) {
+        const wallBlocked = walls.length > 0 && checkPathAgainstWalls([pt, targetPos], walls).blocked;
+        if (!wallBlocked) {
+          stopIdx = i;
+          break;
+        }
+      }
+    }
+
+    const approachPath = pathRes.path.slice(0, stopIdx + 1);
+    const dest = approachPath[approachPath.length - 1];
+    const moveMeasure = measureWaypointPathWithTerrain(approachPath, cfg.grid, refW, refH, cellLayers, attackerSize);
+    const moveFt = Math.round((moveMeasure?.totalCells ?? (approachPath.length - 1)) * scaleFt);
+    const withinSpeed = moveFt <= (attackState.speedFt || 30);
+
+    return {
+      inRange: false,
+      needsMove: true,
+      unreachable: false,
+      longRangeDisadvantage: false,
+      path: approachPath,
+      dest,
+      moveFt,
+      withinSpeed,
+    };
+  }, [placements, cfg.grid, refW, refH, walls, cellLayers]);
+
   const handleTokenPointerDown = (e, creatureId) => {
+    if (pendingWeaponAttack) {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (creatureId === pendingWeaponAttack.attackerId) return;
+      const plan = computeWeaponApproachPlan(creatureId, pendingWeaponAttack);
+      if (!plan || plan.unreachable) {
+        setPortalToast('No hay ruta accesible hasta este objetivo');
+        setTimeout(() => setPortalToast(''), 2000);
+        return;
+      }
+      const attackerObj = (creaturesRef.current || []).find(c => c.id === pendingWeaponAttack.attackerId);
+      const targetObj = (creaturesRef.current || []).find(c => c.id === creatureId);
+      if (!attackerObj || !targetObj) return;
+
+      // If out of reach, execute the proposed BG3 approach move first!
+      if (plan.needsMove && plan.dest) {
+        const aid = pendingWeaponAttack.attackerId;
+        updatePlacements(cur => {
+          const curEntry = cur[aid];
+          if (!curEntry) return cur;
+          return { ...cur, [aid]: { ...curEntry, x: plan.dest.x, y: plan.dest.y } };
+        }, { touchedIds: [aid] });
+      }
+
+      setWeaponAttackModalState({
+        attacker: attackerObj,
+        target: targetObj,
+        weapon: pendingWeaponAttack.weapon,
+        longRangeDisadvantage: Boolean(plan.longRangeDisadvantage),
+        movedFt: plan.moveFt || 0,
+      });
+      setPendingWeaponAttack(null);
+      return;
+    }
+    if (pendingSpellTarget) {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const check = checkSpellTargetValidity(creatureId, pendingSpellTarget);
+      if (!check.valid) {
+        setPortalToast(check.reason || 'Objetivo no válido');
+        setTimeout(() => setPortalToast(''), 2000);
+        return;
+      }
+      const curSel = pendingSpellTarget.selections || {};
+      const maxT = Math.max(1, Number(pendingSpellTarget.maxTargets) || 1);
+
+      if (pendingSpellTarget.mode === 'single' || maxT === 1) {
+        confirmPendingSpellTarget(pendingSpellTarget, { [creatureId]: 1 });
+        return;
+      }
+
+      if (pendingSpellTarget.repeatable) {
+        const totalAssigned = Object.values(curSel).reduce((a, b) => a + b, 0);
+        if (totalAssigned >= maxT) return;
+        const nextSel = { ...curSel, [creatureId]: (curSel[creatureId] || 0) + 1 };
+        if (totalAssigned + 1 >= maxT) {
+          confirmPendingSpellTarget(pendingSpellTarget, nextSel);
+        } else {
+          setPendingSpellTarget(prev => (prev ? { ...prev, selections: nextSel } : null));
+        }
+        return;
+      }
+
+      // Multi-creature distinct selection (e.g. Bless up to 3 creatures)
+      const nextSel = { ...curSel };
+      if (nextSel[creatureId]) {
+        delete nextSel[creatureId];
+      } else {
+        const totalAssigned = Object.keys(curSel).length;
+        if (totalAssigned >= maxT) return;
+        nextSel[creatureId] = 1;
+        if (totalAssigned + 1 >= maxT) {
+          confirmPendingSpellTarget(pendingSpellTarget, nextSel);
+          return;
+        }
+      }
+      setPendingSpellTarget(prev => (prev ? { ...prev, selections: nextSel } : null));
+      return;
+    }
     if (isAreaTool || isBrushTool || isWallTool || isPingTool) return;
     if (spacePressed || e.altKey || (vttMode === 'design' && tool === 'pin') || Boolean(pickingSpawnForPin)) return;
     if (e.button !== 0) return;
@@ -3650,9 +4380,12 @@ export default function TacticalMapModal({
     return placedCreatures.filter(c => {
       const pos = placements[c.id];
       if (!pos) return false;
-      return isPointInSpellArea({ x: pos.x, y: pos.y }, ruler, cfg.grid, refW, refH);
+      if (!isPointInSpellArea({ x: pos.x, y: pos.y }, ruler, cfg.grid, refW, refH)) return false;
+      // Respect D&D 5e Total Cover from the spell's origin (p1)
+      if (checkPathAgainstWalls([ruler.p1, { x: pos.x, y: pos.y }], walls).blocked) return false;
+      return true;
     });
-  }, [ruler, placedCreatures, placements, cfg.grid, refW, refH]);
+  }, [ruler, placedCreatures, placements, cfg.grid, refW, refH, walls]);
 
   const handlePinCurrentArea = () => {
     if (!ruler || ruler.kind === 'ruler') return;
@@ -4115,7 +4848,18 @@ export default function TacticalMapModal({
 
         {/* Right: organized dropdown menus & key 1-click actions */}
         <div ref={menuBarRef} className="flex items-center gap-1.5 flex-wrap relative">
-          {/* Party Treasury (Monedero) & Music quick buttons */}
+          {/* DM Screen, Party Treasury (Monedero) & Music quick buttons */}
+          {onOpenDmScreen && !playerPreview && (
+            <button
+              type="button"
+              onClick={onOpenDmScreen}
+              title="Pantalla de DM (pasivas del grupo, descanso grupal, reloj de campaña, notas en vivo y chuleta 5e)"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#d4a84b]/50 text-[#f2d08b] transition-colors text-[11px] font-bold"
+            >
+              <i className="ph-bold ph-book-open-text text-[#d4a84b] text-xs"></i>
+              <span className="hidden xl:inline">Pantalla DM</span>
+            </button>
+          )}
           {partyTreasury && onOpenTreasury && (
             <button
               type="button"
@@ -4855,7 +5599,7 @@ export default function TacticalMapModal({
                 ? 'ring-[3px] ring-inset ring-[#f59e0b]/85 shadow-[inset_0_0_28px_rgba(245,158,11,0.22)]'
                 : 'ring-1 ring-inset ring-[#22c55e]/20'
           } ${
-            spacePressed ? 'cursor-grab active:cursor-grabbing' : (isAreaTool || isBrushTool || isWallTool || isPingTool) ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+            spacePressed ? 'cursor-grab active:cursor-grabbing' : (placingCreatureId || isAreaTool || isBrushTool || isWallTool || isPingTool) ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
           style={{ touchAction: 'none' }}
         >
@@ -5137,6 +5881,38 @@ export default function TacticalMapModal({
                               {explorationCfg.enabled ? 'ON' : 'OFF'}
                             </span>
                           </button>
+
+                          {/* Dynamic per-PJ vision vs Persistent fog mode */}
+                          {explorationCfg.enabled && (
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateExplorationCfg({ dynamicVision: true })}
+                                title="Cada PJ solo ve su propio radio de visión; al alejarse queda en penumbra de memoria (sin ver enemigos). Los PJs aliados siempre se ven entre sí."
+                                className={`py-1 px-1.5 rounded-lg border text-[9.5px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
+                                  explorationCfg.dynamicVision
+                                    ? 'bg-[#0284c7] border-[#7dd3fc]/80 text-white'
+                                    : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#c9a96e]'
+                                }`}
+                              >
+                                <i className="ph-bold ph-eye text-xs"></i>
+                                <span>Dinámica</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateExplorationCfg({ dynamicVision: false })}
+                                title="Lo revelado por cualquier PJ permanece despejado para todo el grupo"
+                                className={`py-1 px-1.5 rounded-lg border text-[9.5px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
+                                  !explorationCfg.dynamicVision
+                                    ? 'bg-[#6b4f0e] border-[#fde68a]/70 text-white'
+                                    : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#c9a96e]'
+                                }`}
+                              >
+                                <i className="ph-bold ph-lock-open text-xs"></i>
+                                <span>Persistente</span>
+                              </button>
+                            </div>
+                          )}
 
                           {/* Scene Lighting Mode: Bright vs Dark (uses per-PJ Darkvision + Torches) */}
                           <div className="grid grid-cols-2 gap-1">
@@ -5646,6 +6422,207 @@ export default function TacticalMapModal({
             />
           )}
 
+          {/* BG3-style floating Top Initiative Portrait Bar */}
+          {activeMap && vttMode !== 'structure' && placedCreatures.length > 0 && (() => {
+            const barCreatures = playerPreview
+              ? placedCreatures.filter(c => {
+                  const entry = placements[c.id];
+                  if (!entry || entry.hidden) return false;
+                  const isControlled = previewSimPlayerId && entry.controlledBy === previewSimPlayerId;
+                  if (c.type !== 'player' && !isControlled && cfg.grid.type !== 'none') {
+                    const occKeys = getOccupiedCellKeys(entry.x, entry.y, entry.size || 1, cfg.grid, refW, refH);
+                    if (previewLiveVisibleCells) {
+                      if (occKeys.length > 0 && !occKeys.some(k => previewLiveVisibleCells.has(k))) return false;
+                    } else if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) {
+                      return false;
+                    }
+                  }
+                  return true;
+                })
+              : placedCreatures;
+
+            return (
+              <VttInitiativeBar
+                creatures={barCreatures}
+                placements={placements}
+                round={round}
+                turnIndex={turnIndex}
+                activeCreatureId={activeCreatureId}
+                activeGroupId={activeGroupId}
+                selectedCreatureId={selectedCreatureId}
+                combatDrawerId={combatDrawerId}
+                factions={factions}
+                isPlayerView={playerPreview}
+                offsetTop={Boolean(playerPreview || placingCreatureId || pendingSpellAoe || pendingSpellTarget || pendingWeaponAttack)}
+                onSelectCreature={(id) => {
+                  setSelectedCreatureId(id);
+                  if (placements[id]) {
+                    setActionMenuCreatureId(prev => (prev === id ? null : id));
+                  } else {
+                    openCombatDrawer(id);
+                  }
+                }}
+                onContextMenuCreature={!playerPreview ? (e, id) => handleViewportContextMenu(e, id) : null}
+                onPrevTurn={onPrevTurn}
+                onNextTurn={onNextTurn}
+                onStartCombat={!playerPreview && combatActions?.onStartCombatFromMap ? handleRollNonPlayerInitiatives : null}
+              />
+            );
+          })()}
+
+          {/* Pending Weapon Attack Target + BG3 Approach Banner */}
+          {pendingWeaponAttack && (() => {
+            const plan = pendingWeaponAttack.proposedApproach;
+            const hoveredC = pendingWeaponAttack.hoveredTargetId
+              ? creatureMap.get(pendingWeaponAttack.hoveredTargetId)
+              : null;
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f59e0b] text-[#fef3c7] shadow-2xl text-xs font-bold backdrop-blur-md"
+              >
+                <i className="ph-bold ph-sword text-sm text-[#fbbf24] animate-pulse"></i>
+                <span>
+                  <strong className="text-white">{pendingWeaponAttack.weapon.name}</strong> ({pendingWeaponAttack.rangeInfo.label}) —{' '}
+                  {hoveredC && plan ? (
+                    plan.unreachable
+                      ? `Sin ruta hacia ${hoveredC.name}`
+                      : plan.needsMove
+                        ? `Clic: mover ${plan.moveFt} ft${!plan.withinSpeed ? ` (excede ${pendingWeaponAttack.speedFt} ft)` : ''} y atacar a ${hoveredC.name}`
+                        : `Clic: atacar a ${hoveredC.name}${plan.longRangeDisadvantage ? ' (Alcance largo · Desv.)' : ''}`
+                  ) : (
+                    'Haz clic en un objetivo (si está lejos propondrá ruta de acercamiento)'
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPendingWeaponAttack(null)}
+                  className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#fde68a] text-[10px] font-bold transition-colors"
+                >
+                  Cancelar (Esc)
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Pending Spell Target selection banner */}
+          {pendingSpellTarget && (() => {
+            const sel = pendingSpellTarget.selections || {};
+            const assignedCount = pendingSpellTarget.repeatable
+              ? Object.values(sel).reduce((a, b) => a + b, 0)
+              : Object.keys(sel).length;
+            const maxT = Math.max(1, Number(pendingSpellTarget.maxTargets) || 1);
+            const isHeal = pendingSpellTarget.isHealing;
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                className={`absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border-2 shadow-2xl text-xs font-bold backdrop-blur-md ${
+                  isHeal
+                    ? 'bg-[#0f3322]/95 border-[#4ade80] text-[#dcfce7]'
+                    : 'bg-[#2a153a]/95 border-[#c084fc] text-[#f3e8ff]'
+                }`}
+              >
+                <i className={`ph-bold ${isHeal ? 'ph-heart-straight text-[#4ade80]' : 'ph-crosshair text-[#c084fc]'} text-sm animate-pulse`}></i>
+                <span>
+                  <strong className="text-white">{pendingSpellTarget.spellName}</strong>
+                  {maxT > 1
+                    ? ` · ${assignedCount}/${maxT} ${pendingSpellTarget.repeatable ? `${pendingSpellTarget.projectileLabel}s` : 'objetivos'} (clic +1 · clic der. −1)`
+                    : ` · Haz clic en el objetivo${pendingSpellTarget.rangeLabel ? ` (${pendingSpellTarget.rangeLabel})` : ''}`}
+                </span>
+                {assignedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => confirmPendingSpellTarget(pendingSpellTarget, sel)}
+                    className="px-2.5 py-0.5 rounded-full bg-[#15803d] hover:bg-[#16a34a] text-white text-[10.5px] font-extrabold transition-colors"
+                  >
+                    Confirmar ({assignedCount})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPendingSpellTarget(null)}
+                  className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#f2e0b6] text-[10px] font-bold transition-colors"
+                >
+                  Cancelar (Esc)
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Expedition 33-style Floating Token Action Menu */}
+          {actionMenuCreatureId && !draggingToken && !pendingSpellAoe && !pendingSpellTarget && !pendingWeaponAttack && !placingCreatureId && (() => {
+            const targetC = creatureMap.get(actionMenuCreatureId);
+            const pos = placements[actionMenuCreatureId];
+            if (!targetC || !pos) return null;
+            const vpRect = viewportRef.current?.getBoundingClientRect();
+            const boxRect = mapBoxRef.current?.getBoundingClientRect();
+            if (!vpRect || !boxRect) return null;
+            const tokenX = (boxRect.left - vpRect.left) + pos.x * boxRect.width;
+            const tokenY = (boxRect.top - vpRect.top) + pos.y * boxRect.height;
+            const flipLeft = tokenX > vpRect.width * 0.6;
+            const anchorX = Math.max(16, Math.min(vpRect.width - 16, flipLeft ? tokenX - 28 : tokenX + 28));
+            const anchorY = Math.max(110, Math.min(vpRect.height - 130, tokenY));
+            return (
+              <VttTokenActionMenu
+                creature={targetC}
+                anchorX={anchorX}
+                anchorY={anchorY}
+                flipLeft={flipLeft}
+                onOpenFullSheet={(tab) => {
+                  setActionMenuCreatureId(null);
+                  openCombatDrawer(targetC.id, tab || 'combate');
+                }}
+                onUpdateClassResource={combatActions?.onUpdateClassResource}
+                onSendLogEntry={onSendLogEntry}
+                onClose={() => setActionMenuCreatureId(null)}
+              />
+            );
+          })()}
+
+          {/* Pending Spell AoE placement banner */}
+          {pendingSpellAoe && (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f97316] text-[#fed7aa] shadow-2xl text-xs font-bold backdrop-blur-md"
+            >
+              <i className="ph-bold ph-sparkle text-sm text-[#fb923c] animate-pulse"></i>
+              <span>
+                <strong className="text-white">{pendingSpellAoe.spellName}</strong> ({pendingSpellAoe.areaLabel}) — {(pendingSpellAoe.areaKind === 'cone' || pendingSpellAoe.areaKind === 'ray') ? (pendingSpellAoe.origin ? 'Apunta y haz clic para lanzar' : 'Clic para origen del conjuro') : 'Haz clic en el mapa para soltar'}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setPendingSpellAoe(null); setTool('move'); }}
+                className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#fed7aa] text-[10px] font-bold transition-colors"
+              >
+                Cancelar (Esc)
+              </button>
+            </div>
+          )}
+
+          {/* Click-to-place active token banner */}
+          {placingCreatureId && (() => {
+            const targetC = creatureMap.get(placingCreatureId);
+            if (!targetC) return null;
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#2c1a0e]/95 border-2 border-[#d4a84b] text-[#f2e0b6] shadow-2xl text-xs font-bold backdrop-blur-md"
+              >
+                <i className="ph-bold ph-map-pin text-sm text-[#f5d07a] animate-bounce"></i>
+                <span>
+                  Haz clic en el mapa para colocar a <strong className="text-[#f5d07a]">{targetC.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPlacingCreatureId(null)}
+                  className="px-2 py-0.5 rounded-full bg-[#7a1c1c] hover:bg-[#991b1b] text-white text-[10px] font-bold transition-colors"
+                >
+                  Cancelar (Esc)
+                </button>
+              </div>
+            );
+          })()}
+
           {/* Floating Player-View Preview indicator pill (full simulation across map, sheet, bag & shop) */}
           {playerPreview && vttMode !== 'structure' && (
             <div
@@ -5958,7 +6935,32 @@ export default function TacticalMapModal({
                 </button>
               ))}
               {combatActions?.onApplyHpChange && (
-                <div className="inline-flex items-center gap-1 pl-1.5 border-l border-[#8b6914]/45">
+                <div className="inline-flex items-center gap-1 pl-1.5 border-l border-[#8b6914]/45 flex-wrap">
+                  {onOpenAoeModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sm = ruler?.spellMeta;
+                        onOpenAoeModal(
+                          aoeAffectedCreatures,
+                          sm
+                            ? {
+                                title: sm.spellName,
+                                ability: sm.saveAbility || 'dex',
+                                dc: sm.dc || 14,
+                                diceExpr: sm.dice || '',
+                                damageType: sm.damageType || '',
+                              }
+                            : null
+                        );
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-gradient-to-r from-[#b91c1c] to-[#ea580c] hover:brightness-110 text-white font-extrabold text-[10px] inline-flex items-center gap-1 shadow transition-all"
+                      title="Abrir modal de Salvaciones en Grupo con estas criaturas y el conjuro prellenado"
+                    >
+                      <i className="ph-bold ph-dice-twenty text-xs"></i>
+                      <span>Salvaciones ({aoeAffectedCreatures.length})</span>
+                    </button>
+                  )}
                   <input
                     type="number"
                     min="1"
@@ -6185,7 +7187,7 @@ export default function TacticalMapModal({
                 {/* Shared Animated Ping Beacon */}
                 <MapPingOverlaySvg ping={activePing} vw={refW} vh={refH} />
 
-                {/* Fog of War cell layer (translucent for DM, 100% opaque in Player Preview) */}
+                {/* Fog of War cell layer (translucent for DM, 100% opaque + dynamic memory penumbra in Player Preview) */}
                 <TacticalCellLayersSvg
                   cellLayers={cellLayers}
                   grid={cfg.grid}
@@ -6193,6 +7195,8 @@ export default function TacticalMapModal({
                   vh={refH}
                   isPlayerView={playerPreview}
                   mode="fog"
+                  liveVisibleCells={previewLiveVisibleCells}
+                  exploredCells={previewExploredCells}
                 />
 
                 {/* Live Rectangle Brush Preview */}
@@ -6214,6 +7218,131 @@ export default function TacticalMapModal({
                     />
                   </svg>
                 )}
+
+                {/* Spell / Weapon Max Range Ring around Caster/Attacker */}
+                {(() => {
+                  const activeSpell = pendingSpellAoe || pendingSpellTarget;
+                  const ringCenter = activeSpell?.casterPos || pendingWeaponAttack?.attackerPos || null;
+                  const ringFt = activeSpell?.rangeFt || pendingWeaponAttack?.rangeInfo?.normalFt || 0;
+                  if (!ringCenter || !(ringFt > 0)) return null;
+                  const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
+                  const stepX = refW / cols;
+                  const stepY = cfg.grid?.type === 'hex-flat'
+                    ? (stepX / 1.5) * Math.sqrt(3)
+                    : cfg.grid?.type === 'hex-pointy'
+                      ? (stepX / Math.sqrt(3)) * 1.5
+                      : stepX;
+                  const scaleFt = cfg.grid?.scaleUnit === 'm'
+                    ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                    : (Number(cfg.grid?.scaleValue) || 5);
+                  const maxCells = ringFt / scaleFt;
+                  const rx = maxCells * stepX;
+                  const ry = maxCells * stepY;
+                  const ringColor = pendingWeaponAttack
+                    ? 'rgba(251, 191, 36, 0.78)'
+                    : activeSpell.isHealing
+                      ? 'rgba(74, 222, 128, 0.75)'
+                      : pendingSpellTarget
+                        ? 'rgba(192, 132, 252, 0.78)'
+                        : 'rgba(56, 189, 248, 0.7)';
+                  const fillColor = pendingWeaponAttack
+                    ? 'rgba(251, 191, 36, 0.05)'
+                    : activeSpell.isHealing
+                      ? 'rgba(74, 222, 128, 0.05)'
+                      : pendingSpellTarget
+                        ? 'rgba(192, 132, 252, 0.05)'
+                        : 'rgba(56, 189, 248, 0.04)';
+                  return (
+                    <svg
+                      viewBox={`0 0 ${refW} ${refH}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="absolute inset-0 w-full h-full pointer-events-none z-[24]"
+                    >
+                      <ellipse
+                        cx={ringCenter.x * refW}
+                        cy={ringCenter.y * refH}
+                        rx={rx}
+                        ry={ry}
+                        fill={fillColor}
+                        stroke={ringColor}
+                        strokeWidth={2}
+                        strokeDasharray="8 6"
+                      />
+                    </svg>
+                  );
+                })()}
+
+                {/* BG3 Approach Path Preview SVG while hovering an out-of-range Weapon Target */}
+                {pendingWeaponAttack?.proposedApproach && !pendingWeaponAttack.proposedApproach.unreachable && pendingWeaponAttack.proposedApproach.needsMove && (() => {
+                  const plan = pendingWeaponAttack.proposedApproach;
+                  const pts = plan.path || [];
+                  if (pts.length < 2) return null;
+                  const poly = pts.map(p => `${(p.x * refW).toFixed(1)},${(p.y * refH).toFixed(1)}`).join(' ');
+                  const dest = plan.dest;
+                  const strokeCol = plan.withinSpeed ? '#4ade80' : '#f59e0b';
+                  const midPt = pts[Math.floor(pts.length / 2)];
+                  return (
+                    <svg
+                      viewBox={`0 0 ${refW} ${refH}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="absolute inset-0 w-full h-full pointer-events-none z-[29]"
+                    >
+                      <polyline
+                        points={poly}
+                        fill="none"
+                        stroke="rgba(0,0,0,0.65)"
+                        strokeWidth={6}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <polyline
+                        points={poly}
+                        fill="none"
+                        stroke={strokeCol}
+                        strokeWidth={3.2}
+                        strokeDasharray="8 6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {dest && (
+                        <circle
+                          cx={dest.x * refW}
+                          cy={dest.y * refH}
+                          r={14}
+                          fill={plan.withinSpeed ? 'rgba(74,222,128,0.22)' : 'rgba(245,158,11,0.22)'}
+                          stroke={strokeCol}
+                          strokeWidth={2.5}
+                          strokeDasharray="4 3"
+                        />
+                      )}
+                      {midPt && (
+                        <g transform={`translate(${midPt.x * refW}, ${midPt.y * refH - 16})`}>
+                          <rect
+                            x={-58}
+                            y={-12}
+                            width={116}
+                            height={20}
+                            rx={10}
+                            fill="rgba(18,11,6,0.92)"
+                            stroke={strokeCol}
+                            strokeWidth={1.5}
+                          />
+                          <text
+                            x={0}
+                            y={2}
+                            textAnchor="middle"
+                            fill={plan.withinSpeed ? '#bbf7d0' : '#fde68a'}
+                            fontSize={10}
+                            fontWeight="bold"
+                            fontFamily="monospace"
+                          >
+                            {`Mover ${plan.moveFt} ft → Atacar`}
+                          </text>
+                        </g>
+                      )}
+                    </svg>
+                  );
+                })()}
 
                 {/* Spell Area / Ruler Measurement Template */}
                 <SpellAreaOverlaySvg
@@ -6462,9 +7591,15 @@ export default function TacticalMapModal({
                   if (!entry) return null;
                   if (playerPreview) {
                     if (entry.hidden) return null;
-                    if (c.type !== 'player' && cfg.grid.type !== 'none') {
+                    // Allied PJs always see each other; non-party tokens must be inside live vision (dynamic) or un-fogged (persistent)
+                    const isControlledByPreview = previewSimPlayerId && entry.controlledBy === previewSimPlayerId;
+                    if (c.type !== 'player' && !isControlledByPreview && cfg.grid.type !== 'none') {
                       const occKeys = getOccupiedCellKeys(entry.x, entry.y, entry.size || 1, cfg.grid, refW, refH);
-                      if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) return null;
+                      if (previewLiveVisibleCells) {
+                        if (occKeys.length > 0 && !occKeys.some(k => previewLiveVisibleCells.has(k))) return null;
+                      } else if (occKeys.length > 0 && occKeys.every(k => Boolean(cellLayers[k]?.fog))) {
+                        return null;
+                      }
                     }
                   }
                   const isDragging = draggingToken?.creatureId === c.id && draggingToken?.moved;
@@ -6479,13 +7614,26 @@ export default function TacticalMapModal({
                   const style = TYPE_RING[c.type] || TYPE_RING.neutral;
                   const faction = getFactionById(c.factionId);
                   const borderColor = isSelected ? '#facc15' : (faction?.color || style.border);
+                  const spellTargetCheck = pendingSpellTarget ? checkSpellTargetValidity(c.id, pendingSpellTarget) : null;
+                  const spellTargetCount = pendingSpellTarget ? (pendingSpellTarget.selections?.[c.id] || 0) : 0;
 
                   return (
                     <div
                       key={c.id}
                       onPointerDown={e => handleTokenPointerDown(e, c.id)}
                       onContextMenu={e => handleViewportContextMenu(e, c.id)}
-                      onDoubleClick={e => { e.stopPropagation(); openCombatDrawer(c.id, 'combate'); }}
+                      onMouseEnter={() => {
+                        if (pendingWeaponAttack && c.id !== pendingWeaponAttack.attackerId) {
+                          const plan = computeWeaponApproachPlan(c.id, pendingWeaponAttack);
+                          setPendingWeaponAttack(prev => (prev ? { ...prev, hoveredTargetId: c.id, proposedApproach: plan } : null));
+                        }
+                      }}
+                      onMouseLeave={() => {
+                        if (pendingWeaponAttack?.hoveredTargetId === c.id) {
+                          setPendingWeaponAttack(prev => (prev ? { ...prev, hoveredTargetId: null, proposedApproach: null } : null));
+                        }
+                      }}
+                      onDoubleClick={e => { if (pendingSpellTarget || pendingWeaponAttack) return; e.stopPropagation(); setActionMenuCreatureId(null); openCombatDrawer(c.id, 'combate'); }}
                       style={{
                         position: 'absolute',
                         left: `${posX * 100}%`,
@@ -6493,8 +7641,8 @@ export default function TacticalMapModal({
                         width: `${diameter}px`,
                         height: `${diameter}px`,
                         transform: `translate(-50%, -50%) scale(${isDragging ? 1.09 : 1})`,
-                        zIndex: isDragging ? 40 : isActiveTurn ? 30 : isSelected ? 25 : 15,
-                        opacity: entry.hidden ? 0.48 : 1,
+                        zIndex: isDragging ? 40 : spellTargetCount > 0 ? 35 : isActiveTurn ? 30 : isSelected ? 25 : 15,
+                        opacity: spellTargetCheck && !spellTargetCheck.valid ? 0.35 : (entry.hidden ? 0.48 : 1),
                         transition: isDragging
                           ? 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), filter 140ms ease'
                           : 'left 210ms cubic-bezier(0.22, 1, 0.36, 1), top 210ms cubic-bezier(0.22, 1, 0.36, 1), width 180ms ease, height 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease',
@@ -6502,12 +7650,42 @@ export default function TacticalMapModal({
                         willChange: isDragging ? 'left, top, transform' : undefined,
                       }}
                       title={
-                        playerPreview && c.type !== 'player'
-                          ? `${c.name}${faction ? ` · ${faction.name}` : ''}`
-                          : `${c.name}${faction ? ` · ${faction.name}` : ''} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`
+                        spellTargetCheck && !spellTargetCheck.valid
+                          ? `${c.name} — ${spellTargetCheck.reason}`
+                          : playerPreview && c.type !== 'player'
+                            ? `${c.name}${faction ? ` · ${faction.name}` : ''}`
+                            : `${c.name}${faction ? ` · ${faction.name}` : ''} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`
                       }
-                      className="group cursor-grab active:cursor-grabbing"
+                      className={`group ${pendingSpellTarget ? (spellTargetCheck?.valid ? 'cursor-crosshair' : 'cursor-not-allowed') : 'cursor-grab active:cursor-grabbing'}`}
                     >
+                      {/* Spell target valid / selected halo */}
+                      {pendingSpellTarget && spellTargetCheck?.valid && (
+                        <div
+                          className="absolute -inset-1 rounded-full pointer-events-none"
+                          style={{
+                            boxShadow: spellTargetCount > 0
+                              ? (pendingSpellTarget.isHealing
+                                  ? '0 0 0 3px #4ade80, 0 0 16px 3px rgba(74,222,128,0.8)'
+                                  : '0 0 0 3px #c084fc, 0 0 16px 3px rgba(192,132,252,0.85)')
+                              : (pendingSpellTarget.isHealing
+                                  ? '0 0 0 2px rgba(74,222,128,0.7)'
+                                  : '0 0 0 2px rgba(192,132,252,0.7)'),
+                          }}
+                        />
+                      )}
+
+                      {/* Spell target assigned count badge (×2 / ✓) */}
+                      {spellTargetCount > 0 && (
+                        <div
+                          className={`absolute -top-2 -right-2 z-30 min-w-[20px] h-5 px-1 rounded-full border-2 border-[#140d07] text-[10px] font-mono font-black flex items-center justify-center shadow-lg pointer-events-none ${
+                            pendingSpellTarget?.isHealing
+                              ? 'bg-[#22c55e] text-[#052e16]'
+                              : 'bg-[#a855f7] text-white'
+                          }`}
+                        >
+                          {pendingSpellTarget?.repeatable ? `×${spellTargetCount}` : '✓'}
+                        </div>
+                      )}
                       {/* Active turn pulsing halo */}
                       {isActiveTurn && (
                         <div
@@ -7698,6 +8876,25 @@ export default function TacticalMapModal({
                 onOpenCombatDrawer={(id) => openCombatDrawer(id)}
                 onCenterToken={(id) => handleCenterOnToken(id)}
                 onToggleHide={(id) => toggleTokenHidden(id)}
+                onRevealAllHidden={() => {
+                  updatePlacements(cur => {
+                    const next = { ...cur };
+                    let count = 0;
+                    Object.keys(next).forEach(k => {
+                      if (next[k]?.hidden) {
+                        next[k] = { ...next[k], hidden: false };
+                        count += 1;
+                      }
+                    });
+                    if (count > 0) {
+                      setPortalToast(`👁️ ${count} peana${count !== 1 ? 's' : ''} oculta${count !== 1 ? 's' : ''} revelada${count !== 1 ? 's' : ''}`);
+                      window.setTimeout(() => setPortalToast(''), 2400);
+                    }
+                    return next;
+                  }, { syncNow: true });
+                }}
+                onApplyHpChange={combatActions?.onApplyHpChange || null}
+                onOpenAoeModal={onOpenAoeModal ? () => onOpenAoeModal(placedCreatures) : null}
                 onRemovePlacement={(id) => removeFromBoard(id)}
                 onStartCombatFromMap={combatActions?.onStartCombatFromMap ? handleRollNonPlayerInitiatives : null}
                 onNextTurn={onNextTurn}
@@ -7718,7 +8915,10 @@ export default function TacticalMapModal({
                 activeSceneBlock={activeSceneBlock}
                 activeBlockCreatureIds={activeBlockCreatureIds}
                 moduleResources={activeModuleSnap?.resources || []}
-                onPlaceCreature={(id) => placeCreature(id)}
+                onPlaceCreature={(id) => {
+                  if (placementsRef.current?.[id]) { openCombatDrawer(id); return; }
+                  setPlacingCreatureId(prev => (prev === id ? null : id));
+                }}
                 onPlaceMany={(ids) => placeCreatureGroup(ids)}
                 onSelectPlaced={(id) => openCombatDrawer(id)}
                 onToggleHide={(id) => toggleTokenHidden(id)}
@@ -7769,7 +8969,11 @@ export default function TacticalMapModal({
                   setVttGiveContainerItemId(containerItemId || '');
                 } : null}
                 onSendReadAloud={onSendLogEntry ? handleSendBlockReadAloud : null}
-                onPlaceCreature={(id) => placeCreature(id)}
+                onUpdateBlockNotes={handleUpdateBlockNotes}
+                onPlaceCreature={(id) => {
+                  if (placementsRef.current?.[id]) { openCombatDrawer(id); return; }
+                  setPlacingCreatureId(prev => (prev === id ? null : id));
+                }}
                 mapPins={mapPins}
                 onPlaceResourcePin={handlePlaceResourcePin}
                 onRemoveResourcePin={handleRemoveResourcePin}
@@ -8712,6 +9916,30 @@ export default function TacticalMapModal({
           />
         );
       })()}
+      {/* Targeted Spell Resolution Modal (Healing, Attacks, Multi-Projectile, Utility) */}
+      {spellTargetModalConfig && (
+        <SpellTargetModal
+          config={spellTargetModalConfig}
+          onApplyHpChange={combatActions?.onApplyHpChange}
+          onSendLogEntry={onSendLogEntry}
+          onClose={() => setSpellTargetModalConfig(null)}
+        />
+      )}
+      {/* BG3-Style Weapon Attack Resolution Modal (Attack -> On-Hit Riders/Smite -> Roll & Apply Damage) */}
+      {weaponAttackModalState && (
+        <WeaponAttackModal
+          attacker={weaponAttackModalState.attacker}
+          target={weaponAttackModalState.target}
+          weapon={weaponAttackModalState.weapon}
+          longRangeDisadvantage={weaponAttackModalState.longRangeDisadvantage}
+          movedFt={weaponAttackModalState.movedFt}
+          onApplyHpChange={combatActions?.onApplyHpChange}
+          onUpdateClassResource={combatActions?.onUpdateClassResource}
+          onUpdateItem={combatActions?.onUpdateItem}
+          onSendLogEntry={onSendLogEntry}
+          onClose={() => setWeaponAttackModalState(null)}
+        />
+      )}
     </div>
   );
 }

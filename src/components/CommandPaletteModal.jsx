@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadMusicMoods, loadSpotifyAuth, playSpotifyUri } from '../utils/spotifyService.js';
+import { loadMusicMoods, loadSpotifyAuth, parseSpotifyInput, playSpotifyUri } from '../utils/spotifyService.js';
 
 const MODULES_KEY = 'dndTracker_Modules';
 const NPCS_KEY = 'dndTracker_NPCs';
@@ -113,11 +113,12 @@ export default function CommandPaletteModal({
 
     // 4. NPCs
     loadNpcsList().forEach(n => {
+      const tagStr = Array.isArray(n.tags) ? n.tags.join(', ') : '';
       items.push({
         id: `npc_${n.id}`,
         group: 'PNJs',
         label: n.name || 'PNJ',
-        sub: [n.role || n.race, n.location].filter(Boolean).join(' · ') || 'Ir a PNJs',
+        sub: [n.role || n.race || tagStr, n.location || n.voiceRef].filter(Boolean).join(' · ') || 'Ir a PNJs',
         icon: 'ph-chats-circle',
         color: '#fbbf24',
         run: () => onSelectView?.('npcs'),
@@ -127,16 +128,17 @@ export default function CommandPaletteModal({
     // 5. Spotify Moods
     const spotifyConnected = Boolean(loadSpotifyAuth()?.accessToken);
     loadMusicMoods().forEach(m => {
+      const parsed = parseSpotifyInput(m.spotifyUrl || m.uri || '');
       items.push({
         id: `mood_${m.id}`,
         group: 'Música (Spotify)',
         label: `${m.icon ? `${m.icon} ` : ''}${m.label}`,
-        sub: spotifyConnected ? 'Reproducir ahora en Spotify' : 'Abrir DJ de Spotify',
+        sub: spotifyConnected && parsed?.uri ? 'Reproducir ahora en Spotify' : 'Abrir DJ de Spotify',
         icon: 'ph-music-note',
         color: '#1db954',
         run: () => {
-          if (spotifyConnected && m.uri) {
-            playSpotifyUri(m.uri, '', true).catch(() => onToggleMusic?.());
+          if (spotifyConnected && parsed?.uri) {
+            playSpotifyUri(parsed.uri, '', true).catch(() => onToggleMusic?.());
           } else {
             onToggleMusic?.();
           }
@@ -145,7 +147,7 @@ export default function CommandPaletteModal({
     });
 
     return items;
-  }, [creatures, onSelectView, onOpenMap, onOpenCreature, onOpenShop, onOpenTokenPrint, onToggleMusic]);
+  }, [creatures, onSelectView, onOpenMap, onOpenCreature, onOpenShop, onOpenEncounterGenerator, onOpenTokenPrint, onToggleMusic]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

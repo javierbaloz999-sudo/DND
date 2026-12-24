@@ -33,6 +33,7 @@ function GroupMemberRow({
   onToggleResistance,
   onToggleImmunity,
   onToggleVulnerability,
+  onToggleDeathSave,
   onRemove,
   onUnlinkMember,
   partyTreasury,
@@ -159,6 +160,7 @@ function GroupMemberRow({
             <ConditionIconBadge
               key={cond}
               cond={cond}
+              concSpell={creature.concentrationSpell || ''}
               onRemove={() => onToggleCondition(creature.id, cond)}
             />
           ))}
@@ -318,6 +320,49 @@ function GroupMemberRow({
             </button>
           )}
         </div>
+        {/* Death Saves bar for downed PJs inside a group */}
+        {!isPrepMode && creature.type === 'player' && isDead && onToggleDeathSave && (
+          <div className="mt-1.5 flex items-center gap-3 text-[10px] pl-1" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-[#1a5c2a]">Éxitos</span>
+              {[0, 1, 2].map(i => {
+                const filled = (creature.deathSaves?.successes || 0) > i;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => onToggleDeathSave(creature.id, 'successes', i)}
+                    className={`w-3.5 h-3.5 rounded-full border transition-colors ${
+                      filled
+                        ? 'bg-[#1a5c2a] border-[#1a5c2a]'
+                        : 'bg-white/70 border-[#1a5c2a]/50 hover:border-[#1a5c2a]'
+                    }`}
+                    title={`Éxito contra muerte ${i + 1}`}
+                  />
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-[#7a1c1c]">Fallos</span>
+              {[0, 1, 2].map(i => {
+                const filled = (creature.deathSaves?.failures || 0) > i;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => onToggleDeathSave(creature.id, 'failures', i)}
+                    className={`w-3.5 h-3.5 rounded-full border transition-colors ${
+                      filled
+                        ? 'bg-[#7a1c1c] border-[#7a1c1c]'
+                        : 'bg-white/70 border-[#7a1c1c]/50 hover:border-[#7a1c1c]'
+                    }`}
+                    title={`Fallo contra muerte ${i + 1}`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -347,6 +392,7 @@ export default function CreatureGroupCard({
   onToggleResistance,
   onToggleImmunity,
   onToggleVulnerability,
+  onToggleDeathSave,
   onRemove,
   partyTreasury,
   onTransferPartyToPlayer,
@@ -643,6 +689,7 @@ export default function CreatureGroupCard({
                 onToggleResistance={onToggleResistance}
                 onToggleImmunity={onToggleImmunity}
                 onToggleVulnerability={onToggleVulnerability}
+                onToggleDeathSave={onToggleDeathSave}
                 onRemove={onRemove}
                 onUnlinkMember={onUnlinkMember}
                 partyTreasury={partyTreasury}

@@ -29,6 +29,8 @@ const EncounterGeneratorModal = lazy(() => import('./EncounterGeneratorModal.jsx
 const TabletopSessionDrawer   = lazy(() => import('./TabletopSessionDrawer.jsx'));
 const TabletopCombatPickerModal = lazy(() => import('./TabletopCombatPickerModal.jsx'));
 const AddCreatureModal        = lazy(() => import('./AddCreatureModal.jsx'));
+const DmScreenModal           = lazy(() => import('./DmScreenModal.jsx'));
+const AoeSaveModal            = lazy(() => import('./AoeSaveModal.jsx'));
 
 function PanelFallback({ label = 'Cargando…' }) {
   return (
@@ -78,17 +80,20 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
   const [encounterGeneratorOpen, setEncounterGeneratorOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [dmScreenOpen, setDmScreenOpen] = useState(false);
+  const [aoeModalState, setAoeModalState] = useState(null); // { creatures } | null
   const [playerSheetCreatureId, setPlayerSheetCreatureId] = useState(null);
   const [playerSheetTab, setPlayerSheetTab] = useState('combate');
 
   const openTacticalMap = useCallback((opts = null) => {
     setTacticalMapMounted(true);
-    if (opts && (opts.mapId || opts.resource || opts.autoPlaceNonce)) {
-      setTacticalMapState({
-        mapId: opts.mapId || opts.resource?.id || null,
+    if (opts && (opts.mapId || opts.resource || opts.autoPlaceNonce || opts.sessionId)) {
+      setTacticalMapState(prev => ({
+        mapId: opts.mapId || opts.resource?.id || prev.mapId || null,
         resource: opts.resource || null,
+        sessionId: opts.sessionId || prev.sessionId || null,
         autoPlaceNonce: opts.autoPlaceNonce || 0,
-      });
+      }));
     }
     setActiveView('map');
   }, []);
@@ -153,6 +158,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
   const combatCreaturesRef = useRef([]);
   combatCreaturesRef.current = combat.creatures;
+  const syncRef = useRef(null);
 
   const sync = useSyncSession(
     combat.creatures,
@@ -167,10 +173,21 @@ export default function DMApp({ isDark, onToggleTheme }) {
         const patch = buildDecrementStockPatch(merchant, entry.itemId, entry.qty || 1);
         if (patch) {
           combat.updateCreature(merchant.id, patch);
+          const curSync = syncRef.current;
+          if (curSync?.active && curSync?.activeMerchantShop?.merchantId === merchant.id) {
+            const updatedMerchant = { ...merchant, ...patch };
+            const nextForSale = getCreatureForSaleItems(updatedMerchant);
+            const nextShopItems = nextForSale.length > 0 ? nextForSale : getUnifiedCreatureItems(updatedMerchant);
+            curSync.publishMerchantShop?.({
+              ...curSync.activeMerchantShop,
+              items: nextShopItems,
+            });
+          }
         }
       },
     }
   );
+  syncRef.current = sync;
 
   // Global event listeners for BG3 merchant shop & VTT quick inventory/purse modal
   useEffect(() => {
@@ -188,13 +205,25 @@ export default function DMApp({ isDark, onToggleTheme }) {
     const onAutoAssignTokens = () => {
       combat.autoAssignMissingTokens?.();
     };
+    const onSetConcentration = (e) => {
+      const cid = e?.detail?.creatureId;
+      const sName = e?.detail?.spellName || '';
+      if (!cid) return;
+      const target = combatCreaturesRef.current.find(c => c.id === cid);
+      if (!target) return;
+      const conds = Array.isArray(target.conditions) ? target.conditions : [];
+      const nextConds = conds.includes('Concentración') ? conds : [...conds, 'Concentración'];
+      handleCreatureUpdate(cid, { conditions: nextConds, concentrationSpell: sName });
+    };
     window.addEventListener('dnd-open-merchant-shop', onOpenMerchant);
     window.addEventListener('dnd-open-vtt-inventory', onOpenVttInv);
     window.addEventListener('dnd-auto-assign-tokens', onAutoAssignTokens);
+    window.addEventListener('dnd-set-concentration', onSetConcentration);
     return () => {
       window.removeEventListener('dnd-open-merchant-shop', onOpenMerchant);
       window.removeEventListener('dnd-open-vtt-inventory', onOpenVttInv);
       window.removeEventListener('dnd-auto-assign-tokens', onAutoAssignTokens);
+      window.removeEventListener('dnd-set-concentration', onSetConcentration);
     };
   }, [combat.autoAssignMissingTokens]);
 
@@ -206,10 +235,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
   useEffect(() => {
     if (!followTurn || combat.viewMode !== 'combat' || combat.turnIndex < 0) return;
     const active = combat.creatures[combat.turnIndex];
-    if (active && selectedCreatureId) {
+    if (active && (selectedCreatureId || activeView === 'tabletop' || activeView === 'combat')) {
       setSelectedCreatureId(active.id);
     }
-  }, [followTurn, combat.viewMode, combat.turnIndex]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [followTurn, combat.viewMode, combat.turnIndex, activeView]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Listen for DM dice rolls — add to local log and Firebase (when session active & not secret)
   useEffect(() => {
@@ -483,7 +512,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
           combat.restoreAllHp();
         }}
         onPartyRest={(restType) => {
-          queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
+          queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'exhaustionLevel', 'classResources', 'spellSlotsUsed']);
           combat.applyPartyRest(restType);
         }}
         skipDefeated={combat.skipDefeated}
@@ -495,11 +524,12 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onToggleResistance={combat.toggleResistance}
         onToggleImmunity={combat.toggleImmunity}
         onToggleVulnerability={combat.toggleVulnerability}
-        onToggleDeathSave={(id, kind) => {
+        onToggleDeathSave={(id, kind, index) => {
           queuePlayerSync(id, ['deathSaves', 'currentHp', 'conditions']);
-          combat.toggleDeathSave(id, kind);
+          combat.toggleDeathSave(id, kind, index);
         }}
         onToggleBossStat={combat.toggleBossStat}
+        onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg })}
         partyTreasury={party.treasury}
         onTransferPartyToPlayer={party.transferPartyToPlayer}
         onTransferPlayerToParty={party.transferPlayerToParty}
@@ -654,10 +684,41 @@ export default function DMApp({ isDark, onToggleTheme }) {
         </Suspense>
       )}
 
+      {aoeModalState && (
+        <Suspense fallback={null}>
+          <AoeSaveModal
+            creatures={aoeModalState.creatures || []}
+            initialSelectedIds={aoeModalState.initialSelectedIds || null}
+            initialConfig={aoeModalState.initialConfig || null}
+            onApplyHpChange={handleApplyHpChange}
+            onToggleBossStat={combat.toggleBossStat}
+            onSendLogEntry={handleSendLogEntry}
+            onClose={() => setAoeModalState(null)}
+          />
+        </Suspense>
+      )}
+
+      {dmScreenOpen && (
+        <Suspense fallback={null}>
+          <DmScreenModal
+            players={players}
+            onPartyRest={(restType) => {
+              queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'exhaustionLevel', 'classResources', 'spellSlotsUsed']);
+              combat.applyPartyRest(restType);
+            }}
+            onOpenCreature={(cid) => {
+              setPlayerSheetCreatureId(cid);
+              setPlayerSheetTab('perfil');
+            }}
+            onClose={() => setDmScreenOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {playerSheetCreatureId && (() => {
         const sheetCreature = combat.creatures.find(c => c.id === playerSheetCreatureId) || null;
         if (!sheetCreature) return null;
-        const sheetIsTurn = combat.viewMode === 'combat' && combat.activeCreature?.id === sheetCreature.id;
+        const sheetIsTurn = combat.viewMode === 'combat' && activeTurnCreature?.id === sheetCreature.id;
         return (
           <div
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
@@ -733,7 +794,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
               creatures={combat.creatures}
               round={combat.round}
               turnIndex={combat.turnIndex}
-              onNextTurn={combat.nextTurn}
+              onNextTurn={() => {
+                queueAllEditablePlayersSync(['conditions', 'conditionDurations', 'concentrationSpell', 'classResources']);
+                combat.nextTurn();
+              }}
               onPrevTurn={combat.prevTurn}
               initialMapId={tacticalMapState.mapId || null}
               initialResource={tacticalMapState.resource || null}
@@ -802,6 +866,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onClose={() => setActiveView('modules')}
               partyTreasury={party.treasury}
               onOpenTreasury={() => setTreasuryOpen(true)}
+              onOpenDmScreen={() => setDmScreenOpen(true)}
+              onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg })}
               onGiveItemToPlayer={handleGiveItemToPlayer}
               onAddPartyItem={party.addPartyItem}
               onSpendPartyCoins={party.spendPartyCoins}
@@ -819,7 +885,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
         activeView={activeView}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen(o => !o)}
-        onNextTurn={combat.nextTurn}
+        onNextTurn={() => {
+          queueAllEditablePlayersSync(['conditions', 'conditionDurations', 'concentrationSpell', 'classResources']);
+          combat.nextTurn();
+        }}
         onPrevTurn={combat.prevTurn}
         onReset={combat.resetCombat}
         onViewChange={handleViewChange}
@@ -839,6 +908,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onRedo={combat.redo}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenTreasury={() => setTreasuryOpen(true)}
+        onOpenDmScreen={() => setDmScreenOpen(true)}
       />
 
       <main

@@ -406,6 +406,7 @@ export async function publishTacticalBoard(sessionId, boardPayload) {
       walls: Array.isArray(boardPayload.walls) ? boardPayload.walls : [],
       showWallsToPlayers: Boolean(boardPayload.showWallsToPlayers),
       viewBounds: boardPayload.viewBounds || null,
+      visionConfig: boardPayload.visionConfig || null,
       lastPing: null,
       updatedAt: now,
     })

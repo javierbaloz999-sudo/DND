@@ -1,0 +1,664 @@
+import { useState, useMemo, useEffect } from 'react';
+import { SCHOOL_COLORS, WARLOCK_SLOTS } from '../../constants/index.js';
+import { getAllSpellsMap } from '../../utils/customSpells.js';
+import {
+  parseSpellTargeting,
+  parseSpellRangeFt,
+  normalizeSaveAbilityKey,
+} from '../../utils/spellMath.js';
+import { rollDice } from '../../utils/dice.js';
+import { computeWeaponRolls } from '../../utils/weaponMath.js';
+
+const TACTICAL_ACTIONS = [
+  { id: 'dash', label: 'Correr (Dash)', icon: 'ph-person-simple-run', note: 'Duplica su velocidad este turno' },
+  { id: 'dodge', label: 'Esquivar', icon: 'ph-shield', note: 'Ataques contra él con desventaja; ventaja en salv. DES' },
+  { id: 'disengage', label: 'Destrabarse', icon: 'ph-footprints', note: 'Su movimiento no provoca ataques de oportunidad' },
+  { id: 'help', label: 'Ayudar', icon: 'ph-handshake', note: 'Otorga ventaja al próximo ataque o prueba de un aliado' },
+  { id: 'hide', label: 'Esconderse', icon: 'ph-eye-slash', note: 'Realiza una prueba de Sigilo para ocultarse' },
+];
+
+const LEVEL_SHORT = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
+
+function resolveBestSpellSlot(creature, spellLevel) {
+  if (spellLevel <= 0 || !creature?.classResources) return null;
+  for (let lv = spellLevel; lv <= 9; lv++) {
+    const k = `slot${lv}`;
+    const r = creature.classResources[k];
+    if (r && r.max > 0 && r.current > 0) {
+      return { key: k, slotLevel: lv, current: r.current, max: r.max };
+    }
+  }
+  const pact = creature.classResources.pactSlots;
+  if (pact && pact.max > 0 && pact.current > 0) {
+    const charLv = Number(creature.characterLevel) || 1;
+    const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+    if (pactLv >= spellLevel) {
+      return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max };
+    }
+  }
+  // Check if creature has slots of that level at all (even at 0)
+  for (let lv = spellLevel; lv <= 9; lv++) {
+    const k = `slot${lv}`;
+    const r = creature.classResources[k];
+    if (r && r.max > 0) {
+      return { key: k, slotLevel: lv, current: 0, max: r.max };
+    }
+  }
+  return null;
+}
+
+/**
+ * Expedition 33-inspired floating tactical ribbon menu anchored beside a clicked VTT token.
+ */
+export default function VttTokenActionMenu({
+  creature,
+  anchorX = 0,
+  anchorY = 0,
+  flipLeft = false,
+  onOpenFullSheet,
+  onUpdateClassResource = null,
+  onSendLogEntry = null,
+  onClose,
+}) {
+  const [activeSub, setActiveSub] = useState(null); // null | 'attack' | 'magic' | 'actions' | 'items'
+
+  const spellsMap = useMemo(() => getAllSpellsMap(), []);
+
+  const weapons = useMemo(
+    () => (Array.isArray(creature?.weapons) ? creature.weapons.filter(w => w && w.name) : []),
+    [creature]
+  );
+
+  const spellEntries = useMemo(() => {
+    const rawNames = Array.isArray(creature?.spells) ? creature.spells : [];
+    const unique = [...new Set(rawNames.filter(Boolean))];
+    return unique
+      .map(name => {
+        const data = spellsMap[name] || { name, level: 0, school: '' };
+        const level = Number(data.level) || 0;
+        const slot = resolveBestSpellSlot(creature, level);
+        return { name, data, level, slot };
+      })
+      .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+  }, [creature, spellsMap]);
+
+  const nonSlotResources = useMemo(() => {
+    const res = creature?.classResources;
+    if (!res || typeof res !== 'object') return [];
+    return Object.entries(res)
+      .filter(([key, val]) => !/^slot\d+$/.test(key) && key !== 'pactSlots' && val && Number(val.max) > 0)
+      .map(([key, val]) => ({ key, ...val }));
+  }, [creature]);
+
+  const consumables = useMemo(() => {
+    const items = Array.isArray(creature?.items) ? creature.items : [];
+    return items.filter(it => {
+      const name = typeof it === 'string' ? it : (it?.name || '');
+      return /poci[oó]n|elixir|pergamino|ant[ií]doto|bomba|frasco|aceite|agua bendita|veneno|scroll|potion/i.test(name);
+    });
+  }, [creature]);
+
+  const hasSpells = spellEntries.length > 0;
+
+  // Keyboard shortcuts while the Expedition 33 menu is open
+  useEffect(() => {
+    const onKey = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeSub) setActiveSub(null);
+        else onClose?.();
+      } else if (k === 'f') {
+        e.preventDefault();
+        setActiveSub(prev => (prev === 'attack' ? null : 'attack'));
+      } else if (k === 'e' && hasSpells) {
+        e.preventDefault();
+        setActiveSub(prev => (prev === 'magic' ? null : 'magic'));
+      } else if (k === 'w') {
+        e.preventDefault();
+        setActiveSub(prev => (prev === 'actions' ? null : 'actions'));
+      } else if (k === 'q') {
+        e.preventDefault();
+        if (consumables.length > 0) {
+          setActiveSub(prev => (prev === 'items' ? null : 'items'));
+        } else {
+          onOpenFullSheet?.('combate');
+          onClose?.();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeSub, hasSpells, consumables.length, onOpenFullSheet, onClose]);
+
+  if (!creature) return null;
+
+  const handleCastSpell = (entry) => {
+    const { name, data, level, slot } = entry;
+    const canSpend = level === 0 || !slot || slot.current > 0;
+    if (!canSpend) return;
+
+    const castLevel = slot ? slot.slotLevel : level;
+    const targeting = parseSpellTargeting(name, data, creature, castLevel);
+    const action = targeting.action;
+
+    const commitCast = () => {
+      if (slot && slot.current > 0 && onUpdateClassResource) {
+        onUpdateClassResource(creature.id, slot.key, slot.current - 1);
+      }
+      if (data.concentration && creature.id) {
+        window.dispatchEvent(new CustomEvent('dnd-set-concentration', {
+          detail: { creatureId: creature.id, spellName: data.name || name },
+        }));
+      }
+    };
+
+    onClose?.();
+
+    if (targeting.parsedArea) {
+      const detail = {
+        casterId: creature.id,
+        spellName: data.name || name,
+        areaKind: targeting.parsedArea.kind,
+        sizeFt: targeting.parsedArea.sizeFt,
+        areaLabel: action.area,
+        rangeFt: parseSpellRangeFt(data.range),
+        rangeLabel: data.range || '',
+        saveAbility: action.isSave ? normalizeSaveAbilityKey(action.saveStat) : 'none',
+        dc: Number(action.profile?.spellDC) || 14,
+        dice: action.rollNotation || '',
+        damageType: action.damageType || '',
+        onConfirmCast: commitCast,
+        handled: false,
+      };
+      window.dispatchEvent(new CustomEvent('dnd-cast-spell-aoe', { detail }));
+      if (detail.handled) return;
+    }
+
+    const targetDetail = {
+      casterId: creature.id,
+      casterName: creature.name || '',
+      spellName: data.name || name,
+      mode: targeting.mode,
+      maxTargets: targeting.maxTargets,
+      repeatable: targeting.repeatable,
+      autoHit: targeting.autoHit,
+      ignoreWalls: targeting.ignoreWalls,
+      isHealing: targeting.isHealing,
+      isAttack: targeting.isAttack,
+      isSave: targeting.isSave,
+      isBuff: targeting.isBuff,
+      attackBonus: Number(action.profile?.spellAtk) || 0,
+      saveAbility: action.isSave ? normalizeSaveAbilityKey(action.saveStat) : 'none',
+      dc: Number(action.profile?.spellDC) || 14,
+      perHitDice: targeting.perHitDice || '',
+      damageType: targeting.damageType || '',
+      projectileLabel: targeting.projectileLabel || 'rayo',
+      rangeFt: targeting.rangeFt,
+      rangeLabel: data.range || '',
+      scaledNote: action.scaledNote || '',
+      onConfirmCast: commitCast,
+      handled: false,
+    };
+    window.dispatchEvent(new CustomEvent('dnd-cast-spell-target', { detail: targetDetail }));
+  };
+
+  const handleQuickWeaponRoll = (weapon) => {
+    const detail = {
+      attackerId: creature.id,
+      weapon,
+      handled: false,
+    };
+    window.dispatchEvent(new CustomEvent('dnd-attack-weapon-target', { detail }));
+    onClose?.();
+    if (detail.handled) return;
+
+    // Fallback outside VTT map
+    const hitRaw = String(weapon.hit || '').trim();
+    const hitMatch = hitRaw.match(/[+-]?\d+/);
+    const hitMod = hitMatch ? parseInt(hitMatch[0], 10) : 0;
+    const hitNotation = hitMod >= 0 ? `1d20+${hitMod}` : `1d20${hitMod}`;
+    rollDice(hitNotation, `Ataque · ${creature.name} — ${weapon.name}`, null, null, { force: true });
+  };
+
+  const handleQuickWeaponDamage = (e, weapon) => {
+    e.stopPropagation();
+    const dmgExpr = String(weapon.dmg || '').match(/\d+d\d+(?:\s*[+-]\s*\d+)?/i)?.[0];
+    if (!dmgExpr) return;
+    rollDice(dmgExpr, `Daño · ${creature.name} — ${weapon.name}`, null, null, { force: true });
+    onClose?.();
+  };
+
+  const handleTacticalAction = (act) => {
+    onSendLogEntry?.({
+      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'chat',
+      name: creature.name || 'DM',
+      text: `⚔️ ${creature.name} usa **${act.label}** — ${act.note}.`,
+      ts: Date.now(),
+    });
+    onClose?.();
+  };
+
+  const handleSpendResource = (res) => {
+    if (!onUpdateClassResource || res.current <= 0) return;
+    onUpdateClassResource(creature.id, res.key, res.current - 1);
+    onSendLogEntry?.({
+      id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'chat',
+      name: creature.name || 'DM',
+      text: `✨ ${creature.name} usa **${res.label || res.key}** (${res.current - 1}/${res.max} restantes).`,
+      ts: Date.now(),
+    });
+  };
+
+  const ribbons = [
+    {
+      id: 'attack',
+      keyHint: 'F',
+      label: 'Atacar',
+      sub: weapons.length > 0 ? `${weapons.length}` : null,
+      icon: 'ph-sword',
+      accent: '#f59e0b',
+      onClick: () => setActiveSub(prev => (prev === 'attack' ? null : 'attack')),
+    },
+    ...(hasSpells ? [{
+      id: 'magic',
+      keyHint: 'E',
+      label: 'Magia',
+      sub: `${spellEntries.length}`,
+      icon: 'ph-sparkle',
+      accent: '#c084fc',
+      onClick: () => setActiveSub(prev => (prev === 'magic' ? null : 'magic')),
+    }] : []),
+    {
+      id: 'actions',
+      keyHint: 'W',
+      label: 'Acciones',
+      sub: nonSlotResources.length > 0 ? `${nonSlotResources.length}` : null,
+      icon: 'ph-lightning',
+      accent: '#38bdf8',
+      onClick: () => setActiveSub(prev => (prev === 'actions' ? null : 'actions')),
+    },
+    {
+      id: 'items',
+      keyHint: 'Q',
+      label: consumables.length > 0 ? 'Objetos' : 'Ficha',
+      sub: consumables.length > 0 ? `${consumables.length}` : null,
+      icon: consumables.length > 0 ? 'ph-flask' : 'ph-scroll',
+      accent: '#4ade80',
+      onClick: () => {
+        if (consumables.length > 0) {
+          setActiveSub(prev => (prev === 'items' ? null : 'items'));
+        } else {
+          onOpenFullSheet?.('combate');
+          onClose?.();
+        }
+      },
+    },
+  ];
+
+  // Slight organic staggered offsets reminiscent of Expedition 33 ribbons
+  const staggerOffsets = [0, 8, 14, 6];
+
+  return (
+    <div
+      onPointerDown={e => e.stopPropagation()}
+      onWheel={e => e.stopPropagation()}
+      onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}
+      style={{
+        position: 'absolute',
+        left: `${anchorX}px`,
+        top: `${anchorY}px`,
+        transform: flipLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)',
+      }}
+      className="z-[47] flex items-start gap-2.5 select-none pointer-events-auto"
+    >
+      {/* Submenu panel (renders on left when flipLeft is true) */}
+      {activeSub && flipLeft && (
+        <SubmenuPanel
+          activeSub={activeSub}
+          creature={creature}
+          weapons={weapons}
+          spellEntries={spellEntries}
+          nonSlotResources={nonSlotResources}
+          consumables={consumables}
+          onQuickWeaponRoll={handleQuickWeaponRoll}
+          onQuickWeaponDamage={handleQuickWeaponDamage}
+          onCastSpell={handleCastSpell}
+          onTacticalAction={handleTacticalAction}
+          onSpendResource={handleSpendResource}
+          onOpenFullSheet={(tab) => { onOpenFullSheet?.(tab); onClose?.(); }}
+        />
+      )}
+
+      {/* Main Expedition 33 Painterly Ribbon Stack */}
+      <div className={`flex flex-col ${flipLeft ? 'items-end' : 'items-start'} gap-1.5`}>
+        {/* Subtle gold whisper nameplate */}
+        <div
+          className="flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[#0d0805]/85 border border-[#d4a84b]/45 shadow-lg backdrop-blur-sm mb-0.5"
+          style={{ marginLeft: flipLeft ? 0 : '4px', marginRight: flipLeft ? '4px' : 0 }}
+        >
+          <span className="font-cinzel font-bold text-[11px] text-[#f5d07a] max-w-[140px] truncate">
+            {creature.name}
+          </span>
+          <span className="text-[9.5px] font-mono text-[#c9a96e]">
+            {creature.currentHp ?? 0}/{creature.maxHp ?? 0}
+          </span>
+          <span className="text-[9.5px] font-mono text-[#a08060]">
+            CA {creature.ac ?? 10}
+          </span>
+          <button
+            type="button"
+            onClick={() => { onOpenFullSheet?.('combate'); onClose?.(); }}
+            title="Abrir ficha completa"
+            className="text-[#c9a96e] hover:text-[#f5d07a] transition-colors"
+          >
+            <i className="ph-bold ph-arrows-out-simple text-[11px]"></i>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Cerrar (Esc)"
+            className="text-[#8a7052] hover:text-[#f2e0b6] transition-colors"
+          >
+            <i className="ph-bold ph-x text-[10px]"></i>
+          </button>
+        </div>
+
+        {/* Tapered Black & Gold Ribbons */}
+        {ribbons.map((r, idx) => {
+          const isActive = activeSub === r.id;
+          const offset = staggerOffsets[idx % staggerOffsets.length];
+          return (
+            <button
+              key={r.id}
+              type="button"
+              onClick={r.onClick}
+              style={{
+                marginLeft: flipLeft ? 0 : `${offset}px`,
+                marginRight: flipLeft ? `${offset}px` : 0,
+                clipPath: flipLeft
+                  ? 'polygon(12px 0%, 100% 0%, 100% 100%, 0% 100%)'
+                  : 'polygon(0% 0%, calc(100% - 12px) 0%, 100% 100%, 0% 100%)',
+              }}
+              className={`group relative min-w-[162px] px-3 py-1.5 flex items-center gap-2.5 transition-all duration-150 shadow-[0_6px_18px_rgba(0,0,0,0.7)] border-b-2 ${
+                isActive
+                  ? 'bg-gradient-to-r from-[#2c1a0a]/95 via-[#1f1207]/95 to-[#120a04]/90 border-[#f5d07a] translate-x-1'
+                  : 'bg-gradient-to-r from-[#140c06]/92 via-[#0e0804]/90 to-[#0a0603]/82 hover:from-[#26170b]/95 hover:to-[#140c06]/90 border-[#d4a84b]/65 hover:border-[#f5d07a] hover:translate-x-1'
+              }`}
+            >
+              {/* Crisp Expedition 33 Hotkey Box */}
+              <span
+                className={`w-5 h-5 rounded-[4px] border text-[10px] font-mono font-black flex items-center justify-center flex-shrink-0 transition-colors ${
+                  isActive
+                    ? 'bg-[#f5d07a] border-[#fef08a] text-[#140d07]'
+                    : 'bg-[#1a1008]/90 border-[#d4a84b]/75 text-[#f5d07a] group-hover:bg-[#d4a84b] group-hover:text-[#140d07]'
+                }`}
+              >
+                {r.keyHint}
+              </span>
+
+              {/* Label */}
+              <span className="font-cinzel font-bold text-[13px] tracking-wide text-[#f2e0b6] group-hover:text-white flex-1 text-left">
+                {r.label}
+              </span>
+
+              {/* Count / Icon */}
+              {r.sub && (
+                <span className="text-[9.5px] font-mono font-bold text-[#c9a96e]/90">
+                  {r.sub}
+                </span>
+              )}
+              <i
+                className={`ph-bold ${r.icon} text-xs opacity-80 group-hover:opacity-100`}
+                style={{ color: r.accent }}
+              ></i>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Submenu panel (renders on right by default) */}
+      {activeSub && !flipLeft && (
+        <SubmenuPanel
+          activeSub={activeSub}
+          creature={creature}
+          weapons={weapons}
+          spellEntries={spellEntries}
+          nonSlotResources={nonSlotResources}
+          consumables={consumables}
+          onQuickWeaponRoll={handleQuickWeaponRoll}
+          onQuickWeaponDamage={handleQuickWeaponDamage}
+          onCastSpell={handleCastSpell}
+          onTacticalAction={handleTacticalAction}
+          onSpendResource={handleSpendResource}
+          onOpenFullSheet={(tab) => { onOpenFullSheet?.(tab); onClose?.(); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SubmenuPanel({
+  activeSub,
+  creature,
+  weapons,
+  spellEntries,
+  nonSlotResources,
+  consumables,
+  onQuickWeaponRoll,
+  onQuickWeaponDamage,
+  onCastSpell,
+  onTacticalAction,
+  onSpendResource,
+  onOpenFullSheet,
+}) {
+  return (
+    <div className="w-[260px] max-h-[340px] rounded-xl bg-[#110a05]/95 border border-[#d4a84b]/60 shadow-[0_14px_34px_rgba(0,0,0,0.8)] backdrop-blur-md flex flex-col overflow-hidden text-[#f2e0b6]">
+      {activeSub === 'attack' && (
+        <>
+          <div className="px-3 py-1.5 bg-[#1d1209] border-b border-[#8b6914]/40 flex items-center justify-between">
+            <span className="font-cinzel font-bold text-[11px] text-[#f5d07a]">Armas y Ataques</span>
+            <button
+              type="button"
+              onClick={() => onOpenFullSheet('combate')}
+              className="text-[9.5px] font-bold text-[#c9a96e] hover:text-[#f5d07a]"
+            >
+              Ver todo →
+            </button>
+          </div>
+          <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {weapons.length === 0 ? (
+              <div className="text-center py-4 text-[11px] text-[#a08060]">
+                Sin armas cargadas.
+                <button
+                  type="button"
+                  onClick={() => onOpenFullSheet('combate')}
+                  className="block mx-auto mt-1.5 px-2.5 py-1 rounded bg-[#2a1a0e] hover:bg-[#3d2512] text-[#f5d07a] text-[10px] font-bold"
+                >
+                  Abrir pestaña Combate
+                </button>
+              </div>
+            ) : (
+              weapons.map((w, i) => {
+                const wCalc = computeWeaponRolls(w, creature);
+                const hitTxt = wCalc.hitDisplay || w.hit || '';
+                const dmgTxt = wCalc.dmgNotation || w.dmg || '';
+                return (
+                <div
+                  key={`${w.name}_${i}`}
+                  onClick={() => onQuickWeaponRoll(w)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#2c1b0e] border border-[#8b6914]/35 hover:border-[#d4a84b]/70 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#f2e0b6] truncate">{w.name}</div>
+                    <div className="text-[10px] font-mono text-[#c9a96e]">
+                      {hitTxt ? `Atq ${hitTxt}` : 'Ataque'} {dmgTxt ? `· ${dmgTxt}` : ''}
+                    </div>
+                  </div>
+                  {dmgTxt && /\d+d\d+/.test(dmgTxt) && (
+                    <button
+                      type="button"
+                      onClick={e => onQuickWeaponDamage(e, { ...w, dmg: dmgTxt })}
+                      title="Tirar daño directo"
+                      className="px-1.5 py-1 rounded bg-[#5c1616] hover:bg-[#7a1c1c] border border-[#f87171]/40 text-[9.5px] font-mono font-bold text-[#fecaca] flex-shrink-0"
+                    >
+                      Daño
+                    </button>
+                  )}
+                </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {activeSub === 'magic' && (
+        <>
+          <div className="px-3 py-1.5 bg-[#1d1209] border-b border-[#8b6914]/40 flex items-center justify-between">
+            <span className="font-cinzel font-bold text-[11px] text-[#e9d5ff]">Grimorio · Castear</span>
+            <button
+              type="button"
+              onClick={() => onOpenFullSheet('magia')}
+              className="text-[9.5px] font-bold text-[#c9a96e] hover:text-[#f5d07a]"
+            >
+              Ver magia →
+            </button>
+          </div>
+          <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {spellEntries.map(entry => {
+              const sc = SCHOOL_COLORS[entry.data?.school] || { color: '#c084fc', icon: 'ph-sparkle' };
+              const noSlots = entry.level > 0 && entry.slot && entry.slot.current <= 0;
+              return (
+                <button
+                  key={entry.name}
+                  type="button"
+                  disabled={noSlots}
+                  onClick={() => onCastSpell(entry)}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
+                    noSlots
+                      ? 'bg-[#140d07]/60 border-[#8b6914]/20 opacity-45 cursor-not-allowed'
+                      : 'bg-[#1c120a] hover:bg-[#2c1938] border-[#8b6914]/35 hover:border-[#c084fc]/70'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <i className={`ph-bold ${sc.icon} text-xs flex-shrink-0`} style={{ color: sc.color }}></i>
+                    <span className="text-xs font-bold text-[#f2e0b6] truncate">{entry.name}</span>
+                    {entry.data?.concentration && (
+                      <span className="text-[8px] font-black px-1 rounded bg-[#8b6914]/30 text-[#f5d07a]">C</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    <span className="text-[9.5px] font-mono text-[#c9a96e]">
+                      {LEVEL_SHORT[entry.level] || `Nv.${entry.level}`}
+                    </span>
+                    {entry.slot && (
+                      <span
+                        className={`text-[9px] font-mono font-bold px-1 rounded ${
+                          entry.slot.current > 0 ? 'bg-[#14532d]/70 text-[#bbf7d0]' : 'bg-[#7f1d1d]/70 text-[#fecaca]'
+                        }`}
+                      >
+                        {entry.slot.current}/{entry.slot.max}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {activeSub === 'actions' && (
+        <>
+          <div className="px-3 py-1.5 bg-[#1d1209] border-b border-[#8b6914]/40 flex items-center justify-between">
+            <span className="font-cinzel font-bold text-[11px] text-[#bae6fd]">Acciones y Clase</span>
+            <button
+              type="button"
+              onClick={() => onOpenFullSheet('clase')}
+              className="text-[9.5px] font-bold text-[#c9a96e] hover:text-[#f5d07a]"
+            >
+              Ver clase →
+            </button>
+          </div>
+          <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {nonSlotResources.length > 0 && (
+              <div className="pb-1 mb-1 border-b border-[#8b6914]/30 space-y-1">
+                {nonSlotResources.map(res => (
+                  <button
+                    key={res.key}
+                    type="button"
+                    disabled={res.current <= 0}
+                    onClick={() => onSpendResource(res)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#1c1526] hover:bg-[#2c1f3d] disabled:opacity-45 border border-[#c084fc]/35 flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <span className="text-xs font-bold text-[#f3e8ff] truncate">{res.label || res.key}</span>
+                    <span className="text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded bg-[#140d07] text-[#e9d5ff]">
+                      {res.current}/{res.max}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {TACTICAL_ACTIONS.map(act => (
+              <button
+                key={act.id}
+                type="button"
+                onClick={() => onTacticalAction(act)}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#2a1c0f] border border-[#8b6914]/30 hover:border-[#38bdf8]/55 flex items-center gap-2 transition-colors"
+              >
+                <i className={`ph-bold ${act.icon} text-sm text-[#7dd3fc] flex-shrink-0`}></i>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#f2e0b6]">{act.label}</div>
+                  <div className="text-[9.5px] text-[#a08060] truncate">{act.note}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {activeSub === 'items' && (
+        <>
+          <div className="px-3 py-1.5 bg-[#1d1209] border-b border-[#8b6914]/40 flex items-center justify-between">
+            <span className="font-cinzel font-bold text-[11px] text-[#bbf7d0]">Consumibles</span>
+            <button
+              type="button"
+              onClick={() => onOpenFullSheet('perfil')}
+              className="text-[9.5px] font-bold text-[#c9a96e] hover:text-[#f5d07a]"
+            >
+              Ficha completa →
+            </button>
+          </div>
+          <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {consumables.map((it, idx) => {
+              const name = typeof it === 'string' ? it : (it?.name || 'Objeto');
+              const qty = typeof it === 'object' && it?.quantity ? it.quantity : null;
+              return (
+                <button
+                  key={`${name}_${idx}`}
+                  type="button"
+                  onClick={() => {
+                    onOpenFullSheet('perfil');
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#1a2e1f] border border-[#8b6914]/30 hover:border-[#4ade80]/55 flex items-center justify-between gap-2 transition-colors"
+                >
+                  <span className="text-xs font-bold text-[#f2e0b6] truncate">{name}</span>
+                  {qty != null && (
+                    <span className="text-[10px] font-mono text-[#86efac]">×{qty}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

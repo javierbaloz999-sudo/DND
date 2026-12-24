@@ -997,16 +997,30 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           })
         : c.customMechanics;
 
+      const isWarlock = /bruj|warlock/i.test(String(c.characterClass || ''));
+      const slotReset = (restType === 'long' || (restType === 'short' && isWarlock))
+        ? { spellSlotsUsed: {} }
+        : {};
+
+      const curExh = Number(c.exhaustionLevel) || 0;
+      const nextExh = restType === 'long' && curExh > 0 ? Math.max(0, curExh - 1) : curExh;
+      const cleanedConds = (c.conditions || []).filter(cond => {
+        if (restType === 'long' && cond === 'Inconsciente') return false;
+        if (restType === 'long' && nextExh === 0 && cond === 'Agotado') return false;
+        return true;
+      });
+
       const longRestVitals = restType === 'long'
         ? {
             currentHp: c.maxHp,
             tempHp: 0,
             deathSaves: { successes: 0, failures: 0 },
-            conditions: (c.conditions || []).filter(cond => cond !== 'Inconsciente'),
+            conditions: cleanedConds,
+            exhaustionLevel: nextExh,
           }
         : {};
 
-      return { ...c, ...longRestVitals, classResources: updatedResources, customMechanics: updatedMechanics };
+      return { ...c, ...longRestVitals, ...slotReset, classResources: updatedResources, customMechanics: updatedMechanics };
     }));
   };
 
@@ -1038,16 +1052,30 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           })
         : c.customMechanics;
 
+      const isWarlock = /bruj|warlock/i.test(String(c.characterClass || ''));
+      const slotReset = (c.type === 'player' && (restType === 'long' || (restType === 'short' && isWarlock)))
+        ? { spellSlotsUsed: {} }
+        : {};
+
+      const curExh = Number(c.exhaustionLevel) || 0;
+      const nextExh = (restType === 'long' && c.type === 'player' && curExh > 0) ? Math.max(0, curExh - 1) : curExh;
+      const cleanedConds = (c.conditions || []).filter(cond => {
+        if (restType === 'long' && cond === 'Inconsciente') return false;
+        if (restType === 'long' && nextExh === 0 && cond === 'Agotado') return false;
+        return true;
+      });
+
       const longRestVitals = (restType === 'long' && c.type === 'player')
         ? {
             currentHp: c.maxHp,
             tempHp: 0,
             deathSaves: { successes: 0, failures: 0 },
-            conditions: (c.conditions || []).filter(cond => cond !== 'Inconsciente'),
+            conditions: cleanedConds,
+            exhaustionLevel: nextExh,
           }
         : {};
 
-      return { ...c, ...longRestVitals, classResources: updatedResources, customMechanics: updatedMechanics };
+      return { ...c, ...longRestVitals, ...slotReset, classResources: updatedResources, customMechanics: updatedMechanics };
     }));
   };
 
@@ -1457,7 +1485,8 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       setTurnIndex(nextIdx);
       // Preserve current round while already in combat
     } else {
-      setTurnIndex(-1);
+      const hasCombatants = sorted.some(x => x.inCombat !== false);
+      setTurnIndex(enterCombatMode && hasCombatants ? 0 : -1);
       setRound(1);
     }
   };
