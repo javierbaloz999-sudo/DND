@@ -36,6 +36,7 @@ export default function VttScenesTab({
   checkZones = [],
   drawingCheckZone = null,
   onStartDrawCheckZone = null,
+  onStartDrawHazardZone = null,
   onFocusCheckZone = null,
   onRemoveCheckZone = null,
   hubMapId = null,
@@ -80,7 +81,12 @@ export default function VttScenesTab({
   const getMapThumb = (map) => (map ? (mapThumbs[map.id] || map.imageUrl || '') : '');
   const placedResourceIds = new Set((mapPins || []).map(p => p.resourceId).filter(Boolean));
   const placedContainerPinMap = new Map((mapPins || []).filter(p => p.containerId).map(p => [p.containerId, p]));
-  const placedCheckZoneMap = new Map((checkZones || []).filter(z => z.checkId).map(z => [z.checkId, z]));
+  const placedCheckZoneMap = new Map(
+    (checkZones || []).filter(z => z.zoneType !== 'hazard' && z.checkId).map(z => [z.checkId, z])
+  );
+  const placedHazardZoneMap = new Map(
+    (checkZones || []).filter(z => z.zoneType === 'hazard' && z.hazardId).map(z => [z.hazardId, z])
+  );
 
   const hasSessionBlocks = Boolean(selectedModuleSession && sessionBlocks.length > 0 && !showAllMapsFallback);
 
@@ -471,7 +477,7 @@ export default function VttScenesTab({
                       blockDescriptions.length > 0 ? { id: 'pistas', label: 'Pistas', icon: 'ph-scroll', count: blockDescriptions.length } : null,
                       (blockItems.length > 0 || blockContainers.length > 0) ? { id: 'objetos', label: 'Objetos', icon: 'ph-backpack', count: blockItems.length } : null,
                       blockChecks.length > 0 ? { id: 'pruebas', label: 'Pruebas', icon: 'ph-dice-twenty', count: blockChecks.length } : null,
-                      hazardAndCombatCount > 0 ? { id: 'peligros', label: 'Riesgos', icon: 'ph-warning-octagon', count: hazardAndCombatCount } : null,
+                      hazardAndCombatCount > 0 ? { id: 'peligros', label: 'Peligros', icon: 'ph-warning-octagon', count: hazardAndCombatCount } : null,
                       hasGuion ? { id: 'guion', label: 'Guion', icon: 'ph-book-open-text', count: null } : null,
                     ].filter(Boolean);
 
@@ -1016,24 +1022,91 @@ export default function VttScenesTab({
                         {/* TAB: PELIGROS Y COMBATE */}
                         {currentTab === 'peligros' && hazardAndCombatCount > 0 && (
                           <div className="space-y-1.5">
-                            {blockHazards.map(hz => (
-                              <button
-                                key={hz.id}
-                                type="button"
-                                onClick={() => onOpenResourcePreview?.(hz)}
-                                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#2a1212] hover:bg-[#3d1818] border border-[#ef4444]/40 text-[10.5px] text-[#fecaca] space-y-0.5"
-                              >
-                                <div className="font-bold truncate flex items-center gap-1.5">
-                                  <i className="ph-bold ph-warning-octagon text-[#f87171] text-xs flex-shrink-0"></i>
-                                  <span className="truncate">{hz.title || 'Peligro / Trampa'}</span>
+                            {blockHazards.map(hz => {
+                              const placedZone = placedHazardZoneMap.get(hz.id) || null;
+                              const isDrawingThis = drawingCheckZone?.zoneType === 'hazard' && drawingCheckZone?.hazard?.id === hz.id;
+                              return (
+                                <div
+                                  key={hz.id}
+                                  className={`px-2 py-1.5 rounded-lg border space-y-1.5 ${
+                                    isDrawingThis
+                                      ? 'bg-[#450a0a]/70 border-[#ef4444]'
+                                      : 'bg-[#2a1212] border-[#ef4444]/40'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenResourcePreview?.(hz)}
+                                      className="min-w-0 flex-1 text-left space-y-0.5 hover:opacity-90"
+                                    >
+                                      <div className="text-[11px] font-bold text-[#fca5a5] truncate flex items-center gap-1.5">
+                                        <i className="ph-bold ph-warning-octagon text-[#f87171] text-xs flex-shrink-0"></i>
+                                        <span className="truncate">{hz.title || 'Peligro / Trampa'}</span>
+                                      </div>
+                                      {(hz.detectDc || hz.disarmDc || hz.damageOrEffect) && (
+                                        <div className="text-[9.5px] text-[#fecaca]/90 flex flex-wrap gap-x-2 pl-4">
+                                          {hz.detectDc && <span>Detectar CD {hz.detectDc}</span>}
+                                          {hz.disarmDc && <span>Desarme/Salv. {hz.disarmDc}</span>}
+                                          {hz.damageOrEffect && <span>{hz.damageOrEffect}</span>}
+                                        </div>
+                                      )}
+                                    </button>
+                                    {placedZone && (
+                                      <div className="flex items-center gap-1 flex-shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => onFocusCheckZone?.(placedZone)}
+                                          className="px-2 py-0.5 rounded-md bg-[#1a5c2a]/35 text-[#86efac] border border-[#4ade80]/45 text-[9.5px] font-bold inline-flex items-center gap-1"
+                                          title="Ver opciones de este peligro en el mapa"
+                                        >
+                                          <i className="ph-bold ph-check text-[10px]"></i>
+                                          <span>En mapa</span>
+                                        </button>
+                                        {onRemoveCheckZone && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onRemoveCheckZone(placedZone.id)}
+                                            className="p-0.5 text-[#a08060] hover:text-[#fca5a5]"
+                                            title="Quitar zona de peligro del mapa"
+                                          >
+                                            <i className="ph-bold ph-x text-[10px]"></i>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {onStartDrawHazardZone && (
+                                    <div className="flex items-center gap-1 pt-0.5">
+                                      <span className="text-[9px] text-[#fca5a5]/75 mr-0.5">
+                                        {placedZone ? 'Redibujar:' : 'Dibujar área:'}
+                                      </span>
+                                      {[
+                                        { id: 'circle', label: 'Círculo', icon: 'ph-circle-dashed' },
+                                        { id: 'rect', label: 'Cuadrado', icon: 'ph-square' },
+                                        { id: 'freehand', label: 'Libre', icon: 'ph-scribble-loop' },
+                                      ].map(sh => (
+                                        <button
+                                          key={sh.id}
+                                          type="button"
+                                          onClick={() => onStartDrawHazardZone(hz, sh.id, placedZone?.id || null)}
+                                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                                            isDrawingThis && drawingCheckZone?.shape === sh.id
+                                              ? 'bg-[#ef4444] text-white border-[#fca5a5]'
+                                              : 'bg-[#140d07] hover:bg-[#450a0a]/70 text-[#fecaca] border-[#ef4444]/40'
+                                          }`}
+                                          title={`Dibujar zona (${sh.label}) en el mapa para este peligro`}
+                                        >
+                                          <i className={`ph-bold ${sh.icon} text-[10px]`}></i>
+                                          <span>{sh.label}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
-                                <div className="text-[9.5px] text-[#fca5a5] flex flex-wrap gap-x-2 pl-4">
-                                  {hz.detectDc && <span>Detectar CD {hz.detectDc}</span>}
-                                  {hz.disarmDc && <span>Desarme/Salv. {hz.disarmDc}</span>}
-                                  {hz.damageOrEffect && <span>{hz.damageOrEffect}</span>}
-                                </div>
-                              </button>
-                            ))}
+                              );
+                            })}
                             {blockMonsters.map(m => (
                               <button
                                 key={m.id}

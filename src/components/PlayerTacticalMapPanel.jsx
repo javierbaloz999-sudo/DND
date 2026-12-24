@@ -30,6 +30,8 @@ import {
   MapPingOverlaySvg,
 } from './TacticalOverlaysSvg.jsx';
 import { CONDITION_ICONS } from '../constants/index.js';
+import { VttCheckZonesOverlaySvg } from './vtt/VttCheckZonesOverlay.jsx';
+import { PIN_KIND_MAP } from './vtt/VttPinEditorModal.jsx';
 
 const ZERO_SPEED_CONDS = ['Apresado', 'Inmovilizado', 'Paralizado', 'Aturdido', 'Petrificado', 'Inconsciente'];
 
@@ -81,6 +83,7 @@ export default function PlayerTacticalMapPanel({
   activeGroupId = null,
   onMoveMyToken = null,
   onSendPing = null,
+  onUsePortal = null,
   fullViewportMode = false,
   extraHeaderLeft = null,
   extraHeaderRight = null,
@@ -124,6 +127,12 @@ export default function PlayerTacticalMapPanel({
 
   const cfg = useMemo(() => normalizeMapConfig(tacticalBoard?.mapConfig), [tacticalBoard?.mapConfig]);
 
+  const isMyPresenceOnBoard = Boolean(
+    tacticalBoard?.showMapToAbsentPlayers
+    || (myCreatureId && tacticalBoard?.tokens?.[myCreatureId])
+    || (controlledCreatures || []).some(c => Boolean(tacticalBoard?.tokens?.[c.id]))
+  );
+
   useEffect(() => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -157,8 +166,9 @@ export default function PlayerTacticalMapPanel({
     pingTimerRef.current = setTimeout(() => setActivePing(null), 2500);
   }, []);
 
-  // Show incoming shared pings from DM or other players
+  // Show incoming shared pings from DM or other players (suppressed when player is absent from scene)
   useEffect(() => {
+    if (!isMyPresenceOnBoard) return;
     const p = tacticalBoard?.lastPing;
     if (!p || !p.id) return;
     if (lastRemotePingIdRef.current === p.id) return;
@@ -166,7 +176,7 @@ export default function PlayerTacticalMapPanel({
     if (Date.now() - (p.ts || 0) < 6000) {
       showPingLocal(p);
     }
-  }, [tacticalBoard?.lastPing, showPingLocal]);
+  }, [isMyPresenceOnBoard, tacticalBoard?.lastPing, showPingLocal]);
 
   // Detect remote token movements (from DM or other players) to draw a brief trail
   // and clear stale per-turn undo history if the DM relocated a controlled token mid-turn.
@@ -225,6 +235,8 @@ export default function PlayerTacticalMapPanel({
       });
     }
   }, [tacticalBoard?.tokens]);
+
+  const [inspectedElement, setInspectedElement] = useState(null);
 
   // Clear each optimistic position only once Firestore echoes the matching coords (or token vanishes)
   useEffect(() => {
@@ -358,6 +370,40 @@ export default function PlayerTacticalMapPanel({
 
   const cellLayers = useMemo(() => tacticalBoard?.cellLayers || {}, [tacticalBoard?.cellLayers]);
   const isAreaTool = AREA_TOOLS.some(t => t.id === tool);
+
+  const isNormPointFogged = useCallback((nx, ny) => {
+    if (cfg.grid.type === 'none' || Object.keys(cellLayers).length === 0) return false;
+    const keys = getOccupiedCellKeys(nx, ny, 1, cfg.grid, refW, refH);
+    return keys.length > 0 && keys.every(k => Boolean(cellLayers[k]?.fog));
+  }, [cfg.grid, cellLayers, refW, refH]);
+
+  const visiblePlayerPins = useMemo(() => {
+    if (!isMyPresenceOnBoard) return [];
+    const list = Array.isArray(tacticalBoard?.publicPins) ? tacticalBoard.publicPins : [];
+    return list.filter(p => {
+      const vt = Array.isArray(p?.visibleTo) ? p.visibleTo : [];
+      if (!(vt.includes('all') || (myCreatureId && vt.includes(myCreatureId)))) return false;
+      return !isNormPointFogged(p.x ?? 0.5, p.y ?? 0.5);
+    });
+  }, [isMyPresenceOnBoard, tacticalBoard?.publicPins, myCreatureId, isNormPointFogged]);
+
+  const visiblePlayerZones = useMemo(() => {
+    if (!isMyPresenceOnBoard) return [];
+    const list = Array.isArray(tacticalBoard?.publicZones) ? tacticalBoard.publicZones : [];
+    return list.filter(z => {
+      const vt = Array.isArray(z?.visibleTo) ? z.visibleTo : [];
+      if (!(vt.includes('all') || (myCreatureId && vt.includes(myCreatureId)))) return false;
+      let cx = 0.5;
+      let cy = 0.5;
+      if (z.shape === 'circle') { cx = z.cx ?? 0.5; cy = z.cy ?? 0.5; }
+      else if (z.shape === 'rect') { cx = (z.x ?? 0) + (z.w ?? 0) / 2; cy = (z.y ?? 0) + (z.h ?? 0) / 2; }
+      else if (Array.isArray(z.points) && z.points.length > 0) {
+        cx = z.points.reduce((s, pt) => s + (pt.x ?? 0), 0) / z.points.length;
+        cy = z.points.reduce((s, pt) => s + (pt.y ?? 0), 0) / z.points.length;
+      }
+      return !isNormPointFogged(cx, cy);
+    });
+  }, [isMyPresenceOnBoard, tacticalBoard?.publicZones, myCreatureId, isNormPointFogged]);
 
   const visibleTokens = useMemo(() => {
     const raw = tacticalBoard?.tokens || {};
@@ -585,6 +631,7 @@ export default function PlayerTacticalMapPanel({
       const myName = partyInfo.find(x => x.id === myCreatureId)?.name || 'Jugador';
       const ping = { id: `ping_${Date.now()}`, x: p.x, y: p.y, color: '#38bdf8', name: myName, ts: Date.now() };
       lastRemotePingIdRef.current = ping.id;
+      if (!isMyPresenceOnBoard) return;
       showPingLocal(ping);
       onSendPing?.(p);
       return;
@@ -1383,6 +1430,7 @@ export default function PlayerTacticalMapPanel({
                       const myName = partyInfo.find(x => x.id === myCreatureId)?.name || 'Jugador';
                       const ping = { id: `ping_${Date.now()}`, x: contextMenu.normX, y: contextMenu.normY, color: '#38bdf8', name: myName, ts: Date.now() };
                       lastRemotePingIdRef.current = ping.id;
+                      if (!isMyPresenceOnBoard) return;
                       showPingLocal(ping);
                       onSendPing?.({ x: contextMenu.normX, y: contextMenu.normY });
                       setContextMenu(null);
@@ -1485,6 +1533,21 @@ export default function PlayerTacticalMapPanel({
             </div>
           );
         })()}
+        {!isMyPresenceOnBoard ? (
+          <div className="absolute inset-0 z-30 bg-[#0b0704] flex items-center justify-center p-6 text-center">
+            <div className="max-w-sm rounded-2xl bg-[#1c120a] border border-[#8b6914]/50 p-6 space-y-3 shadow-2xl">
+              <div className="w-12 h-12 mx-auto rounded-full bg-[#2c1a0e] border border-[#d4a84b]/45 flex items-center justify-center">
+                <i className="ph-bold ph-eye-slash text-2xl text-[#d4a84b]"></i>
+              </div>
+              <h3 className="font-cinzel font-bold text-base text-[#f2d08b]">
+                No te encuentras en esta escena
+              </h3>
+              <p className="text-xs text-[#c9a96e] leading-relaxed">
+                Tu personaje no está ubicado en este escenario actualmente. Puedes seguir usando tu ficha, chat, diario e inventario.
+              </p>
+            </div>
+          </div>
+        ) : (
         <div
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -1588,6 +1651,60 @@ export default function PlayerTacticalMapPanel({
               vw={refW}
               vh={refH}
             />
+
+            {/* Revealed Check & Hazard Zones (filtered per PJ) */}
+            {visiblePlayerZones.length > 0 && (
+              <VttCheckZonesOverlaySvg
+                zones={visiblePlayerZones}
+                isPlayerView={true}
+                vw={refW}
+                vh={refH}
+                onPlayerZoneClick={(info) => setInspectedElement(info)}
+              />
+            )}
+
+            {/* Revealed Interactive Pins (filtered per PJ) */}
+            {visiblePlayerPins.map(pin => {
+              const meta = PIN_KIND_MAP[pin.kind] || PIN_KIND_MAP.note;
+              return (
+                <button
+                  key={`ppin_${pin.id}`}
+                  type="button"
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => {
+                    e.stopPropagation();
+                    setInspectedElement({
+                      pinId: pin.id,
+                      kind: pin.kind,
+                      title: pin.label || meta.label,
+                      description: pin.description || '',
+                      icon: pin.icon || meta.icon,
+                      color: meta.color,
+                      triggered: Boolean(pin.triggered),
+                      targetMapId: pin.targetMapId || '',
+                      targetMapTitle: pin.targetMapTitle || '',
+                      allowPlayerUse: Boolean(pin.allowPlayerUse),
+                    });
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: `${(pin.x ?? 0.5) * 100}%`,
+                    top: `${(pin.y ?? 0.5) * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                    zIndex: 13,
+                    backgroundColor: 'rgba(20, 13, 7, 0.92)',
+                    borderColor: meta.color,
+                  }}
+                  title={pin.label || meta.label}
+                  className="group/ppin w-7 h-7 rounded-full border-2 shadow-lg flex items-center justify-center transition-transform hover:scale-110 cursor-pointer"
+                >
+                  <i className={`ph-bold ${pin.icon || meta.icon} text-sm`} style={{ color: meta.color }}></i>
+                  <span className="pointer-events-none opacity-0 group-hover/ppin:opacity-100 transition-opacity absolute bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-[#140d07]/95 border border-[#8b6914]/65 text-[10px] font-cinzel font-bold text-[#f2e0b6] whitespace-nowrap shadow-xl z-30">
+                    {pin.label || meta.label}
+                  </span>
+                </button>
+              );
+            })}
 
             {/* Shared Animated Ping Beacon */}
             <MapPingOverlaySvg ping={activePing} vw={refW} vh={refH} />
@@ -1873,9 +1990,110 @@ export default function PlayerTacticalMapPanel({
             )}
           </div>
         </div>
+        )}
         </div>
         {rightPanel}
       </div>
+
+      {inspectedElement && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setInspectedElement(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl bg-[#1c120a] border-2 text-[#f2e0b6] shadow-2xl overflow-hidden ${
+              inspectedElement.kind === 'hazard'
+                ? 'border-[#ef4444]/75'
+                : inspectedElement.kind === 'portal'
+                  ? 'border-[#38bdf8]/75'
+                  : 'border-[#d4a84b]/70'
+            }`}
+          >
+            <div
+              className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+                inspectedElement.kind === 'hazard'
+                  ? 'bg-[#3b0d0d] border-[#ef4444]/40'
+                  : inspectedElement.kind === 'portal'
+                    ? 'bg-[#10263a] border-[#38bdf8]/40'
+                    : 'bg-[#2a1c10] border-[#8b6914]/40'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <i
+                  className={`ph-bold ${
+                    inspectedElement.icon ||
+                    (inspectedElement.kind === 'hazard'
+                      ? 'ph-warning-octagon'
+                      : inspectedElement.kind === 'portal'
+                        ? 'ph-door-open'
+                        : inspectedElement.kind === 'check'
+                          ? 'ph-dice-twenty'
+                          : 'ph-magnifying-glass')
+                  } text-base`}
+                  style={{
+                    color: inspectedElement.color || (
+                      inspectedElement.kind === 'hazard'
+                        ? '#f87171'
+                        : inspectedElement.kind === 'portal'
+                          ? '#38bdf8'
+                          : '#f2d08b'
+                    ),
+                  }}
+                ></i>
+                <h3 className="font-cinzel font-bold text-sm truncate">
+                  {inspectedElement.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedElement(null)}
+                className="p-1 text-[#c9a96e] hover:text-white rounded"
+              >
+                <i className="ph-bold ph-x text-sm"></i>
+              </button>
+            </div>
+            <div className="p-4 text-xs space-y-3">
+              {inspectedElement.kind === 'portal' ? (
+                <>
+                  <div className="text-[#bae6fd]">
+                    Destino: <strong className="text-[#e0f2fe]">{inspectedElement.targetMapTitle || 'Otra escena'}</strong>
+                  </div>
+                  {inspectedElement.allowPlayerUse && onUsePortal ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUsePortal(inspectedElement);
+                        setInspectedElement(null);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow transition-colors"
+                    >
+                      <i className={`ph-bold ${inspectedElement.icon || 'ph-door-open'} text-sm`}></i>
+                      <span>Entrar a {inspectedElement.targetMapTitle || 'esta escena'}</span>
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-[#7dd3fc]/85 italic">
+                      El DM controla el paso por este portal.
+                    </p>
+                  )}
+                </>
+              ) : inspectedElement.description ? (
+                <p className="whitespace-pre-wrap leading-relaxed text-[#f2e0b6]">
+                  {inspectedElement.description}
+                </p>
+              ) : (
+                <p className="text-[#a08060] italic">Sin detalles adicionales.</p>
+              )}
+              {inspectedElement.triggered && inspectedElement.kind !== 'portal' && (
+                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#14532d]/70 border border-[#4ade80]/45 text-[#dcfce7] text-[10px] font-bold">
+                  <i className="ph-bold ph-check-circle text-[#4ade80]"></i>
+                  <span>Resuelto</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 

@@ -246,9 +246,19 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       weaponProf: formWeaponProf,
       savingThrowProfs: formSavingThrowProfs,
       resistances: formResistances,
+      immunities: formImmunities,
+      vulnerabilities: formVulnerabilities,
+      tokenSize: formTokenSize,
     } = form;
     if (!name) return;
-    const maxHp        = Math.max(0, parseInt(hp, 10)          || 0);
+    const rawHp        = hp !== undefined && hp !== '' && hp !== null
+      ? hp
+      : (form.maxHp ?? template?.hp ?? template?.maxHp ?? 0);
+    const maxHp        = Math.max(0, parseInt(rawHp, 10)          || 0);
+    const cleanDmgList = (arr) =>
+      Array.isArray(arr)
+        ? arr.filter(v => v && String(v).trim().toLowerCase() !== 'false')
+        : [];
     const qty          = Math.max(1, Math.min(20,  parseInt(quantity, 10)    || 1));
     const legActTotal  = Math.max(1, Math.min(10,  parseInt(legActCount, 10) || 3));
     const legResTotal  = Math.max(1, Math.min(10,  parseInt(legResCount, 10) || 3));
@@ -316,8 +326,10 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         // Reinforcements added during an active combat enter combat immediately
         inCombat:   viewMode === 'combat',
         conditions: [],
-        resistances: Array.isArray(formResistances) ? [...formResistances] : [],
-        immunities: [], vulnerabilities: [],
+        resistances: cleanDmgList(formResistances),
+        immunities: cleanDmgList(formImmunities),
+        vulnerabilities: cleanDmgList(formVulnerabilities),
+        ...(formTokenSize || template?.tokenSize ? { tokenSize: formTokenSize || template?.tokenSize } : {}),
         legRes: Array(legResTotal).fill(true),
         legAct: Array(legActTotal).fill(true),
         deathSaves: { successes: 0, failures: 0 },
@@ -388,9 +400,9 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           classResources:       Object.keys(base.classResources || {}).length > 0
             ? base.classResources
             : (template.classResources ? deepClone(template.classResources) : base.classResources),
-          resistances:          template.resistances          ? [...template.resistances]            : base.resistances,
-          immunities:           template.immunities           ? [...template.immunities]             : base.immunities,
-          vulnerabilities:      template.vulnerabilities      ? [...template.vulnerabilities]        : base.vulnerabilities,
+          resistances:          template.resistances          ? cleanDmgList(template.resistances)     : base.resistances,
+          immunities:           template.immunities           ? cleanDmgList(template.immunities)      : base.immunities,
+          vulnerabilities:      template.vulnerabilities      ? cleanDmgList(template.vulnerabilities) : base.vulnerabilities,
           savingThrowProfs:     template.savingThrowProfs     ? { ...template.savingThrowProfs }     : base.savingThrowProfs,
           skillProfs:           template.skillProfs           ? { ...base.skillProfs, ...template.skillProfs } : base.skillProfs,
           senses:               template.senses               || base.senses || '',

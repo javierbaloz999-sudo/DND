@@ -1826,6 +1826,15 @@ html[data-theme="dark"] .spell-ability-chip {
   color: #cfa0ff;
   border-color: rgba(192,132,252,0.38);
 }
+html[data-theme="dark"] .riv-dmg-icon {
+  filter: brightness(1.55) saturate(1.25);
+}
+html[data-theme="dark"] .faction-pill {
+  color: #f6ead0 !important;
+}
+html[data-theme="dark"] .facet-quick-btn {
+  filter: brightness(1.4) saturate(1.15);
+}
 html[data-theme="dark"] .type-chip {
   background: rgba(40,29,21,0.9);
   border-color: rgba(212,168,75,0.28);

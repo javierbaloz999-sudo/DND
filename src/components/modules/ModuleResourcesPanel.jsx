@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { generateId } from '../../utils/index.jsx';
+import { generateId, getTypeIcon } from '../../utils/index.jsx';
+import TokenAvatar from '../TokenAvatar.jsx';
 import {
   getLocalImage,
   getLocalImagesMap,
@@ -40,6 +41,48 @@ const ITEM_SUBTYPE_META = Object.fromEntries(ITEM_SUBTYPES.map(s => [s.id, s]));
 const HAZARD_SUBTYPE_META = Object.fromEntries(HAZARD_SUBTYPES.map(s => [s.id, s]));
 const DIFFICULTY_META = ENCOUNTER_DIFFICULTY_MAP;
 
+const TYPE_ACCENT = {
+  map:         '#1a5c2a',
+  item:        '#8b6914',
+  hazard:      '#9b1c1c',
+  description: '#1a3a6b',
+  encounter:   '#7a3c10',
+  monster:     '#7a1c1c',
+};
+
+const ACCORDION_TYPES = [
+  ...MODULE_RESOURCE_TYPES.map(t => ({
+    ...t,
+    groupLabel:
+      t.id === 'map'
+        ? 'Mapas / Escenarios'
+        : t.id === 'item'
+        ? 'Objetos / Tesoros'
+        : t.id === 'hazard'
+        ? 'Peligros / Trampas'
+        : t.id === 'description'
+        ? 'Lore / Pistas'
+        : 'Encuentros',
+    sessionLabel: t.id === 'map' ? 'Escenas (Mapas)' : t.label,
+  })),
+  ...RESOURCE_TYPES.filter(t => t.id === 'monster').map(t => ({
+    ...t,
+    groupLabel: 'Monstruos (Legado)',
+    sessionLabel: 'Monstruos (Legado)',
+  })),
+];
+
+const ENTITY_ACCORDION_TYPES = [
+  { id: 'entity:enemy',   creatureType: 'enemy',   groupLabel: 'Enemigos', roleLabel: 'Enemigo', icon: 'ph-skull',         accent: '#7a1c1c', badgeCls: 'bg-[#7a1c1c]/15 text-[#7a1c1c] border-[#7a1c1c]/35' },
+  { id: 'entity:neutral', creatureType: 'neutral', groupLabel: 'PNJ',      roleLabel: 'PNJ',     icon: 'ph-person-simple', accent: '#1a5c2a', badgeCls: 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/35' },
+  { id: 'entity:boss',    creatureType: 'boss',    groupLabel: 'Jefes',    roleLabel: 'Jefe',    icon: 'ph-crown-simple',  accent: '#4a1c6b', badgeCls: 'bg-[#4a1c6b]/15 text-[#4a1c6b] border-[#4a1c6b]/35' },
+];
+
+const DEFAULT_OPEN_GROUPS = {
+  ...Object.fromEntries(ACCORDION_TYPES.map(t => [t.id, true])),
+  ...Object.fromEntries(ENTITY_ACCORDION_TYPES.map(t => [t.id, true])),
+};
+
 export default function ModuleResourcesPanel({
   module,
   sessionActive = false,
@@ -54,12 +97,18 @@ export default function ModuleResourcesPanel({
   onSetLocalImage,
   onClearLocalImage,
   onToggleLinkedResource = null,
+  onToggleLinkedCreature = null,
+  selectedSessionId = null,
+  onSelectSessionId = null,
   onOpenTacticalMap = null,
   allModules = [],
   onLaunchEncounterToCombat = null,
   entityRosterView = null,
   onOpenShop = null,
   onCreateCombatCreature = null,
+  allCreatures = [],
+  onOpenCreatureSheet = null,
+  onRemoveCreature = null,
   onOpenAddEntity = null,
   onOpenCharCreator = null,
 }) {
@@ -67,7 +116,11 @@ export default function ModuleResourcesPanel({
   const [boardView, setBoardView] = useState('containers');
   const [moduleFilterType, setModuleFilterType] = useState('all');
   const [moduleSearch, setModuleSearch] = useState('');
-  const [targetSessionId, setTargetSessionId] = useState(null);
+  const [targetSessionIdLocal, setTargetSessionIdLocal] = useState(null);
+  const targetSessionId = onSelectSessionId ? selectedSessionId : targetSessionIdLocal;
+  const setTargetSessionId = onSelectSessionId || setTargetSessionIdLocal;
+  const [openModGroups, setOpenModGroups] = useState(DEFAULT_OPEN_GROUPS);
+  const [openSessGroups, setOpenSessGroups] = useState(DEFAULT_OPEN_GROUPS);
 
   // Personal reusable General Collection (Column 1 -> Colección)
   const [generalCollection, setGeneralCollection] = useState(() => loadGeneralCollection());
@@ -99,10 +152,21 @@ export default function ModuleResourcesPanel({
   const resources = module.resources || [];
   const sessions = module.sessions || [];
   const activeSession = sessions.find(s => s.id === targetSessionId) || sessions[sessions.length - 1] || null;
-  const activeSessionLinkedSet = useMemo(
-    () => new Set(activeSession?.linkedResourceIds || []),
-    [activeSession]
-  );
+  const activeSessionLinkedSet = useMemo(() => {
+    const set = new Set(activeSession?.linkedResourceIds || []);
+    (activeSession?.scenes || []).forEach(sc => {
+      (sc.resourceIds || []).forEach(rid => set.add(rid));
+    });
+    return set;
+  }, [activeSession]);
+
+  const activeSessionLinkedCreatureSet = useMemo(() => {
+    const set = new Set(activeSession?.linkedCreatureIds || []);
+    (activeSession?.scenes || []).forEach(sc => {
+      (sc.creatureIds || []).forEach(cid => set.add(cid));
+    });
+    return set;
+  }, [activeSession]);
 
   const moduleResources = useMemo(
     () => resources.filter(r => r.type !== 'character'),
@@ -128,7 +192,30 @@ export default function ModuleResourcesPanel({
     return map;
   }, [sessions]);
 
+  const moduleEntities = useMemo(
+    () => (allCreatures || []).filter(c => c && c.type !== 'player'),
+    [allCreatures]
+  );
+
+  const filteredModuleEntities = useMemo(() => {
+    if (moduleFilterType !== 'all' && !moduleFilterType.startsWith('entity:')) return [];
+    const q = moduleSearch.trim().toLowerCase();
+    return moduleEntities.filter(c => {
+      if (moduleFilterType.startsWith('entity:') && `entity:${c.type}` !== moduleFilterType) return false;
+      if (!q) return true;
+      return (
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.monsterType || '').toLowerCase().includes(q) ||
+        String(c.cr || '').toLowerCase().includes(q) ||
+        (c.race || '').toLowerCase().includes(q) ||
+        (c.characterClass || '').toLowerCase().includes(q) ||
+        (c.actionDescription || '').toLowerCase().includes(q)
+      );
+    });
+  }, [moduleEntities, moduleFilterType, moduleSearch]);
+
   const filteredModuleResources = useMemo(() => {
+    if (moduleFilterType.startsWith('entity:')) return [];
     const q = moduleSearch.trim().toLowerCase();
     return moduleResources.filter(r => {
       if (moduleFilterType !== 'all' && r.type !== moduleFilterType) return false;
@@ -144,10 +231,13 @@ export default function ModuleResourcesPanel({
 
   const sessionResources = useMemo(() => {
     if (!activeSession) return [];
-    return (activeSession.linkedResourceIds || [])
-      .map(id => moduleResources.find(r => r.id === id))
-      .filter(Boolean);
-  }, [activeSession, moduleResources]);
+    return moduleResources.filter(r => activeSessionLinkedSet.has(r.id));
+  }, [activeSession, moduleResources, activeSessionLinkedSet]);
+
+  const sessionCreatures = useMemo(() => {
+    if (!activeSession) return [];
+    return moduleEntities.filter(c => activeSessionLinkedCreatureSet.has(c.id));
+  }, [activeSession, moduleEntities, activeSessionLinkedCreatureSet]);
 
   const availableMaps = useMemo(() => {
     const srcModules = (allModules && allModules.length > 0) ? allModules : [module].filter(Boolean);
@@ -258,7 +348,9 @@ export default function ModuleResourcesPanel({
     const payload = buildCreatureFromMonster(monster, role);
     if (!payload) return;
     onCreateCombatCreature(payload);
-    showToast(`"${payload.name}" creado como ${role === 'boss' ? 'Jefe' : 'Enemigo'} en Entidades.`);
+    const groupKey = role === 'boss' ? 'entity:boss' : 'entity:enemy';
+    setOpenModGroups(prev => ({ ...prev, [groupKey]: true }));
+    showToast(`"${payload.name}" creado como ${role === 'boss' ? 'Jefe' : 'Enemigo'} (${payload.maxHp} PV) en Recursos y Entidades.`);
   };
 
   const handleCreateGeneralResource = (type) => {
@@ -318,6 +410,17 @@ export default function ModuleResourcesPanel({
     }
     if (!sid) return;
     onToggleLinkedResource(module.id, sid, resourceId);
+  };
+
+  const handleToggleCreatureInActiveSession = (creatureId) => {
+    if (!onToggleLinkedCreature) return;
+    let sid = activeSession?.id;
+    if (!sid && onAddSession) {
+      sid = onAddSession(module.id);
+      setTargetSessionId(sid);
+    }
+    if (!sid) return;
+    onToggleLinkedCreature(module.id, sid, creatureId);
   };
 
   const handleCreateSession = () => {
@@ -508,9 +611,36 @@ export default function ModuleResourcesPanel({
                     Recursos del Módulo
                   </h4>
                 </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]">
-                  {moduleResources.length}
-                </span>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {(filteredModuleResources.length > 0 || filteredModuleEntities.length > 0) && moduleFilterType === 'all' && !moduleSearch.trim() && (() => {
+                    const visibleIds = [
+                      ...ENTITY_ACCORDION_TYPES
+                        .filter(et => filteredModuleEntities.some(c => c.type === et.creatureType))
+                        .map(et => et.id),
+                      ...ACCORDION_TYPES
+                        .filter(rt => filteredModuleResources.some(r => r.type === rt.id))
+                        .map(rt => rt.id),
+                    ];
+                    const anyOpen = visibleIds.some(id => openModGroups[id] !== false);
+                    return visibleIds.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextState = {};
+                          visibleIds.forEach(id => { nextState[id] = !anyOpen; });
+                          setOpenModGroups(prev => ({ ...prev, ...nextState }));
+                        }}
+                        className="text-[9.5px] font-bold px-2 py-0.5 rounded-md bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/30 transition-colors"
+                        title={anyOpen ? 'Contraer todos los grupos' : 'Expandir todos los grupos'}
+                      >
+                        {anyOpen ? 'Contraer' : 'Expandir'}
+                      </button>
+                    ) : null;
+                  })()}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]">
+                    {moduleResources.length + moduleEntities.length}
+                  </span>
+                </div>
               </div>
 
               {/* Quick create buttons for Module container */}
@@ -529,6 +659,17 @@ export default function ModuleResourcesPanel({
                     </span>
                   </button>
                 ))}
+                {onOpenAddEntity && (
+                  <button
+                    type="button"
+                    onClick={onOpenAddEntity}
+                    className="text-[10px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2 py-1 rounded-lg transition-colors flex items-center gap-1"
+                    title="Crear nuevo Enemigo, PNJ o Jefe"
+                  >
+                    <i className="ph-bold ph-user-plus text-[10px]"></i>
+                    <span>+ Entidad</span>
+                  </button>
+                )}
               </div>
 
               {/* Filter pills + Search */}
@@ -542,7 +683,7 @@ export default function ModuleResourcesPanel({
                       : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
                   }`}
                 >
-                  Todos ({moduleResources.length})
+                  Todos ({moduleResources.length + moduleEntities.length})
                 </button>
                 {MODULE_TYPES.map(t => {
                   const cnt = moduleResources.filter(r => r.type === t.id).length;
@@ -558,6 +699,23 @@ export default function ModuleResourcesPanel({
                       }`}
                     >
                       {t.id === 'map' ? 'Mapas' : t.id === 'item' ? 'Objetos' : t.label} ({cnt})
+                    </button>
+                  );
+                })}
+                {ENTITY_ACCORDION_TYPES.map(et => {
+                  const cnt = moduleEntities.filter(c => c.type === et.creatureType).length;
+                  return (
+                    <button
+                      key={et.id}
+                      type="button"
+                      onClick={() => setModuleFilterType(et.id)}
+                      className={`text-[9.5px] font-bold px-2 py-0.5 rounded-md border transition-colors ${
+                        moduleFilterType === et.id
+                          ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                          : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/25 hover:bg-[#e8d4a8]'
+                      }`}
+                    >
+                      {et.groupLabel} ({cnt})
                     </button>
                   );
                 })}
@@ -584,156 +742,385 @@ export default function ModuleResourcesPanel({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 flex flex-col gap-1.5">
-              {filteredModuleResources.length === 0 ? (
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 flex flex-col gap-2">
+              {filteredModuleResources.length === 0 && filteredModuleEntities.length === 0 ? (
                 <div className="p-6 text-center">
                   <i className="ph-bold ph-package text-2xl text-[#8b6914]/50 mb-1 block"></i>
                   <p className="text-xs text-[#6b4c2a]">
-                    {moduleResources.length === 0
-                      ? 'Este módulo todavía no tiene recursos.'
+                    {moduleResources.length === 0 && moduleEntities.length === 0
+                      ? 'Este módulo todavía no tiene recursos ni entidades.'
                       : 'Sin resultados para este filtro.'}
                   </p>
                   <p className="text-[10px] text-[#8b6914] mt-1">
-                    Pasa monstruos o equipo desde Recursos Generales o crea mapas y descripciones arriba.
+                    Pasa monstruos o equipo desde Recursos Generales o crea mapas, descripciones y entidades arriba.
                   </p>
                 </div>
               ) : (
-                filteredModuleResources.map(r => {
-                  const meta = TYPE_META[r.type] || TYPE_META.description;
-                  const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
-                  const inActiveSession = activeSessionLinkedSet.has(r.id);
-                  const liveSharedCount = sessionActive
-                    ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
-                    : 0;
+                <>
+                {ENTITY_ACCORDION_TYPES.map(et => {
+                  const group = filteredModuleEntities.filter(c => c.type === et.creatureType);
+                  if (group.length === 0) return null;
+                  const forceOpen = Boolean(moduleSearch.trim()) || moduleFilterType !== 'all';
+                  const isOpen = forceOpen || openModGroups[et.id] !== false;
 
                   return (
                     <div
-                      key={r.id}
-                      className={`bg-[#faf4e8] border rounded-lg p-2 transition-colors flex flex-col gap-1.5 ${
-                        editingId === r.id
-                          ? 'border-[#8b6914] shadow-sm'
-                          : 'border-[#8b6914]/25 hover:border-[#8b6914]/55'
-                      }`}
+                      key={et.id}
+                      className="rounded-lg border border-[#8b6914]/30 border-l-[3px] bg-[#faf4e8]/55 overflow-hidden flex-shrink-0"
+                      style={{ borderLeftColor: et.accent }}
                     >
-                      {thumbSrc && r.type === 'map' && (
-                        <div
-                          onClick={() => openModuleEditor(r.id)}
-                          className="w-full h-20 rounded-md overflow-hidden border border-[#8b6914]/25 bg-black/20 cursor-pointer"
-                        >
-                          <img src={thumbSrc} alt={r.title || 'Mapa'} className="w-full h-full object-cover" loading="lazy" />
+                      <button
+                        type="button"
+                        onClick={() => setOpenModGroups(prev => ({ ...prev, [et.id]: prev[et.id] === false }))}
+                        className="w-full px-2.5 py-2 flex items-center justify-between gap-2 bg-[#e8d4a8]/45 hover:bg-[#e8d4a8]/70 transition-colors text-left"
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <i className={`ph-bold ${isOpen ? 'ph-caret-down' : 'ph-caret-right'} text-[11px] text-[#6b4c2a] flex-shrink-0`}></i>
+                          <i className={`ph-bold ${et.icon} text-xs flex-shrink-0`} style={{ color: et.accent }}></i>
+                          <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
+                            {et.groupLabel}
+                          </span>
+                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a] flex-shrink-0">
+                            {group.length}
+                          </span>
+                        </span>
+
+                        {onOpenAddEntity && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={e => {
+                              e.stopPropagation();
+                              setOpenModGroups(prev => ({ ...prev, [et.id]: true }));
+                              onOpenAddEntity();
+                            }}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setOpenModGroups(prev => ({ ...prev, [et.id]: true }));
+                                onOpenAddEntity();
+                              }
+                            }}
+                            title={`Crear nueva entidad (${et.roleLabel})`}
+                            className="w-5 h-5 rounded inline-flex items-center justify-center bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] flex-shrink-0 transition-colors"
+                          >
+                            <i className="ph-bold ph-plus text-[10px]"></i>
+                          </span>
+                        )}
+                      </button>
+
+                      {isOpen && (
+                        <div className="p-1.5 flex flex-col gap-1.5 border-t border-[#8b6914]/20">
+                          {group.map(c => {
+                            const subline = [c.monsterType, c.race, c.characterClass].filter(Boolean).join(' · ');
+                            const inActiveSession = activeSessionLinkedCreatureSet.has(c.id);
+                            return (
+                              <div
+                                key={c.id}
+                                className="bg-[#faf4e8] border border-[#8b6914]/25 hover:border-[#8b6914]/55 rounded-lg p-2 transition-colors flex items-center justify-between gap-2"
+                              >
+                                <div
+                                  className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                  onClick={() => (onOpenCreatureSheet ? onOpenCreatureSheet(c.id) : setBoardView('entities'))}
+                                >
+                                  <div className="flex-shrink-0">
+                                    {c.token ? (
+                                      <TokenAvatar
+                                        token={c.token}
+                                        tokenFrame={c.tokenFrame || 'auto'}
+                                        tokenMode={c.tokenMode || 'circle'}
+                                        creatureType={c.type}
+                                        name={c.name}
+                                        size="sm"
+                                      />
+                                    ) : (
+                                      <span className="inline-flex scale-90">
+                                        {getTypeIcon(c.type, c.characterClass, c.monsterType)}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      <span className={`text-[8.5px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${et.badgeCls}`}>
+                                        <i className={`ph-bold ${et.icon} text-[9px]`}></i>
+                                        {et.roleLabel}
+                                      </span>
+                                      {c.cr && (
+                                        <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/15 text-[#7a1c1c]">
+                                          VD {c.cr}
+                                        </span>
+                                      )}
+                                      <span className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
+                                        CA {c.ac ?? 0}
+                                      </span>
+                                      <span className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]">
+                                        PV {c.currentHp ?? 0}/{c.maxHp ?? 0}
+                                      </span>
+                                    </div>
+                                    <div className="font-cinzel font-bold text-xs text-[#2c1a0e] mt-1 truncate">
+                                      {c.name || 'Sin nombre'}
+                                    </div>
+                                    {subline && (
+                                      <div className="text-[10px] text-[#6b4c2a] truncate">
+                                        {subline}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                                  {onToggleLinkedCreature && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleCreatureInActiveSession(c.id)}
+                                      className={`text-[10px] font-bold px-2 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-sm border ${
+                                        inActiveSession
+                                          ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a] hover:bg-[#134520]'
+                                          : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                                      }`}
+                                      title={
+                                        inActiveSession
+                                          ? 'Quitar de la sesión activa (se mantiene en el Módulo)'
+                                          : 'Pasar al contenedor de la sesión activa'
+                                      }
+                                    >
+                                      <span>{inActiveSession ? 'En sesión' : 'Sesión'}</span>
+                                      <i className={`ph-bold ${inActiveSession ? 'ph-check' : 'ph-arrow-right'} text-[10px]`}></i>
+                                    </button>
+                                  )}
+                                  <div className="flex items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => (onOpenCreatureSheet ? onOpenCreatureSheet(c.id) : setBoardView('entities'))}
+                                      className="text-[10px] text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
+                                      title="Abrir ficha de entidad"
+                                    >
+                                      <i className="ph-bold ph-pencil-simple text-xs"></i>
+                                    </button>
+                                    {onRemoveCreature && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (window.confirm(`¿Eliminar "${c.name || 'esta entidad'}"?`)) {
+                                            onRemoveCreature(c.id);
+                                          }
+                                        }}
+                                        className="text-[10px] text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                        title="Eliminar entidad"
+                                      >
+                                        <i className="ph-bold ph-trash text-xs"></i>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
-
-                      <div className="flex items-start justify-between gap-2">
-                        <div
-                          className="flex items-start gap-2 flex-1 min-w-0 cursor-pointer"
-                          onClick={() => openModuleEditor(r.id)}
-                        >
-                          {thumbSrc && r.type !== 'map' && (
-                            <img
-                              src={thumbSrc}
-                              alt={r.title || 'Recurso'}
-                              className="w-10 h-10 rounded-md object-cover flex-shrink-0 border border-[#8b6914]/25"
-                              loading="lazy"
-                            />
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1 flex-wrap">
-                              <span className={`text-[8.5px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${meta.badgeCls}`}>
-                                <i className={`ph-bold ${meta.icon} text-[9px]`}></i>
-                                {meta.id === 'map' ? 'Mapa' : meta.id === 'item' ? 'Objeto' : meta.label}
-                              </span>
-                              {r.type === 'monster' && r.cr && (
-                                <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/15 text-[#7a1c1c]">
-                                  VD {r.cr}
-                                </span>
-                              )}
-                              {r.type === 'item' && (r.price || r.rarity) && (
-                                <span className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
-                                  {r.price || r.rarity}
-                                </span>
-                              )}
-                              {liveSharedCount > 0 && (
-                                <span className="inline-flex items-center gap-1 text-[8.5px] font-bold px-1.5 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a]">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]"></span>
-                                  {liveSharedCount}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="font-cinzel font-bold text-xs text-[#2c1a0e] mt-1 truncate">
-                              {r.title || 'Sin título'}
-                            </div>
-
-                            {r.type === 'monster' && (r.ac || r.hp) && (
-                              <div className="text-[10px] text-[#7a1c1c] font-semibold truncate">
-                                {[r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : '', r.monsterType || ''].filter(Boolean).join(' · ')}
-                              </div>
-                            )}
-                            {r.type === 'encounter' && (r.enemies || []).length > 0 && (
-                              <div className="text-[10px] text-[#7a1c1c] truncate">
-                                {(r.enemies || []).map(e => `${e.count || 1}x ${e.name || 'Enemigo'}`).join(', ')}
-                              </div>
-                            )}
-                            {r.content && (
-                              <p className="text-[10px] text-[#6b4c2a] line-clamp-1 mt-0.5">
-                                {r.content}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Actions: Edit, Save to General, Move to Session */}
-                        <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleInActiveSession(r.id)}
-                            className={`text-[10px] font-bold px-2 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-sm border ${
-                              inActiveSession
-                                ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a] hover:bg-[#134520]'
-                                : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                            }`}
-                            title={
-                              inActiveSession
-                                ? 'Quitar de la sesión activa (se mantiene en el Módulo)'
-                                : 'Pasar al contenedor de la sesión activa'
-                            }
-                          >
-                            <span>{inActiveSession ? 'En sesión' : 'Sesión'}</span>
-                            <i className={`ph-bold ${inActiveSession ? 'ph-check' : 'ph-arrow-right'} text-[10px]`}></i>
-                          </button>
-
-                          <div className="flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => openModuleEditor(r.id)}
-                              className="text-[10px] text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
-                              title="Editar o compartir recurso"
-                            >
-                              <i className="ph-bold ph-pencil-simple text-xs"></i>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveToGeneralCollection(r)}
-                              className="text-[10px] text-[#6b4c2a] hover:text-[#8b6914] p-1"
-                              title="Guardar copia en Recursos Generales"
-                            >
-                              <i className="ph-bold ph-bookmark-simple text-xs"></i>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onRemoveResource(module.id, r.id)}
-                              className="text-[10px] text-[#a08060] hover:text-[#7a1c1c] p-1"
-                              title="Eliminar recurso del Módulo"
-                            >
-                              <i className="ph-bold ph-trash text-xs"></i>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
                     </div>
                   );
-                })
+                })}
+                {ACCORDION_TYPES.map(rt => {
+                  const group = filteredModuleResources.filter(r => r.type === rt.id);
+                  if (group.length === 0) return null;
+                  const forceOpen = Boolean(moduleSearch.trim()) || moduleFilterType !== 'all';
+                  const isOpen = forceOpen || openModGroups[rt.id] !== false;
+                  const accent = TYPE_ACCENT[rt.id] || '#8b6914';
+
+                  return (
+                    <div
+                      key={rt.id}
+                      className="rounded-lg border border-[#8b6914]/30 border-l-[3px] bg-[#faf4e8]/55 overflow-hidden flex-shrink-0"
+                      style={{ borderLeftColor: accent }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenModGroups(prev => ({ ...prev, [rt.id]: prev[rt.id] === false }))}
+                        className="w-full px-2.5 py-2 flex items-center justify-between gap-2 bg-[#e8d4a8]/45 hover:bg-[#e8d4a8]/70 transition-colors text-left"
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <i className={`ph-bold ${isOpen ? 'ph-caret-down' : 'ph-caret-right'} text-[11px] text-[#6b4c2a] flex-shrink-0`}></i>
+                          <i className={`ph-bold ${rt.icon} text-xs flex-shrink-0`} style={{ color: accent }}></i>
+                          <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
+                            {rt.groupLabel}
+                          </span>
+                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a] flex-shrink-0">
+                            {group.length}
+                          </span>
+                        </span>
+
+                        {!rt.legacy && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={e => {
+                              e.stopPropagation();
+                              setOpenModGroups(prev => ({ ...prev, [rt.id]: true }));
+                              handleCreateModuleResource(rt.id);
+                            }}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setOpenModGroups(prev => ({ ...prev, [rt.id]: true }));
+                                handleCreateModuleResource(rt.id);
+                              }
+                            }}
+                            title={`Crear nuevo ${rt.label}`}
+                            className="w-5 h-5 rounded inline-flex items-center justify-center bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] flex-shrink-0 transition-colors"
+                          >
+                            <i className="ph-bold ph-plus text-[10px]"></i>
+                          </span>
+                        )}
+                      </button>
+
+                      {isOpen && (
+                        <div className="p-1.5 flex flex-col gap-1.5 border-t border-[#8b6914]/20">
+                          {group.map(r => {
+                            const meta = TYPE_META[r.type] || TYPE_META.description;
+                            const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
+                            const inActiveSession = activeSessionLinkedSet.has(r.id);
+                            const liveSharedCount = sessionActive
+                              ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
+                              : 0;
+
+                            return (
+                              <div
+                                key={r.id}
+                                className={`bg-[#faf4e8] border rounded-lg p-2 transition-colors flex flex-col gap-1.5 ${
+                                  editingId === r.id
+                                    ? 'border-[#8b6914] shadow-sm'
+                                    : 'border-[#8b6914]/25 hover:border-[#8b6914]/55'
+                                }`}
+                              >
+                                {thumbSrc && r.type === 'map' && (
+                                  <div
+                                    onClick={() => openModuleEditor(r.id)}
+                                    className="w-full h-20 rounded-md overflow-hidden border border-[#8b6914]/25 bg-black/20 cursor-pointer"
+                                  >
+                                    <img src={thumbSrc} alt={r.title || 'Mapa'} className="w-full h-full object-cover" loading="lazy" />
+                                  </div>
+                                )}
+
+                                <div className="flex items-start justify-between gap-2">
+                                  <div
+                                    className="flex items-start gap-2 flex-1 min-w-0 cursor-pointer"
+                                    onClick={() => openModuleEditor(r.id)}
+                                  >
+                                    {thumbSrc && r.type !== 'map' && (
+                                      <img
+                                        src={thumbSrc}
+                                        alt={r.title || 'Recurso'}
+                                        className="w-10 h-10 rounded-md object-cover flex-shrink-0 border border-[#8b6914]/25"
+                                        loading="lazy"
+                                      />
+                                    )}
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        <span className={`text-[8.5px] font-bold px-1.5 py-0.5 rounded border inline-flex items-center gap-1 ${meta.badgeCls}`}>
+                                          <i className={`ph-bold ${meta.icon} text-[9px]`}></i>
+                                          {meta.id === 'map' ? 'Mapa' : meta.id === 'item' ? 'Objeto' : meta.label}
+                                        </span>
+                                        {r.type === 'monster' && r.cr && (
+                                          <span className="text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c]/15 text-[#7a1c1c]">
+                                            VD {r.cr}
+                                          </span>
+                                        )}
+                                        {r.type === 'item' && (r.price || r.rarity) && (
+                                          <span className="text-[8.5px] font-semibold px-1.5 py-0.5 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
+                                            {r.price || r.rarity}
+                                          </span>
+                                        )}
+                                        {liveSharedCount > 0 && (
+                                          <span className="inline-flex items-center gap-1 text-[8.5px] font-bold px-1.5 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a]">
+                                            <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]"></span>
+                                            {liveSharedCount}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="font-cinzel font-bold text-xs text-[#2c1a0e] mt-1 truncate">
+                                        {r.title || 'Sin título'}
+                                      </div>
+
+                                      {r.type === 'monster' && (r.ac || r.hp) && (
+                                        <div className="text-[10px] text-[#7a1c1c] font-semibold truncate">
+                                          {[r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : '', r.monsterType || ''].filter(Boolean).join(' · ')}
+                                        </div>
+                                      )}
+                                      {r.type === 'encounter' && (r.enemies || []).length > 0 && (
+                                        <div className="text-[10px] text-[#7a1c1c] truncate">
+                                          {(r.enemies || []).map(e => `${e.count || 1}x ${e.name || 'Enemigo'}`).join(', ')}
+                                        </div>
+                                      )}
+                                      {r.content && (
+                                        <p className="text-[10px] text-[#6b4c2a] line-clamp-1 mt-0.5">
+                                          {r.content}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Actions: Edit, Save to General, Move to Session */}
+                                  <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleInActiveSession(r.id)}
+                                      className={`text-[10px] font-bold px-2 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-sm border ${
+                                        inActiveSession
+                                          ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a] hover:bg-[#134520]'
+                                          : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                                      }`}
+                                      title={
+                                        inActiveSession
+                                          ? 'Quitar de la sesión activa (se mantiene en el Módulo)'
+                                          : 'Pasar al contenedor de la sesión activa'
+                                      }
+                                    >
+                                      <span>{inActiveSession ? 'En sesión' : 'Sesión'}</span>
+                                      <i className={`ph-bold ${inActiveSession ? 'ph-check' : 'ph-arrow-right'} text-[10px]`}></i>
+                                    </button>
+
+                                    <div className="flex items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openModuleEditor(r.id)}
+                                        className="text-[10px] text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
+                                        title="Editar o compartir recurso"
+                                      >
+                                        <i className="ph-bold ph-pencil-simple text-xs"></i>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSaveToGeneralCollection(r)}
+                                        className="text-[10px] text-[#6b4c2a] hover:text-[#8b6914] p-1"
+                                        title="Guardar copia en Recursos Generales"
+                                      >
+                                        <i className="ph-bold ph-bookmark-simple text-xs"></i>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onRemoveResource(module.id, r.id)}
+                                        className="text-[10px] text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                        title="Eliminar recurso del Módulo"
+                                      >
+                                        <i className="ph-bold ph-trash text-xs"></i>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                </>
               )}
             </div>
           </div>
@@ -750,9 +1137,36 @@ export default function ModuleResourcesPanel({
                     Recursos de la Sesión
                   </h4>
                 </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35">
-                  {sessionResources.length} listos
-                </span>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {activeSession && (sessionResources.length + sessionCreatures.length) > 0 && (() => {
+                    const visibleIds = [
+                      ...ENTITY_ACCORDION_TYPES
+                        .filter(et => sessionCreatures.some(c => c.type === et.creatureType))
+                        .map(et => et.id),
+                      ...ACCORDION_TYPES
+                        .filter(rt => sessionResources.some(r => r.type === rt.id))
+                        .map(rt => rt.id),
+                    ];
+                    const anyOpen = visibleIds.some(id => openSessGroups[id] !== false);
+                    return visibleIds.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextState = {};
+                          visibleIds.forEach(id => { nextState[id] = !anyOpen; });
+                          setOpenSessGroups(prev => ({ ...prev, ...nextState }));
+                        }}
+                        className="text-[9.5px] font-bold px-2 py-0.5 rounded-md bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#6b4c2a] border border-[#8b6914]/30 transition-colors"
+                        title={anyOpen ? 'Contraer todos los grupos' : 'Expandir todos los grupos'}
+                      >
+                        {anyOpen ? 'Contraer' : 'Expandir'}
+                      </button>
+                    ) : null;
+                  })()}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35">
+                    {sessionResources.length + sessionCreatures.length} listos
+                  </span>
+                </div>
               </div>
 
               {/* Session picker inside Column 3 */}
@@ -815,113 +1229,225 @@ export default function ModuleResourcesPanel({
                     Pulsa "+ Sesión" arriba o pasa un recurso desde el Módulo para crear la primera.
                   </p>
                 </div>
-              ) : sessionResources.length === 0 ? (
+              ) : sessionResources.length === 0 && sessionCreatures.length === 0 ? (
                 <div className="p-6 text-center">
                   <i className="ph-bold ph-shopping-bag-open text-2xl text-[#8b6914]/50 mb-1 block"></i>
                   <p className="text-xs text-[#6b4c2a]">
                     El contenedor de <strong>#{activeSession.sessionNumber} {activeSession.title || `Sesión ${activeSession.sessionNumber}`}</strong> está vacío.
                   </p>
                   <p className="text-[10px] text-[#8b6914] mt-1">
-                    Pulsa "Sesión →" en cualquier recurso del Módulo para prepararlo para hoy.
+                    Pulsa "Sesión →" en cualquier recurso o entidad del Módulo para prepararlo para hoy.
                   </p>
                 </div>
               ) : (
-                MODULE_TYPES.map(rt => {
-                  const group = sessionResources.filter(r => r.type === rt.id);
+                <>
+                {ENTITY_ACCORDION_TYPES.map(et => {
+                  const group = sessionCreatures.filter(c => c.type === et.creatureType);
                   if (group.length === 0) return null;
-                  const label = rt.id === 'map' ? 'Escenas (Mapas)' : rt.label;
+                  const isOpen = openSessGroups[et.id] !== false;
                   return (
-                    <div key={rt.id} className="flex flex-col gap-1.5">
-                      <div className="flex items-center gap-1.5 px-1 text-[9.5px] uppercase font-bold tracking-wider text-[#6b4c2a] border-b border-[#8b6914]/20 pb-0.5">
-                        <i className={`ph-bold ${rt.icon} text-[#8b6914]`}></i>
-                        <span>{label} ({group.length})</span>
-                      </div>
+                    <div
+                      key={et.id}
+                      className="rounded-lg border border-[#8b6914]/30 border-l-[3px] bg-[#faf4e8]/55 overflow-hidden flex-shrink-0"
+                      style={{ borderLeftColor: et.accent }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenSessGroups(prev => ({ ...prev, [et.id]: prev[et.id] === false }))}
+                        className="w-full px-2.5 py-2 flex items-center justify-between gap-2 bg-[#e8d4a8]/45 hover:bg-[#e8d4a8]/70 transition-colors text-left"
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <i className={`ph-bold ${isOpen ? 'ph-caret-down' : 'ph-caret-right'} text-[11px] text-[#6b4c2a] flex-shrink-0`}></i>
+                          <i className={`ph-bold ${et.icon} text-xs flex-shrink-0`} style={{ color: et.accent }}></i>
+                          <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
+                            {et.groupLabel}
+                          </span>
+                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a] flex-shrink-0">
+                            {group.length}
+                          </span>
+                        </span>
+                      </button>
 
-                      {group.map(r => {
-                        const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
-                        const liveCount = sessionActive
-                          ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
-                          : 0;
-                        return (
-                          <div
-                            key={r.id}
-                            className="bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg p-2 flex items-center justify-between gap-2 shadow-sm"
-                          >
+                      {isOpen && (
+                        <div className="p-1.5 flex flex-col gap-1.5 border-t border-[#8b6914]/20">
+                          {group.map(c => (
                             <div
-                              className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                              onClick={() => openModuleEditor(r.id)}
+                              key={c.id}
+                              className="bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg p-2 flex items-center justify-between gap-2 shadow-sm"
                             >
-                              {thumbSrc && (
-                                <img
-                                  src={thumbSrc}
-                                  alt={r.title || 'Recurso'}
-                                  className="w-10 h-10 rounded-md object-cover flex-shrink-0 border border-[#8b6914]/25"
-                                />
-                              )}
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
-                                    {r.title || 'Sin título'}
-                                  </span>
-                                  {liveCount > 0 && (
-                                    <span
-                                      className="w-2 h-2 rounded-full bg-[#22c55e] flex-shrink-0"
-                                      title={`Visible en ${liveCount} ${liveCount === 1 ? 'celular' : 'celulares'}`}
-                                    ></span>
+                              <div
+                                className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                onClick={() => (onOpenCreatureSheet ? onOpenCreatureSheet(c.id) : setBoardView('entities'))}
+                              >
+                                <div className="flex-shrink-0">
+                                  {c.token ? (
+                                    <TokenAvatar
+                                      token={c.token}
+                                      tokenFrame={c.tokenFrame || 'auto'}
+                                      tokenMode={c.tokenMode || 'circle'}
+                                      creatureType={c.type}
+                                      name={c.name}
+                                      size="sm"
+                                    />
+                                  ) : (
+                                    <span className="inline-flex scale-90">
+                                      {getTypeIcon(c.type, c.characterClass, c.monsterType)}
+                                    </span>
                                   )}
                                 </div>
-                                {r.type === 'monster' && (r.cr || r.hp || r.ac) && (
-                                  <div className="text-[10px] text-[#7a1c1c] truncate">
-                                    {[r.cr ? `VD ${r.cr}` : '', r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : ''].filter(Boolean).join(' · ')}
+                                <div className="flex-1 min-w-0">
+                                  <div className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
+                                    {c.name || 'Sin nombre'}
                                   </div>
-                                )}
-                                {r.type === 'item' && (r.price || r.itemCategory) && (
-                                  <div className="text-[10px] text-[#8b6914] truncate">
-                                    {[r.itemCategory, r.price].filter(Boolean).join(' · ')}
-                                  </div>
-                                )}
-                                {r.type !== 'monster' && r.type !== 'item' && r.content && (
                                   <div className="text-[10px] text-[#6b4c2a] truncate">
-                                    {r.content}
+                                    {[c.cr ? `VD ${c.cr}` : '', `CA ${c.ac ?? 0}`, `PV ${c.currentHp ?? 0}/${c.maxHp ?? 0}`].filter(Boolean).join(' · ')}
                                   </div>
-                                )}
+                                </div>
                               </div>
-                            </div>
 
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              {r.type === 'map' && onOpenTacticalMap && (
+                              <div className="flex items-center gap-1 flex-shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => onOpenTacticalMap({ ...r, moduleId: module?.id, moduleName: module?.name }, activeSession.id)}
-                                  className="text-[10px] font-bold px-2 py-1 rounded-md bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8]"
-                                  title="Abrir esta escena en el VTT"
+                                  onClick={() => (onOpenCreatureSheet ? onOpenCreatureSheet(c.id) : setBoardView('entities'))}
+                                  className="text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
+                                  title="Abrir ficha de entidad"
                                 >
-                                  VTT
+                                  <i className="ph-bold ph-pencil-simple text-xs"></i>
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => openModuleEditor(r.id)}
-                                className="text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
-                                title="Ver, editar o enviar a celulares"
-                              >
-                                <i className="ph-bold ph-pencil-simple text-xs"></i>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onToggleLinkedResource?.(module.id, activeSession.id, r.id)}
-                                className="text-[#a08060] hover:text-[#7a1c1c] p-1"
-                                title="Quitar de esta sesión (sigue guardado en el Módulo)"
-                              >
-                                <i className="ph-bold ph-x text-xs"></i>
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleLinkedCreature?.(module.id, activeSession.id, c.id)}
+                                  className="text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                  title="Quitar de esta sesión (sigue en el Módulo)"
+                                >
+                                  <i className="ph-bold ph-x text-xs"></i>
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
-                })
+                })}
+                {ACCORDION_TYPES.map(rt => {
+                  const group = sessionResources.filter(r => r.type === rt.id);
+                  if (group.length === 0) return null;
+                  const isOpen = openSessGroups[rt.id] !== false;
+                  const accent = TYPE_ACCENT[rt.id] || '#8b6914';
+                  return (
+                    <div
+                      key={rt.id}
+                      className="rounded-lg border border-[#8b6914]/30 border-l-[3px] bg-[#faf4e8]/55 overflow-hidden flex-shrink-0"
+                      style={{ borderLeftColor: accent }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenSessGroups(prev => ({ ...prev, [rt.id]: prev[rt.id] === false }))}
+                        className="w-full px-2.5 py-2 flex items-center justify-between gap-2 bg-[#e8d4a8]/45 hover:bg-[#e8d4a8]/70 transition-colors text-left"
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <i className={`ph-bold ${isOpen ? 'ph-caret-down' : 'ph-caret-right'} text-[11px] text-[#6b4c2a] flex-shrink-0`}></i>
+                          <i className={`ph-bold ${rt.icon} text-xs flex-shrink-0`} style={{ color: accent }}></i>
+                          <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
+                            {rt.sessionLabel}
+                          </span>
+                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a] flex-shrink-0">
+                            {group.length}
+                          </span>
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="p-1.5 flex flex-col gap-1.5 border-t border-[#8b6914]/20">
+                          {group.map(r => {
+                            const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
+                            const liveCount = sessionActive
+                              ? (sessionSharedResources?.[r.id]?.targetCreatureIds?.length || 0)
+                              : 0;
+                            return (
+                              <div
+                                key={r.id}
+                                className="bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg p-2 flex items-center justify-between gap-2 shadow-sm"
+                              >
+                                <div
+                                  className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                  onClick={() => openModuleEditor(r.id)}
+                                >
+                                  {thumbSrc && (
+                                    <img
+                                      src={thumbSrc}
+                                      alt={r.title || 'Recurso'}
+                                      className="w-10 h-10 rounded-md object-cover flex-shrink-0 border border-[#8b6914]/25"
+                                    />
+                                  )}
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-cinzel font-bold text-xs text-[#2c1a0e] truncate">
+                                        {r.title || 'Sin título'}
+                                      </span>
+                                      {liveCount > 0 && (
+                                        <span
+                                          className="w-2 h-2 rounded-full bg-[#22c55e] flex-shrink-0"
+                                          title={`Visible en ${liveCount} ${liveCount === 1 ? 'celular' : 'celulares'}`}
+                                        ></span>
+                                      )}
+                                    </div>
+                                    {r.type === 'monster' && (r.cr || r.hp || r.ac) && (
+                                      <div className="text-[10px] text-[#7a1c1c] truncate">
+                                        {[r.cr ? `VD ${r.cr}` : '', r.ac ? `CA ${r.ac}` : '', r.hp ? `PV ${r.hp}` : ''].filter(Boolean).join(' · ')}
+                                      </div>
+                                    )}
+                                    {r.type === 'item' && (r.price || r.itemCategory) && (
+                                      <div className="text-[10px] text-[#8b6914] truncate">
+                                        {[r.itemCategory, r.price].filter(Boolean).join(' · ')}
+                                      </div>
+                                    )}
+                                    {r.type !== 'monster' && r.type !== 'item' && r.content && (
+                                      <div className="text-[10px] text-[#6b4c2a] truncate">
+                                        {r.content}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1 flex-shrink-0">
+                                  {r.type === 'map' && onOpenTacticalMap && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenTacticalMap({ ...r, moduleId: module?.id, moduleName: module?.name }, activeSession.id)}
+                                      className="text-[10px] font-bold px-2 py-1 rounded-md bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8]"
+                                      title="Abrir esta escena en el VTT"
+                                    >
+                                      VTT
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openModuleEditor(r.id)}
+                                    className="text-[#6b4c2a] hover:text-[#1a3a6b] p-1"
+                                    title="Ver, editar o enviar a celulares"
+                                  >
+                                    <i className="ph-bold ph-pencil-simple text-xs"></i>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleLinkedResource?.(module.id, activeSession.id, r.id)}
+                                    className="text-[#a08060] hover:text-[#7a1c1c] p-1"
+                                    title="Quitar de esta sesión (sigue guardado en el Módulo)"
+                                  >
+                                    <i className="ph-bold ph-x text-xs"></i>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                </>
               )}
             </div>
           </div>

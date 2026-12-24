@@ -188,6 +188,7 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
   const dieSidesRef       = useRef(null);  // sides of die when rolling a single die type (e.g. 20)
   const activeAdvRef      = useRef('normal'); // adv/dis applied to current roll
   const secretRef         = useRef(false);
+  const skipLogRef        = useRef(false);
   const [initFailed, setInitFailed] = useState(false);
 
   // Close the 3D dice tray cleanly if global auto-dice is turned off (keep canvas mounted)
@@ -318,10 +319,12 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
         advMode: rollAdv !== 'normal' ? rollAdv : null,
         keptRoll,
         secret: secretRef.current,
+        skipLog: Boolean(skipLogRef.current),
         label: labelRef.current,
         ts: Date.now(),
       },
     }));
+    skipLogRef.current = false;
     if (onResultRef.current) {
       onResultRef.current(total, rolls);
       onResultRef.current = null;
@@ -432,10 +435,12 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
             advMode: rollAdv !== 'normal' ? rollAdv : null,
             keptRoll,
             secret: secretRef.current,
+            skipLog: Boolean(skipLogRef.current),
             label,
             ts: Date.now(),
           },
         }));
+        skipLogRef.current = false;
         if (onResult) onResult(total, rolls);
       };
 
@@ -483,8 +488,9 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
   // ── External rollDice() event listener ───────────────────────────────────
   useEffect(() => {
     const handler = (e) => {
-      const { notation, label = '', onResult, components } = e.detail || {};
+      const { notation, label = '', onResult, components, skipLog = false } = e.detail || {};
       if (!notation && !components) return;
+      skipLogRef.current = Boolean(skipLog);
 
       if (components && components.some(c => c.dice)) {
         // Build rollArray per component so results map back to types
@@ -515,12 +521,14 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
       .map(s => ({ qty: diceCounts[s], sides: s, themeColor: selectedColor }));
     if (rollArray.length === 0) return;
     breakdownRef.current = null;
+    skipLogRef.current = false;
     doRoll(rollArray, buildLabel(diceCounts, modifier), modifier, null);
   }, [diceCounts, modifier, selectedColor, doRoll]);
 
   // ── Click dice area to reroll ─────────────────────────────────────────────
   const handleDiceAreaClick = useCallback(() => {
     if (rolling || !hasRolled) return;
+    skipLogRef.current = false;
     if (diceMode === 'fast' || initFailed) {
       const req = lastFastReqRef.current;
       if (!req) return;

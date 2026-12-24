@@ -175,9 +175,9 @@ export function SpecialEmblem({ badge, size = 'sm', className = '' }) {
     <span
       className={`inline-flex items-center justify-center rounded-full flex-shrink-0 border shadow-sm ${dims} ${className}`}
       style={{
-        color: badge.category.color,
-        backgroundColor: badge.category.bg,
-        borderColor: badge.category.border,
+        color: '#ffffff',
+        backgroundColor: badge.category.color,
+        borderColor: 'rgba(255,255,255,0.28)',
       }}
     >
       <i className={`ph-bold ${badge.icon || badge.category.icon}`}></i>
@@ -599,7 +599,7 @@ export default function CustomMechanicsPanel({
                       key={item.cat}
                       type="button"
                       onClick={() => addFacet(item.cat)}
-                      className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg border hover:brightness-95 transition-all"
+                      className="facet-quick-btn inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg border hover:brightness-95 transition-all"
                       style={{ color: c.color, backgroundColor: c.bg, borderColor: c.border }}
                     >
                       <i className={`ph-bold ${c.icon} text-xs`}></i>

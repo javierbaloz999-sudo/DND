@@ -8,16 +8,21 @@ const DAMAGE_TYPES = [
 ];
 
 const EFFECT_TYPES = [
-  { id: 'narrative', label: 'Texto / Reacción', icon: 'ph-chat-circle-text' },
-  { id: 'clue',      label: 'Pista',            icon: 'ph-scroll' },
-  { id: 'item',      label: 'Objeto',           icon: 'ph-gift' },
-  { id: 'damage',    label: 'Daño',             icon: 'ph-flame' },
-  { id: 'condition', label: 'Condición',        icon: 'ph-heartbeat' },
-  { id: 'creature',  label: 'Criatura en mapa', icon: 'ph-skull' },
+  { id: 'narrative',  label: 'Texto / Reacción', icon: 'ph-chat-circle-text' },
+  { id: 'clue',       label: 'Pista',            icon: 'ph-scroll' },
+  { id: 'item',       label: 'Objeto',           icon: 'ph-gift' },
+  { id: 'reveal_vtt', label: 'Revelar en VTT',   icon: 'ph-eye' },
+  { id: 'damage',     label: 'Daño',             icon: 'ph-flame' },
+  { id: 'condition',  label: 'Condición',        icon: 'ph-heartbeat' },
+  { id: 'creature',   label: 'Criatura en mapa', icon: 'ph-skull' },
 ];
 
 export function formatEffectSummary(ef) {
   if (!ef) return '';
+  if (ef.type === 'reveal_vtt') {
+    const who = ef.audience === 'all' ? 'Todos' : 'Quien tiró';
+    return `Revelar en VTT: ${ef.targetLabel || 'Elemento'} (${who})`;
+  }
   if (ef.type === 'damage') {
     const halfTxt = ef.half ? ' (mitad)' : '';
     return `Daño: ${ef.formula || '1d6'}${ef.damageType ? ` ${ef.damageType}` : ''}${halfTxt}`;
@@ -46,6 +51,9 @@ function BranchEditor({
   effects = [],
   descriptions = [],
   items = [],
+  hazards = [],
+  containers = [],
+  check = null,
   creatures = [],
   onChangeBranch,
 }) {
@@ -59,6 +67,16 @@ function BranchEditor({
   const [narrativeText, setNarrativeText] = useState('');
   const [narrativeVis, setNarrativeVis] = useState(branchKey === 'onSuccess' ? 'private' : 'public');
   const [creatureId, setCreatureId] = useState('');
+  const [revealKey, setRevealKey] = useState('');
+  const [revealAudience, setRevealAudience] = useState('roller');
+
+  const revealOptions = [
+    ...(hazards || []).map(h => ({ key: `hazard:${h.id}`, targetKind: 'hazard', targetId: h.id, targetLabel: h.title || 'Peligro / Trampa', group: 'Peligros / Trampas' })),
+    ...(items || []).map(i => ({ key: `resource:${i.id}`, targetKind: 'resource', targetId: i.id, targetLabel: i.title || 'Objeto', group: 'Objetos / Tesoros' })),
+    ...(containers || []).map(c => ({ key: `container:${c.id}`, targetKind: 'container', targetId: c.id, targetLabel: c.title || 'Contenedor', group: 'Contenedores de la escena' })),
+    ...(descriptions || []).map(d => ({ key: `resource:${d.id}`, targetKind: 'resource', targetId: d.id, targetLabel: d.title || 'Pista', group: 'Pistas / Descripciones' })),
+    ...(check?.id ? [{ key: `self_zone:${check.id}`, targetKind: 'self_zone', targetId: check.id, targetLabel: `Zona de ${check.skill || 'Prueba'}`, group: 'Zona de esta prueba' }] : []),
+  ];
 
   const startAdd = (typeId) => {
     setAddingType(typeId);
@@ -66,6 +84,10 @@ function BranchEditor({
     if (typeId === 'item') setResourceId(items[0]?.id || '');
     if (typeId === 'creature') setCreatureId(creatures[0]?.id || '');
     if (typeId === 'damage') setHalfDmg(branchKey === 'onSuccess');
+    if (typeId === 'reveal_vtt') {
+      setRevealKey(revealOptions[0]?.key || '');
+      setRevealAudience('roller');
+    }
   };
 
   const commitAdd = () => {
@@ -93,6 +115,17 @@ function BranchEditor({
       if (!narrativeText.trim()) return;
       nextEffect = { id, type: 'narrative', text: narrativeText.trim(), visibility: narrativeVis };
       setNarrativeText('');
+    } else if (addingType === 'reveal_vtt') {
+      const opt = revealOptions.find(o => o.key === revealKey);
+      if (!opt) return;
+      nextEffect = {
+        id,
+        type: 'reveal_vtt',
+        targetKind: opt.targetKind,
+        targetId: opt.targetId,
+        targetLabel: opt.targetLabel,
+        audience: revealAudience,
+      };
     }
 
     if (nextEffect) {
@@ -256,6 +289,38 @@ function BranchEditor({
             )
           )}
 
+          {addingType === 'reveal_vtt' && (
+            revealOptions.length === 0 ? (
+              <p className="text-[10.5px] italic text-[#8b6914]">
+                No hay elementos revelables en este módulo o escena todavía.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <select
+                  value={revealKey}
+                  onChange={e => setRevealKey(e.target.value)}
+                  className="w-full text-xs bg-[#f0e6cc] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e]"
+                >
+                  {[...new Set(revealOptions.map(o => o.group))].map(grp => (
+                    <optgroup key={grp} label={grp}>
+                      {revealOptions.filter(o => o.group === grp).map(o => (
+                        <option key={o.key} value={o.key}>{o.targetLabel}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <select
+                  value={revealAudience}
+                  onChange={e => setRevealAudience(e.target.value)}
+                  className="w-full text-xs bg-[#f0e6cc] border border-[#8b6914]/35 rounded px-2 py-1 text-[#2c1a0e]"
+                >
+                  <option value="roller">Solo al PJ que tiró</option>
+                  <option value="all">A todos los PJ</option>
+                </select>
+              </div>
+            )
+          )}
+
           {addingType === 'narrative' && (
             <div className="space-y-1.5">
               <textarea
@@ -302,12 +367,14 @@ function BranchEditor({
 export default function CheckConsequencesEditor({
   check,
   resources = [],
+  containers = [],
   creatures = [],
   onChange,
 }) {
   if (!check) return null;
   const descriptions = (resources || []).filter(r => r.type === 'description');
   const items = (resources || []).filter(r => r.type === 'item');
+  const hazards = (resources || []).filter(r => r.type === 'hazard');
   const nonPlayers = (creatures || []).filter(c => c.type !== 'player');
 
   return (
@@ -319,6 +386,9 @@ export default function CheckConsequencesEditor({
         effects={check.onSuccess || []}
         descriptions={descriptions}
         items={items}
+        hazards={hazards}
+        containers={containers}
+        check={check}
         creatures={nonPlayers}
         onChangeBranch={next => onChange?.({ onSuccess: next })}
       />
@@ -329,6 +399,9 @@ export default function CheckConsequencesEditor({
         effects={check.onFailure || []}
         descriptions={descriptions}
         items={items}
+        hazards={hazards}
+        containers={containers}
+        check={check}
         creatures={nonPlayers}
         onChangeBranch={next => onChange?.({ onFailure: next })}
       />

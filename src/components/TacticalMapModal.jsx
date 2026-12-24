@@ -302,6 +302,65 @@ function getInitials(name = '') {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
+function buildPublicPins(pinsList = [], mapsList = []) {
+  const safeMaps = Array.isArray(mapsList) ? mapsList : [];
+  return (Array.isArray(pinsList) ? pinsList : [])
+    .filter(p => p && Array.isArray(p.visibleTo) && p.visibleTo.length > 0)
+    .map(p => {
+      const isPortal = p.kind === 'portal';
+      const targetTitle = isPortal
+        ? (safeMaps.find(m => m.id === p.targetMapId)?.title || 'Otra escena')
+        : '';
+      return {
+        id: p.id,
+        kind: p.kind || 'note',
+        label: p.label || '',
+        icon: p.icon || '',
+        x: p.x ?? 0.5,
+        y: p.y ?? 0.5,
+        description: isPortal ? '' : (p.description || ''),
+        triggered: Boolean(p.triggered),
+        containerId: p.containerId || '',
+        resourceId: p.resourceId || '',
+        ...(isPortal ? {
+          targetMapId: p.targetMapId || '',
+          targetMapTitle: targetTitle,
+          allowPlayerUse: Boolean(p.allowPlayerUse),
+        } : {}),
+        visibleTo: [...p.visibleTo],
+      };
+    });
+}
+
+function buildPublicZones(zonesList = []) {
+  return (Array.isArray(zonesList) ? zonesList : [])
+    .filter(z => z && Array.isArray(z.visibleTo) && z.visibleTo.length > 0)
+    .map(z => ({
+      id: z.id,
+      zoneType: z.zoneType || 'check',
+      shape: z.shape || 'circle',
+      ...(z.cx !== undefined ? { cx: z.cx } : {}),
+      ...(z.cy !== undefined ? { cy: z.cy } : {}),
+      ...(z.r !== undefined ? { r: z.r } : {}),
+      ...(z.x !== undefined ? { x: z.x } : {}),
+      ...(z.y !== undefined ? { y: z.y } : {}),
+      ...(z.w !== undefined ? { w: z.w } : {}),
+      ...(z.h !== undefined ? { h: z.h } : {}),
+      ...(Array.isArray(z.points) ? { points: z.points } : {}),
+      title: z.zoneType === 'hazard' ? (z.title || 'Peligro') : (z.skill || 'Zona'),
+      note: z.zoneType === 'hazard' ? (z.note || '') : '',
+      triggered: Boolean(z.triggered),
+      visibleTo: [...z.visibleTo],
+    }));
+}
+
+function mergeVisibleTo(current = [], toAdd = []) {
+  const cur = Array.isArray(current) ? current : [];
+  const add = Array.isArray(toAdd) ? toAdd : [];
+  if (cur.includes('all') || add.includes('all')) return ['all'];
+  return Array.from(new Set([...cur, ...add].filter(Boolean)));
+}
+
 function buildPublicTokens(placementsMap, creaturesList = []) {
   const byId = new Map((creaturesList || []).map(c => [c.id, c]));
   const out = {};
@@ -474,6 +533,7 @@ export default function TacticalMapModal({
   const [pinnedAreasStore, setPinnedAreasStore] = useState(() => loadPinnedAreasStore());
   const [wallsStore, setWallsStore] = useState(() => loadWallsStore());
   const [showWallsToPlayers, setShowWallsToPlayers] = useState(false);
+  const [localShowToAbsent, setLocalShowToAbsent] = useState(false);
   const [showWallsDm, setShowWallsDm] = useState(true);
   const [wallSnapToVertex, setWallSnapToVertex] = useState(true);
   const [climbDc, setClimbDc] = useState(15); // Reference Athletics DC for climbable walls (DM-only)
@@ -501,6 +561,7 @@ export default function TacticalMapModal({
   const [activeCheckZone, setActiveCheckZone] = useState(null);
   const [editingPin, setEditingPin] = useState(null); // pin draft for VttPinEditorModal
   const [activePlayPin, setActivePlayPin] = useState(null); // pin open in VttPinPlayPopover
+  const [previewInspectedPin, setPreviewInspectedPin] = useState(null); // pin inspected in Vista PJ
   const [draggingPin, setDraggingPin] = useState(null); // { id, startClientX, startClientY, curX, curY, moved }
   const [pickingSpawnForPin, setPickingSpawnForPin] = useState(null); // { sourceMapId, pinDraft }
   const [portalToast, setPortalToast] = useState('');
@@ -541,6 +602,37 @@ export default function TacticalMapModal({
     () => new Set(playerCreatures.map(p => playerLocations.get(p.id)?.mapId).filter(Boolean)).size,
     [playerCreatures, playerLocations]
   );
+
+  const handleSelectPreviewPlayer = useCallback((nextId) => {
+    setPreviewPlayerId(nextId);
+    const loc = playerLocations.get(nextId);
+    if (loc?.mapId && loc.mapId !== activeMap?.id) {
+      setSelectedMapId(loc.mapId);
+    }
+  }, [playerLocations, activeMap?.id]);
+
+  const handleTogglePlayerPreview = useCallback(() => {
+    if (playerPreview) {
+      setPlayerPreview(false);
+      return;
+    }
+    const currentSimId = previewPlayerId || playerCreatures[0]?.id || '';
+    const currentSimLoc = currentSimId ? playerLocations.get(currentSimId) : null;
+    if (currentSimLoc?.mapId && currentSimLoc.mapId === activeMap?.id) {
+      setPreviewPlayerId(currentSimId);
+    } else {
+      const pjOnActiveMap = playerCreatures.find(p => playerLocations.get(p.id)?.mapId === activeMap?.id);
+      if (pjOnActiveMap) {
+        setPreviewPlayerId(pjOnActiveMap.id);
+      } else if (currentSimId) {
+        setPreviewPlayerId(currentSimId);
+        if (currentSimLoc?.mapId && currentSimLoc.mapId !== activeMap?.id) {
+          setSelectedMapId(currentSimLoc.mapId);
+        }
+      }
+    }
+    setPlayerPreview(true);
+  }, [playerPreview, previewPlayerId, playerCreatures, playerLocations, activeMap?.id]);
 
   const sceneBreadcrumb = useMemo(
     () => computeSceneBreadcrumb(hubMapId, activeMap?.id, allMaps, mapPinsStore, sceneTree),
@@ -767,9 +859,12 @@ export default function TacticalMapModal({
       const nextList = typeof updater === 'function' ? updater(cur) : updater;
       const nextStore = { ...prev, [mid]: nextList };
       saveMapPinsStore(nextStore);
+      if (tacticalBoard?.active && tacticalBoard?.mapId === mid && onSetBoardSettings) {
+        onSetBoardSettings({ publicPins: buildPublicPins(nextList, allMaps) });
+      }
       return nextStore;
     });
-  }, [activeMap?.id]);
+  }, [activeMap?.id, tacticalBoard?.active, tacticalBoard?.mapId, onSetBoardSettings, allMaps]);
 
   // Place or focus a scene resource (item or clue/description) as an interactive pin on the active map
   const handlePlaceResourcePin = useCallback((res) => {
@@ -868,20 +963,30 @@ export default function TacticalMapModal({
       const nextList = typeof updater === 'function' ? updater(cur) : updater;
       const nextStore = { ...prev, [mid]: nextList };
       saveCheckZonesStore(nextStore);
+      if (tacticalBoard?.active && tacticalBoard?.mapId === mid && onSetBoardSettings) {
+        onSetBoardSettings({ publicZones: buildPublicZones(nextList) });
+      }
       return nextStore;
     });
-  }, [activeMap?.id]);
+  }, [activeMap?.id, tacticalBoard?.active, tacticalBoard?.mapId, onSetBoardSettings]);
 
   const handleStartDrawCheckZone = useCallback((check, shape = 'circle', existingZoneId = null) => {
     if (!check || !activeMap?.id) return;
     setShowPinsInPlay(true);
     setActiveCheckZone(null);
-    setDrawingCheckZone({ check, shape, existingZoneId });
+    setDrawingCheckZone({ zoneType: 'check', check, shape, existingZoneId });
+  }, [activeMap?.id]);
+
+  const handleStartDrawHazardZone = useCallback((hazard, shape = 'circle', existingZoneId = null) => {
+    if (!hazard || !activeMap?.id) return;
+    setShowPinsInPlay(true);
+    setActiveCheckZone(null);
+    setDrawingCheckZone({ zoneType: 'hazard', hazard, shape, existingZoneId });
   }, [activeMap?.id]);
 
   const handleRemoveCheckZone = useCallback((idOrCheckId) => {
     if (!idOrCheckId || !activeMap?.id) return;
-    updateCheckZones(list => list.filter(z => z.id !== idOrCheckId && z.checkId !== idOrCheckId));
+    updateCheckZones(list => list.filter(z => z.id !== idOrCheckId && z.checkId !== idOrCheckId && z.hazardId !== idOrCheckId));
   }, [activeMap?.id, updateCheckZones]);
 
   const handleSavePortalLinkFromTree = useCallback((parentMapId, childMapId, { fromX, fromY, toX, toY, label, bidirectional }) => {
@@ -1026,6 +1131,9 @@ export default function TacticalMapModal({
     sessionActive && tacticalBoard?.active && activeMap?.id && tacticalBoard?.mapId === activeMap.id
   );
   const allowPlayerMove = Boolean(tacticalBoard?.allowPlayerMove);
+  const effectiveShowToAbsent = isThisMapLive
+    ? Boolean(tacticalBoard?.showMapToAbsentPlayers)
+    : localShowToAbsent;
 
   const updateWalls = useCallback((updater, { syncNow = true } = {}) => {
     if (!activeMap?.id) return;
@@ -1169,7 +1277,10 @@ export default function TacticalMapModal({
         cellLayers,
         pinnedAreas,
         walls,
+        publicPins: buildPublicPins(mapPins, allMaps),
+        publicZones: buildPublicZones(checkZones),
         showWallsToPlayers,
+        showMapToAbsentPlayers: effectiveShowToAbsent,
         viewBounds: explorationCfg.enabled ? activeViewBounds : null,
       });
       if (res && res.ok === false) {
@@ -1224,7 +1335,10 @@ export default function TacticalMapModal({
         cellLayers: targetLayers,
         pinnedAreas: targetPinned,
         walls: targetWalls,
+        publicPins: buildPublicPins(mapPinsStore[targetMap.id] || [], allMaps),
+        publicZones: buildPublicZones(checkZonesStore[targetMap.id] || []),
         showWallsToPlayers,
+        showMapToAbsentPlayers: localShowToAbsent,
         viewBounds: targetViewBounds,
       });
       if (res && res.ok === false) {
@@ -1379,7 +1493,10 @@ export default function TacticalMapModal({
             cellLayers: targetLayers,
             pinnedAreas: targetPinned,
             walls: targetWalls,
+            publicPins: buildPublicPins(mapPinsStore[targetMap.id] || [], allMaps),
+            publicZones: buildPublicZones(checkZonesStore[targetMap.id] || []),
             showWallsToPlayers,
+            showMapToAbsentPlayers: localShowToAbsent,
             viewBounds: targetViewBounds,
           });
         }
@@ -2205,7 +2322,7 @@ export default function TacticalMapModal({
         if (k === 'v') {
           e.preventDefault();
           if (e.shiftKey && vttMode !== 'structure') {
-            setPlayerPreview(v => !v);
+            handleTogglePlayerPreview();
           } else {
             selectTool('move');
           }
@@ -2509,22 +2626,47 @@ export default function TacticalMapModal({
         }
 
         if (geom) {
-          const newZone = {
-            id: existingZoneId || `cz_${check.id}_${Date.now()}`,
-            checkId: check.id,
-            skill: check.skill || 'Percepción',
-            dc: check.dc || '14',
-            note: check.note || '',
-            triggered: false,
-            ...geom,
-          };
-          updateCheckZones(list => [
-            ...list.filter(z => z.id !== existingZoneId && z.checkId !== check.id),
-            newZone,
-          ]);
-          setDrawingCheckZone(null);
-          setPortalToast(`Zona de prueba colocada: ${newZone.skill} CD ${newZone.dc}`);
-          setTimeout(() => setPortalToast(''), 2800);
+          if (drawingCheckZone.zoneType === 'hazard' && drawingCheckZone.hazard) {
+            const hz = drawingCheckZone.hazard;
+            const newZone = {
+              id: existingZoneId || `hz_${hz.id}_${Date.now()}`,
+              zoneType: 'hazard',
+              hazardId: hz.id,
+              title: hz.title || 'Peligro / Trampa',
+              detectDc: hz.detectDc || '',
+              disarmDc: hz.disarmDc || '',
+              damageOrEffect: hz.damageOrEffect || '',
+              note: hz.content || '',
+              dmNotes: hz.dmNotes || '',
+              triggered: false,
+              ...geom,
+            };
+            updateCheckZones(list => [
+              ...list.filter(z => z.id !== existingZoneId && z.hazardId !== hz.id),
+              newZone,
+            ]);
+            setDrawingCheckZone(null);
+            setPortalToast(`Zona de peligro colocada: ${newZone.title}`);
+            setTimeout(() => setPortalToast(''), 2800);
+          } else {
+            const newZone = {
+              id: existingZoneId || `cz_${check.id}_${Date.now()}`,
+              zoneType: 'check',
+              checkId: check.id,
+              skill: check.skill || 'Percepción',
+              dc: check.dc || '14',
+              note: check.note || '',
+              triggered: false,
+              ...geom,
+            };
+            updateCheckZones(list => [
+              ...list.filter(z => z.id !== existingZoneId && z.checkId !== check.id),
+              newZone,
+            ]);
+            setDrawingCheckZone(null);
+            setPortalToast(`Zona de prueba colocada: ${newZone.skill} CD ${newZone.dc}`);
+            setTimeout(() => setPortalToast(''), 2800);
+          }
         }
         return null;
       });
@@ -2620,12 +2762,23 @@ export default function TacticalMapModal({
     setSelectedCreatureId(creatureId);
   }, [snapEnabled, cfg.grid, refW, refH, updatePlacements, creatures, combatActions]);
 
-  // Execute a prepared check consequence (damage, condition, clue, item, narrative, creature) in 1 click from DM Chat
-  const handleExecuteCheckEffect = useCallback((effect, resultEntry) => {
+  const sentCheckReqIdsRef = useRef(new Set());
+  const seenCheckResultIdsRef = useRef(null);
+  const hasHydratedCheckLogRef = useRef(false);
+  const [autoAppliedResultIds, setAutoAppliedResultIds] = useState({});
+
+  // Execute a prepared check consequence (damage, condition, clue, item, narrative, creature, reveal_vtt)
+  const handleExecuteCheckEffect = useCallback((effect, resultEntry, tsOffset = 0) => {
     if (!effect) return;
     const targetId = resultEntry?.playerCreatureId || '';
     const targetName = resultEntry?.playerName || 'Jugador';
-    const allRes = activeModuleSnap?.resources || [];
+    const freshMod = readActiveModuleSnap() || activeModuleSnap;
+    const allRes = freshMod?.resources || [];
+    const allBlocks = (freshMod?.sessions || []).flatMap(s => s.scenes || []);
+    const effectTs = Math.max(Date.now(), (Number(resultEntry?.ts) || 0) + 1) + (Number(tsOffset) || 0);
+    const privateTargetFields = targetId
+      ? { targetCreatureIds: [targetId], targetNames: [targetName], toLabel: targetName }
+      : {};
 
     if (effect.type === 'damage') {
       const formula = (effect.formula || '1d6').trim();
@@ -2639,8 +2792,8 @@ export default function TacticalMapModal({
           kind: 'chat',
           name: 'DM',
           text: `${targetName} recibe ${finalDmg} de daño${effect.damageType ? ` (${effect.damageType})` : ''}${effect.half ? ' [mitad]' : ''} (${formula}).`,
-          ...(resultEntry?.isPrivate && targetId ? { targetCreatureIds: [targetId], toLabel: targetName } : {}),
-          ts: Date.now(),
+          ...(resultEntry?.isPrivate ? privateTargetFields : {}),
+          ts: effectTs,
         });
         setPortalToast(`Aplicado ${finalDmg} de daño a ${targetName}`);
         setTimeout(() => setPortalToast(''), 2800);
@@ -2664,7 +2817,7 @@ export default function TacticalMapModal({
         applyRolledDmg(Number(tot) || fallbackEval(formula));
       };
       try {
-        rollDice(formula, `Daño (${targetName})`, (tot) => finish(tot), null, { force: true });
+        rollDice(formula, `Daño (${targetName})`, (tot) => finish(tot), null, { force: true, skipLog: true });
       } catch {
         finish(fallbackEval(formula));
       }
@@ -2684,8 +2837,8 @@ export default function TacticalMapModal({
         kind: 'chat',
         name: 'DM',
         text: `${targetName} sufre la condición: ${cond}.`,
-        ...(resultEntry?.isPrivate && targetId ? { targetCreatureIds: [targetId], toLabel: targetName } : {}),
-        ts: Date.now(),
+        ...(resultEntry?.isPrivate ? privateTargetFields : {}),
+        ts: effectTs,
       });
       setPortalToast(`Condición "${cond}" aplicada a ${targetName}`);
       setTimeout(() => setPortalToast(''), 2800);
@@ -2718,8 +2871,8 @@ export default function TacticalMapModal({
           kind: 'chat',
           name: 'DM',
           text: `📜 ${title}${content ? `: ${content}` : ''}`,
-          ...(isPriv ? { targetCreatureIds: [targetId], toLabel: targetName } : {}),
-          ts: Date.now(),
+          ...(isPriv ? privateTargetFields : {}),
+          ts: effectTs,
         });
         setPortalToast(`Pista "${title}" enviada ${isPriv ? `en privado a ${targetName}` : 'al Chat público'}`);
         setTimeout(() => setPortalToast(''), 2800);
@@ -2759,6 +2912,117 @@ export default function TacticalMapModal({
       return;
     }
 
+    if (effect.type === 'reveal_vtt') {
+      const audience = effect.audience === 'all' ? 'all' : 'roller';
+      const toAdd = audience === 'all' ? ['all'] : (targetId ? [targetId] : ['all']);
+      const isPriv = audience === 'roller' && Boolean(targetId);
+      const label = effect.targetLabel || 'Elemento';
+      const targetMapId = resultEntry?.mapId || activeMap?.id || null;
+      const zonesForMap = (targetMapId && checkZonesStore[targetMapId]) || checkZones;
+      const pinsForMap = (targetMapId && mapPinsStore[targetMapId]) || mapPins;
+
+      if (effect.targetKind === 'hazard' || effect.targetKind === 'self_zone') {
+        const matchZone = zonesForMap.find(z =>
+          effect.targetKind === 'hazard'
+            ? z.hazardId === effect.targetId
+            : (z.checkId === effect.targetId || (resultEntry?.zoneId && z.id === resultEntry.zoneId))
+        );
+        if (!matchZone) {
+          setPortalToast(`Primero dibuja "${label}" en este mapa para poder revelarlo.`);
+          setTimeout(() => setPortalToast(''), 3400);
+          return;
+        }
+        updateCheckZones(list =>
+          list.map(z => (z.id === matchZone.id ? { ...z, visibleTo: mergeVisibleTo(z.visibleTo, toAdd) } : z)),
+          targetMapId
+        );
+        onSendLogEntry?.({
+          id: `chkreveal_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'chat',
+          name: 'DM',
+          text: `${audience === 'all' ? 'Todos descubren' : `${targetName} descubre`} en el mapa: ${label}.`,
+          ...(isPriv ? privateTargetFields : {}),
+          ts: effectTs,
+        });
+        setPortalToast(`Revelado en VTT (${audience === 'all' ? 'Todos' : targetName}): ${label}`);
+        setTimeout(() => setPortalToast(''), 2800);
+        return;
+      }
+
+      if (effect.targetKind === 'resource' || effect.targetKind === 'container' || effect.targetKind === 'pin') {
+        const matchPin = pinsForMap.find(p =>
+          effect.targetKind === 'container'
+            ? p.containerId === effect.targetId
+            : effect.targetKind === 'pin'
+              ? (p.id === effect.targetId || (resultEntry?.pinId && p.id === resultEntry.pinId))
+              : p.resourceId === effect.targetId
+        );
+        if (matchPin) {
+          updateMapPins(list =>
+            list.map(p => (p.id === matchPin.id ? { ...p, visibleTo: mergeVisibleTo(p.visibleTo, toAdd) } : p)),
+            targetMapId
+          );
+        } else if (effect.targetKind === 'container') {
+          const ctr = allBlocks.flatMap(b => b.containers || []).find(c => c.id === effect.targetId);
+          const x = Math.min(0.86, Math.max(0.14, 0.45 + (pinsForMap.length % 4) * 0.055));
+          const y = Math.min(0.86, Math.max(0.14, 0.45 + Math.floor(pinsForMap.length / 4) * 0.065));
+          updateMapPins(list => [
+            ...list,
+            {
+              id: `pin_ctr_${effect.targetId}_${Date.now()}`,
+              kind: 'object',
+              containerId: effect.targetId,
+              containedResourceIds: [...(ctr?.itemIds || [])],
+              deliveredItems: {},
+              label: ctr?.title || label,
+              icon: 'ph-package',
+              x,
+              y,
+              description: '',
+              dcCheck: '',
+              category: 'loot',
+              triggered: false,
+              visibleTo: toAdd,
+            },
+          ], targetMapId);
+        } else {
+          const res = allRes.find(r => r.id === effect.targetId);
+          const isItem = res?.type === 'item';
+          const x = Math.min(0.86, Math.max(0.14, 0.45 + (pinsForMap.length % 4) * 0.055));
+          const y = Math.min(0.86, Math.max(0.14, 0.45 + Math.floor(pinsForMap.length / 4) * 0.065));
+          updateMapPins(list => [
+            ...list,
+            {
+              id: `pin_res_${effect.targetId}_${Date.now()}`,
+              kind: isItem ? 'object' : 'note',
+              resourceId: effect.targetId,
+              resourceType: res?.type || 'description',
+              label: res?.title || label,
+              icon: isItem ? 'ph-package' : 'ph-magnifying-glass',
+              x,
+              y,
+              description: res?.content || res?.description || '',
+              dcCheck: '',
+              category: isItem ? 'loot' : 'clue',
+              triggered: false,
+              visibleTo: toAdd,
+            },
+          ], targetMapId);
+        }
+        onSendLogEntry?.({
+          id: `chkreveal_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'chat',
+          name: 'DM',
+          text: `${audience === 'all' ? 'Todos descubren' : `${targetName} descubre`} en el mapa: ${label}.`,
+          ...(isPriv ? privateTargetFields : {}),
+          ts: effectTs,
+        });
+        setPortalToast(`Revelado en VTT (${audience === 'all' ? 'Todos' : targetName}): ${label}`);
+        setTimeout(() => setPortalToast(''), 2800);
+      }
+      return;
+    }
+
     if (effect.type === 'narrative') {
       if (effect.visibility === 'dm_only') {
         setPortalToast(effect.text || 'Nota DM revisada');
@@ -2770,14 +3034,171 @@ export default function TacticalMapModal({
           kind: 'chat',
           name: 'DM',
           text: effect.text || '',
-          ...(isPriv ? { targetCreatureIds: [targetId], toLabel: targetName } : {}),
-          ts: Date.now(),
+          ...(isPriv ? privateTargetFields : {}),
+          ts: effectTs,
         });
         setPortalToast(isPriv ? `Mensaje privado enviado a ${targetName}` : 'Mensaje enviado al Chat');
         setTimeout(() => setPortalToast(''), 2500);
       }
     }
-  }, [activeModuleSnap?.resources, combatActions, creatures, onGiveItemToPlayer, onSendLogEntry, placeCreature]);
+  }, [readActiveModuleSnap, activeModuleSnap, combatActions, creatures, onGiveItemToPlayer, onSendLogEntry, placeCreature, checkZones, mapPins, checkZonesStore, mapPinsStore, activeMap?.id, updateCheckZones, updateMapPins]);
+
+  // Automatically execute configured check consequences on success/failure when each check_result arrives
+  useEffect(() => {
+    if (!seenCheckResultIdsRef.current) {
+      let initial = [];
+      try {
+        initial = JSON.parse(sessionStorage.getItem('dndTracker_AutoExecCheckResults') || '[]');
+      } catch {
+        initial = [];
+      }
+      seenCheckResultIdsRef.current = new Set(Array.isArray(initial) ? initial : []);
+    }
+    const seen = seenCheckResultIdsRef.current;
+
+    if (!hasHydratedCheckLogRef.current && rollLog.length > 0) {
+      hasHydratedCheckLogRef.current = true;
+      let changedOnHydrate = false;
+      rollLog.forEach(entry => {
+        if (entry?.kind === 'check_result' && entry.id && !sentCheckReqIdsRef.current.has(entry.requestId)) {
+          if (!seen.has(entry.id)) {
+            seen.add(entry.id);
+            changedOnHydrate = true;
+          }
+        }
+      });
+      if (changedOnHydrate) {
+        try {
+          sessionStorage.setItem('dndTracker_AutoExecCheckResults', JSON.stringify(Array.from(seen).slice(-200)));
+        } catch {
+          // ignore storage errors
+        }
+      }
+    }
+
+    let seenChanged = false;
+    const freshlyApplied = [];
+
+    rollLog.forEach(entry => {
+      if (entry?.kind !== 'check_result' || !entry.id || seen.has(entry.id)) return;
+      seen.add(entry.id);
+      seenChanged = true;
+
+      const reqEntry = rollLog.find(x => x?.kind === 'check_request' && x.requestId === entry.requestId);
+      const shouldAuto = (entry.autoExecute !== false) && (reqEntry ? reqEntry.autoExecute !== false : true);
+      if (!shouldAuto) return;
+
+      const dcNum = Number(entry.dc || reqEntry?.dc) || 0;
+      if (dcNum <= 0) return;
+
+      let effSrc = entry.dmEffects || reqEntry?.dmEffects || null;
+      const hasAnyEffects = Boolean(
+        effSrc && ((effSrc.onSuccess || []).length > 0 || (effSrc.onFailure || []).length > 0)
+      );
+      if (!hasAnyEffects) {
+        const lookupCheckId = entry.checkId || reqEntry?.checkId;
+        if (lookupCheckId) {
+          const freshMod = readActiveModuleSnap() || activeModuleSnap;
+          const liveCheck = (freshMod?.sessions || [])
+            .flatMap(s => s.scenes || [])
+            .flatMap(b => b.checks || [])
+            .find(c => c.id === lookupCheckId);
+          if (liveCheck) {
+            effSrc = {
+              onSuccess: liveCheck.onSuccess || [],
+              onFailure: liveCheck.onFailure || [],
+            };
+          }
+        }
+      }
+
+      const branchEffects = Number(entry.total) >= dcNum
+        ? (effSrc?.onSuccess || [])
+        : (effSrc?.onFailure || []);
+      if (branchEffects.length === 0) return;
+
+      branchEffects.forEach((ef, idx) => {
+        handleExecuteCheckEffect(ef, entry, idx + 1);
+      });
+      freshlyApplied.push(entry.id);
+    });
+
+    if (seenChanged) {
+      try {
+        sessionStorage.setItem('dndTracker_AutoExecCheckResults', JSON.stringify(Array.from(seen).slice(-200)));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (freshlyApplied.length > 0) {
+      setAutoAppliedResultIds(prev => {
+        const next = { ...prev };
+        freshlyApplied.forEach(id => { next[id] = true; });
+        return next;
+      });
+    }
+  }, [rollLog, handleExecuteCheckEffect, readActiveModuleSnap, activeModuleSnap]);
+
+  // Automatically honor autonomous player portal crossings (allowPlayerUse) sent via rollLog
+  const seenPortalUseIdsRef = useRef(null);
+  const hasHydratedPortalLogRef = useRef(false);
+  useEffect(() => {
+    if (!seenPortalUseIdsRef.current) {
+      let initial = [];
+      try {
+        initial = JSON.parse(sessionStorage.getItem('dndTracker_AutoExecPortalUse') || '[]');
+      } catch {
+        initial = [];
+      }
+      seenPortalUseIdsRef.current = new Set(Array.isArray(initial) ? initial : []);
+    }
+    const seen = seenPortalUseIdsRef.current;
+
+    if (!hasHydratedPortalLogRef.current && rollLog.length > 0) {
+      hasHydratedPortalLogRef.current = true;
+      let hydrateChanged = false;
+      rollLog.forEach(e => {
+        if (e?.kind === 'portal_use' && e.id && !seen.has(e.id)) {
+          seen.add(e.id);
+          hydrateChanged = true;
+        }
+      });
+      if (hydrateChanged) {
+        try {
+          sessionStorage.setItem('dndTracker_AutoExecPortalUse', JSON.stringify(Array.from(seen).slice(-200)));
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    let changed = false;
+    rollLog.forEach(entry => {
+      if (entry?.kind !== 'portal_use' || !entry.id || seen.has(entry.id)) return;
+      seen.add(entry.id);
+      changed = true;
+      const sourcePins = (entry.sourceMapId && mapPinsStore[entry.sourceMapId]) || mapPins;
+      const pin = sourcePins.find(p => p.id === entry.pinId);
+      if (!pin || pin.kind !== 'portal' || !pin.allowPlayerUse) return;
+      const vt = Array.isArray(pin.visibleTo) ? pin.visibleTo : [];
+      const canSee = vt.includes('all') || (entry.playerCreatureId && vt.includes(entry.playerCreatureId));
+      if (!canSee) return;
+      handleActivatePortal(pin, {
+        isReturnJump: false,
+        selectedPlayerIds: pin.autoMovePlayers !== false ? null : (entry.playerCreatureId ? [entry.playerCreatureId] : []),
+        projectToPlayers: pin.autoProjectPlayers !== false,
+      });
+    });
+
+    if (changed) {
+      try {
+        sessionStorage.setItem('dndTracker_AutoExecPortalUse', JSON.stringify(Array.from(seen).slice(-200)));
+      } catch {
+        // ignore
+      }
+    }
+  }, [rollLog, mapPinsStore, mapPins]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Place an entire group in one staggered formation & ensure all group members are active in Combat
   const placeCreatureGroup = useCallback((creatureIds = []) => {
@@ -2943,6 +3364,14 @@ export default function TacticalMapModal({
       return next;
     });
   }, [isThisMapLive, onSetBoardSettings]);
+
+  const handleToggleShowToAbsent = useCallback(() => {
+    const next = !effectiveShowToAbsent;
+    setLocalShowToAbsent(next);
+    if (isThisMapLive && onSetBoardSettings) {
+      onSetBoardSettings({ showMapToAbsentPlayers: next });
+    }
+  }, [effectiveShowToAbsent, isThisMapLive, onSetBoardSettings]);
 
   const applyBrushToKeys = useCallback((keys, paintMode, syncNow = false) => {
     if (!keys || keys.length === 0 || cfg.grid.type === 'none') return;
@@ -3966,7 +4395,7 @@ export default function TacticalMapModal({
           {vttMode !== 'structure' && activeMap && (
             <button
               type="button"
-              onClick={() => setPlayerPreview(v => !v)}
+              onClick={handleTogglePlayerPreview}
               title={
                 playerPreview
                   ? 'Salir de Vista de Jugador y volver a Vista de DM (Shift+V)'
@@ -4199,6 +4628,22 @@ export default function TacticalMapModal({
                           showWallsToPlayers ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
                         }`}>
                           {showWallsToPlayers ? 'SÍ' : 'NO'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleToggleShowToAbsent}
+                        title="Si está en NO, solo los jugadores con peana en esta escena ven el mapa"
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[#2c1a0e] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2 text-[#f2e0b6] font-bold">
+                          <i className="ph-bold ph-globe text-sm text-[#d4a84b]"></i>
+                          <span>Mostrar a PJ ausentes (mapa global)</span>
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          effectiveShowToAbsent ? 'bg-[#1a5c2a] text-white' : 'bg-[#2c1a0e] text-[#a08060] border border-[#8b6914]/40'
+                        }`}>
+                          {effectiveShowToAbsent ? 'SÍ' : 'NO'}
                         </span>
                       </button>
                       <div className="my-1 border-t border-[#8b6914]/30" />
@@ -5646,6 +6091,47 @@ export default function TacticalMapModal({
             />
           )}
 
+          {/* Strict Absent-Player Curtain in Vista PJ */}
+          {playerPreview && vttMode !== 'structure' && (() => {
+            const simPlayerId = previewPlayerId || playerCreatures[0]?.id || null;
+            const simPlayer = simPlayerId ? playerCreatures.find(p => p.id === simPlayerId) : null;
+            const simPlayerOnThisMap = Boolean(simPlayerId && placements?.[simPlayerId]);
+            if (effectiveShowToAbsent || simPlayerOnThisMap) return null;
+            const simPlayerOtherLoc = simPlayerId ? playerLocations.get(simPlayerId) : null;
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                className="absolute inset-0 z-[40] bg-[#0b0704] flex items-center justify-center p-6 text-center"
+              >
+                <div className="max-w-sm rounded-2xl bg-[#1c120a] border border-[#38bdf8]/45 p-6 space-y-3 shadow-2xl">
+                  <div className="w-12 h-12 mx-auto rounded-full bg-[#0c4a6e]/45 border border-[#38bdf8]/50 flex items-center justify-center">
+                    <i className="ph-bold ph-eye-slash text-2xl text-[#7dd3fc]"></i>
+                  </div>
+                  <h3 className="font-cinzel font-bold text-base text-[#e0f2fe]">
+                    {simPlayer ? `${simPlayer.name} no está en esta escena` : 'Sin personaje en esta escena'}
+                  </h3>
+                  <p className="text-xs text-[#bae6fd]/85 leading-relaxed">
+                    No ve nada de este mapa porque su peana no está colocada aquí (y el mapa no está en modo global).
+                  </p>
+                  {simPlayerOtherLoc?.mapId && simPlayerOtherLoc.mapId !== activeMap?.id ? (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMapId(simPlayerOtherLoc.mapId)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-bold shadow transition-colors"
+                    >
+                      <i className="ph-bold ph-arrow-right text-sm"></i>
+                      <span>Ir a la escena de {simPlayer?.name || 'PJ'} ({simPlayerOtherLoc.mapTitle})</span>
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-[#a08060] italic">
+                      Coloca su peana en algún mapa para simular su vista.
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Floating Player-View Preview indicator pill (full simulation across map, sheet, bag & shop) */}
           {playerPreview && vttMode !== 'structure' && (
             <div
@@ -5654,35 +6140,51 @@ export default function TacticalMapModal({
             >
               <i className="ph-bold ph-eye text-sm text-[#7dd3fc]"></i>
               <span>Vista PJ</span>
-              {playerCreatures.length > 0 && (
-                <>
-                  <select
-                    value={previewPlayerId || playerCreatures[0]?.id || ''}
-                    onChange={e => {
-                      const nextId = e.target.value;
-                      setPreviewPlayerId(nextId);
-                      if (combatDrawerId) setCombatDrawerId(nextId);
-                    }}
-                    className="bg-[#082f49] border border-[#38bdf8]/60 rounded-full px-2 py-0.5 text-[10.5px] font-bold text-[#e0f2fe] focus:outline-none"
-                    title="Elegir qué PJ estás simulando en Vista PJ"
-                  >
-                    {playerCreatures.map(p => (
-                      <option key={p.id} value={p.id} className="bg-[#082f49]">{p.name}</option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const pid = previewPlayerId || playerCreatures[0]?.id;
-                      if (pid) openCombatDrawer(pid);
-                    }}
-                    className="px-2 py-0.5 rounded-full bg-[#38bdf8]/20 hover:bg-[#38bdf8]/35 border border-[#38bdf8]/50 text-[#e0f2fe] text-[10px] font-bold transition-colors"
-                    title="Abrir la ficha de este PJ en modo Vista PJ"
-                  >
-                    Ficha
-                  </button>
-                </>
-              )}
+              {playerCreatures.length > 0 && (() => {
+                const activeSimId = previewPlayerId || playerCreatures[0]?.id || '';
+                const activeSimLoc = activeSimId ? playerLocations.get(activeSimId) : null;
+                return (
+                  <>
+                    <select
+                      value={activeSimId}
+                      onChange={e => {
+                        const nextId = e.target.value;
+                        handleSelectPreviewPlayer(nextId);
+                        if (combatDrawerId) setCombatDrawerId(nextId);
+                      }}
+                      className="bg-[#082f49] border border-[#38bdf8]/60 rounded-full px-2 py-0.5 text-[10.5px] font-bold text-[#e0f2fe] focus:outline-none"
+                      title="Elegir qué PJ estás simulando en Vista PJ (cambia automáticamente a su escena)"
+                    >
+                      {playerCreatures.map(p => {
+                        const loc = playerLocations.get(p.id);
+                        const suffix = splitScenesCount > 1
+                          ? (loc?.mapTitle ? ` (${loc.mapTitle})` : ' (Sin mapa)')
+                          : (!loc?.mapId ? ' (Sin mapa)' : '');
+                        return (
+                          <option key={p.id} value={p.id} className="bg-[#082f49]">
+                            {p.name}{suffix}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {!activeSimLoc?.mapId && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#78350f]/90 border border-[#f59e0b]/60 text-[#fef3c7] text-[9.5px] font-bold">
+                        Sin ubicar en mapa
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeSimId) openCombatDrawer(activeSimId);
+                      }}
+                      className="px-2 py-0.5 rounded-full bg-[#38bdf8]/20 hover:bg-[#38bdf8]/35 border border-[#38bdf8]/50 text-[#e0f2fe] text-[10px] font-bold transition-colors"
+                      title="Abrir la ficha de este PJ en modo Vista PJ"
+                    >
+                      Ficha
+                    </button>
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => setPlayerPreview(false)}
@@ -6122,6 +6624,7 @@ export default function TacticalMapModal({
                       checkZoneDrag && drawingCheckZone
                         ? (drawingCheckZone.shape === 'circle'
                             ? {
+                                zoneType: drawingCheckZone.zoneType || 'check',
                                 shape: 'circle',
                                 cx: checkZoneDrag.startX,
                                 cy: checkZoneDrag.startY,
@@ -6129,6 +6632,7 @@ export default function TacticalMapModal({
                               }
                             : drawingCheckZone.shape === 'rect'
                               ? {
+                                  zoneType: drawingCheckZone.zoneType || 'check',
                                   shape: 'rect',
                                   x: Math.min(checkZoneDrag.startX, checkZoneDrag.curX),
                                   y: Math.min(checkZoneDrag.startY, checkZoneDrag.curY),
@@ -6136,6 +6640,7 @@ export default function TacticalMapModal({
                                   h: Math.abs(checkZoneDrag.curY - checkZoneDrag.startY),
                                 }
                               : {
+                                  zoneType: drawingCheckZone.zoneType || 'check',
                                   shape: 'freehand',
                                   points: checkZoneDrag.points || [],
                                 })
@@ -6398,6 +6903,14 @@ export default function TacticalMapModal({
                           }}
                         >
                           <i className={`ph-bold ${pin.icon || meta.icon} text-sm flex-shrink-0`} style={{ color: meta.color }}></i>
+                          {Array.isArray(pin.visibleTo) && pin.visibleTo.length > 0 && (
+                            <span
+                              className="absolute -bottom-1 -left-1 w-3.5 h-3.5 rounded-full bg-[#14532d] border border-[#4ade80] flex items-center justify-center"
+                              title={pin.visibleTo.includes('all') ? 'Visible para todos los PJ' : `Visible para ${pin.visibleTo.length} PJ`}
+                            >
+                              <i className="ph-bold ph-eye text-[7px] text-[#dcfce7]"></i>
+                            </span>
+                          )}
                           {pin.triggered && (
                             <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#16a34a] border border-[#140d07] flex items-center justify-center">
                               <i className="ph-bold ph-check text-[7px] text-white"></i>
@@ -6432,6 +6945,78 @@ export default function TacticalMapModal({
                     </div>
                   );
                 })}
+
+                {/* Read-only preview of revealed zones & pins filtered for the selected PJ in Vista PJ */}
+                {playerPreview && (() => {
+                  const simPlayerId = previewPlayerId || playerCreatures[0]?.id || null;
+                  const isPointUnderFog = (nx, ny) => {
+                    if (cfg.grid.type === 'none' || Object.keys(cellLayers).length === 0) return false;
+                    const occ = getOccupiedCellKeys(nx, ny, 1, cfg.grid, refW, refH);
+                    return occ.length > 0 && occ.every(k => Boolean(cellLayers[k]?.fog));
+                  };
+                  const isVisibleToSim = (el) => (
+                    Array.isArray(el.visibleTo) && (
+                      el.visibleTo.includes('all') || (simPlayerId && el.visibleTo.includes(simPlayerId))
+                    )
+                  );
+                  const previewZones = buildPublicZones(checkZones).filter(z => {
+                    if (!isVisibleToSim(z)) return false;
+                    let cx = 0.5;
+                    let cy = 0.5;
+                    if (z.shape === 'circle') { cx = z.cx ?? 0.5; cy = z.cy ?? 0.5; }
+                    else if (z.shape === 'rect') { cx = (z.x ?? 0) + (z.w ?? 0) / 2; cy = (z.y ?? 0) + (z.h ?? 0) / 2; }
+                    else if (Array.isArray(z.points) && z.points.length > 0) {
+                      cx = z.points.reduce((s, pt) => s + (pt.x ?? 0), 0) / z.points.length;
+                      cy = z.points.reduce((s, pt) => s + (pt.y ?? 0), 0) / z.points.length;
+                    }
+                    return !isPointUnderFog(cx, cy);
+                  });
+                  const previewPins = buildPublicPins(mapPins, allMaps).filter(p => (
+                    isVisibleToSim(p) && !isPointUnderFog(p.x ?? 0.5, p.y ?? 0.5)
+                  ));
+                  return (
+                    <>
+                      {previewZones.length > 0 && (
+                        <VttCheckZonesOverlaySvg
+                          zones={previewZones}
+                          isPlayerView={true}
+                          vw={refW}
+                          vh={refH}
+                        />
+                      )}
+                      {previewPins.map(pin => {
+                        const meta = PIN_KIND_MAP[pin.kind] || PIN_KIND_MAP.note;
+                        return (
+                          <button
+                            key={`prevpin_${pin.id}`}
+                            type="button"
+                            onPointerDown={e => e.stopPropagation()}
+                            onClick={e => {
+                              e.stopPropagation();
+                              setPreviewInspectedPin(pin);
+                            }}
+                            style={{
+                              position: 'absolute',
+                              left: `${pin.x * 100}%`,
+                              top: `${pin.y * 100}%`,
+                              transform: 'translate(-50%, -50%)',
+                              zIndex: 13,
+                              backgroundColor: 'rgba(20, 13, 7, 0.92)',
+                              borderColor: meta.color,
+                            }}
+                            title={`${pin.label || meta.label} (visible a PJ)`}
+                            className="group/ppin w-7 h-7 rounded-full border-2 shadow-lg flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
+                          >
+                            <i className={`ph-bold ${pin.icon || meta.icon} text-sm`} style={{ color: meta.color }}></i>
+                            <span className="pointer-events-none opacity-0 group-hover/ppin:opacity-100 transition-opacity absolute bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-[#140d07]/95 border border-[#8b6914]/65 text-[10px] font-cinzel font-bold text-[#f2e0b6] whitespace-nowrap shadow-xl z-30">
+                              {pin.label || meta.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
 
                 {/* Snap destination ghost ring while dragging a token */}
                 {draggingToken && draggingToken.moved && snapEnabled && cfg.grid.type !== 'none' && (() => {
@@ -7679,6 +8264,7 @@ export default function TacticalMapModal({
                   recipients={chatRecipients}
                   onSendEntry={onSendLogEntry}
                   onExecuteCheckEffect={playerPreview ? null : handleExecuteCheckEffect}
+                  autoAppliedResultIds={autoAppliedResultIds}
                   onClear={playerPreview ? null : onClearRolls}
                 />
               );
@@ -7778,6 +8364,7 @@ export default function TacticalMapModal({
                 checkZones={checkZones}
                 drawingCheckZone={drawingCheckZone}
                 onStartDrawCheckZone={handleStartDrawCheckZone}
+                onStartDrawHazardZone={handleStartDrawHazardZone}
                 onFocusCheckZone={(z) => setActiveCheckZone(z)}
                 onRemoveCheckZone={handleRemoveCheckZone}
                 hubMapId={hubMapId}
@@ -8330,38 +8917,126 @@ export default function TacticalMapModal({
 
       {/* Portal PJ Selection Prompt (Play Mode) */}
       {portalPrompt && (() => {
-        const targetMap = allMaps.find(m => m.id === portalPrompt.pin?.targetMapId);
+        const livePromptPin = mapPins.find(p => p.id === portalPrompt.pin?.id) || portalPrompt.pin;
+        const targetMap = allMaps.find(m => m.id === livePromptPin?.targetMapId);
         if (!targetMap) return null;
         return (
           <VttPortalPromptModal
-            pin={portalPrompt.pin}
+            pin={livePromptPin}
             targetMap={targetMap}
             players={playerCreatures}
             playerLocations={playerLocations}
             activeMapId={activeMap?.id || null}
             sessionActive={sessionActive}
+            onUpdatePin={(pinId, patch) => {
+              updateMapPins(list => list.map(p => (p.id === pinId ? { ...p, ...patch } : p)));
+            }}
+            onEditPin={(pin) => {
+              setPortalPrompt(null);
+              setEditingPin(pin);
+            }}
             onClose={() => setPortalPrompt(null)}
             onConfirm={({ selectedPlayerIds, projectToPlayers }) => {
-              const { pin, isReturnJump } = portalPrompt;
+              const { isReturnJump } = portalPrompt;
               setPortalPrompt(null);
-              handleActivatePortal(pin, { isReturnJump, selectedPlayerIds, projectToPlayers });
+              handleActivatePortal(livePromptPin, { isReturnJump, selectedPlayerIds, projectToPlayers });
             }}
           />
         );
       })()}
 
+      {/* Read-only pin inspection modal for Vista PJ */}
+      {previewInspectedPin && (
+        <div
+          className="fixed inset-0 z-[72] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setPreviewInspectedPin(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl bg-[#1c120a] border-2 text-[#f2e0b6] shadow-2xl overflow-hidden ${
+              previewInspectedPin.kind === 'portal' ? 'border-[#38bdf8]/75' : 'border-[#d4a84b]/70'
+            }`}
+          >
+            <div className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+              previewInspectedPin.kind === 'portal' ? 'bg-[#10263a] border-[#38bdf8]/40' : 'bg-[#2a1c10] border-[#8b6914]/40'
+            }`}>
+              <div className="flex items-center gap-2 min-w-0">
+                <i
+                  className={`ph-bold ${previewInspectedPin.icon || (PIN_KIND_MAP[previewInspectedPin.kind]?.icon || 'ph-map-pin')} text-base`}
+                  style={{ color: PIN_KIND_MAP[previewInspectedPin.kind]?.color || '#f2d08b' }}
+                ></i>
+                <h3 className="font-cinzel font-bold text-sm truncate">
+                  {previewInspectedPin.label || PIN_KIND_MAP[previewInspectedPin.kind]?.label}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewInspectedPin(null)}
+                className="p-1 text-[#c9a96e] hover:text-white rounded"
+              >
+                <i className="ph-bold ph-x text-sm"></i>
+              </button>
+            </div>
+            <div className="p-4 text-xs space-y-3">
+              {previewInspectedPin.kind === 'portal' ? (
+                <>
+                  <div className="text-[#bae6fd]">
+                    Destino: <strong className="text-[#e0f2fe]">{previewInspectedPin.targetMapTitle || 'Otra escena'}</strong>
+                  </div>
+                  {previewInspectedPin.allowPlayerUse ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const livePortal = mapPins.find(p => p.id === previewInspectedPin.id) || previewInspectedPin;
+                        setPreviewInspectedPin(null);
+                        handleActivatePortal(livePortal, { isReturnJump: false });
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
+                    >
+                      <i className={`ph-bold ${previewInspectedPin.icon || 'ph-door-open'} text-sm`}></i>
+                      <span>Entrar a {previewInspectedPin.targetMapTitle || 'esta escena'}</span>
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-[#7dd3fc]/85 italic">
+                      El DM controla el paso por este portal.
+                    </p>
+                  )}
+                </>
+              ) : previewInspectedPin.description ? (
+                <p className="whitespace-pre-wrap leading-relaxed text-[#f2e0b6]">
+                  {previewInspectedPin.description}
+                </p>
+              ) : (
+                <p className="text-[#a08060] italic">Sin detalles adicionales.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Interactive Pin Editor Modal (Design Mode) */}
-      {editingPin && (
+      {editingPin && (() => {
+        const freshModForPin = readActiveModuleSnap() || activeModuleSnap;
+        const existingJournalEntry = editingPin.id
+          ? loadMapJournalEntries().find(e => e.id === `mappin_${editingPin.id}`) || null
+          : null;
+        return (
         <VttPinEditorModal
           pin={editingPin}
           allMaps={allMaps}
           currentMapId={activeMap?.id || null}
           sessionMapIds={sessionMapIdSet}
-          activeModuleId={activeModuleSnap?.id || null}
+          activeModuleId={freshModForPin?.id || null}
           hubMapId={hubMapId}
           knownQuests={knownQuests}
+          players={playerCreatures}
+          moduleResources={freshModForPin?.resources || []}
+          sceneContainers={sessionBlocks.flatMap(b => b.containers || [])}
+          creatures={creatures}
+          inJournal={Boolean(existingJournalEntry)}
+          initialJournalTargetIds={existingJournalEntry?.targetPlayerIds || []}
           onSave={(savedPin) => {
-            const { createReturnPortal, ...cleanPin } = savedPin;
+            const { createReturnPortal, shareToJournal, journalTargetIds, ...cleanPin } = savedPin;
             const prevPin = cleanPin.id ? mapPins.find(p => p.id === cleanPin.id) : null;
             const savedRecord = cleanPin.id
               ? cleanPin
@@ -8377,6 +9052,29 @@ export default function TacticalMapModal({
               updateMapPins(list => [...list, savedRecord]);
             }
 
+            // Sync Journal / Mobile sharing when saving Note or Object pins
+            if (savedRecord.kind !== 'portal') {
+              const eid = `mappin_${savedRecord.id}`;
+              if (shareToJournal) {
+                upsertMapJournalEntry({
+                  id: eid,
+                  title: savedRecord.label || 'Descubrimiento',
+                  detail: savedRecord.description || '',
+                  category: savedRecord.category || 'clue',
+                  quest: savedRecord.quest || '',
+                  sourceId: activeMap?.id || 'map',
+                  sourceName: activeMap?.title || 'Mapa',
+                  revealedAt: Date.now(),
+                  sessionLabel: '',
+                  targetPlayerIds: Array.isArray(journalTargetIds) ? journalTargetIds : [],
+                });
+                setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
+              } else if (mapJournalIds.has(eid)) {
+                removeMapJournalEntry(eid);
+                setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
+              }
+            }
+
             // If a portal's destination changed, remove any old paired return portal from the previous destination
             if (prevPin?.kind === 'portal' && prevPin.targetMapId && prevPin.targetMapId !== savedRecord.targetMapId) {
               updateMapPins(
@@ -8390,7 +9088,7 @@ export default function TacticalMapModal({
               const returnData = {
                 kind: 'portal',
                 label: `Salir a ${activeMap.title || 'escena anterior'}`,
-                icon: 'ph-door-open',
+                icon: savedRecord.icon || 'ph-door-open',
                 x: typeof savedRecord.spawnX === 'number' ? savedRecord.spawnX : 0.5,
                 y: typeof savedRecord.spawnY === 'number' ? savedRecord.spawnY : 0.5,
                 targetMapId: activeMap.id,
@@ -8398,6 +9096,8 @@ export default function TacticalMapModal({
                 spawnY: savedRecord.y,
                 autoMovePlayers: savedRecord.autoMovePlayers !== false,
                 autoProjectPlayers: savedRecord.autoProjectPlayers !== false,
+                visibleTo: Array.isArray(savedRecord.visibleTo) ? [...savedRecord.visibleTo] : [],
+                allowPlayerUse: Boolean(savedRecord.allowPlayerUse),
                 pairedPinId: savedRecord.id,
                 description: '',
                 dcCheck: '',
@@ -8445,7 +9145,8 @@ export default function TacticalMapModal({
           }}
           onClose={() => setEditingPin(null)}
         />
-      )}
+        );
+      })()}
 
       {/* Quick Give / Charge Item modal from VTT active block */}
       {vttGiveItemResource && (
@@ -8505,6 +9206,7 @@ export default function TacticalMapModal({
       {activePlayPin && (() => {
         const livePin = mapPins.find(p => p.id === activePlayPin.id) || activePlayPin;
         const journalEntryId = `mappin_${livePin.id}`;
+        const existingJournalEntry = loadMapJournalEntries().find(e => e.id === journalEntryId) || null;
         const isInJournal = mapJournalIds.has(journalEntryId);
         const allModResources = activeModuleSnap?.resources || [];
         const linkedResource = livePin.resourceId
@@ -8533,6 +9235,59 @@ export default function TacticalMapModal({
           <VttPinPlayPopover
             pin={livePin}
             inJournal={isInJournal}
+            journalTargetIds={existingJournalEntry?.targetPlayerIds || []}
+            players={playerCreatures}
+            isUnderFog={Boolean(
+              cfg.grid.type !== 'none'
+              && Object.keys(cellLayers).length > 0
+              && (() => {
+                const occ = getOccupiedCellKeys(livePin.x ?? 0.5, livePin.y ?? 0.5, 1, cfg.grid, refW, refH);
+                return occ.length > 0 && occ.every(k => Boolean(cellLayers[k]?.fog));
+              })()
+            )}
+            onUpdateVisibleTo={(pinId, nextVisibleTo) => {
+              updateMapPins(list => list.map(p => (p.id === pinId ? { ...p, visibleTo: nextVisibleTo } : p)));
+            }}
+            onSendCheckRequest={onSendLogEntry ? ((pinObj, opts) => {
+              const reqSkill = opts?.skill || pinObj.checkSkill || 'Investigación';
+              const reqDc = opts?.dc !== undefined ? (Number(opts.dc) || 0) : (Number(pinObj.checkDc) || 0);
+              const reqId = `chkreq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              const namesLabel = (opts?.allowedCreatureNames || []).length > 0
+                ? opts.allowedCreatureNames.join(', ')
+                : 'Todos los jugadores';
+              const dmEffects = {
+                onSuccess: Array.isArray(pinObj.onSuccess) ? pinObj.onSuccess : [],
+                onFailure: Array.isArray(pinObj.onFailure) ? pinObj.onFailure : [],
+              };
+              sentCheckReqIdsRef.current.add(reqId);
+              hasHydratedCheckLogRef.current = true;
+              onSendLogEntry({
+                id: reqId,
+                kind: 'check_request',
+                requestId: reqId,
+                name: 'DM',
+                skill: reqSkill,
+                dc: reqDc,
+                dmEffects,
+                autoExecute: opts?.autoExecute !== false,
+                pinId: pinObj.id || null,
+                mapId: activeMap?.id || null,
+                allowedCreatureIds: opts?.allowedCreatureIds || [],
+                allowedCreatureNames: opts?.allowedCreatureNames || [],
+                isPrivate: Boolean(opts?.isPrivate),
+                ...(opts?.isPrivate && (opts?.targetCreatureIds || []).length > 0
+                  ? { targetCreatureIds: opts.targetCreatureIds, targetNames: opts.allowedCreatureNames || [], toLabel: namesLabel }
+                  : {}),
+                text: `El DM solicita una prueba de ${reqSkill} (${pinObj.label || 'Objeto'}) para: ${namesLabel}.`,
+                ts: Date.now(),
+              });
+              setPortalToast(
+                opts?.isPrivate
+                  ? `Petición privada de ${reqSkill} enviada a ${namesLabel}`
+                  : `Petición pública de ${reqSkill} enviada (${namesLabel})`
+              );
+              setTimeout(() => setPortalToast(''), 2800);
+            }) : null}
             containerItems={containerItems}
             onGiveContainerItem={onGiveItemToPlayer ? (it) => {
               setVttGiveItemResource(it);
@@ -8571,12 +9326,17 @@ export default function TacticalMapModal({
                   : p
               )));
             }}
-            onSendToJournal={(pin) => {
+            onSendToJournal={(pin, targetIds = []) => {
               const eid = `mappin_${pin.id}`;
-              if (mapJournalIds.has(eid)) {
+              const curEntry = loadMapJournalEntries().find(e => e.id === eid) || null;
+              const nextTargets = Array.isArray(targetIds) ? targetIds : [];
+              const prevTargets = Array.isArray(curEntry?.targetPlayerIds) ? curEntry.targetPlayerIds : [];
+              const sameTargets = prevTargets.length === nextTargets.length
+                && prevTargets.every(id => nextTargets.includes(id));
+              if (mapJournalIds.has(eid) && sameTargets) {
                 removeMapJournalEntry(eid);
                 setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
-                setPortalToast('Quitado del Diario BG3 de los jugadores');
+                setPortalToast('Quitado del Diario (Celulares)');
                 setTimeout(() => setPortalToast(''), 2500);
               } else {
                 upsertMapJournalEntry({
@@ -8589,10 +9349,14 @@ export default function TacticalMapModal({
                   sourceName: activeMap?.title || 'Mapa',
                   revealedAt: Date.now(),
                   sessionLabel: '',
-                  targetPlayerIds: [],
+                  targetPlayerIds: nextTargets,
                 });
                 setMapJournalIds(new Set(loadMapJournalEntries().map(e => e.id)));
-                setPortalToast(`📖 Añadido al Diario BG3: ${pin.label}`);
+                setPortalToast(
+                  nextTargets.length > 0
+                    ? `Enviado al Diario de ${nextTargets.length} PJ: ${pin.label}`
+                    : `Enviado al Diario (Todos): ${pin.label}`
+                );
                 setTimeout(() => setPortalToast(''), 3000);
               }
             }}
@@ -8614,14 +9378,24 @@ export default function TacticalMapModal({
         );
       })()}
 
-      {/* Floating banner when drawing a Skill Check Zone on the map */}
-      {drawingCheckZone && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[65] px-3.5 py-2 rounded-xl bg-[#0c2d42]/95 border-2 border-[#38bdf8] text-[#e0f2fe] shadow-2xl flex items-center gap-2.5 flex-wrap max-w-[92vw]">
-          <i className="ph-bold ph-dice-twenty text-[#7dd3fc] text-base"></i>
+      {/* Floating banner when drawing a Skill Check or Hazard Zone on the map */}
+      {drawingCheckZone && (() => {
+        const isDrawingHazard = drawingCheckZone.zoneType === 'hazard';
+        return (
+        <div
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[65] px-3.5 py-2 rounded-xl border-2 shadow-2xl flex items-center gap-2.5 flex-wrap max-w-[92vw] ${
+            isDrawingHazard
+              ? 'bg-[#3b0d0d]/95 border-[#ef4444] text-[#fee2e2]'
+              : 'bg-[#0c2d42]/95 border-[#38bdf8] text-[#e0f2fe]'
+          }`}
+        >
+          <i className={`ph-bold ${isDrawingHazard ? 'ph-warning-octagon text-[#f87171]' : 'ph-dice-twenty text-[#7dd3fc]'} text-base`}></i>
           <div className="text-xs">
             Arrastra en el mapa para dibujar el área de{' '}
-            <strong className="text-[#7dd3fc]">
-              {drawingCheckZone.check?.skill} CD {drawingCheckZone.check?.dc}
+            <strong className={isDrawingHazard ? 'text-[#fca5a5]' : 'text-[#7dd3fc]'}>
+              {isDrawingHazard
+                ? (drawingCheckZone.hazard?.title || 'Peligro / Trampa')
+                : `${drawingCheckZone.check?.skill} CD ${drawingCheckZone.check?.dc}`}
             </strong>
           </div>
           <div className="flex items-center gap-1">
@@ -8636,8 +9410,8 @@ export default function TacticalMapModal({
                 onClick={() => setDrawingCheckZone(prev => (prev ? { ...prev, shape: sh.id } : null))}
                 className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border inline-flex items-center gap-1 transition-colors ${
                   drawingCheckZone.shape === sh.id
-                    ? 'bg-[#38bdf8] text-[#082f49] border-[#7dd3fc]'
-                    : 'bg-[#082f49] text-[#bae6fd] border-[#38bdf8]/40 hover:bg-[#0c4a6e]'
+                    ? (isDrawingHazard ? 'bg-[#ef4444] text-white border-[#fca5a5]' : 'bg-[#38bdf8] text-[#082f49] border-[#7dd3fc]')
+                    : (isDrawingHazard ? 'bg-[#450a0a] text-[#fecaca] border-[#ef4444]/45 hover:bg-[#7f1d1d]' : 'bg-[#082f49] text-[#bae6fd] border-[#38bdf8]/40 hover:bg-[#0c4a6e]')
                 }`}
               >
                 <i className={`ph-bold ${sh.icon} text-xs`}></i>
@@ -8653,54 +9427,101 @@ export default function TacticalMapModal({
             Cancelar (Esc)
           </button>
         </div>
-      )}
+        );
+      })()}
 
       {/* DM-only Skill Check Zone Popover */}
       {activeCheckZone && (() => {
         const liveZone = checkZones.find(z => z.id === activeCheckZone.id) || activeCheckZone;
+        const freshMod = readActiveModuleSnap() || activeModuleSnap;
+        const popoverLiveCheck = liveZone.zoneType === 'hazard'
+          ? null
+          : ((freshMod?.sessions || [])
+            .flatMap(s => s.scenes || [])
+            .flatMap(b => b.checks || [])
+            .find(c => c.id === liveZone.checkId) || null);
+        const effectCounts = liveZone.zoneType === 'hazard'
+          ? null
+          : {
+              onSuccess: (popoverLiveCheck?.onSuccess || liveZone.onSuccess || []).length,
+              onFailure: (popoverLiveCheck?.onFailure || liveZone.onFailure || []).length,
+            };
         return (
           <VttCheckZonePopover
             zone={liveZone}
             players={playerCreatures}
+            effectCounts={effectCounts}
+            isUnderFog={Boolean(
+              cfg.grid.type !== 'none'
+              && Object.keys(cellLayers).length > 0
+              && (() => {
+                let cx = 0.5;
+                let cy = 0.5;
+                if (liveZone.shape === 'circle') { cx = liveZone.cx ?? 0.5; cy = liveZone.cy ?? 0.5; }
+                else if (liveZone.shape === 'rect') { cx = (liveZone.x ?? 0) + (liveZone.w ?? 0) / 2; cy = (liveZone.y ?? 0) + (liveZone.h ?? 0) / 2; }
+                else if (Array.isArray(liveZone.points) && liveZone.points.length > 0) {
+                  cx = liveZone.points.reduce((s, pt) => s + (pt.x ?? 0), 0) / liveZone.points.length;
+                  cy = liveZone.points.reduce((s, pt) => s + (pt.y ?? 0), 0) / liveZone.points.length;
+                }
+                const occ = getOccupiedCellKeys(cx, cy, 1, cfg.grid, refW, refH);
+                return occ.length > 0 && occ.every(k => Boolean(cellLayers[k]?.fog));
+              })()
+            )}
+            onUpdateVisibleTo={(zoneId, nextVisibleTo) => {
+              updateCheckZones(list => list.map(z => (z.id === zoneId ? { ...z, visibleTo: nextVisibleTo } : z)));
+            }}
             onToggleTriggered={(zoneId) => {
               updateCheckZones(list => list.map(z => (z.id === zoneId ? { ...z, triggered: !z.triggered } : z)));
             }}
             onSendCheckRequest={onSendLogEntry ? ((z, opts) => {
+              const reqSkill = opts?.skill || z.skill || 'Percepción';
+              const reqDc = opts?.dc !== undefined ? (Number(opts.dc) || 0) : (Number(z.dc) || 0);
               const reqId = `chkreq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
               const namesLabel = (opts?.allowedCreatureNames || []).length > 0
                 ? opts.allowedCreatureNames.join(', ')
                 : 'Todos los jugadores';
-              const allModuleChecks = (activeModuleSnap?.sessions || [])
+              const latestMod = readActiveModuleSnap() || activeModuleSnap;
+              const allModuleChecks = (latestMod?.sessions || [])
                 .flatMap(s => s.scenes || [])
                 .flatMap(b => b.checks || []);
-              const liveCheck = allModuleChecks.find(c => c.id === z.checkId)
-                || sessionBlocks.flatMap(b => b.checks || []).find(c => c.id === z.checkId)
-                || null;
+              const liveCheck = z.zoneType === 'hazard'
+                ? null
+                : (allModuleChecks.find(c => c.id === z.checkId)
+                  || sessionBlocks.flatMap(b => b.checks || []).find(c => c.id === z.checkId)
+                  || null);
               const dmEffects = {
                 onSuccess: liveCheck?.onSuccess || z.onSuccess || [],
                 onFailure: liveCheck?.onFailure || z.onFailure || [],
               };
+              sentCheckReqIdsRef.current.add(reqId);
+              hasHydratedCheckLogRef.current = true;
               onSendLogEntry({
                 id: reqId,
                 kind: 'check_request',
                 requestId: reqId,
                 name: 'DM',
-                skill: z.skill,
-                dc: Number(z.dc) || 0,
+                skill: reqSkill,
+                dc: reqDc,
                 dmEffects,
+                autoExecute: opts?.autoExecute !== false,
+                zoneId: z.id || null,
+                checkId: z.checkId || null,
+                mapId: activeMap?.id || null,
                 allowedCreatureIds: opts?.allowedCreatureIds || [],
                 allowedCreatureNames: opts?.allowedCreatureNames || [],
                 isPrivate: Boolean(opts?.isPrivate),
                 ...(opts?.isPrivate && (opts?.targetCreatureIds || []).length > 0
-                  ? { targetCreatureIds: opts.targetCreatureIds, toLabel: namesLabel }
+                  ? { targetCreatureIds: opts.targetCreatureIds, targetNames: opts.allowedCreatureNames || [], toLabel: namesLabel }
                   : {}),
-                text: `El DM solicita una prueba de ${z.skill} para: ${namesLabel}.`,
+                text: z.zoneType === 'hazard'
+                  ? `El DM solicita una prueba de ${reqSkill} para: ${namesLabel}.`
+                  : `El DM solicita una prueba de ${reqSkill} para: ${namesLabel}.`,
                 ts: Date.now(),
               });
               setPortalToast(
                 opts?.isPrivate
-                  ? `Petición privada de ${z.skill} enviada a ${namesLabel}`
-                  : `Petición pública de ${z.skill} enviada (${namesLabel})`
+                  ? `Petición privada de ${reqSkill} enviada a ${namesLabel}`
+                  : `Petición pública de ${reqSkill} enviada (${namesLabel})`
               );
               setTimeout(() => setPortalToast(''), 2800);
             }) : null}

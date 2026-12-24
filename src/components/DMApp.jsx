@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { useCombatLogic } from '../hooks/useCombatLogic.js';
 import { useSyncSession } from '../hooks/useSyncSession.js';
 import { usePartyTreasury } from '../hooks/usePartyTreasury.js';
@@ -211,10 +211,34 @@ export default function DMApp({ isDark, onToggleTheme }) {
     }
   }, [followTurn, combat.viewMode, combat.turnIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Secret DM-only check metadata (DC, consequences, autoExecute) kept strictly out of Firestore
+  const dmCheckMetaRef = useRef(null);
+  if (dmCheckMetaRef.current === null) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('dndTracker_DmCheckMeta') || '{}');
+      dmCheckMetaRef.current = (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch {
+      dmCheckMetaRef.current = {};
+    }
+  }
+
+  const persistDmCheckMeta = useCallback(() => {
+    try {
+      const entries = Object.entries(dmCheckMetaRef.current || {});
+      const trimmed = entries.length > 120 ? entries.slice(-120) : entries;
+      const obj = Object.fromEntries(trimmed);
+      dmCheckMetaRef.current = obj;
+      localStorage.setItem('dndTracker_DmCheckMeta', JSON.stringify(obj));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   // Listen for DM dice rolls — add to local log and Firebase (when session active & not secret)
   useEffect(() => {
     const handler = (e) => {
-      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
+      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret, skipLog } = e.detail || {};
+      if (skipLog) return;
       const entry = { name: 'DM', total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret: Boolean(secret) };
       setLocalRollLog(prev => [...prev, entry].slice(-100));
       if (sync.active && !secret) sync.appendRoll(entry);
@@ -224,9 +248,24 @@ export default function DMApp({ isDark, onToggleTheme }) {
   }, [sync.active, sync.appendRoll]);
 
   // Merge: when session active include DM secret/dmOnly entries locally alongside Firebase entries
-  const rollLog = sync.active
-    ? [...sync.rollLog, ...localRollLog.filter(r => r.secret || r.dmOnly)].sort((a, b) => (a.ts || 0) - (b.ts || 0))
-    : localRollLog;
+  // and re-hydrate secret check metadata (dc, dmEffects, autoExecute) from DM-only storage
+  const rollLog = useMemo(() => {
+    const combined = sync.active
+      ? [...sync.rollLog, ...localRollLog.filter(r => r.secret || r.dmOnly)].sort((a, b) => (a.ts || 0) - (b.ts || 0))
+      : localRollLog;
+    const metaMap = dmCheckMetaRef.current || {};
+    return combined.map(item => {
+      if (!item || (item.kind !== 'check_request' && item.kind !== 'check_result')) return item;
+      const meta = item.requestId ? metaMap[item.requestId] : null;
+      if (!meta) return item;
+      return {
+        ...item,
+        dc: item.dc || meta.dc || 0,
+        dmEffects: item.dmEffects || meta.dmEffects || null,
+        autoExecute: item.autoExecute !== undefined ? item.autoExecute : (meta.autoExecute !== false),
+      };
+    });
+  }, [sync.active, sync.rollLog, localRollLog]);
 
   const handleSendLogEntry = useCallback((entry) => {
     const normalized = {
@@ -235,11 +274,26 @@ export default function DMApp({ isDark, onToggleTheme }) {
       dmOnly: Boolean(entry.dmOnly || entry.secret),
       ts: entry.ts || Date.now(),
     };
+    if (normalized.kind === 'check_request' && normalized.requestId) {
+      dmCheckMetaRef.current[normalized.requestId] = {
+        dc: Number(normalized.dc) || 0,
+        dmEffects: normalized.dmEffects || null,
+        autoExecute: normalized.autoExecute !== false,
+      };
+      persistDmCheckMeta();
+    }
     setLocalRollLog(prev => [...prev, normalized].slice(-120));
     if (sync.active && !normalized.dmOnly) {
-      sync.appendRoll(normalized);
+      if (normalized.kind === 'check_request' || normalized.kind === 'check_result') {
+        const publicCopy = { ...normalized };
+        delete publicCopy.dc;
+        delete publicCopy.dmEffects;
+        sync.appendRoll(publicCopy);
+      } else {
+        sync.appendRoll(normalized);
+      }
     }
-  }, [sync.active, sync.appendRoll]);
+  }, [sync.active, sync.appendRoll, persistDmCheckMeta]);
 
   const handleClearRolls = () => {
     setLocalRollLog([]);
@@ -1054,6 +1108,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onAddPartyItem={party.addPartyItem}
               onSpendPartyCoins={party.spendPartyCoins}
               onUpdateCreature={handleCreatureUpdate}
+              onRemoveCreature={combat.removeCreature}
               onSendLogEntry={handleSendLogEntry}
               rollLog={rollLog}
               onOpenPlayerSheet={(creatureId) => {

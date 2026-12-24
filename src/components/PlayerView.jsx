@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { normalizeMapConfig, getOccupiedCellKeys } from '../utils/mapGrid.js';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import PlayerHeader from './PlayerHeader.jsx';
 import PlayerCharacterPanel from './PlayerCharacterPanel.jsx';
@@ -211,17 +212,97 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const toastTimerRef = useRef(null);
   const upd = (fields) => updateMyCreature?.(fields);
 
-  // Forward dice rolls to the DM's roll log via Firebase
+  const handlePlayerUsePortal = useCallback((portalInfo) => {
+    if (!myCreature || !appendRoll || !portalInfo?.pinId) return;
+    appendRoll({
+      id: `pportal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'portal_use',
+      pinId: portalInfo.pinId,
+      pinLabel: portalInfo.title || 'Portal',
+      sourceMapId: tacticalBoard?.mapId || '',
+      targetMapId: portalInfo.targetMapId || '',
+      targetMapTitle: portalInfo.targetMapTitle || 'Otra escena',
+      playerCreatureId: myCreature.id,
+      playerName: myCreature.name,
+      senderCreatureId: myCreature.id,
+      name: myCreature.name,
+      text: `${myCreature.name} cruzó "${portalInfo.title || 'Portal'}" hacia ${portalInfo.targetMapTitle || 'otra escena'}.`,
+      ts: Date.now(),
+    });
+  }, [myCreature, appendRoll, tacticalBoard?.mapId]);
+
+  // Forward dice rolls to the DM's roll log via Firebase (honoring skipLog & Solo DM secret whisper)
   useEffect(() => {
     if (!myCreature || !appendRoll) return;
     const handler = (e) => {
-      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
-      if (secret) return;
-      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll });
+      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret, skipLog } = e.detail || {};
+      if (skipLog) return;
+      appendRoll({
+        name: myCreature.name,
+        total,
+        rolls,
+        mod,
+        label,
+        ts,
+        breakdown,
+        dieSides,
+        advMode,
+        keptRoll,
+        ...(secret ? { toDmOnly: true, senderCreatureId: myCreature.id, targetNames: ['DM'] } : {}),
+      });
     };
     window.addEventListener('dnd-roll-result', handler);
     return () => window.removeEventListener('dnd-roll-result', handler);
-  }, [myCreature?.name, appendRoll]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [myCreature?.id, myCreature?.name, appendRoll]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fog-of-War & scene-presence sanitized combat info (never leaks hidden/unplaced/fogged enemies in initiative)
+  const visibleCombatInfo = useMemo(() => {
+    const base = combatInfo || {
+      round: 1,
+      turnIndex: -1,
+      activeCreatureId: null,
+      activeGroupId: null,
+      activeCreatureName: null,
+      sortedCreatures: [],
+    };
+    if (!tacticalBoard?.active) return base;
+    const tokens = tacticalBoard.tokens || {};
+    const controlledIds = new Set((controlledCreatures || []).map(c => c.id));
+    const isPresentOnBoard = Boolean(
+      tacticalBoard.showMapToAbsentPlayers
+      || (myCreature?.id && tokens[myCreature.id])
+      || (controlledCreatures || []).some(c => Boolean(tokens[c.id]))
+    );
+    const layers = tacticalBoard.cellLayers || {};
+    const hasFog = Object.keys(layers).length > 0;
+    const boardCfg = normalizeMapConfig(tacticalBoard.mapConfig);
+    const refW = 1000;
+    const refH = 1000 / ((boardCfg.aspect && boardCfg.aspect > 0) ? boardCfg.aspect : (16 / 9));
+
+    const safeSorted = (base.sortedCreatures || []).filter(c => {
+      if (!c) return false;
+      if (c.type === 'player' || controlledIds.has(c.id)) return true;
+      if (!isPresentOnBoard) return false;
+      const pos = tokens[c.id];
+      if (!pos) return false;
+      if (hasFog && boardCfg.grid?.type !== 'none') {
+        const occ = getOccupiedCellKeys(pos.x, pos.y, pos.size || 1, boardCfg.grid, refW, refH);
+        if (occ.length > 0 && occ.every(k => Boolean(layers[k]?.fog))) return false;
+      }
+      return true;
+    });
+
+    const activeId = base.activeCreatureId;
+    const activeIsHidden = Boolean(
+      activeId && (base.sortedCreatures || []).some(c => c.id === activeId && c.type !== 'player' && !controlledIds.has(c.id))
+      && !safeSorted.some(c => c.id === activeId)
+    );
+    return {
+      ...base,
+      sortedCreatures: safeSorted,
+      activeCreatureName: activeIsHidden ? 'Enemigo oculto' : base.activeCreatureName,
+    };
+  }, [combatInfo, tacticalBoard, myCreature?.id, controlledCreatures]);
 
   const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
   const COIN_KEYS = ['gold', 'electrum', 'silver', 'copper'];
@@ -749,7 +830,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                       </div>
                     ) : drawerTab === 'grupo' ? (
                       <PlayerCombatPanel
-                        combatInfo={combatInfo}
+                        combatInfo={visibleCombatInfo}
                         partyInfo={partyInfo}
                         enemies={enemies}
                       />
@@ -779,6 +860,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             activeGroupId={combatInfo?.activeGroupId || null}
             onMoveMyToken={moveMyToken}
             onSendPing={sendBoardPing}
+            onUsePortal={handlePlayerUsePortal}
             onClickMyToken={(cid) => {
               if (cid) setSelectedSheetId(cid);
               setSheetDrawerOpen(true);
@@ -822,11 +904,11 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     </span>
                   ) : null}
                 </button>
-                {combatInfo?.turnIndex >= 0 && (
+                {visibleCombatInfo?.turnIndex >= 0 && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 text-[10.5px] font-bold text-[#f2e0b6]">
-                    <span className="font-cinzel text-[#d4a84b]">R{combatInfo.round}</span>
-                    {combatInfo.activeCreatureName && (
-                      <span className="truncate max-w-[110px]">· {combatInfo.activeCreatureName}</span>
+                    <span className="font-cinzel text-[#d4a84b]">R{visibleCombatInfo.round}</span>
+                    {visibleCombatInfo.activeCreatureName && (
+                      <span className="truncate max-w-[110px]">· {visibleCombatInfo.activeCreatureName}</span>
                     )}
                   </span>
                 )}
@@ -929,7 +1011,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             onOpenSpecial={() => setActiveTab('especial')}
           />
           <PlayerCombatPanel
-            combatInfo={combatInfo}
+            combatInfo={visibleCombatInfo}
             partyInfo={partyInfo}
             enemies={tacticalBoard?.active ? enemies.filter(e => Boolean(tacticalBoard.tokens?.[e.id])) : enemies}
           />
@@ -1062,6 +1144,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   activeGroupId={combatInfo?.activeGroupId || null}
                   onMoveMyToken={moveMyToken}
                   onSendPing={sendBoardPing}
+                  onUsePortal={handlePlayerUsePortal}
                   onClickMyToken={(cid) => {
                     if (cid) setSelectedSheetId(cid);
                     setPreferClassicView(false);
