@@ -318,3 +318,243 @@ export function computeSpellAction(spellName, spellData, creature, castLevel = n
     scaledNote,
   };
 }
+
+const SAVE_STAT_TO_KEY = {
+  fue: 'str', str: 'str', fuerza: 'str',
+  des: 'dex', dex: 'dex', destreza: 'dex',
+  con: 'con', constitucion: 'con', constitución: 'con',
+  int: 'int', inteligencia: 'int',
+  sab: 'wis', wis: 'wis', sabiduria: 'wis', sabiduría: 'wis',
+  car: 'cha', cha: 'cha', carisma: 'cha',
+};
+
+export function normalizeSaveAbilityKey(saveStat) {
+  const clean = String(saveStat || '').trim().toLowerCase();
+  return SAVE_STAT_TO_KEY[clean] || 'none';
+}
+
+/**
+ * Parses a spell's `areaOfEffect` string (e.g. "Esfera 20 ft", "Cono 15 ft", "Linea 100 ft",
+ * "Cubo 15 ft", "Cilindro 40 ft") into a VTT area tool shape and size in feet.
+ */
+export function parseSpellAreaOfEffect(areaStr) {
+  const raw = String(areaStr || '').trim();
+  if (!raw) return null;
+  const low = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const numMatch = low.match(/(\d+(?:\.\d+)?)/);
+  if (!numMatch) return null;
+  let sizeFt = parseFloat(numMatch[1]);
+  if (!Number.isFinite(sizeFt) || sizeFt <= 0) return null;
+  if (/\bm\b|metro/.test(low)) {
+    sizeFt = Math.round(sizeFt * 3.28084);
+  }
+  let kind = null;
+  if (/esfera|cilindro|radio|circulo|sphere|cylinder|radius/.test(low)) kind = 'circle';
+  else if (/cono|cone/.test(low)) kind = 'cone';
+  else if (/cubo|cuadrado|cube|square/.test(low)) kind = 'cube';
+  else if (/linea|rayo|line|ray/.test(low)) kind = 'ray';
+  if (!kind) return null;
+  return { kind, sizeFt, label: raw };
+}
+
+/**
+ * Parses a spell's `range` string into feet:
+ *  - "Uno mismo" / "Personal" / "Self" -> 0 (originates at caster)
+ *  - "Toque" / "Touch" -> 5
+ *  - "150 ft" / "1,000 ft" -> 150 / 1000
+ *  - "18 m" -> 60
+ *  - Unlimited / Vista / unknown -> null
+ */
+export function parseSpellRangeFt(rangeStr) {
+  const raw = String(rangeStr || '').trim();
+  if (!raw) return null;
+  const low = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/uno mismo|personal|self/.test(low)) return 0;
+  if (/toque|touch/.test(low)) return 5;
+  const cleaned = low.replace(/,/g, '');
+  const m = cleaned.match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  let val = parseFloat(m[1]);
+  if (!Number.isFinite(val) || val < 0) return null;
+  if (/milla|mile/.test(low)) return Math.round(val * 5280);
+  if (/\bm\b|metro/.test(low)) return Math.round(val * 3.28084);
+  return Math.round(val);
+}
+
+/**
+ * Classifies how a spell selects targets on the VTT map and resolves its effects.
+ * Handles single-target healing/attacks/saves, repeatable multi-projectile spells
+ * (Magic Missile, Scorching Ray, Eldritch Blast), and N-creature spells (Bless, Bane, etc.).
+ */
+export function parseSpellTargeting(spellName, spellData, creature, castLevel = null) {
+  const action = computeSpellAction(spellName, spellData, creature, castLevel);
+  const parsedArea = action.area ? parseSpellAreaOfEffect(action.area) : null;
+  const rangeFt = parseSpellRangeFt(spellData?.range);
+  const baseLevel = Number(spellData?.level) || 0;
+  const effectiveCastLevel = castLevel != null ? Math.max(baseLevel, Number(castLevel) || baseLevel) : baseLevel;
+  const extraLevels = baseLevel >= 1 ? Math.max(0, effectiveCastLevel - baseLevel) : 0;
+
+  const normName = String(spellData?.name || spellName || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+  const desc = String(spellData?.description || '');
+  const higher = String(spellData?.higherLevels || '');
+  const isBuff = /buff|warding|protecci[oó]n/i.test(String(spellData?.damage || ''));
+
+  // 1. Area of Effect spells keep their dedicated AoE template flow
+  if (parsedArea) {
+    return {
+      mode: 'aoe',
+      maxTargets: 0,
+      repeatable: false,
+      autoHit: false,
+      ignoreWalls: false,
+      isHealing: action.isHealing,
+      isAttack: action.isAttack,
+      isSave: action.isSave,
+      isBuff,
+      perHitDice: action.rollNotation || '',
+      damageType: action.damageType || '',
+      projectileLabel: 'objetivo',
+      rangeFt,
+      action,
+      parsedArea,
+    };
+  }
+
+  // 2. Iconic repeatable multi-projectile spells
+  if (/proyectil magico|magic missile/.test(normName)) {
+    return {
+      mode: 'projectiles',
+      maxTargets: 3 + extraLevels,
+      repeatable: true,
+      autoHit: true,       // Never misses
+      ignoreWalls: true,   // Bends around walls/cover
+      isHealing: false,
+      isAttack: false,
+      isSave: false,
+      isBuff: false,
+      perHitDice: '1d4+1',
+      damageType: 'Fuerza',
+      projectileLabel: 'dardo',
+      rangeFt: rangeFt ?? 120,
+      action,
+      parsedArea: null,
+    };
+  }
+
+  if (/rayo abrasador|scorching ray/.test(normName)) {
+    return {
+      mode: 'projectiles',
+      maxTargets: 3 + extraLevels,
+      repeatable: true,
+      autoHit: false,
+      ignoreWalls: false,
+      isHealing: false,
+      isAttack: true,
+      isSave: false,
+      isBuff: false,
+      perHitDice: '2d6',
+      damageType: 'Fuego',
+      projectileLabel: 'rayo',
+      rangeFt: rangeFt ?? 120,
+      action,
+      parsedArea: null,
+    };
+  }
+
+  if (/descarga sobrenatural|eldritch blast/.test(normName)) {
+    const beams = getCantripDiceMultiplier(creature?.characterLevel || 1);
+    return {
+      mode: beams > 1 ? 'projectiles' : 'single',
+      maxTargets: beams,
+      repeatable: beams > 1,
+      autoHit: false,
+      ignoreWalls: false,
+      isHealing: false,
+      isAttack: true,
+      isSave: false,
+      isBuff: false,
+      perHitDice: '1d10',
+      damageType: 'Fuerza',
+      projectileLabel: 'rayo',
+      rangeFt: rangeFt ?? 120,
+      action,
+      parsedArea: null,
+    };
+  }
+
+  // 3. Self-only spells (no target picking needed)
+  if (rangeFt === 0) {
+    return {
+      mode: 'self',
+      maxTargets: 1,
+      repeatable: false,
+      autoHit: true,
+      ignoreWalls: true,
+      isHealing: action.isHealing,
+      isAttack: action.isAttack,
+      isSave: action.isSave,
+      isBuff,
+      perHitDice: action.rollNotation || '',
+      damageType: action.damageType || '',
+      projectileLabel: 'objetivo',
+      rangeFt: 0,
+      action,
+      parsedArea: null,
+    };
+  }
+
+  // 4. Multi-creature distinct target spells (Bless, Bane, upcast Hold Person / Charm Person / Fly / Invisibility)
+  const upcastAddsCreature = /criatura adicional|objetivo adicional|additional creature|additional target/i.test(higher);
+  let baseCount = 1;
+  if (/hasta tres criaturas|up to three creatures/i.test(desc)) baseCount = 3;
+  else if (/hasta dos criaturas|up to two creatures/i.test(desc)) baseCount = 2;
+  else if (/hasta cuatro criaturas|up to four creatures/i.test(desc)) baseCount = 4;
+  else if (/hasta cinco criaturas|up to five creatures/i.test(desc)) baseCount = 5;
+  else if (/hasta seis criaturas|up to six creatures/i.test(desc)) baseCount = 6;
+
+  const maxTargets = baseCount + (upcastAddsCreature ? extraLevels : 0);
+
+  if (maxTargets > 1) {
+    return {
+      mode: 'multi',
+      maxTargets,
+      repeatable: false,
+      autoHit: !action.isAttack && !action.isSave,
+      ignoreWalls: false,
+      isHealing: action.isHealing,
+      isAttack: action.isAttack,
+      isSave: action.isSave,
+      isBuff,
+      perHitDice: action.rollNotation || '',
+      damageType: action.damageType || '',
+      projectileLabel: 'objetivo',
+      rangeFt,
+      action,
+      parsedArea: null,
+    };
+  }
+
+  // 5. Standard single-target spell (Cure Wounds, Healing Word, Fire Bolt, Ray of Frost, Sacred Flame, Shield of Faith, etc.)
+  return {
+    mode: 'single',
+    maxTargets: 1,
+    repeatable: false,
+    autoHit: !action.isAttack && !action.isSave,
+    ignoreWalls: false,
+    isHealing: action.isHealing,
+    isAttack: action.isAttack,
+    isSave: action.isSave,
+    isBuff,
+    perHitDice: action.rollNotation || '',
+    damageType: action.damageType || '',
+    projectileLabel: 'objetivo',
+    rangeFt,
+    action,
+    parsedArea: null,
+  };
+}

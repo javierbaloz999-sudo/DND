@@ -489,45 +489,50 @@ export default function VttTokensTab({
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Header */}
-      <div className="px-3 py-2 border-b border-[#8b6914]/30 flex items-center justify-between gap-2 flex-shrink-0">
-        <div className="flex items-center gap-1.5">
-          <i className="ph-bold ph-user-circle text-[#d4a84b] text-sm"></i>
-          <span className="font-cinzel font-bold text-xs text-[#f2e0b6]">Tokens</span>
-        </div>
-        <div className="flex items-center gap-1">
-          {creatures.some(c => c.type !== 'player' && !c.token) && (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('dnd-auto-assign-tokens'))}
-              title="Asignar automáticamente peanas de la galería a todos los enemigos y PNJs sin imagen"
-              className="px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/60 text-[#f5d07a] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap"
-            >
-              <i className="ph-bold ph-sparkle text-xs"></i>
-              <span>Auto-peanas</span>
-            </button>
-          )}
-          {onStartCombatFromMap && creatures.length > 0 && (
-            <button
-              type="button"
-              onClick={onStartCombatFromMap}
-              title="Iniciar Combate con las peanas del mapa y tirar iniciativa (1d20 + DES) a todos excepto PJs"
-              className="px-2 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#5c1010] border border-[#d4a84b]/60 text-[#f2e0b6] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap shadow-sm"
-            >
-              <i className="ph-bold ph-swords text-xs"></i>
-              <span>Iniciar Combate</span>
-            </button>
-          )}
+      <div className="px-3 py-2 border-b border-[#8b6914]/30 space-y-1.5 flex-shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <i className="ph-bold ph-user-circle text-[#d4a84b] text-sm flex-shrink-0"></i>
+            <span className="font-cinzel font-bold text-xs text-[#f2e0b6] truncate">Tokens</span>
+          </div>
           {onSwitchToLegacyView && (
             <button
               type="button"
               onClick={onSwitchToLegacyView}
-              className="text-[10px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] bg-[#2c1a0e] border border-[#8b6914]/40 px-2 py-0.5 rounded transition-colors"
+              className="text-[10px] font-bold text-[#c9a96e] hover:text-[#f2e0b6] bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/40 px-2 py-0.5 rounded transition-colors flex-shrink-0"
               title="Cambiar a vista de encuentro y vinculación de grupos"
             >
               Grupos
             </button>
           )}
         </div>
+
+        {(creatures.some(c => c.type !== 'player' && !c.token) || (onStartCombatFromMap && creatures.length > 0)) && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {creatures.some(c => c.type !== 'player' && !c.token) && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('dnd-auto-assign-tokens'))}
+                title="Asignar automáticamente peanas de la galería a todos los enemigos y PNJs sin imagen"
+                className="flex-1 min-w-[110px] justify-center px-2 py-1 rounded-md bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/60 text-[#f5d07a] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap"
+              >
+                <i className="ph-bold ph-sparkle text-xs"></i>
+                <span>Auto-peanas</span>
+              </button>
+            )}
+            {onStartCombatFromMap && creatures.length > 0 && (
+              <button
+                type="button"
+                onClick={onStartCombatFromMap}
+                title="Iniciar Combate con las peanas del mapa y tirar iniciativa (1d20 + DES) a todos excepto PJs"
+                className="flex-1 min-w-[110px] justify-center px-2 py-1 rounded-md bg-[#7a1c1c] hover:bg-[#5c1010] border border-[#d4a84b]/60 text-[#f2e0b6] text-[10px] font-bold transition-colors flex items-center gap-1 whitespace-nowrap shadow-sm"
+              >
+                <i className="ph-bold ph-swords text-xs"></i>
+                <span>Iniciar Combate</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Active modular block indicator */}

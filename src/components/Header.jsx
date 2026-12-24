@@ -30,6 +30,7 @@ export default function Header({
   onRedo = null,
   onOpenCommandPalette = null,
   onOpenTreasury = null,
+  onOpenDmScreen = null,
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -249,6 +250,20 @@ export default function Header({
               {pendingRequestsCount > 0 && (
                 <span className="font-mono text-[10px] font-black">{pendingRequestsCount}</span>
               )}
+            </button>
+          )}
+
+          {/* Quick global DM Screen button (Passives, Group Rest, Campaign Clock, 5e Reference) */}
+          {onOpenDmScreen && (
+            <button
+              type="button"
+              onClick={onOpenDmScreen}
+              title="Pantalla de DM (pasivas del grupo, descanso grupal, reloj de campaña, notas en vivo y chuleta 5e)"
+              aria-label="Abrir Pantalla de DM"
+              className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2c1a0e]/85 hover:bg-[#3d2512] border border-[#d4a84b]/45 text-[#f2d08b] transition-colors shadow-sm text-xs font-bold"
+            >
+              <i className="ph-bold ph-book-open-text text-sm text-[#d4a84b]" />
+              <span className="hidden xl:inline">Pantalla DM</span>
             </button>
           )}
 

@@ -409,6 +409,7 @@ export async function publishTacticalBoard(sessionId, boardPayload) {
       showWallsToPlayers: Boolean(boardPayload.showWallsToPlayers),
       showMapToAbsentPlayers: Boolean(boardPayload.showMapToAbsentPlayers),
       viewBounds: boardPayload.viewBounds || null,
+      visionConfig: boardPayload.visionConfig || null,
       lastPing: null,
       updatedAt: now,
     })

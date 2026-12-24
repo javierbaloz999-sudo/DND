@@ -206,22 +206,29 @@ export function usePlayerSession(sessionId, shareToken) {
           sortedCreatures: sorted,
         });
 
-        // Party info (player type only)
+        // Party info (player type only — includes vision/sense fields for dynamic Darkvision)
         const party = allCreatures
           .filter(c => c.type === 'player')
           .map(c => ({
-            id:         c.id,
-            name:       c.name,
-            currentHp:  c.currentHp,
-            maxHp:      c.maxHp,
-            tempHp:     c.tempHp,
-            conditions: c.conditions || [],
-            type:       c.type,
-            token:      c.token || '',
-            tokenFrame: c.tokenFrame || 'auto',
-            tokenMode:  c.tokenMode || 'circle',
-            groupId:    c.groupId || null,
-            isSelf:     c.id === result.creatureId,
+            id:           c.id,
+            name:         c.name,
+            currentHp:    c.currentHp,
+            maxHp:        c.maxHp,
+            tempHp:       c.tempHp,
+            conditions:   c.conditions || [],
+            type:         c.type,
+            token:        c.token || '',
+            tokenFrame:   c.tokenFrame || 'auto',
+            tokenMode:    c.tokenMode || 'circle',
+            groupId:      c.groupId || null,
+            race:         c.race || '',
+            species:      c.species || '',
+            darkvision:   c.darkvision ?? null,
+            senses:       c.senses || '',
+            racialTraits: c.racialTraits || '',
+            traits:       c.traits || '',
+            notes:        c.notes || '',
+            isSelf:       c.id === result.creatureId,
           }));
         setPartyInfo(party);
 

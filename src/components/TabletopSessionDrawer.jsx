@@ -159,9 +159,9 @@ export default function TabletopSessionDrawer({
         )}
 
         {/* General description / summary */}
-        {(res.description || res.summary || res.text) && (
+        {(res.content || res.description || res.summary || res.text) && (
           <p className="text-[11px] text-[#4a321e] whitespace-pre-line leading-relaxed">
-            {res.description || res.summary || res.text}
+            {res.content || res.description || res.summary || res.text}
           </p>
         )}
 
@@ -257,7 +257,7 @@ export default function TabletopSessionDrawer({
                 className="flex-1 min-w-0 text-xs font-bold bg-[#fbf6ea] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
               >
                 {modules.map(m => (
-                  <option key={m.id} value={m.id}>{m.title || 'Módulo sin título'}</option>
+                  <option key={m.id} value={m.id}>{m.name || m.title || 'Módulo sin título'}</option>
                 ))}
               </select>
             </div>

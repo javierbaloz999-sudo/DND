@@ -64,6 +64,7 @@ export default function CombatList({
   onToggleVulnerability,
   onToggleDeathSave,
   onToggleBossStat,
+  onOpenAoeModal = null,
   partyTreasury,
   onTransferPartyToPlayer,
   onTransferPlayerToParty,
@@ -382,6 +383,17 @@ export default function CombatList({
             </>
           ) : (
             <>
+              {onOpenAoeModal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAoeModal(creatures.filter(c => c.inCombat !== false))}
+                  title="Daño en Área y Salvaciones en Grupo (Bola de Fuego, Aliento, etc.)"
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border bg-[#7a1c1c] hover:bg-[#5c1010] text-[#f2e0b6] border-[#7a1c1c] transition-colors shadow-sm"
+                >
+                  <i className="ph-bold ph-fire text-[10px]"></i>
+                  AoE / Salv.
+                </button>
+              )}
               {onToggleSkipDefeated && (
                 <button
                   type="button"
@@ -656,6 +668,7 @@ export default function CombatList({
                   onToggleResistance={onToggleResistance}
                   onToggleImmunity={onToggleImmunity}
                   onToggleVulnerability={onToggleVulnerability}
+                  onToggleDeathSave={onToggleDeathSave}
                   onRemove={onRemove}
                   partyTreasury={partyTreasury}
                   onTransferPartyToPlayer={onTransferPartyToPlayer}

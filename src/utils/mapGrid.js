@@ -1276,6 +1276,47 @@ export function segmentsIntersect(a, b, c, d) {
  * - 'door': blocks when !open, passes freely when open
  * - 'climbable': blocks when !open (requires DM permission), passes with climbing cost when open
  */
+/**
+ * Finds the earliest solid wall or closed door intersecting the segment origin -> target.
+ * If blocked, pulls the target back onto the near side of that obstacle (D&D 5e PHB p. 204).
+ */
+export function clampPointToFirstWall(origin, target, walls = []) {
+  if (!origin || !target || !Array.isArray(walls) || walls.length === 0) {
+    return { point: target, hitWall: false };
+  }
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+  if (Math.hypot(dx, dy) < 1e-5) return { point: target, hitWall: false };
+
+  let bestT = Infinity;
+  for (const w of walls) {
+    if (!w) continue;
+    const kind = w.kind || 'wall';
+    const blocks = kind === 'wall' || (kind === 'door' && !w.open);
+    if (!blocks) continue;
+    const wx = w.x2 - w.x1;
+    const wy = w.y2 - w.y1;
+    const denom = dx * wy - dy * wx;
+    if (Math.abs(denom) < 1e-9) continue;
+    const qpx = w.x1 - origin.x;
+    const qpy = w.y1 - origin.y;
+    const t = (qpx * wy - qpy * wx) / denom;
+    const u = (qpx * dy - qpy * dx) / denom;
+    if (t > 1e-4 && t <= 1 && u >= 0 && u <= 1 && t < bestT) {
+      bestT = t;
+    }
+  }
+
+  if (!Number.isFinite(bestT)) {
+    return { point: target, hitWall: false };
+  }
+  const safeT = Math.max(0, bestT - 0.012);
+  return {
+    point: { x: origin.x + dx * safeT, y: origin.y + dy * safeT },
+    hitWall: true,
+  };
+}
+
 export function checkPathAgainstWalls(points = [], walls = []) {
   if (!Array.isArray(points) || points.length < 2 || !Array.isArray(walls) || walls.length === 0) {
     return { blocked: false, blockedBy: null, climbCrossings: 0, hitWallIds: [], climbWallIds: [] };

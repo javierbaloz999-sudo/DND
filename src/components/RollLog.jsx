@@ -21,6 +21,15 @@ function isNat1(entry) {
   return getEffectiveD20(entry) === 1;
 }
 
+function formatTime(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
 export default function RollLog({ entries = [], onClear }) {
   const [open, setOpen] = useState(false);
   const [seenCount, setSeenCount] = useState(0);

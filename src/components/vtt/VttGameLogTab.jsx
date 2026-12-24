@@ -359,7 +359,7 @@ export default function VttGameLogTab({
             const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && !isPortalUse && (entry.kind === 'chat' || (entry.text && entry.total == null));
             const displayName = entry.name || entry.sender || 'Jugador';
             const isDmSender = String(displayName).toUpperCase().startsWith('DM');
-            const isPrivate = Boolean(entry.dmOnly);
+            const isPrivate = Boolean(entry.dmOnly || entry.secret);
 
             if (isPortalUse) {
               return (
