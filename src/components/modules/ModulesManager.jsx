@@ -63,6 +63,7 @@ export default function ModulesManager({
   onAddPartyItem = null,
   onSpendPartyCoins = null,
   onUpdateCreature = null,
+  onRemoveCreature = null,
   onSendLogEntry = null,
   rollLog = [],
   onOpenPlayerSheet = null,
@@ -71,6 +72,7 @@ export default function ModulesManager({
     modules,
     updateModule,
     addPlayerFromCombat,
+    syncCombatPlayers,
     updateModulePlayer,
     removeModulePlayer,
     addResource,
@@ -91,9 +93,11 @@ export default function ModulesManager({
     toggleSceneCreature,
     moveScene,
     toggleLinkedResource,
+    toggleLinkedCreature,
   } = useModules();
 
   const [activeSubTab, setActiveSubTab] = useState('sessions');
+  const [selectedSessionId, setSelectedSessionId] = useState(null);
   const [showAddEntityModal, setShowAddEntityModal] = useState(false);
   const [showCharCreatorModal, setShowCharCreatorModal] = useState(false);
   const autoSyncedSessionRef = useRef(null);
@@ -116,7 +120,19 @@ export default function ModulesManager({
     if (activeModule?.id) {
       localStorage.setItem(ACTIVE_MODULE_KEY, activeModule.id);
     }
+    setSelectedSessionId(null);
   }, [activeModule?.id]);
+
+  // Keep module players synced with combat/entity PJs (respecting explicit removals)
+  const combatPlayersSig = combatPlayers
+    .map(c => `${c.id}:${c.name || ''}:${c.characterClass || ''}:${c.characterLevel ?? c.level ?? ''}`)
+    .join('|');
+
+  useEffect(() => {
+    if (!activeModule?.id) return;
+    syncCombatPlayers(activeModule.id, combatPlayers);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeModule?.id, combatPlayersSig, syncCombatPlayers]);
 
   // Auto-resync previously shared resources when a live session becomes active
   useEffect(() => {
@@ -372,6 +388,9 @@ export default function ModulesManager({
               onToggleSceneCreature={toggleSceneCreature}
               onMoveScene={moveScene}
               onToggleLinkedResource={toggleLinkedResource}
+              onToggleLinkedCreature={toggleLinkedCreature}
+              selectedSessionId={selectedSessionId}
+              onSelectSessionId={setSelectedSessionId}
               onOpenCreatureSheet={onOpenPlayerSheet}
               combatPlayers={combatPlayers}
               partyTreasury={partyTreasury}
@@ -403,12 +422,18 @@ export default function ModulesManager({
               onSetLocalImage={setResourceLocalImage}
               onClearLocalImage={clearResourceLocalImage}
               onToggleLinkedResource={toggleLinkedResource}
+              onToggleLinkedCreature={toggleLinkedCreature}
+              selectedSessionId={selectedSessionId}
+              onSelectSessionId={setSelectedSessionId}
               onOpenTacticalMap={onOpenTacticalMap}
               allModules={modules}
               onLaunchEncounterToCombat={onLaunchEncounterToCombat}
               entityRosterView={entityRosterView}
               onOpenShop={onOpenShop}
               onCreateCombatCreature={onCreateCombatPlayer}
+              allCreatures={allCreatures}
+              onOpenCreatureSheet={onOpenPlayerSheet}
+              onRemoveCreature={onRemoveCreature}
               onOpenAddEntity={onCreateCombatPlayer ? () => setShowAddEntityModal(true) : null}
               onOpenCharCreator={onCreateCombatPlayer ? () => setShowCharCreatorModal(true) : null}
             />

@@ -37,6 +37,7 @@ export default function VttGameLogTab({
   recipients = [],
   onSendEntry,
   onExecuteCheckEffect = null,
+  autoAppliedResultIds = null,
   onClear = null,
 }) {
   const [text, setText] = useState('');
@@ -149,7 +150,7 @@ export default function VttGameLogTab({
     try {
       rollDice(notation, `Regateo (${currentCreature.name})`, (total, rolls) => {
         finishRoll(total, rolls);
-      }, null, { force: true });
+      }, null, { force: true, skipLog: true });
     } catch {
       const d20 = Math.floor(Math.random() * 20) + 1;
       finishRoll(d20 + mod, [d20]);
@@ -210,6 +211,11 @@ export default function VttGameLogTab({
         breakdown: details.breakdown,
         dc: Number(entry.dc) || 0,
         dmEffects: entry.dmEffects || null,
+        autoExecute: entry.autoExecute !== false,
+        zoneId: entry.zoneId || null,
+        checkId: entry.checkId || null,
+        pinId: entry.pinId || null,
+        mapId: entry.mapId || null,
         isPrivate: Boolean(entry.isPrivate),
         ...(entry.isPrivate ? { toDmOnly: true, toLabel: 'DM' } : {}),
         label: `Prueba de ${entry.skill} (${currentCreature.name})`,
@@ -222,7 +228,7 @@ export default function VttGameLogTab({
     try {
       rollDice(notation, `${entry.skill} (${currentCreature.name})`, (total, rolls) => {
         finishRoll(total, rolls);
-      }, null, { force: true });
+      }, null, { force: true, skipLog: true });
     } catch {
       const d20 = Math.floor(Math.random() * 20) + 1;
       finishRoll(d20 + mod, [d20]);
@@ -272,7 +278,7 @@ export default function VttGameLogTab({
     };
 
     try {
-      rollDice(compact, label || compact, (total, rolls) => finish(total, rolls), null, { force: true });
+      rollDice(compact, label || compact, (total, rolls) => finish(total, rolls), null, { force: true, skipLog: true });
     } catch {
       const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * sides) + 1);
       finish(rolls.reduce((s, v) => s + v, 0) + mod, rolls);
@@ -349,10 +355,39 @@ export default function VttGameLogTab({
             const isHaggleResult = entry.kind === 'haggle_result';
             const isCheckRequest = entry.kind === 'check_request';
             const isCheckResult = entry.kind === 'check_result';
-            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && (entry.kind === 'chat' || (entry.text && entry.total == null));
+            const isPortalUse = entry.kind === 'portal_use';
+            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && !isPortalUse && (entry.kind === 'chat' || (entry.text && entry.total == null));
             const displayName = entry.name || entry.sender || 'Jugador';
             const isDmSender = String(displayName).toUpperCase().startsWith('DM');
             const isPrivate = Boolean(entry.dmOnly || entry.secret);
+
+            if (isPortalUse) {
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border p-2.5 text-xs flex items-center gap-2 ${
+                    isPlayer
+                      ? 'bg-[#e0f2fe] border-[#0284c7]/45 text-[#082f49]'
+                      : 'bg-[#0c2d42]/80 border-[#38bdf8]/45 text-[#e0f2fe]'
+                  }`}
+                >
+                  <span className="w-6 h-6 rounded-full bg-[#0284c7] text-white flex items-center justify-center flex-shrink-0">
+                    <i className="ph-bold ph-door-open text-xs"></i>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-[11px] truncate">
+                      {entry.playerName || entry.name} · {entry.pinLabel || 'Portal'}
+                    </div>
+                    <div className="text-[10px] opacity-85 truncate">
+                      Destino: <strong>{entry.targetMapTitle || 'Otra escena'}</strong>
+                    </div>
+                  </div>
+                  <span className="text-[9px] opacity-70 flex-shrink-0">
+                    {formatTime(entry.ts)}
+                  </span>
+                </div>
+              );
+            }
 
             if (isCheckRequest) {
               const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
@@ -400,6 +435,12 @@ export default function VttGameLogTab({
                   <p className={`text-xs leading-relaxed ${isPlayer ? 'text-[#2c1a0e]' : 'text-[#e0f2fe]'}`}>
                     {entry.text}
                   </p>
+                  {isPlayer && entry.isPrivate && (
+                    <div className="text-[10px] font-semibold text-[#6b21a8] flex items-center gap-1">
+                      <i className="ph-bold ph-lock-simple text-[10px]"></i>
+                      <span>Tu tirada se enviará en privado solo al DM.</span>
+                    </div>
+                  )}
 
                   {myResult ? (
                     <div className="px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 bg-[#1a5c2a]/20 text-[#1a5c2a] border border-[#1a5c2a]/40">
@@ -495,18 +536,26 @@ export default function VttGameLogTab({
                       ? (passed ? (effSrc?.onSuccess || []) : (effSrc?.onFailure || []))
                       : [...(effSrc?.onSuccess || []), ...(effSrc?.onFailure || [])];
                     if (branchEffects.length === 0) return null;
+                    const wasAutoApplied = Boolean(
+                      autoAppliedResultIds
+                      && (autoAppliedResultIds instanceof Set
+                        ? autoAppliedResultIds.has(entry.id)
+                        : autoAppliedResultIds[entry.id])
+                    );
                     return (
                       <div className="pt-1.5 mt-1 border-t border-white/15 space-y-1">
                         <div className="text-[9px] uppercase font-bold tracking-wider opacity-80 flex items-center gap-1">
                           <i className="ph-bold ph-sparkle text-[#fde68a]"></i>
                           <span>
-                            {passed ? 'Consecuencias de Éxito (1 clic):' : 'Consecuencias de Fallo (1 clic):'}
+                            {passed
+                              ? (wasAutoApplied ? 'Consecuencias de Éxito (ejecutadas automáticamente):' : 'Consecuencias de Éxito (1 clic):')
+                              : (wasAutoApplied ? 'Consecuencias de Fallo (ejecutadas automáticamente):' : 'Consecuencias de Fallo (1 clic):')}
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-1">
                           {branchEffects.map(ef => {
                             const efKey = `${entry.id || idx}_${ef.id}`;
-                            const isApplied = Boolean(appliedEffects[efKey]);
+                            const isApplied = Boolean(appliedEffects[efKey] || wasAutoApplied);
                             return (
                               <button
                                 key={ef.id}
@@ -711,7 +760,7 @@ export default function VttGameLogTab({
                     {isWhisperToPlayers && (
                       <span className="text-[8px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#4a1c6b] text-[#f3e8ff] flex-shrink-0 inline-flex items-center gap-0.5">
                         <i className="ph-bold ph-lock-simple text-[8px]"></i>
-                        Para: {Array.isArray(entry.targetNames) && entry.targetNames.length > 0 ? entry.targetNames.join(', ') : 'Privado'}
+                        Para: {Array.isArray(entry.targetNames) && entry.targetNames.length > 0 ? entry.targetNames.join(', ') : (entry.toLabel || 'Privado')}
                       </span>
                     )}
                   </div>

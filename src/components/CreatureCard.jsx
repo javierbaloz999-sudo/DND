@@ -63,9 +63,9 @@ export function ConditionIconBadge({ cond, concSpell = '', onRemove }) {
 }
 
 const RIV_META = {
-  res:  { label: 'Resistencia',    short: '½',  badgeBg: '#1a3a6b', borderCls: 'border-[#1a3a6b]/45 bg-[#1a3a6b]/10' },
-  inm:  { label: 'Inmunidad',      short: '∅',  badgeBg: '#8b6914', borderCls: 'border-[#8b6914]/55 bg-[#8b6914]/15' },
-  vuln: { label: 'Vulnerabilidad', short: '×2', badgeBg: '#9a2c12', borderCls: 'border-[#9a2c12]/45 bg-[#9a2c12]/12' },
+  res:  { label: 'Resistencia',    short: '½',  textCls: 'text-[#1a3a6b]', borderCls: 'border-[#1a3a6b]/45 bg-[#1a3a6b]/10' },
+  inm:  { label: 'Inmunidad',      short: '∅',  textCls: 'text-[#8b6914]', borderCls: 'border-[#8b6914]/55 bg-[#8b6914]/15' },
+  vuln: { label: 'Vulnerabilidad', short: '×2', textCls: 'text-[#9a2c12]', borderCls: 'border-[#9a2c12]/45 bg-[#9a2c12]/12' },
 };
 
 export function RivIconBadge({ kind, damageType, onRemove }) {
@@ -89,10 +89,9 @@ export function RivIconBadge({ kind, damageType, onRemove }) {
         aria-label={`${meta.label} a ${damageType}`}
         className={`relative h-[22px] px-1 inline-flex items-center gap-0.5 rounded border hover:opacity-75 transition-opacity ${meta.borderCls}`}
       >
-        <i className={`ph-bold ${dmg.icon} text-xs`} style={{ color: dmg.color }}></i>
+        <i className={`ph-bold ${dmg.icon} text-xs riv-dmg-icon`} style={{ color: dmg.color }}></i>
         <span
-          className="text-[8px] font-black leading-none"
-          style={{ color: meta.badgeBg }}
+          className={`text-[8px] font-black leading-none ${meta.textCls}`}
         >
           {meta.short}
         </span>
@@ -327,11 +326,10 @@ export default function CreatureCard({
                 </h3>
                 {faction && (
                   <span
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold flex-shrink-0 max-w-[110px] truncate"
+                    className="faction-pill inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold text-[#2c1a0e] flex-shrink-0 max-w-[110px] truncate"
                     style={{
-                      backgroundColor: `${faction.color}22`,
-                      color: '#2c1a0e',
-                      border: `1px solid ${faction.color}88`,
+                      backgroundColor: `${faction.color}2e`,
+                      border: `1px solid ${faction.color}99`,
                     }}
                     title={`Facción: ${faction.name}`}
                   >

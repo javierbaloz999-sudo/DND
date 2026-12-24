@@ -231,6 +231,7 @@ function createEmptySession(sessionNumber) {
     objective: '',
     scenes: [],
     linkedResourceIds: [],
+    linkedCreatureIds: [],
     dmNotes: '',
     createdAt: now,
     updatedAt: now,
@@ -398,10 +399,15 @@ export function useModules() {
   // ── Module Players ────────────────────────────────────────────────────────
   const addPlayerFromCombat = useCallback((moduleId, creature) => {
     mutateModule(moduleId, m => {
+      const nextExcluded = (m.excludedCombatPlayerIds || []).filter(id => id !== creature.id);
       const alreadyLinked = (m.players || []).some(
         p => p.combatCreatureId && p.combatCreatureId === creature.id
       );
-      if (alreadyLinked) return m;
+      if (alreadyLinked) {
+        return nextExcluded.length === (m.excludedCombatPlayerIds || []).length
+          ? m
+          : { ...m, excludedCombatPlayerIds: nextExcluded };
+      }
       const newPlayer = {
         id: generateId(),
         name: creature.name || 'Personaje',
@@ -411,9 +417,83 @@ export function useModules() {
         combatCreatureId: creature.id,
         source: 'combat',
       };
-      return { ...m, players: [...(m.players || []), newPlayer] };
+      return {
+        ...m,
+        players: [...(m.players || []), newPlayer],
+        excludedCombatPlayerIds: nextExcluded,
+      };
     });
   }, [mutateModule]);
+
+  const syncCombatPlayers = useCallback((moduleId, combatPlayers = []) => {
+    if (!moduleId) return;
+    setModules(prev => {
+      const idx = prev.findIndex(m => m.id === moduleId);
+      if (idx === -1) return prev;
+      const m = prev[idx];
+      const incoming = Array.isArray(combatPlayers) ? combatPlayers : [];
+      const incomingMap = new Map(incoming.map(c => [c.id, c]));
+      const currentPlayers = m.players || [];
+      const currentExcluded = m.excludedCombatPlayerIds || [];
+
+      const nextExcluded = currentExcluded.filter(id => incomingMap.has(id));
+      const excludedSet = new Set(nextExcluded);
+
+      let changed = nextExcluded.length !== currentExcluded.length;
+      const nextPlayers = [];
+      const seenCombatIds = new Set();
+
+      for (const p of currentPlayers) {
+        if (!p.combatCreatureId) {
+          nextPlayers.push(p);
+          continue;
+        }
+        const match = incomingMap.get(p.combatCreatureId);
+        if (!match) {
+          changed = true;
+          continue;
+        }
+        seenCombatIds.add(p.combatCreatureId);
+        const nextName = match.name || p.name || 'Personaje';
+        const nextClass = match.characterClass || '';
+        const nextLevel = (match.characterLevel ?? match.level) ? String(match.characterLevel ?? match.level) : '';
+        if (
+          p.name !== nextName ||
+          (p.characterClass || '') !== nextClass ||
+          (p.level || '') !== nextLevel
+        ) {
+          changed = true;
+          nextPlayers.push({ ...p, name: nextName, characterClass: nextClass, level: nextLevel });
+        } else {
+          nextPlayers.push(p);
+        }
+      }
+
+      for (const c of incoming) {
+        if (!c?.id || seenCombatIds.has(c.id) || excludedSet.has(c.id)) continue;
+        changed = true;
+        nextPlayers.push({
+          id: generateId(),
+          name: c.name || 'Personaje',
+          playerName: '',
+          characterClass: c.characterClass || '',
+          level: (c.characterLevel ?? c.level) ? String(c.characterLevel ?? c.level) : '',
+          combatCreatureId: c.id,
+          source: 'combat',
+        });
+      }
+
+      if (!changed) return prev;
+      const next = prev.slice();
+      next[idx] = {
+        ...m,
+        players: nextPlayers,
+        excludedCombatPlayerIds: nextExcluded,
+        updatedAt: Date.now(),
+      };
+      return next;
+    });
+  }, []);
 
   const addManualPlayer = useCallback((moduleId, { name, playerName = '', characterClass = '', level = '' }) => {
     const trimmed = (name || '').trim();
@@ -443,14 +523,23 @@ export function useModules() {
   }, [mutateModule]);
 
   const removeModulePlayer = useCallback((moduleId, playerId) => {
-    mutateModule(moduleId, m => ({
-      ...m,
-      players: (m.players || []).filter(p => p.id !== playerId),
-      resources: (m.resources || []).map(r => ({
-        ...r,
-        sharedWith: (r.sharedWith || []).filter(id => id !== playerId),
-      })),
-    }));
+    mutateModule(moduleId, m => {
+      const target = (m.players || []).find(p => p.id === playerId);
+      const currentExcluded = m.excludedCombatPlayerIds || [];
+      const nextExcluded =
+        target?.combatCreatureId && !currentExcluded.includes(target.combatCreatureId)
+          ? [...currentExcluded, target.combatCreatureId]
+          : currentExcluded;
+      return {
+        ...m,
+        players: (m.players || []).filter(p => p.id !== playerId),
+        excludedCombatPlayerIds: nextExcluded,
+        resources: (m.resources || []).map(r => ({
+          ...r,
+          sharedWith: (r.sharedWith || []).filter(id => id !== playerId),
+        })),
+      };
+    });
   }, [mutateModule]);
 
   // ── Module Resources ──────────────────────────────────────────────────────
@@ -735,8 +824,10 @@ export function useModules() {
       pending.forEach(sc => idMap.set(sc.id, generateId()));
 
       const copiedResourceIds = new Set();
+      const copiedCreatureIds = new Set();
       const copiedScenes = pending.map(sc => {
         (sc.resourceIds || []).forEach(rid => copiedResourceIds.add(rid));
+        (sc.creatureIds || []).forEach(cid => copiedCreatureIds.add(cid));
         return {
           ...sc,
           id: idMap.get(sc.id),
@@ -750,6 +841,7 @@ export function useModules() {
       newSess.title = `Continuación de Sesión #${source.sessionNumber}`;
       newSess.scenes = copiedScenes;
       newSess.linkedResourceIds = [...copiedResourceIds];
+      newSess.linkedCreatureIds = [...copiedCreatureIds];
 
       return {
         ...m,
@@ -806,19 +898,28 @@ export function useModules() {
       ...m,
       sessions: (m.sessions || []).map(s => {
         if (s.id !== sessionId) return s;
+        let added = false;
+        const nextScenes = (s.scenes || []).map(sc => {
+          if (sc.id !== sceneId) return sc;
+          const current = sc.creatureIds || [];
+          const exists = current.includes(creatureId);
+          if (!exists) added = true;
+          return {
+            ...sc,
+            creatureIds: exists
+              ? current.filter(id => id !== creatureId)
+              : [...current, creatureId],
+          };
+        });
+        const currentLinked = s.linkedCreatureIds || [];
+        const nextLinked =
+          added && !currentLinked.includes(creatureId)
+            ? [...currentLinked, creatureId]
+            : currentLinked;
         return {
           ...s,
-          scenes: (s.scenes || []).map(sc => {
-            if (sc.id !== sceneId) return sc;
-            const current = sc.creatureIds || [];
-            const exists = current.includes(creatureId);
-            return {
-              ...sc,
-              creatureIds: exists
-                ? current.filter(id => id !== creatureId)
-                : [...current, creatureId],
-            };
-          }),
+          scenes: nextScenes,
+          linkedCreatureIds: nextLinked,
           updatedAt: Date.now(),
         };
       }),
@@ -878,7 +979,8 @@ export function useModules() {
       sessions: (m.sessions || []).map(s => {
         if (s.id !== sessionId) return s;
         const current = s.linkedResourceIds || [];
-        const exists = current.includes(resourceId);
+        const inScene = (s.scenes || []).some(sc => (sc.resourceIds || []).includes(resourceId));
+        const exists = current.includes(resourceId) || inScene;
         return {
           ...s,
           linkedResourceIds: exists
@@ -896,12 +998,38 @@ export function useModules() {
     }));
   }, [mutateModule]);
 
+  const toggleLinkedCreature = useCallback((moduleId, sessionId, creatureId) => {
+    mutateModule(moduleId, m => ({
+      ...m,
+      sessions: (m.sessions || []).map(s => {
+        if (s.id !== sessionId) return s;
+        const current = s.linkedCreatureIds || [];
+        const inScene = (s.scenes || []).some(sc => (sc.creatureIds || []).includes(creatureId));
+        const exists = current.includes(creatureId) || inScene;
+        return {
+          ...s,
+          linkedCreatureIds: exists
+            ? current.filter(id => id !== creatureId)
+            : [...current, creatureId],
+          scenes: exists
+            ? (s.scenes || []).map(sc => ({
+                ...sc,
+                creatureIds: (sc.creatureIds || []).filter(id => id !== creatureId),
+              }))
+            : s.scenes,
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+  }, [mutateModule]);
+
   return {
     modules,
     addModule,
     updateModule,
     removeModule,
     addPlayerFromCombat,
+    syncCombatPlayers,
     addManualPlayer,
     updateModulePlayer,
     removeModulePlayer,
@@ -925,5 +1053,6 @@ export function useModules() {
     toggleSceneCreature,
     moveScene,
     toggleLinkedResource,
+    toggleLinkedCreature,
   };
 }

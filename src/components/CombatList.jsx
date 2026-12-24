@@ -534,7 +534,7 @@ export default function CombatList({
               onClick={() => setFacImgModalOpen(true)}
               title="Subir y recortar imagen para el símbolo de la facción"
               className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border-2 overflow-hidden transition-transform hover:scale-105"
-              style={{ borderColor: facDraftColor, backgroundColor: `${facDraftColor}20`, color: facDraftColor }}
+              style={{ borderColor: facDraftColor, backgroundColor: facDraftImage ? `${facDraftColor}20` : facDraftColor, color: '#ffffff' }}
             >
               {facDraftImage ? (
                 <img src={facDraftImage} alt="Símbolo" className="w-full h-full object-cover" />
@@ -591,11 +591,11 @@ export default function CombatList({
                     onClick={() => { setFacDraftIcon(p.icon); setFacDraftImage(''); }}
                     title={p.label}
                     className={`w-6 h-6 rounded border flex items-center justify-center transition-all ${
-                      selected ? 'ring-2 ring-offset-1 scale-105' : 'hover:brightness-95'
+                      selected ? 'ring-2 ring-offset-1 scale-105' : 'text-[#2c1a0e] bg-[#faf4e8] hover:bg-[#e8d4a8]'
                     }`}
                     style={selected
                       ? { backgroundColor: facDraftColor, color: '#fff', borderColor: facDraftColor }
-                      : { backgroundColor: `${facDraftColor}16`, color: facDraftColor, borderColor: `${facDraftColor}55` }
+                      : { borderColor: `${facDraftColor}77` }
                     }
                   >
                     <i className={`ph-bold ${p.icon} text-xs`}></i>
@@ -872,7 +872,7 @@ export default function CombatList({
               onClick={() => setFilterFactionId(null)}
               className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
                 filterFactionId === null
-                  ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                  ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/75'
                   : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]/70'
               }`}
             >
@@ -911,7 +911,7 @@ export default function CombatList({
                       isDropTarget
                         ? 'scale-[1.02] ring-2 ring-offset-1 bg-[#e8d4a8] border-[#d4a84b]'
                         : isSelectedFilter
-                        ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512] shadow-sm'
+                        ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/75 shadow-sm'
                         : 'bg-[#faf4e8] text-[#2c1a0e] border-[#8b6914]/30 hover:border-[#8b6914]/65'
                     }`}
                     style={{
@@ -936,16 +936,18 @@ export default function CombatList({
                           <span
                             className="w-6 h-6 rounded-full inline-flex items-center justify-center flex-shrink-0"
                             style={{
-                              backgroundColor: `${fac.color || '#8b6914'}24`,
-                              color: fac.color || '#8b6914',
-                              border: `1px solid ${fac.color || '#8b6914'}70`,
+                              backgroundColor: fac.color || '#8b6914',
+                              color: '#ffffff',
+                              border: '1px solid rgba(255,255,255,0.22)',
                             }}
                           >
                             <i className={`ph-bold ${fac.icon || 'ph-flag-banner'} text-xs`}></i>
                           </span>
                         )}
                         <div className="min-w-0 flex-1">
-                          <div className="font-cinzel font-bold text-[11px] truncate">{fac.name}</div>
+                          <div className={`font-cinzel font-bold text-[11px] truncate ${isSelectedFilter ? 'text-[#f2e0b6]' : 'text-[#2c1a0e]'}`}>
+                            {fac.name}
+                          </div>
                           <div className={`text-[9.5px] ${isSelectedFilter ? 'text-[#d4a84b]' : 'text-[#6b4c2a]'}`}>
                             {count} {count === 1 ? 'ficha' : 'fichas'}
                           </div>
@@ -1003,7 +1005,7 @@ export default function CombatList({
                 dropFactionId === 'unassigned'
                   ? 'scale-[1.02] ring-2 ring-[#64748b] bg-[#e8d4a8]'
                   : filterFactionId === 'unassigned'
-                  ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                  ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/75'
                   : 'bg-[#faf4e8]/90 text-[#2c1a0e] border-[#8b6914]/30 hover:border-[#8b6914]/60'
               }`}
             >
@@ -1012,8 +1014,8 @@ export default function CombatList({
                 onClick={() => setFilterFactionId(prev => (prev === 'unassigned' ? null : 'unassigned'))}
                 className="w-full flex items-center justify-between gap-2 text-left"
               >
-                <span className="flex items-center gap-1.5 text-[11px] font-cinzel font-bold truncate">
-                  <i className="ph-bold ph-users text-[#64748b] text-xs"></i>
+                <span className={`flex items-center gap-1.5 text-[11px] font-cinzel font-bold truncate ${filterFactionId === 'unassigned' ? 'text-[#f2e0b6]' : 'text-[#2c1a0e]'}`}>
+                  <i className={`ph-bold ph-users text-xs ${filterFactionId === 'unassigned' ? 'text-[#d4a84b]' : 'text-[#8a6d50]'}`}></i>
                   Sin facción
                 </span>
                 <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${

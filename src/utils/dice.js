@@ -121,7 +121,7 @@ export function parseDamageFormula(dmgStr) {
 export function rollDice(notation, label = '', onResult = null, components = null, options = {}) {
   if (!options?.force && !getAutoDiceEnabled()) return false;
   window.dispatchEvent(new CustomEvent('roll-dice', {
-    detail: { notation, label, onResult, components }
+    detail: { notation, label, onResult, components, skipLog: Boolean(options?.skipLog) }
   }));
   return true;
 }

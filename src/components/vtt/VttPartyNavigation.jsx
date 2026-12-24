@@ -392,6 +392,8 @@ export function VttPortalPromptModal({
   playerLocations = new Map(),
   activeMapId = null,
   sessionActive = false,
+  onUpdatePin = null,
+  onEditPin = null,
   onConfirm,
   onClose,
 }) {
@@ -405,8 +407,28 @@ export function VttPortalPromptModal({
   const [selectedIds, setSelectedIds] = useState(initialSelected);
   const [projectToPlayers, setProjectToPlayers] = useState(pin?.autoProjectPlayers !== false);
 
+  const visibleTo = Array.isArray(pin?.visibleTo) ? pin.visibleTo : [];
+  const isVisibleAll = visibleTo.includes('all');
+  const isHiddenVis = visibleTo.length === 0;
+  const allowPlayerUse = Boolean(pin?.allowPlayerUse);
+
   const toggleId = (id) => {
     setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const togglePinVis = (pid) => {
+    if (!onUpdatePin || !pin?.id) return;
+    if (isVisibleAll) {
+      onUpdatePin(pin.id, { visibleTo: [pid] });
+      return;
+    }
+    const next = visibleTo.includes(pid)
+      ? visibleTo.filter(x => x !== pid)
+      : [...visibleTo, pid];
+    onUpdatePin(pin.id, {
+      visibleTo: next,
+      ...(next.length === 0 ? { allowPlayerUse: false } : {}),
+    });
   };
 
   return (
@@ -420,7 +442,7 @@ export function VttPortalPromptModal({
       >
         <div className="px-4 py-3 bg-[#10263a] border-b border-[#38bdf8]/35 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <i className="ph-bold ph-door-open text-[#38bdf8] text-lg flex-shrink-0"></i>
+            <i className={`ph-bold ${pin?.icon || 'ph-door-open'} text-[#38bdf8] text-lg flex-shrink-0`}></i>
             <div className="min-w-0">
               <div className="font-cinzel font-bold text-sm text-[#e0f2fe] truncate">
                 {pin?.label || 'Cruzar Portal'}
@@ -430,13 +452,25 @@ export function VttPortalPromptModal({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 text-[#7dd3fc] hover:text-white rounded"
-          >
-            <i className="ph-bold ph-x text-sm"></i>
-          </button>
+          <div className="flex items-center gap-1 flex-shrink-0">
+            {onEditPin && pin && (
+              <button
+                type="button"
+                onClick={() => onEditPin(pin)}
+                title="Editar este portal"
+                className="p-1 text-[#d4a84b] hover:text-[#fde68a] rounded"
+              >
+                <i className="ph-bold ph-pencil-simple text-sm"></i>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 text-[#7dd3fc] hover:text-white rounded"
+            >
+              <i className="ph-bold ph-x text-sm"></i>
+            </button>
+          </div>
         </div>
 
         <div className="p-4 space-y-3">
@@ -526,6 +560,75 @@ export function VttPortalPromptModal({
               );
             })}
           </div>
+
+          {onUpdatePin && pin?.id && (
+            <div className="p-2.5 rounded-xl bg-[#120b05]/75 border border-[#8b6914]/35 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-[#f2d08b] inline-flex items-center gap-1">
+                  <i className={`ph-bold ${isHiddenVis ? 'ph-eye-slash text-[#a08060]' : 'ph-eye text-[#4ade80]'} text-xs`}></i>
+                  Visibilidad del portal para PJ
+                </span>
+                <span className={`text-[9.5px] font-bold ${isHiddenVis ? 'text-[#a08060]' : 'text-[#86efac]'}`}>
+                  {isHiddenVis ? 'Oculto' : isVisibleAll ? 'Todos' : `${visibleTo.length} PJ`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => onUpdatePin(pin.id, { visibleTo: [], allowPlayerUse: false })}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                    isHiddenVis
+                      ? 'bg-[#3d2512] text-[#f2e0b6] border-[#d4a84b]/60'
+                      : 'bg-[#1c120a] text-[#a08060] border-[#8b6914]/30 hover:text-[#f2e0b6]'
+                  }`}
+                >
+                  Oculto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdatePin(pin.id, {
+                    visibleTo: ['all'],
+                    ...(isHiddenVis ? { allowPlayerUse: true } : {}),
+                  })}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                    isVisibleAll
+                      ? 'bg-[#1a5c2a] text-[#dcfce7] border-[#4ade80]/55'
+                      : 'bg-[#1c120a] text-[#a08060] border-[#8b6914]/30 hover:text-[#dcfce7]'
+                  }`}
+                >
+                  Todos
+                </button>
+                {players.map(p => {
+                  const active = isVisibleAll || visibleTo.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => togglePinVis(p.id)}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                        active
+                          ? 'bg-[#14532d]/85 text-[#dcfce7] border-[#4ade80]/50'
+                          : 'bg-[#1c120a] text-[#c9a96e] border-[#8b6914]/30 hover:bg-[#2c1a0e]'
+                      }`}
+                    >
+                      {p.name}
+                    </button>
+                  );
+                })}
+              </div>
+              {!isHiddenVis && (
+                <label className="flex items-center gap-2 pt-0.5 text-[10.5px] text-[#dcfce7] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowPlayerUse}
+                    onChange={e => onUpdatePin(pin.id, { allowPlayerUse: e.target.checked })}
+                    className="accent-[#4ade80]"
+                  />
+                  <span>Permitir que los PJ crucen solos</span>
+                </label>
+              )}
+            </div>
+          )}
 
           {sessionActive && (
             <label className="flex items-center gap-2 pt-1 text-[11px] text-[#c9a96e] cursor-pointer select-none">

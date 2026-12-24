@@ -91,6 +91,9 @@ export default function ModuleSessionsPanel({
   onToggleSceneCreature,
   onMoveScene,
   onToggleLinkedResource,
+  onToggleLinkedCreature = null,
+  selectedSessionId = null,
+  onSelectSessionId = null,
   onOpenCreatureSheet = null,
   combatPlayers = [],
   partyTreasury = null,
@@ -102,7 +105,9 @@ export default function ModuleSessionsPanel({
   rollLog = [],
   onOpenTacticalSession = null,
 }) {
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedIdLocal, setSelectedIdLocal] = useState(null);
+  const selectedId = onSelectSessionId ? selectedSessionId : selectedIdLocal;
+  const setSelectedId = onSelectSessionId || setSelectedIdLocal;
   const [activeSceneId, setActiveSceneId] = useState(null);
   const [dragOverSceneId, setDragOverSceneId] = useState(null);
   const [showSessionNotes, setShowSessionNotes] = useState(false);
@@ -200,7 +205,7 @@ export default function ModuleSessionsPanel({
   // Left palette state (VTT Tokens-style accordions)
   const { factions, addFaction, updateFaction, removeFaction, getFactionById } = useFactions();
   const [paletteTab, setPaletteTab] = useState('resources'); // 'resources' | 'creatures'
-  const [charGroupMode, setCharGroupMode] = useState(() => (factions.length > 0 ? 'faction' : 'role')); // 'faction' | 'role'
+  const [charGroupMode, setCharGroupMode] = useState('role'); // 'faction' | 'role'
   const [openFactionAccordions, setOpenFactionAccordions] = useState({});
   const [dragOverFactionId, setDragOverFactionId] = useState(null);
   const [factionFormMode, setFactionFormMode] = useState(null); // null | 'new' | factionId
@@ -213,12 +218,13 @@ export default function ModuleSessionsPanel({
   const [facImageEditorOpen, setFacImageEditorOpen] = useState(false);
   const [paletteSearch, setPaletteSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [blockPickerTarget, setBlockPickerTarget] = useState(null); // null | { kind: 'resource' | 'creature', id }
   const [openResAccordions, setOpenResAccordions] = useState({
     map: true,
+    item: true,
+    hazard: true,
     description: true,
-    item: false,
-    monster: false,
-    encounter: false,
+    encounter: true,
   });
   const [openCharAccordions, setOpenCharAccordions] = useState({
     neutral: true,
@@ -291,12 +297,18 @@ export default function ModuleSessionsPanel({
     return () => { cancelled = true; };
   }, [previewResource?.id, previewResource?.localImageId]);
 
+  const sessionLinkedResourceSet = useMemo(() => {
+    const set = new Set(selected?.linkedResourceIds || []);
+    scenes.forEach(sc => {
+      (sc.resourceIds || []).forEach(rid => set.add(rid));
+    });
+    return set;
+  }, [selected, scenes]);
+
   const linkedResources = useMemo(() => {
     if (!selected) return [];
-    return (selected.linkedResourceIds || [])
-      .map(id => linkableResources.find(r => r.id === id))
-      .filter(Boolean);
-  }, [selected, linkableResources]);
+    return linkableResources.filter(r => sessionLinkedResourceSet.has(r.id));
+  }, [selected, linkableResources, sessionLinkedResourceSet]);
 
   // Map resourceId/creatureId -> list of scene numbers (1-based) where it is used
   const resourceBlockBadges = useMemo(() => {
@@ -321,6 +333,14 @@ export default function ModuleSessionsPanel({
     return map;
   }, [scenes]);
 
+  const sessionLinkedCreatureSet = useMemo(() => {
+    const set = new Set(selected?.linkedCreatureIds || []);
+    scenes.forEach(sc => {
+      (sc.creatureIds || []).forEach(cid => set.add(cid));
+    });
+    return set;
+  }, [selected, scenes]);
+
   const filteredPaletteResources = useMemo(() => {
     const q = paletteSearch.trim().toLowerCase();
     return linkedResources.filter(r => {
@@ -334,19 +354,27 @@ export default function ModuleSessionsPanel({
     });
   }, [linkedResources, paletteSearch]);
 
+  const allModuleEntities = useMemo(
+    () => (allCreatures || []).filter(c => c && c.type !== 'player'),
+    [allCreatures]
+  );
+
+  const linkedCreatures = useMemo(() => {
+    if (!selected) return [];
+    return allModuleEntities.filter(c => sessionLinkedCreatureSet.has(c.id));
+  }, [selected, allModuleEntities, sessionLinkedCreatureSet]);
+
   const paletteCreatures = useMemo(() => {
     const q = paletteSearch.trim().toLowerCase();
-    return (allCreatures || [])
-      .filter(c => c.type !== 'player')
-      .filter(c => {
-        if (!q) return true;
-        return (
-          (c.name || '').toLowerCase().includes(q) ||
-          (c.characterClass || '').toLowerCase().includes(q) ||
-          (c.monsterType || '').toLowerCase().includes(q)
-        );
-      });
-  }, [allCreatures, paletteSearch]);
+    return linkedCreatures.filter(c => {
+      if (!q) return true;
+      return (
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.characterClass || '').toLowerCase().includes(q) ||
+        (c.monsterType || '').toLowerCase().includes(q)
+      );
+    });
+  }, [linkedCreatures, paletteSearch]);
 
   const handleCreateSessionResource = (type) => {
     if (!selected || !onAddResource) return;
@@ -416,7 +444,7 @@ export default function ModuleSessionsPanel({
 
   const handleRemoveFromSession = (resourceId) => {
     if (!selected || !resourceId || !onToggleLinkedResource) return;
-    if ((selected.linkedResourceIds || []).includes(resourceId)) {
+    if (sessionLinkedResourceSet.has(resourceId)) {
       onToggleLinkedResource(module.id, selected.id, resourceId);
     }
     if (previewResourceId === resourceId) setPreviewResourceId(null);
@@ -425,7 +453,7 @@ export default function ModuleSessionsPanel({
 
   const toggleAllAccordions = (open) => {
     if (paletteTab === 'resources') {
-      setOpenResAccordions({ map: open, description: open, item: open, monster: open, encounter: open });
+      setOpenResAccordions({ map: open, item: open, hazard: open, description: open, encounter: open });
     } else if (charGroupMode === 'faction') {
       const next = { unassigned: open };
       factions.forEach(f => { next[f.id] = open; });
@@ -514,6 +542,10 @@ export default function ModuleSessionsPanel({
   const totalEstimatedMin = scenes.reduce((sum, sc) => sum + (Number(sc.durationMin) || 0), 0);
   const pendingBlocksCount = scenes.filter(sc => !sc.done).length;
 
+  useEffect(() => {
+    setBlockPickerTarget(null);
+  }, [selected?.id]);
+
   const assignToTargetBlock = (kind, itemId, explicitSceneId = null) => {
     if (!selected) return;
     let targetId = explicitSceneId || effectiveActiveSceneId;
@@ -527,6 +559,95 @@ export default function ModuleSessionsPanel({
     } else if (kind === 'creature') {
       onToggleSceneCreature?.(module.id, selected.id, targetId, itemId);
     }
+  };
+
+  const handleAssignButtonClick = (kind, itemId) => {
+    if (!selected) return;
+    if (scenes.length <= 1) {
+      assignToTargetBlock(kind, itemId);
+      return;
+    }
+    setBlockPickerTarget(prev =>
+      prev && prev.kind === kind && prev.id === itemId ? null : { kind, id: itemId }
+    );
+  };
+
+  const renderInlineBlockPicker = (kind, itemId) => {
+    if (
+      !blockPickerTarget ||
+      blockPickerTarget.kind !== kind ||
+      blockPickerTarget.id !== itemId ||
+      scenes.length <= 1
+    ) {
+      return null;
+    }
+    const isInScene = (sc) =>
+      kind === 'resource'
+        ? (sc.resourceIds || []).includes(itemId)
+        : (sc.creatureIds || []).includes(itemId);
+    const allSelected = scenes.every(isInScene);
+
+    const handleToggleAll = () => {
+      scenes.forEach(sc => {
+        const present = isInScene(sc);
+        if (allSelected ? present : !present) {
+          assignToTargetBlock(kind, itemId, sc.id);
+        }
+      });
+    };
+
+    return (
+      <div
+        className="px-2 py-1.5 bg-[#e8d4a8]/45 border-t border-[#8b6914]/25 flex flex-col gap-1"
+        onClick={e => e.stopPropagation()}
+        onMouseDown={e => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#5c3317]">
+            Asignar a bloques:
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleAll}
+              className="text-[9.5px] font-bold text-[#1a3a6b] hover:underline"
+            >
+              {allSelected ? 'Quitar todos' : 'Todos'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBlockPickerTarget(null)}
+              className="text-[#6b4c2a] hover:text-[#2c1a0e] p-0.5"
+              title="Cerrar selector de bloques"
+            >
+              <i className="ph-bold ph-x text-[10px]"></i>
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-col gap-1 max-h-36 overflow-y-auto custom-scrollbar">
+          {scenes.map((sc, idx) => {
+            const checked = isInScene(sc);
+            return (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => assignToTargetBlock(kind, itemId, sc.id)}
+                className={`w-full text-left px-2 py-1 rounded-md border text-[10.5px] font-semibold flex items-center gap-1.5 transition-colors ${
+                  checked
+                    ? 'bg-[#1a5c2a]/15 text-[#1a5c2a] border-[#1a5c2a]/40'
+                    : 'bg-[#faf4e8] hover:bg-[#e8d4a8]/70 text-[#2c1a0e] border-[#8b6914]/25'
+                }`}
+              >
+                <i className={`ph-bold ${checked ? 'ph-check-square' : 'ph-square'} text-xs flex-shrink-0`}></i>
+                <span className="truncate">
+                  #{idx + 1} · {sc.title || `Escena ${idx + 1}`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   const handleDragStart = (e, kind, id) => {
@@ -762,15 +883,27 @@ export default function ModuleSessionsPanel({
                     <span>{pickerOpen ? 'Cerrar' : 'Del Módulo'}</span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => (factionFormMode ? setFactionFormMode(null) : openNewFactionForm())}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] shadow-sm transition-colors inline-flex items-center gap-1"
-                    title="Crear una nueva facción con título, color y símbolo"
-                  >
-                    <i className={`ph-bold ${factionFormMode ? 'ph-x' : 'ph-plus-circle'} text-xs`}></i>
-                    <span>{factionFormMode ? 'Cerrar' : 'Nueva Facción'}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                    {onToggleLinkedCreature && (
+                      <button
+                        type="button"
+                        onClick={() => setPickerOpen(o => !o)}
+                        className="text-[10px] font-bold text-[#1a3a6b] hover:underline flex items-center gap-1"
+                      >
+                        <i className={`ph-bold ${pickerOpen ? 'ph-x' : 'ph-plus-circle'}`}></i>
+                        <span>{pickerOpen ? 'Cerrar' : 'Del Módulo'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => (factionFormMode ? setFactionFormMode(null) : openNewFactionForm())}
+                      className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] shadow-sm transition-colors inline-flex items-center gap-1"
+                      title="Crear una nueva facción con título, color y símbolo"
+                    >
+                      <i className={`ph-bold ${factionFormMode ? 'ph-x' : 'ph-plus-circle'} text-xs`}></i>
+                      <span>{factionFormMode ? 'Cerrar' : 'Facción'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -798,7 +931,7 @@ export default function ModuleSessionsPanel({
                   }`}
                 >
                   <i className="ph-bold ph-users text-xs"></i>
-                  <span>Personajes ({allCreatures.filter(c => c.type !== 'player').length})</span>
+                  <span>Personajes ({linkedCreatures.length})</span>
                 </button>
               </div>
 
@@ -816,7 +949,7 @@ export default function ModuleSessionsPanel({
                     <div className="flex flex-wrap gap-1">
                       {linkableResources.map(r => {
                         const meta = TYPE_META[r.type] || TYPE_META.description;
-                        const isLinked = (selected.linkedResourceIds || []).includes(r.id);
+                        const isLinked = sessionLinkedResourceSet.has(r.id);
                         return (
                           <button
                             key={r.id}
@@ -830,6 +963,42 @@ export default function ModuleSessionsPanel({
                           >
                             <i className={`ph-bold ${isLinked ? 'ph-check' : meta.icon} text-[9px]`}></i>
                             <span className="truncate max-w-[140px]">{r.title || 'Sin título'}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Quick pull from Module entities (PNJ, Enemigos, Jefes) */}
+              {pickerOpen && paletteTab === 'creatures' && (
+                <div className="p-2 bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg max-h-40 overflow-y-auto custom-scrollbar">
+                  <div className="text-[9.5px] font-bold uppercase text-[#6b4c2a] mb-1.5">
+                    Añadir personajes del Módulo a esta sesión:
+                  </div>
+                  {allModuleEntities.length === 0 ? (
+                    <p className="text-[10.5px] text-[#8b6914] italic">
+                      No hay Enemigos, PNJ ni Jefes en el Módulo todavía.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {allModuleEntities.map(c => {
+                        const isLinked = sessionLinkedCreatureSet.has(c.id);
+                        const roleIcon = c.type === 'boss' ? 'ph-crown-simple' : c.type === 'enemy' ? 'ph-skull' : 'ph-person-simple';
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => onToggleLinkedCreature?.(module.id, selected.id, c.id)}
+                            className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors flex items-center gap-1 ${
+                              isLinked
+                                ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
+                                : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                            }`}
+                          >
+                            <i className={`ph-bold ${isLinked ? 'ph-check' : roleIcon} text-[9px]`}></i>
+                            <span className="truncate max-w-[140px]">{c.name || 'Sin nombre'}</span>
                           </button>
                         );
                       })}
@@ -900,8 +1069,16 @@ export default function ModuleSessionsPanel({
               <div className="text-[10px] text-[#6b4c2a] flex items-center gap-1">
                 <i className="ph-bold ph-hand-grabbing text-[#8b6914]"></i>
                 <span>
-                  Arrastra a una facción para clasificar, o pulsa <strong>+</strong> para añadir a{' '}
-                  <strong>{activeSceneIndex >= 0 ? `Bloque #${activeSceneIndex + 1}` : 'un nuevo bloque'}</strong>.
+                  {scenes.length > 1 ? (
+                    <>
+                      Arrastra a cualquier bloque o pulsa <strong>+</strong> para elegir en qué bloque o bloques incluirlo.
+                    </>
+                  ) : (
+                    <>
+                      Arrastra a una facción para clasificar, o pulsa <strong>+</strong> para añadir a{' '}
+                      <strong>{activeSceneIndex >= 0 ? `Bloque #${activeSceneIndex + 1}` : 'un nuevo bloque'}</strong>.
+                    </>
+                  )}
                 </span>
               </div>
 
@@ -932,8 +1109,8 @@ export default function ModuleSessionsPanel({
                       className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border-2 overflow-hidden transition-transform hover:scale-105"
                       style={{
                         borderColor: facDraftColor,
-                        backgroundColor: `${facDraftColor}20`,
-                        color: facDraftColor,
+                        backgroundColor: facDraftImage ? `${facDraftColor}20` : facDraftColor,
+                        color: '#ffffff',
                       }}
                     >
                       {facDraftImage ? (
@@ -987,11 +1164,11 @@ export default function ModuleSessionsPanel({
                           onClick={() => { setFacDraftIcon(p.icon); setFacDraftImage(''); }}
                           title={p.label}
                           className={`h-6 rounded border flex items-center justify-center transition-all ${
-                            selected ? 'ring-2 ring-offset-1 scale-105' : 'hover:brightness-95'
+                            selected ? 'ring-2 ring-offset-1 scale-105' : 'text-[#2c1a0e] bg-[#faf4e8] hover:bg-[#e8d4a8]'
                           }`}
                           style={selected
                             ? { backgroundColor: facDraftColor, color: '#fff', borderColor: facDraftColor }
-                            : { backgroundColor: `${facDraftColor}16`, color: facDraftColor, borderColor: `${facDraftColor}55` }
+                            : { borderColor: `${facDraftColor}77` }
                           }
                         >
                           <i className={`ph-bold ${p.icon} text-xs`}></i>
@@ -1081,80 +1258,105 @@ export default function ModuleSessionsPanel({
                               const activeSceneObj = scenes.find(sc => sc.id === effectiveActiveSceneId);
                               const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.resourceIds || []).includes(r.id));
 
+                              const isPickerOpenForItem = Boolean(
+                                scenes.length > 1 &&
+                                blockPickerTarget?.kind === 'resource' &&
+                                blockPickerTarget?.id === r.id
+                              );
+                              const btnActive = scenes.length > 1 ? usedInBlocks.length > 0 : isInActiveBlock;
+
                               return (
                                 <div
                                   key={r.id}
-                                  draggable
-                                  onDragStart={e => handleDragStart(e, 'resource', r.id)}
-                                  className="bg-[#faf4e8] border border-[#8b6914]/25 hover:border-[#8b6914]/60 rounded-lg p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing transition-colors"
+                                  className={`bg-[#faf4e8] border rounded-lg overflow-hidden transition-colors flex flex-col ${
+                                    isPickerOpenForItem
+                                      ? 'border-[#d4a84b] ring-1 ring-[#d4a84b]/60'
+                                      : 'border-[#8b6914]/25 hover:border-[#8b6914]/60'
+                                  }`}
                                 >
                                   <div
-                                    className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                                    onClick={() => setPreviewResourceId(r.id)}
+                                    draggable
+                                    onDragStart={e => handleDragStart(e, 'resource', r.id)}
+                                    className="p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
                                   >
-                                    {thumbSrc && (
-                                      <img
-                                        src={thumbSrc}
-                                        alt={r.title || 'Recurso'}
-                                        className="w-8 h-8 rounded object-cover flex-shrink-0 border border-[#8b6914]/25"
-                                      />
-                                    )}
-                                    <div className="flex-1 min-w-0">
-                                      <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
-                                        {r.title || 'Sin título'}
-                                      </div>
-                                      <div className="flex items-center gap-1 flex-wrap">
-                                        {r.price && (
-                                          <span className="text-[9px] font-bold text-[#8b6914]">{r.price}</span>
-                                        )}
-                                        {r.cr && (
-                                          <span className="text-[9px] font-bold text-[#7a1c1c]">VD {r.cr}</span>
-                                        )}
-                                        {usedInBlocks.map(bNum => (
-                                          <span
-                                            key={bNum}
-                                            className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
-                                            title={`Usado en Bloque #${bNum}`}
-                                          >
-                                            B{bNum}
-                                          </span>
-                                        ))}
+                                    <div
+                                      className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                      onClick={() => setPreviewResourceId(r.id)}
+                                    >
+                                      {thumbSrc && (
+                                        <img
+                                          src={thumbSrc}
+                                          alt={r.title || 'Recurso'}
+                                          className="w-8 h-8 rounded object-cover flex-shrink-0 border border-[#8b6914]/25"
+                                        />
+                                      )}
+                                      <div className="flex-1 min-w-0">
+                                        <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
+                                          {r.title || 'Sin título'}
+                                        </div>
+                                        <div className="flex items-center gap-1 flex-wrap">
+                                          {r.price && (
+                                            <span className="text-[9px] font-bold text-[#8b6914]">{r.price}</span>
+                                          )}
+                                          {r.cr && (
+                                            <span className="text-[9px] font-bold text-[#7a1c1c]">VD {r.cr}</span>
+                                          )}
+                                          {usedInBlocks.map(bNum => (
+                                            <span
+                                              key={bNum}
+                                              className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
+                                              title={`Usado en Bloque #${bNum}`}
+                                            >
+                                              B{bNum}
+                                            </span>
+                                          ))}
+                                        </div>
                                       </div>
                                     </div>
-                                  </div>
 
-                                  <div className="flex items-center gap-0.5 flex-shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingResourceId(r.id)}
-                                      className="p-1 text-[#6b4c2a] hover:text-[#1a3a6b]"
-                                      title="Editar recurso"
-                                    >
-                                      <i className="ph-bold ph-pencil-simple text-[11px]"></i>
-                                    </button>
-                                    {onToggleLinkedResource && (
+                                    <div className="flex items-center gap-0.5 flex-shrink-0">
                                       <button
                                         type="button"
-                                        onClick={() => handleRemoveFromSession(r.id)}
-                                        className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
-                                        title="Quitar de esta sesión (sigue guardado en el Módulo)"
+                                        onClick={() => setEditingResourceId(r.id)}
+                                        className="p-1 text-[#6b4c2a] hover:text-[#1a3a6b]"
+                                        title="Editar recurso"
                                       >
-                                        <i className="ph-bold ph-trash text-[11px]"></i>
+                                        <i className="ph-bold ph-pencil-simple text-[11px]"></i>
                                       </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => assignToTargetBlock('resource', r.id)}
-                                      className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors ${
-                                        isInActiveBlock
-                                          ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                          : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                                      }`}
-                                      title={isInActiveBlock ? 'Quitar del bloque activo' : 'Añadir al bloque activo'}
-                                    >
-                                      <i className={`ph-bold ${isInActiveBlock ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
-                                    </button>
+                                      {onToggleLinkedResource && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveFromSession(r.id)}
+                                          className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
+                                          title="Quitar de esta sesión (sigue guardado en el Módulo)"
+                                        >
+                                          <i className="ph-bold ph-trash text-[11px]"></i>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAssignButtonClick('resource', r.id)}
+                                        className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors inline-flex items-center gap-0.5 ${
+                                          btnActive
+                                            ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
+                                            : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                                        }`}
+                                        title={
+                                          scenes.length > 1
+                                            ? 'Elegir en qué bloques incluir este recurso'
+                                            : isInActiveBlock
+                                            ? 'Quitar del bloque activo'
+                                            : 'Añadir al bloque activo'
+                                        }
+                                      >
+                                        <i className={`ph-bold ${btnActive ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                        {scenes.length > 1 && usedInBlocks.length > 0 && (
+                                          <span className="text-[9px] leading-none">{usedInBlocks.length}</span>
+                                        )}
+                                      </button>
+                                    </div>
                                   </div>
+                                  {renderInlineBlockPicker('resource', r.id)}
                                 </div>
                               );
                             })
@@ -1168,9 +1370,9 @@ export default function ModuleSessionsPanel({
                 (() => {
                   const sortByInSession = (arr) =>
                     [...arr].sort((a, b) => {
-                      const aIn = (creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0;
-                      const bIn = (creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0;
-                      return bIn - aIn;
+                      const aScore = (sessionLinkedCreatureSet.has(a.id) ? 2 : 0) + ((creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0);
+                      const bScore = (sessionLinkedCreatureSet.has(b.id) ? 2 : 0) + ((creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0);
+                      return bScore - aScore;
                     });
 
                   const facIds = new Set(factions.map(f => f.id));
@@ -1196,7 +1398,7 @@ export default function ModuleSessionsPanel({
                   const activeSceneObj = scenes.find(sc => sc.id === effectiveActiveSceneId);
 
                   return sections.map(sec => {
-                    const inSessionCount = sec.items.filter(c => (creatureBlockBadges.get(c.id)?.length || 0) > 0).length;
+                    const inSessionCount = sec.items.filter(c => sessionLinkedCreatureSet.has(c.id)).length;
                     const isOpen = paletteSearch.trim()
                       ? sec.items.length > 0
                       : (openFactionAccordions[sec.id] !== undefined ? Boolean(openFactionAccordions[sec.id]) : false);
@@ -1237,7 +1439,7 @@ export default function ModuleSessionsPanel({
                             ) : (
                               <span
                                 className="w-5 h-5 rounded-full inline-flex items-center justify-center flex-shrink-0"
-                                style={{ backgroundColor: `${sec.color}22`, color: sec.color, border: `1px solid ${sec.color}66` }}
+                                style={{ backgroundColor: sec.color, color: '#ffffff', border: '1px solid rgba(255,255,255,0.22)' }}
                               >
                                 <i className={`ph-bold ${sec.icon} text-[11px]`}></i>
                               </span>
@@ -1296,7 +1498,7 @@ export default function ModuleSessionsPanel({
                           <div className="px-2 pb-2 pt-1.5 border-t border-[#8b6914]/20 flex flex-col gap-1.5 bg-[#f0e6cc]/45">
                             {sec.items.length === 0 ? (
                               <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
-                                Sin personajes en esta facción.
+                                Sin personajes en esta sesión. Pulsa &ldquo;+ Del Módulo&rdquo; arriba o pásalos desde Recursos.
                               </p>
                             ) : (
                               sec.items.map(c => {
@@ -1304,62 +1506,103 @@ export default function ModuleSessionsPanel({
                                 const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.creatureIds || []).includes(c.id));
                                 const initials = (c.name || '?').slice(0, 2).toUpperCase();
 
+                                const isPickerOpenForItem = Boolean(
+                                  scenes.length > 1 &&
+                                  blockPickerTarget?.kind === 'creature' &&
+                                  blockPickerTarget?.id === c.id
+                                );
+                                const btnActive = scenes.length > 1 ? usedInBlocks.length > 0 : isInActiveBlock;
+
                                 return (
                                   <div
                                     key={c.id}
-                                    draggable
-                                    onDragStart={e => handleDragStart(e, 'creature', c.id)}
-                                    className="bg-[#faf4e8] border border-[#8b6914]/25 hover:border-[#8b6914]/60 rounded-lg p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing transition-colors"
+                                    className={`bg-[#faf4e8] border rounded-lg overflow-hidden transition-colors flex flex-col ${
+                                      isPickerOpenForItem
+                                        ? 'border-[#d4a84b] ring-1 ring-[#d4a84b]/60'
+                                        : 'border-[#8b6914]/25 hover:border-[#8b6914]/60'
+                                    }`}
                                   >
                                     <div
-                                      className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                                      onClick={() => onOpenCreatureSheet?.(c.id)}
+                                      draggable
+                                      onDragStart={e => handleDragStart(e, 'creature', c.id)}
+                                      className="p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
                                     >
-                                      {c.token ? (
-                                        <TokenAvatar
-                                          token={c.token}
-                                          tokenFrame={c.tokenFrame}
-                                          tokenMode={c.tokenMode}
-                                          creatureType={c.type}
-                                          name={c.name}
-                                          size="badge"
-                                        />
-                                      ) : (
-                                        <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
-                                          {initials}
-                                        </span>
-                                      )}
-                                      <div className="flex-1 min-w-0">
-                                        <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
-                                          <span className="truncate">{c.name}</span>
-                                        </div>
-                                        {usedInBlocks.length > 0 && (
-                                          <div className="flex items-center gap-1">
-                                            {usedInBlocks.map(bNum => (
-                                              <span
-                                                key={bNum}
-                                                className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
-                                              >
-                                                B{bNum}
-                                              </span>
-                                            ))}
-                                          </div>
+                                      <div
+                                        className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                        onClick={() => onOpenCreatureSheet?.(c.id)}
+                                      >
+                                        {c.token ? (
+                                          <TokenAvatar
+                                            token={c.token}
+                                            tokenFrame={c.tokenFrame}
+                                            tokenMode={c.tokenMode}
+                                            creatureType={c.type}
+                                            name={c.name}
+                                            size="badge"
+                                          />
+                                        ) : (
+                                          <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                                            {initials}
+                                          </span>
                                         )}
+                                        <div className="flex-1 min-w-0">
+                                          <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
+                                            <span className="truncate">{c.name}</span>
+                                          </div>
+                                          {usedInBlocks.length > 0 ? (
+                                            <div className="flex items-center gap-1">
+                                              {usedInBlocks.map(bNum => (
+                                                <span
+                                                  key={bNum}
+                                                  className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
+                                                >
+                                                  B{bNum}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          ) : sessionLinkedCreatureSet.has(c.id) ? (
+                                            <span className="inline-block text-[8px] font-bold px-1 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
+                                              En sesión
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-0.5 flex-shrink-0">
+                                        {onToggleLinkedCreature && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onToggleLinkedCreature(module.id, selected.id, c.id)}
+                                            className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
+                                            title="Quitar de esta sesión (sigue en el Módulo)"
+                                          >
+                                            <i className="ph-bold ph-trash text-[11px]"></i>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAssignButtonClick('creature', c.id)}
+                                          className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 inline-flex items-center gap-0.5 ${
+                                            btnActive
+                                              ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
+                                              : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                                          }`}
+                                          title={
+                                            scenes.length > 1
+                                              ? 'Elegir en qué bloques incluir este personaje'
+                                              : isInActiveBlock
+                                              ? 'Quitar del bloque activo'
+                                              : 'Añadir al bloque activo'
+                                          }
+                                        >
+                                          <i className={`ph-bold ${btnActive ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                          {scenes.length > 1 && usedInBlocks.length > 0 && (
+                                            <span className="text-[9px] leading-none">{usedInBlocks.length}</span>
+                                          )}
+                                        </button>
                                       </div>
                                     </div>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => assignToTargetBlock('creature', c.id)}
-                                      className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 ${
-                                        isInActiveBlock
-                                          ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                          : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                                      }`}
-                                      title={isInActiveBlock ? 'Quitar del bloque activo' : 'Añadir al bloque activo'}
-                                    >
-                                      <i className={`ph-bold ${isInActiveBlock ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
-                                    </button>
+                                    {renderInlineBlockPicker('creature', c.id)}
                                   </div>
                                 );
                               })
@@ -1375,11 +1618,11 @@ export default function ModuleSessionsPanel({
                   const group = paletteCreatures
                     .filter(c => c.type === acc.id)
                     .sort((a, b) => {
-                      const aIn = (creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0;
-                      const bIn = (creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0;
-                      return bIn - aIn;
+                      const aScore = (sessionLinkedCreatureSet.has(a.id) ? 2 : 0) + ((creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0);
+                      const bScore = (sessionLinkedCreatureSet.has(b.id) ? 2 : 0) + ((creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0);
+                      return bScore - aScore;
                     });
-                  const inSessionCount = group.filter(c => (creatureBlockBadges.get(c.id)?.length || 0) > 0).length;
+                  const inSessionCount = group.filter(c => sessionLinkedCreatureSet.has(c.id)).length;
                   const isOpen = Boolean(openCharAccordions[acc.id] || paletteSearch.trim());
 
                   return (
@@ -1408,7 +1651,7 @@ export default function ModuleSessionsPanel({
                         <div className="px-2 pb-2 pt-1.5 border-t border-[#8b6914]/20 flex flex-col gap-1.5 bg-[#f0e6cc]/45">
                           {group.length === 0 ? (
                             <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
-                              No hay {acc.label.toLowerCase()} creados.
+                              Sin personajes en esta sesión. Pulsa &ldquo;+ Del Módulo&rdquo; arriba o pásalos desde Recursos.
                             </p>
                           ) : (
                             group.map(c => {
@@ -1417,72 +1660,113 @@ export default function ModuleSessionsPanel({
                               const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.creatureIds || []).includes(c.id));
                               const initials = (c.name || '?').slice(0, 2).toUpperCase();
 
+                              const isPickerOpenForItem = Boolean(
+                                scenes.length > 1 &&
+                                blockPickerTarget?.kind === 'creature' &&
+                                blockPickerTarget?.id === c.id
+                              );
+                              const btnActive = scenes.length > 1 ? usedInBlocks.length > 0 : isInActiveBlock;
+
                               return (
                                 <div
                                   key={c.id}
-                                  draggable
-                                  onDragStart={e => handleDragStart(e, 'creature', c.id)}
-                                  className="bg-[#faf4e8] border border-[#8b6914]/25 hover:border-[#8b6914]/60 rounded-lg p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing transition-colors"
+                                  className={`bg-[#faf4e8] border rounded-lg overflow-hidden transition-colors flex flex-col ${
+                                    isPickerOpenForItem
+                                      ? 'border-[#d4a84b] ring-1 ring-[#d4a84b]/60'
+                                      : 'border-[#8b6914]/25 hover:border-[#8b6914]/60'
+                                  }`}
                                 >
                                   <div
-                                    className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                                    onClick={() => onOpenCreatureSheet?.(c.id)}
+                                    draggable
+                                    onDragStart={e => handleDragStart(e, 'creature', c.id)}
+                                    className="p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
                                   >
-                                    {c.token ? (
-                                      <TokenAvatar
-                                        token={c.token}
-                                        tokenFrame={c.tokenFrame}
-                                        tokenMode={c.tokenMode}
-                                        creatureType={c.type}
-                                        name={c.name}
-                                        size="badge"
-                                      />
-                                    ) : (
-                                      <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
-                                        {initials}
-                                      </span>
-                                    )}
-                                    <div className="flex-1 min-w-0">
-                                      <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
-                                        {(() => {
-                                          const fac = getFactionById(c.factionId);
-                                          return fac ? (
-                                            <span
-                                              className="w-2 h-2 rounded-full flex-shrink-0"
-                                              style={{ backgroundColor: fac.color }}
-                                              title={`Facción: ${fac.name}`}
-                                            />
-                                          ) : null;
-                                        })()}
-                                        <span className="truncate">{c.name}</span>
-                                      </div>
-                                      {usedInBlocks.length > 0 && (
-                                        <div className="flex items-center gap-1">
-                                          {usedInBlocks.map(bNum => (
-                                            <span
-                                              key={bNum}
-                                              className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
-                                            >
-                                              B{bNum}
-                                            </span>
-                                          ))}
-                                        </div>
+                                    <div
+                                      className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
+                                      onClick={() => onOpenCreatureSheet?.(c.id)}
+                                    >
+                                      {c.token ? (
+                                        <TokenAvatar
+                                          token={c.token}
+                                          tokenFrame={c.tokenFrame}
+                                          tokenMode={c.tokenMode}
+                                          creatureType={c.type}
+                                          name={c.name}
+                                          size="badge"
+                                        />
+                                      ) : (
+                                        <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
+                                          {initials}
+                                        </span>
                                       )}
+                                      <div className="flex-1 min-w-0">
+                                        <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
+                                          {(() => {
+                                            const fac = getFactionById(c.factionId);
+                                            return fac ? (
+                                              <span
+                                                className="w-2 h-2 rounded-full flex-shrink-0"
+                                                style={{ backgroundColor: fac.color }}
+                                                title={`Facción: ${fac.name}`}
+                                              />
+                                            ) : null;
+                                          })()}
+                                          <span className="truncate">{c.name}</span>
+                                        </div>
+                                        {usedInBlocks.length > 0 ? (
+                                          <div className="flex items-center gap-1">
+                                            {usedInBlocks.map(bNum => (
+                                              <span
+                                                key={bNum}
+                                                className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
+                                              >
+                                                B{bNum}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        ) : sessionLinkedCreatureSet.has(c.id) ? (
+                                          <span className="inline-block text-[8px] font-bold px-1 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
+                                            En sesión
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-0.5 flex-shrink-0">
+                                      {onToggleLinkedCreature && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onToggleLinkedCreature(module.id, selected.id, c.id)}
+                                          className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
+                                          title="Quitar de esta sesión (sigue en el Módulo)"
+                                        >
+                                          <i className="ph-bold ph-trash text-[11px]"></i>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAssignButtonClick('creature', c.id)}
+                                        className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 inline-flex items-center gap-0.5 ${
+                                          btnActive
+                                            ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
+                                            : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
+                                        }`}
+                                        title={
+                                          scenes.length > 1
+                                            ? 'Elegir en qué bloques incluir este personaje'
+                                            : isInActiveBlock
+                                            ? 'Quitar del bloque activo'
+                                            : 'Añadir personaje al bloque activo'
+                                        }
+                                      >
+                                        <i className={`ph-bold ${btnActive ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
+                                        {scenes.length > 1 && usedInBlocks.length > 0 && (
+                                          <span className="text-[9px] leading-none">{usedInBlocks.length}</span>
+                                        )}
+                                      </button>
                                     </div>
                                   </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => assignToTargetBlock('creature', c.id)}
-                                    className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 ${
-                                      isInActiveBlock
-                                        ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                        : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                                    }`}
-                                    title={isInActiveBlock ? 'Quitar del bloque activo' : 'Añadir personaje al bloque activo'}
-                                  >
-                                    <i className={`ph-bold ${isInActiveBlock ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
-                                  </button>
+                                  {renderInlineBlockPicker('creature', c.id)}
                                 </div>
                               );
                             })
@@ -2470,6 +2754,7 @@ export default function ModuleSessionsPanel({
                                       <CheckConsequencesEditor
                                         check={ch}
                                         resources={resources}
+                                        containers={sc.containers || []}
                                         creatures={allCreatures}
                                         onChange={patch => handleUpdateCheckInScene(sc, ch.id, patch)}
                                       />

@@ -201,9 +201,13 @@ export function formatCopperPrice(cp) {
  */
 export function buildCreatureFromMonster(m, role = 'enemy') {
   if (!m) return null;
-  const maxHp = Math.max(1, parseInt(m.hp, 10) || 10);
+  const maxHp = Math.max(1, parseInt(m.hp ?? m.maxHp, 10) || 10);
   const ac = Math.max(1, parseInt(m.ac, 10) || 10);
   const speed = Math.max(0, parseInt(m.speed, 10) || 30);
+  const cleanDamageList = (arr) =>
+    Array.isArray(arr)
+      ? arr.filter(v => v && String(v).trim().toLowerCase() !== 'false')
+      : [];
   const stats = m.stats
     ? {
         str: Number(m.stats.str) || 10,
@@ -218,6 +222,7 @@ export function buildCreatureFromMonster(m, role = 'enemy') {
   return {
     name: m.name || 'Monstruo',
     type: role === 'boss' ? 'boss' : 'enemy',
+    hp: maxHp,
     currentHp: maxHp,
     maxHp,
     tempHp: 0,
@@ -225,6 +230,11 @@ export function buildCreatureFromMonster(m, role = 'enemy') {
     speed,
     cr: m.cr !== undefined && m.cr !== null ? String(m.cr) : '',
     monsterType: m.monsterType || '',
+    size: m.size || '',
+    tokenSize: m.tokenSize || 1,
+    profBonus: m.profBonus || undefined,
+    savingThrowProfs: m.savingThrowProfs ? { ...m.savingThrowProfs } : undefined,
+    skillProfs: m.skillProfs ? { ...m.skillProfs } : undefined,
     stats,
     weapons: Array.isArray(m.weapons) ? m.weapons.map(w => ({ ...w })) : [],
     spells: Array.isArray(m.spells) ? [...m.spells] : [],
@@ -238,10 +248,11 @@ export function buildCreatureFromMonster(m, role = 'enemy') {
     tokenFrame: m.tokenFrame || 'auto',
     tokenMode: m.tokenMode || 'circle',
     customMechanics: Array.isArray(m.customMechanics) ? m.customMechanics.map(x => ({ ...x })) : [],
-    resistances: Array.isArray(m.resistances) ? [...m.resistances] : [],
-    immunities: Array.isArray(m.immunities) ? [...m.immunities] : [],
-    vulnerabilities: Array.isArray(m.vulnerabilities) ? [...m.vulnerabilities] : [],
+    resistances: cleanDamageList(m.resistances),
+    immunities: cleanDamageList(m.immunities),
+    vulnerabilities: cleanDamageList(m.vulnerabilities),
     conditions: [],
-    initiative: 0,
+    initiative: '',
+    template: m,
   };
 }
