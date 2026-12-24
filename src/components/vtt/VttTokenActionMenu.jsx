@@ -98,7 +98,19 @@ export default function VttTokenActionMenu({
     });
   }, [creature]);
 
+  const totalItemsCount = useMemo(
+    () => (Array.isArray(creature?.items) ? creature.items.length : 0),
+    [creature]
+  );
+
   const hasSpells = spellEntries.length > 0;
+
+  const openBackpack = () => {
+    window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
+      detail: { creatureId: creature.id, tab: 'bag', isPlayerView: false },
+    }));
+    onClose?.();
+  };
 
   // Keyboard shortcuts while the Expedition 33 menu is open
   useEffect(() => {
@@ -123,17 +135,19 @@ export default function VttTokenActionMenu({
         setActiveSub(prev => (prev === 'actions' ? null : 'actions'));
       } else if (k === 'q') {
         e.preventDefault();
-        if (consumables.length > 0) {
-          setActiveSub(prev => (prev === 'items' ? null : 'items'));
-        } else {
-          onOpenFullSheet?.('combate');
-          onClose?.();
-        }
+        window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
+          detail: { creatureId: creature?.id, tab: 'bag', isPlayerView: false },
+        }));
+        onClose?.();
+      } else if (k === 'c') {
+        e.preventDefault();
+        onOpenFullSheet?.('combate');
+        onClose?.();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeSub, hasSpells, consumables.length, onOpenFullSheet, onClose]);
+  }, [activeSub, hasSpells, creature?.id, onOpenFullSheet, onClose]);
 
   if (!creature) return null;
 
@@ -285,25 +299,30 @@ export default function VttTokenActionMenu({
       onClick: () => setActiveSub(prev => (prev === 'actions' ? null : 'actions')),
     },
     {
-      id: 'items',
+      id: 'bag',
       keyHint: 'Q',
-      label: consumables.length > 0 ? 'Objetos' : 'Ficha',
-      sub: consumables.length > 0 ? `${consumables.length}` : null,
-      icon: consumables.length > 0 ? 'ph-flask' : 'ph-scroll',
+      label: 'Mochila',
+      sub: totalItemsCount > 0 ? `${totalItemsCount}` : null,
+      icon: 'ph-backpack',
       accent: '#4ade80',
+      onClick: openBackpack,
+    },
+    {
+      id: 'sheet',
+      keyHint: 'C',
+      label: 'Ficha',
+      sub: null,
+      icon: 'ph-scroll',
+      accent: '#e8d4a8',
       onClick: () => {
-        if (consumables.length > 0) {
-          setActiveSub(prev => (prev === 'items' ? null : 'items'));
-        } else {
-          onOpenFullSheet?.('combate');
-          onClose?.();
-        }
+        onOpenFullSheet?.('combate');
+        onClose?.();
       },
     },
   ];
 
   // Slight organic staggered offsets reminiscent of Expedition 33 ribbons
-  const staggerOffsets = [0, 8, 14, 6];
+  const staggerOffsets = [0, 6, 10, 6, 2];
 
   return (
     <div
@@ -337,40 +356,32 @@ export default function VttTokenActionMenu({
       )}
 
       {/* Main Expedition 33 Painterly Ribbon Stack */}
-      <div className={`flex flex-col ${flipLeft ? 'items-end' : 'items-start'} gap-1.5`}>
+      <div className={`flex flex-col ${flipLeft ? 'items-end' : 'items-start'} gap-1`}>
         {/* Subtle gold whisper nameplate */}
         <div
-          className="flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[#0d0805]/85 border border-[#d4a84b]/45 shadow-lg backdrop-blur-sm mb-0.5"
-          style={{ marginLeft: flipLeft ? 0 : '4px', marginRight: flipLeft ? '4px' : 0 }}
+          className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#0d0805]/90 border border-[#d4a84b]/45 shadow-lg backdrop-blur-sm mb-0.5"
+          style={{ marginLeft: flipLeft ? 0 : '2px', marginRight: flipLeft ? '2px' : 0 }}
         >
-          <span className="font-cinzel font-bold text-[11px] text-[#f5d07a] max-w-[140px] truncate">
+          <span className="font-cinzel font-bold text-[10px] text-[#f5d07a] max-w-[125px] truncate">
             {creature.name}
           </span>
-          <span className="text-[9.5px] font-mono text-[#c9a96e]">
+          <span className="text-[9px] font-mono text-[#c9a96e]">
             {creature.currentHp ?? 0}/{creature.maxHp ?? 0}
           </span>
-          <span className="text-[9.5px] font-mono text-[#a08060]">
+          <span className="text-[9px] font-mono text-[#a08060]">
             CA {creature.ac ?? 10}
           </span>
-          <button
-            type="button"
-            onClick={() => { onOpenFullSheet?.('combate'); onClose?.(); }}
-            title="Abrir ficha completa"
-            className="text-[#c9a96e] hover:text-[#f5d07a] transition-colors"
-          >
-            <i className="ph-bold ph-arrows-out-simple text-[11px]"></i>
-          </button>
           <button
             type="button"
             onClick={onClose}
             title="Cerrar (Esc)"
             className="text-[#8a7052] hover:text-[#f2e0b6] transition-colors"
           >
-            <i className="ph-bold ph-x text-[10px]"></i>
+            <i className="ph-bold ph-x text-[9.5px]"></i>
           </button>
         </div>
 
-        {/* Tapered Black & Gold Ribbons */}
+        {/* Compact Tapered Black & Gold Ribbons */}
         {ribbons.map((r, idx) => {
           const isActive = activeSub === r.id;
           const offset = staggerOffsets[idx % staggerOffsets.length];
@@ -383,18 +394,18 @@ export default function VttTokenActionMenu({
                 marginLeft: flipLeft ? 0 : `${offset}px`,
                 marginRight: flipLeft ? `${offset}px` : 0,
                 clipPath: flipLeft
-                  ? 'polygon(12px 0%, 100% 0%, 100% 100%, 0% 100%)'
-                  : 'polygon(0% 0%, calc(100% - 12px) 0%, 100% 100%, 0% 100%)',
+                  ? 'polygon(10px 0%, 100% 0%, 100% 100%, 0% 100%)'
+                  : 'polygon(0% 0%, calc(100% - 10px) 0%, 100% 100%, 0% 100%)',
               }}
-              className={`group relative min-w-[162px] px-3 py-1.5 flex items-center gap-2.5 transition-all duration-150 shadow-[0_6px_18px_rgba(0,0,0,0.7)] border-b-2 ${
+              className={`group relative min-w-[136px] px-2.5 py-1 flex items-center gap-2 transition-all duration-150 shadow-[0_4px_14px_rgba(0,0,0,0.72)] border-b-[1.5px] ${
                 isActive
-                  ? 'bg-gradient-to-r from-[#2c1a0a]/95 via-[#1f1207]/95 to-[#120a04]/90 border-[#f5d07a] translate-x-1'
-                  : 'bg-gradient-to-r from-[#140c06]/92 via-[#0e0804]/90 to-[#0a0603]/82 hover:from-[#26170b]/95 hover:to-[#140c06]/90 border-[#d4a84b]/65 hover:border-[#f5d07a] hover:translate-x-1'
+                  ? 'bg-gradient-to-r from-[#2c1a0a]/95 via-[#1f1207]/95 to-[#120a04]/92 border-[#f5d07a] translate-x-1'
+                  : 'bg-gradient-to-r from-[#120a05]/90 via-[#0e0804]/86 to-[#0a0603]/78 hover:from-[#26170b]/95 hover:to-[#140c06]/90 border-[#d4a84b]/65 hover:border-[#f5d07a] hover:translate-x-1'
               }`}
             >
               {/* Crisp Expedition 33 Hotkey Box */}
               <span
-                className={`w-5 h-5 rounded-[4px] border text-[10px] font-mono font-black flex items-center justify-center flex-shrink-0 transition-colors ${
+                className={`w-4 h-4 rounded-[3px] border text-[9px] font-mono font-black flex items-center justify-center flex-shrink-0 transition-colors ${
                   isActive
                     ? 'bg-[#f5d07a] border-[#fef08a] text-[#140d07]'
                     : 'bg-[#1a1008]/90 border-[#d4a84b]/75 text-[#f5d07a] group-hover:bg-[#d4a84b] group-hover:text-[#140d07]'
@@ -404,18 +415,18 @@ export default function VttTokenActionMenu({
               </span>
 
               {/* Label */}
-              <span className="font-cinzel font-bold text-[13px] tracking-wide text-[#f2e0b6] group-hover:text-white flex-1 text-left">
+              <span className="font-cinzel font-bold text-[11.5px] tracking-wide text-[#f2e0b6] group-hover:text-white flex-1 text-left">
                 {r.label}
               </span>
 
               {/* Count / Icon */}
               {r.sub && (
-                <span className="text-[9.5px] font-mono font-bold text-[#c9a96e]/90">
+                <span className="text-[9px] font-mono font-bold text-[#c9a96e]/90">
                   {r.sub}
                 </span>
               )}
               <i
-                className={`ph-bold ${r.icon} text-xs opacity-80 group-hover:opacity-100`}
+                className={`ph-bold ${r.icon} text-[11px] opacity-85 group-hover:opacity-100`}
                 style={{ color: r.accent }}
               ></i>
             </button>
