@@ -1,8 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   ITEM_ICON_CATALOG,
   ITEM_FILTER_BUCKETS,
-  ITEM_RARITY_STYLES,
   ItemRpgIcon,
   getItemRarityStyle,
   normalizeItemRarity,
@@ -20,17 +19,19 @@ const RARITY_OPTIONS = [
 ];
 
 /**
- * BG3-style visual container / inventory slot grid.
- * Reusable across DM sheets, Player sheets, Merchant shops, and VTT containers.
+ * Baldur's Gate 3-style dense carved inventory slot grid with optional permanent
+ * side inspector panel and carry-weight bar.
  */
 export default function ItemSlotGrid({
   items = [],
   narrow = false,
+  splitLayout = false,
+  maxWeightLb = null,
   isPlayerView = false,
   readOnly = false,
   showPrice = false,
   canToggleForSale = false,
-  emptyLabel = 'Contenedor vacío',
+  emptyLabel = 'Mochila vacía',
   isConsumable,
   isQuickCombatItem,
   hasRichCardData,
@@ -41,12 +42,18 @@ export default function ItemSlotGrid({
   onOpenCard,
   onSlotAction,
   slotActionLabel,
+  transferTargets = [],
+  onTransferItem = null,
 }) {
   const [activeBucket, setActiveBucket] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
+  const [hoveredId, setHoveredId] = useState(null);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [discardConfirmId, setDiscardConfirmId] = useState(null);
+  const [giveOpenId, setGiveOpenId] = useState(null);
+  const [giveTargetId, setGiveTargetId] = useState('');
+  const [giveQty, setGiveQty] = useState(1);
 
   const canEdit = !isPlayerView && !readOnly && typeof onUpdateItem === 'function';
 
@@ -70,14 +77,60 @@ export default function ItemSlotGrid({
     });
   }, [items, activeBucket, search]);
 
+  const totalWeightLb = useMemo(() => {
+    return items.reduce((sum, it) => {
+      const w = Number(it?.weight) || 0;
+      const q = Math.max(1, Number(it?.quantity ?? it?.qty ?? 1) || 1);
+      return sum + w * q;
+    }, 0);
+  }, [items]);
+
   const selectedItem = useMemo(() => {
     if (!selectedId) return null;
     return items.find((it) => it.id === selectedId) || null;
   }, [items, selectedId]);
 
-  const colsCount = narrow ? 4 : 6;
-  const minSlots = colsCount;
-  const emptyFillerCount = Math.max(0, minSlots - filteredItems.length);
+  // Delete (Supr) key removes the currently selected item (when not typing in a field)
+  useEffect(() => {
+    if (!selectedItem || readOnly || typeof onRemoveItem !== 'function') return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Delete') return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      e.preventDefault();
+      if (isPlayerView) {
+        if (discardConfirmId === selectedItem.id) {
+          onRemoveItem(selectedItem.id);
+          setDiscardConfirmId(null);
+          setSelectedId(null);
+        } else {
+          setDiscardConfirmId(selectedItem.id);
+        }
+      } else {
+        onRemoveItem(selectedItem.id);
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedItem, readOnly, onRemoveItem, isPlayerView, discardConfirmId]);
+
+  const inspectedItem = useMemo(() => {
+    if (selectedItem) return selectedItem;
+    if (splitLayout && hoveredId) {
+      return items.find((it) => it.id === hoveredId) || null;
+    }
+    return null;
+  }, [selectedItem, splitLayout, hoveredId, items]);
+
+  const isHoverPreviewOnly = Boolean(splitLayout && !selectedItem && inspectedItem);
+
+  // Dense BG3 slot matrix: 8×4 (32 slots) in full mode, 5×3 (15 slots) in narrow mode
+  const colsCount = narrow ? 5 : 8;
+  const minRows = narrow ? 3 : 4;
+  const minSlots = colsCount * minRows;
+  const totalSlots = Math.max(minSlots, Math.ceil(filteredItems.length / colsCount) * colsCount);
+  const emptyFillerCount = Math.max(0, totalSlots - filteredItems.length);
 
   const isEquipableWeapon = (it) => {
     if (!it) return false;
@@ -94,228 +147,102 @@ export default function ItemSlotGrid({
     return '';
   };
 
-  return (
-    <div className="flex flex-col gap-2">
-      {/* Category filter bar */}
-      <div className="flex items-center gap-1 flex-wrap">
-        {ITEM_FILTER_BUCKETS.map((b) => {
-          const count = bucketCounts[b.id] || 0;
-          if (b.id !== 'all' && count === 0) return null;
-          const active = activeBucket === b.id;
-          return (
-            <button
-              key={b.id}
-              type="button"
-              onClick={() => setActiveBucket(b.id)}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all flex items-center gap-1 ${
-                active
-                  ? 'bg-[#2c1a0e] text-[#f5d07a] border-[#c9a227]/70 shadow-sm'
-                  : 'bg-[#e8d4a8]/55 hover:bg-[#e8d4a8] text-[#5a3d1e] border-[#8b6914]/30'
-              }`}
-            >
-              <span>{b.label}</span>
-              <span className={`text-[9px] ${active ? 'text-[#c9a227]' : 'text-[#8b6914]/80'}`}>
-                {count}
-              </span>
-            </button>
-          );
-        })}
+  const weightPct = maxWeightLb && maxWeightLb > 0
+    ? Math.min(100, Math.round((totalWeightLb / maxWeightLb) * 100))
+    : 0;
+  const weightBarColor = weightPct >= 100 ? '#ef4444' : weightPct >= 75 ? '#f59e0b' : '#4ade80';
 
-        {items.length >= 6 && (
-          <div className="relative ml-auto min-w-[110px] flex-1 max-w-[170px]">
-            <i className="ph-bold ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-[#8b6914]"></i>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar objeto..."
-              className="w-full pl-6 pr-2 py-0.5 rounded-md bg-[#faf4e8] border border-[#8b6914]/35 text-[10px] text-[#2c1a0e] placeholder-[#a08060] focus:outline-none focus:border-[#c9a227]"
-            />
+  const renderInspector = (item, hoverOnly = false) => {
+    if (!item) {
+      return (
+        <div className="h-full min-h-[220px] rounded-xl bg-[#120b07]/90 border border-[#8b6914]/35 p-4 flex flex-col items-center justify-center text-center gap-2">
+          <div className="w-11 h-11 rounded-xl bg-[#1a110a] border border-[#8b6914]/35 flex items-center justify-center text-[#8b6914]/70">
+            <i className="ph-duotone ph-backpack text-2xl"></i>
           </div>
-        )}
-      </div>
+          <div className="font-cinzel font-bold text-xs text-[#c9a96e]">
+            Inspector de Objeto
+          </div>
+          <p className="text-[10.5px] text-[#8a7052] leading-relaxed max-w-[190px]">
+            Pasa el cursor para previsualizar o haz clic en una casilla para editar, equipar o ajustar cantidad.
+          </p>
+        </div>
+      );
+    }
 
-      {/* BG3 Slot Grid */}
+    const rarity = getItemRarityStyle(item);
+    const editableNow = canEdit && !hoverOnly;
+
+    return (
       <div
-        className={`rounded-xl p-2 bg-[#16100b] border border-[#8b6914]/45 shadow-inner grid gap-1.5 ${
-          narrow ? 'grid-cols-4' : 'grid-cols-4 sm:grid-cols-5 md:grid-cols-6'
-        }`}
+        className="rounded-xl p-3 bg-gradient-to-b from-[#1e140d] to-[#130c08] text-[#f3ead8] border shadow-xl flex flex-col gap-2.5 h-full"
+        style={{
+          borderColor: rarity.border,
+          boxShadow: `0 10px 28px rgba(0,0,0,0.55), inset 0 1px 0 rgba(245,208,122,0.12)`,
+        }}
       >
-        {filteredItems.map((item) => {
-          const rarity = getItemRarityStyle(item);
-          const isSelected = selectedItem?.id === item.id;
-          const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
-          const priceLabel = showPrice ? formatPriceBadge(item) : '';
-          const inCombat = typeof isQuickCombatItem === 'function' && isQuickCombatItem(item);
-          const equipped = typeof isWeaponEquipped === 'function' && isWeaponEquipped(item);
-          const name = item.name || item.title || 'Sin nombre';
-
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setSelectedId(isSelected ? null : item.id);
-                setIconPickerOpen(false);
-                setDiscardConfirmId(null);
-              }}
-              title={`${name}${qty > 1 ? ` (×${qty})` : ''}${rarity.key !== 'common' ? ` · ${rarity.label}` : ''}`}
-              className={`group relative aspect-square rounded-lg flex flex-col items-center justify-center p-1 transition-all select-none overflow-hidden ${
-                isSelected
-                  ? 'ring-2 ring-[#f5d07a] scale-[1.03] z-10'
-                  : 'hover:scale-[1.04] hover:brightness-110'
-              }`}
-              style={{
-                background: rarity.bg,
-                border: `1.5px solid ${isSelected ? '#f5d07a' : rarity.border}`,
-                boxShadow: isSelected ? '0 0 14px rgba(245,208,122,0.45)' : rarity.glow,
-              }}
-            >
-              {/* Icon or custom art */}
-              <ItemRpgIcon
-                item={item}
-                size={item.cardImage || item.imageUrl ? 44 : 28}
-                showRarityTint={rarity.key !== 'common'}
-                className={item.cardImage || item.imageUrl ? 'w-full h-full rounded-md' : 'transition-transform group-hover:scale-110'}
-              />
-
-              {/* Bottom subtle name strip */}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-1 pt-2 pb-0.5 pointer-events-none">
-                <div className="text-[8.5px] leading-tight font-semibold text-[#f3ead8] truncate text-center">
-                  {name}
-                </div>
-              </div>
-
-              {/* Quantity badge (top-right or bottom-right above name) */}
-              {qty > 1 && (
-                <span className="absolute top-1 right-1 px-1 py-px rounded bg-black/80 border border-[#c9a227]/50 text-[9px] font-extrabold text-[#f5d07a] leading-none shadow">
-                  ×{qty}
-                </span>
-              )}
-
-              {/* Combat quick-access indicator */}
-              {inCombat && qty <= 1 && (
-                <span
-                  className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-[#7a3c10]/90 border border-[#f5d07a]/50 flex items-center justify-center text-[8px] text-[#fde68a]"
-                  title="Visible en Combate"
-                >
-                  <i className="ph-bold ph-crosshair"></i>
-                </span>
-              )}
-
-              {/* Equipped weapon indicator */}
-              {equipped && (
-                <span
-                  className="absolute top-1 left-1 px-1 py-px rounded bg-[#1a5c2a]/95 border border-[#4ade80]/70 text-[8px] font-extrabold text-[#dcfce7] leading-none flex items-center gap-0.5 shadow"
-                  title="Equipada en Combate"
-                >
-                  <i className="ph-bold ph-sword text-[8.5px]"></i>
-                </span>
-              )}
-
-              {/* Price badge (for shops / containers) */}
-              {priceLabel && !equipped && (
-                <span className="absolute top-1 left-1 px-1 py-px rounded bg-[#2a1b08]/90 border border-[#d4af37]/50 text-[8px] font-bold text-[#fde68a] leading-none">
-                  {priceLabel}
-                </span>
-              )}
-
-              {/* For sale badge */}
-              {item.forSale && !priceLabel && (
-                <span
-                  className="absolute top-1 left-1 w-3.5 h-3.5 rounded-full bg-[#1a5c2a]/90 border border-[#86efac]/50 flex items-center justify-center text-[8px] text-[#dcfce7]"
-                  title="En venta"
-                >
-                  <i className="ph-bold ph-coins"></i>
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        {/* Subtle empty RPG container slots */}
-        {Array.from({ length: emptyFillerCount }).map((_, idx) => (
-          <div
-            key={`empty-${idx}`}
-            className="aspect-square rounded-lg border border-[#8b6914]/15 bg-[#0e0a07]/70 flex items-center justify-center pointer-events-none"
+        {/* Top ornamental header: icon + name */}
+        <div className="flex items-start gap-2.5">
+          <button
+            type="button"
+            disabled={!editableNow}
+            onClick={() => editableNow && setIconPickerOpen((v) => !v)}
+            title={editableNow ? 'Cambiar icono RPG del objeto' : resolveItemIconEntry(item).label}
+            className={`relative w-12 h-12 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden transition-transform ${
+              editableNow ? 'cursor-pointer hover:scale-105' : 'cursor-default'
+            }`}
+            style={{
+              background: rarity.bg,
+              border: `1.5px solid ${rarity.border}`,
+              boxShadow: rarity.glow,
+            }}
           >
-            {filteredItems.length === 0 && idx === 0 && (
-              <span className="text-[8px] text-[#8b6914]/45 text-center px-1 leading-tight">
-                {emptyLabel}
+            <ItemRpgIcon
+              item={item}
+              size={item.cardImage || item.imageUrl ? 48 : 28}
+              showRarityTint={normalizeItemRarity(item.rarity) !== 'common'}
+            />
+            {editableNow && (
+              <span className="absolute bottom-0 right-0 px-1 bg-black/80 text-[7px] text-[#f5d07a] rounded-tl font-bold">
+                <i className="ph-bold ph-pencil-simple"></i>
               </span>
             )}
-          </div>
-        ))}
-      </div>
+          </button>
 
-      {/* Selected item inspector / quick editor */}
-      {selectedItem && (
-        <div
-          className="rounded-xl p-2.5 bg-[#1d140e] text-[#f3ead8] border shadow-lg flex flex-col gap-2"
-          style={{ borderColor: getItemRarityStyle(selectedItem).border }}
-        >
-          <div className="flex items-start gap-2.5">
-            {/* Large icon preview (clickable in DM mode to pick custom icon) */}
-            <button
-              type="button"
-              disabled={!canEdit}
-              onClick={() => canEdit && setIconPickerOpen((v) => !v)}
-              title={canEdit ? 'Cambiar icono del objeto' : resolveItemIconEntry(selectedItem).label}
-              className={`relative w-12 h-12 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden transition-transform ${
-                canEdit ? 'cursor-pointer hover:scale-105' : 'cursor-default'
-              }`}
-              style={{
-                background: getItemRarityStyle(selectedItem).bg,
-                border: `1.5px solid ${getItemRarityStyle(selectedItem).border}`,
-              }}
-            >
-              <ItemRpgIcon
-                item={selectedItem}
-                size={selectedItem.cardImage || selectedItem.imageUrl ? 48 : 30}
-                showRarityTint={normalizeItemRarity(selectedItem.rarity) !== 'common'}
-              />
-              {canEdit && (
-                <span className="absolute bottom-0 right-0 px-1 bg-black/75 text-[7px] text-[#f5d07a] rounded-tl font-bold">
-                  <i className="ph-bold ph-pencil-simple"></i>
-                </span>
+          <div className="flex-1 min-w-0 flex flex-col gap-1">
+            <div className="flex items-center gap-1">
+              {editableNow ? (
+                <input
+                  value={item.name || ''}
+                  onChange={(e) => onUpdateItem(item.id, 'name', e.target.value)}
+                  placeholder="Nombre del objeto..."
+                  className="flex-1 min-w-0 bg-[#100a06] border border-[#8b6914]/45 focus:border-[#f5d07a] rounded px-1.5 py-0.5 font-cinzel text-xs font-bold text-[#f5e6c8] focus:outline-none"
+                />
+              ) : (
+                <div className="flex-1 min-w-0 font-cinzel text-xs font-bold text-[#f5d07a] truncate">
+                  {item.name || item.title || 'Sin nombre'}
+                </div>
               )}
-            </button>
 
-            {/* Title + rarity + quick actions */}
-            <div className="flex-1 min-w-0 flex flex-col gap-1">
-              <div className="flex items-center gap-1.5">
-                {canEdit ? (
-                  <input
-                    value={selectedItem.name || ''}
-                    onChange={(e) => onUpdateItem(selectedItem.id, 'name', e.target.value)}
-                    placeholder="Nombre del objeto..."
-                    className="flex-1 min-w-0 bg-[#120c08] border border-[#8b6914]/45 focus:border-[#f5d07a] rounded px-2 py-0.5 text-xs font-bold text-[#f3ead8] focus:outline-none"
-                  />
-                ) : (
-                  <div className="flex-1 min-w-0 text-xs font-bold text-[#f5e6c8] truncate">
-                    {selectedItem.name || selectedItem.title || 'Sin nombre'}
-                  </div>
-                )}
+              {!hoverOnly && typeof onOpenCard === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCard(item)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors flex items-center gap-1 ${
+                    typeof hasRichCardData === 'function' && hasRichCardData(item)
+                      ? 'bg-[#4a1c6b]/40 text-[#e9d5ff] border-[#a855f7]/60 hover:bg-[#4a1c6b]/65'
+                      : 'bg-[#2a1d13] text-[#c0a87a] border-[#8b6914]/40 hover:text-[#f5d07a]'
+                  }`}
+                  title={
+                    typeof hasRichCardData === 'function' && hasRichCardData(item)
+                      ? 'Ver carta del objeto'
+                      : 'Crear carta imprimible'
+                  }
+                >
+                  <i className={`ph-${typeof hasRichCardData === 'function' && hasRichCardData(item) ? 'fill' : 'bold'} ph-cards text-xs`}></i>
+                </button>
+              )}
 
-                {typeof onOpenCard === 'function' && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCard(selectedItem)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors flex items-center gap-1 ${
-                      typeof hasRichCardData === 'function' && hasRichCardData(selectedItem)
-                        ? 'bg-[#4a1c6b]/40 text-[#e9d5ff] border-[#a855f7]/60 hover:bg-[#4a1c6b]/65'
-                        : 'bg-[#2a1d13] text-[#c0a87a] border-[#8b6914]/40 hover:text-[#f5d07a]'
-                    }`}
-                    title={
-                      typeof hasRichCardData === 'function' && hasRichCardData(selectedItem)
-                        ? 'Ver carta del objeto'
-                        : 'Crear carta imprimible'
-                    }
-                  >
-                    <i className={`ph-${typeof hasRichCardData === 'function' && hasRichCardData(selectedItem) ? 'fill' : 'bold'} ph-cards text-xs`}></i>
-                  </button>
-                )}
-
+              {!hoverOnly && !splitLayout && (
                 <button
                   type="button"
                   onClick={() => {
@@ -327,270 +254,304 @@ export default function ItemSlotGrid({
                 >
                   ✕
                 </button>
-              </div>
+              )}
+            </div>
 
-              {/* Meta badges / editors */}
-              <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
-                {canEdit ? (
-                  <select
-                    value={selectedItem.rarity || ''}
-                    onChange={(e) => onUpdateItem(selectedItem.id, 'rarity', e.target.value)}
-                    className="bg-[#120c08] border border-[#8b6914]/45 rounded px-1.5 py-0.5 text-[10px] font-bold focus:outline-none focus:border-[#f5d07a]"
-                    style={{ color: getItemRarityStyle(selectedItem).text }}
-                  >
-                    {RARITY_OPTIONS.map((opt) => (
-                      <option key={opt.label} value={opt.value} className="bg-[#1d140e] text-[#f3ead8]">
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span
-                    className="px-1.5 py-0.5 rounded text-[9px] font-bold border"
-                    style={{
-                      background: getItemRarityStyle(selectedItem).badgeBg,
-                      borderColor: getItemRarityStyle(selectedItem).border,
-                      color: getItemRarityStyle(selectedItem).text,
-                    }}
-                  >
-                    {getItemRarityStyle(selectedItem).label}
-                  </span>
-                )}
-
-                <span className="text-[9px] text-[#b89b72]">
-                  {resolveItemIconEntry(selectedItem).label}
+            {/* Rarity + category */}
+            <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+              {editableNow ? (
+                <select
+                  value={item.rarity || ''}
+                  onChange={(e) => onUpdateItem(item.id, 'rarity', e.target.value)}
+                  className="bg-[#100a06] border border-[#8b6914]/45 rounded px-1.5 py-0.5 text-[10px] font-bold focus:outline-none focus:border-[#f5d07a]"
+                  style={{ color: rarity.text }}
+                >
+                  {RARITY_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value} className="bg-[#1d140e] text-[#f3ead8]">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span
+                  className="px-1.5 py-0.5 rounded text-[9px] font-bold border"
+                  style={{
+                    background: rarity.badgeBg,
+                    borderColor: rarity.border,
+                    color: rarity.text,
+                  }}
+                >
+                  {rarity.label}
                 </span>
+              )}
 
-                {/* Quantity */}
-                <div className="flex items-center gap-1 ml-auto">
-                  <span className="text-[9px] text-[#a08060] font-bold">Cant.</span>
-                  {canEdit ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateItem(
-                            selectedItem.id,
-                            'quantity',
-                            Math.max(1, (Number(selectedItem.quantity) || 1) - 1)
-                          )
-                        }
-                        className="w-4 h-4 rounded bg-[#3a1a1a] hover:bg-[#5a2424] text-[#fca5a5] font-bold leading-none flex items-center justify-center"
-                      >
-                        −
-                      </button>
-                      <input
-                        type="number"
-                        min="1"
-                        value={selectedItem.quantity ?? 1}
-                        onChange={(e) =>
-                          onUpdateItem(selectedItem.id, 'quantity', Math.max(1, parseInt(e.target.value, 10) || 1))
-                        }
-                        className="w-8 text-center bg-[#120c08] border border-[#8b6914]/45 rounded text-[10px] text-[#f3ead8] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateItem(selectedItem.id, 'quantity', (Number(selectedItem.quantity) || 1) + 1)
-                        }
-                        className="w-4 h-4 rounded bg-[#163a20] hover:bg-[#1f552e] text-[#86efac] font-bold leading-none flex items-center justify-center"
-                      >
-                        +
-                      </button>
-                    </>
-                  ) : (
-                    <span className="font-bold text-[#f5d07a]">×{selectedItem.quantity ?? selectedItem.qty ?? 1}</span>
-                  )}
-                </div>
-              </div>
+              <span className="text-[9.5px] text-[#b89b72] truncate">
+                {resolveItemIconEntry(item).label}
+              </span>
             </div>
           </div>
+        </div>
 
-          {/* Manual RPG icon picker (DM mode) */}
-          {canEdit && iconPickerOpen && (
-            <div className="rounded-lg bg-[#120c08] border border-[#c9a227]/40 p-2 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[9px] uppercase font-bold tracking-wider text-[#f5d07a]">
-                  Elegir icono RPG
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateItem(selectedItem.id, 'icon', '');
-                    setIconPickerOpen(false);
-                  }}
-                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#e8d4a8] border border-[#8b6914]/40"
-                >
-                  Automático
-                </button>
-              </div>
-              <div className="grid grid-cols-8 sm:grid-cols-10 gap-1 max-h-36 overflow-y-auto custom-scrollbar pr-0.5">
-                {ITEM_ICON_CATALOG.map((entry) => {
-                  const IconComp = entry.Icon;
-                  const active = selectedItem.icon === entry.id;
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      title={entry.label}
-                      onClick={() => {
-                        onUpdateItem(selectedItem.id, 'icon', entry.id);
-                        setIconPickerOpen(false);
-                      }}
-                      className={`aspect-square rounded flex items-center justify-center border transition-all ${
-                        active
-                          ? 'bg-[#3d2a14] border-[#f5d07a] scale-105'
-                          : 'bg-[#1d140e] border-[#8b6914]/25 hover:border-[#c9a227]/70 hover:bg-[#2a1d13]'
-                      }`}
-                    >
-                      <IconComp size={17} style={{ color: entry.color }} />
-                    </button>
-                  );
-                })}
-              </div>
+        {/* Manual RPG icon picker (DM mode) */}
+        {editableNow && iconPickerOpen && (
+          <div className="rounded-lg bg-[#0f0906] border border-[#c9a227]/40 p-2 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] uppercase font-bold tracking-wider text-[#f5d07a]">
+                Elegir icono RPG
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateItem(item.id, 'icon', '');
+                  setIconPickerOpen(false);
+                }}
+                className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#e8d4a8] border border-[#8b6914]/40"
+              >
+                Automático
+              </button>
             </div>
-          )}
-
-          {/* Value, weight & action buttons */}
-          <div className="flex items-center gap-2 flex-wrap text-[10px] border-t border-[#8b6914]/25 pt-1.5">
-            <div className="flex items-center gap-1">
-              <span className="text-[#c9a227] font-bold">Valor:</span>
-              {canEdit ? (
-                <input
-                  type="number"
-                  min="0"
-                  value={selectedItem.value ?? 0}
-                  onChange={(e) =>
-                    onUpdateItem(selectedItem.id, 'value', Math.max(0, parseInt(e.target.value, 10) || 0))
-                  }
-                  className="w-12 text-center bg-[#120c08] border border-[#8b6914]/45 rounded px-1 py-0.5 text-[10px] text-[#f3ead8] focus:outline-none"
-                />
-              ) : (
-                <span className="font-bold text-[#fde68a]">
-                  {selectedItem.price || `${selectedItem.value ?? 0} po`}
-                </span>
-              )}
-              {canEdit && <span className="text-[#a08060] font-bold">po</span>}
-            </div>
-
-            {selectedItem.weight !== undefined && (
-              <div className="flex items-center gap-1">
-                <span className="text-[#b89b72] font-bold">Peso:</span>
-                {canEdit ? (
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={selectedItem.weight ?? 0}
-                    onChange={(e) =>
-                      onUpdateItem(selectedItem.id, 'weight', Math.max(0, parseFloat(e.target.value) || 0))
-                    }
-                    className="w-12 text-center bg-[#120c08] border border-[#8b6914]/45 rounded px-1 py-0.5 text-[10px] text-[#f3ead8] focus:outline-none"
-                  />
-                ) : (
-                  <span className="font-semibold text-[#e8d4a8]">{selectedItem.weight} lb</span>
-                )}
-                {canEdit && <span className="text-[#a08060] font-bold">lb</span>}
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-              {/* Equip / Unequip weapon to Combat tab (available for DM and editable Players) */}
-              {!readOnly && typeof onToggleEquipWeapon === 'function' && isEquipableWeapon(selectedItem) && (() => {
-                const equippedNow = typeof isWeaponEquipped === 'function' && isWeaponEquipped(selectedItem);
+            <div className="grid grid-cols-7 gap-1 max-h-32 overflow-y-auto custom-scrollbar pr-0.5">
+              {ITEM_ICON_CATALOG.map((entry) => {
+                const IconComp = entry.Icon;
+                const active = item.icon === entry.id;
                 return (
                   <button
+                    key={entry.id}
                     type="button"
-                    onClick={() => onToggleEquipWeapon(selectedItem)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
-                      equippedNow
-                        ? 'bg-[#7a1c1c]/80 hover:bg-[#992424] text-[#fecaca] border-[#ef4444]/60'
-                        : 'bg-[#1a5c2a] hover:bg-[#237a38] text-white border-[#4ade80]/60'
+                    title={entry.label}
+                    onClick={() => {
+                      onUpdateItem(item.id, 'icon', entry.id);
+                      setIconPickerOpen(false);
+                    }}
+                    className={`aspect-square rounded flex items-center justify-center border transition-all ${
+                      active
+                        ? 'bg-[#3d2a14] border-[#f5d07a] scale-105'
+                        : 'bg-[#1d140e] border-[#8b6914]/25 hover:border-[#c9a227]/70 hover:bg-[#2a1d13]'
                     }`}
-                    title={equippedNow ? 'Quitar esta arma de la pestaña Combate' : 'Equipar esta arma en la pestaña Combate'}
                   >
-                    <i className={`ph-bold ${equippedNow ? 'ph-x-circle' : 'ph-sword'} text-[11px]`}></i>
-                    <span>{equippedNow ? 'Desequipar' : 'Equipar en Combate'}</span>
+                    <IconComp size={16} style={{ color: entry.color }} />
                   </button>
                 );
-              })()}
+              })}
+            </div>
+          </div>
+        )}
 
-              {/* Optional external slot action (e.g., Buy / Loot in future phases) */}
-              {typeof onSlotAction === 'function' && (
-                <button
-                  type="button"
-                  onClick={() => onSlotAction(selectedItem)}
-                  className="px-2 py-0.5 rounded bg-[#1a5c2a] hover:bg-[#237a38] text-white font-bold text-[10px] transition-colors"
-                >
-                  {slotActionLabel || 'Acción'}
-                </button>
-              )}
-
-              {/* Player: Use consumable */}
-              {isPlayerView && typeof isConsumable === 'function' && isConsumable(selectedItem.name) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const q = Number(selectedItem.quantity) || 1;
-                    if (q <= 1) {
-                      onRemoveItem?.(selectedItem.id);
-                      setSelectedId(null);
-                    } else {
-                      onUpdateItem?.(selectedItem.id, 'quantity', q - 1);
-                    }
-                  }}
-                  className="px-2 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#992424] text-white font-bold text-[10px] transition-colors"
-                >
-                  Usar uno
-                </button>
-              )}
-
-              {/* DM: For sale toggle (unified NPC/merchant inventory) */}
-              {canEdit && canToggleForSale && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateItem(selectedItem.id, 'forSale', !selectedItem.forSale)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
-                    selectedItem.forSale
-                      ? 'bg-[#1a5c2a]/70 text-[#dcfce7] border-[#4ade80]/60'
-                      : 'bg-[#2a1d13] text-[#a08060] border-[#8b6914]/35 hover:text-[#f3ead8]'
-                  }`}
-                  title={selectedItem.forSale ? 'A la venta en la tienda de este PNJ (clic para pasar a personal)' : 'Poner a la venta en la tienda de este PNJ'}
-                >
-                  <i className="ph-bold ph-storefront text-[10px]"></i>
-                  <span>{selectedItem.forSale ? 'En venta' : 'Vender'}</span>
-                </button>
-              )}
-
-              {/* DM: Show in combat toggle */}
-              {canEdit && typeof isQuickCombatItem === 'function' && (
+        {/* Quantity + Value + Weight stats strip */}
+        <div className="grid grid-cols-3 gap-1.5 text-[10px] bg-[#0f0906]/80 border border-[#8b6914]/30 rounded-lg p-1.5">
+          <div className="flex flex-col items-center gap-0.5">
+            <span className="text-[8.5px] uppercase font-bold text-[#a08060]">Cant.</span>
+            {editableNow ? (
+              <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() =>
-                    onUpdateItem(selectedItem.id, 'showInCombat', !isQuickCombatItem(selectedItem))
+                    onUpdateItem(item.id, 'quantity', Math.max(1, (Number(item.quantity) || 1) - 1))
                   }
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
-                    isQuickCombatItem(selectedItem)
-                      ? 'bg-[#7a3c10]/60 text-[#fde68a] border-[#f59e0b]/60'
-                      : 'bg-[#2a1d13] text-[#a08060] border-[#8b6914]/35 hover:text-[#f3ead8]'
-                  }`}
-                  title="Mostrar en acceso rápido de Combate"
+                  className="w-4 h-4 rounded bg-[#3a1a1a] hover:bg-[#5a2424] text-[#fca5a5] font-bold leading-none flex items-center justify-center"
                 >
-                  <i className="ph-bold ph-crosshair text-[10px]"></i>
-                  <span>Combate</span>
+                  −
                 </button>
-              )}
+                <input
+                  type="number"
+                  min="1"
+                  value={item.quantity ?? 1}
+                  onChange={(e) =>
+                    onUpdateItem(item.id, 'quantity', Math.max(1, parseInt(e.target.value, 10) || 1))
+                  }
+                  className="w-7 text-center bg-[#18100a] border border-[#8b6914]/45 rounded text-[10px] font-mono text-[#f3ead8] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateItem(item.id, 'quantity', (Number(item.quantity) || 1) + 1)
+                  }
+                  className="w-4 h-4 rounded bg-[#163a20] hover:bg-[#1f552e] text-[#86efac] font-bold leading-none flex items-center justify-center"
+                >
+                  +
+                </button>
+              </div>
+            ) : (
+              <span className="font-mono font-bold text-[#f5d07a]">×{item.quantity ?? item.qty ?? 1}</span>
+            )}
+          </div>
 
-              {/* Remove / Discard */}
-              {typeof onRemoveItem === 'function' && !readOnly && (
-                isPlayerView ? (
-                  discardConfirmId === selectedItem.id ? (
+          <div className="flex flex-col items-center gap-0.5 border-x border-[#8b6914]/25">
+            <span className="text-[8.5px] uppercase font-bold text-[#c9a227]">Valor</span>
+            {editableNow ? (
+              <div className="flex items-center gap-0.5">
+                <input
+                  type="number"
+                  min="0"
+                  value={item.value ?? 0}
+                  onChange={(e) =>
+                    onUpdateItem(item.id, 'value', Math.max(0, parseInt(e.target.value, 10) || 0))
+                  }
+                  className="w-10 text-center bg-[#18100a] border border-[#8b6914]/45 rounded text-[10px] font-mono text-[#fde68a] focus:outline-none"
+                />
+                <span className="text-[8.5px] text-[#a08060]">po</span>
+              </div>
+            ) : (
+              <span className="font-mono font-bold text-[#fde68a]">
+                {item.price || `${item.value ?? 0} po`}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col items-center gap-0.5">
+            <span className="text-[8.5px] uppercase font-bold text-[#b89b72]">Peso</span>
+            {editableNow ? (
+              <div className="flex items-center gap-0.5">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={item.weight ?? 0}
+                  onChange={(e) =>
+                    onUpdateItem(item.id, 'weight', Math.max(0, parseFloat(e.target.value) || 0))
+                  }
+                  className="w-10 text-center bg-[#18100a] border border-[#8b6914]/45 rounded text-[10px] font-mono text-[#e8d4a8] focus:outline-none"
+                />
+                <span className="text-[8.5px] text-[#a08060]">lb</span>
+              </div>
+            ) : (
+              <span className="font-mono font-semibold text-[#e8d4a8]">{item.weight ?? 0} lb</span>
+            )}
+          </div>
+        </div>
+
+        {/* Description */}
+        {editableNow ? (
+          <textarea
+            value={item.description || ''}
+            onChange={(e) => onUpdateItem(item.id, 'description', e.target.value)}
+            placeholder="Descripción, propiedades o notas del objeto..."
+            className="w-full flex-1 min-h-[64px] bg-[#0f0906] border border-[#8b6914]/35 focus:border-[#f5d07a] rounded-lg px-2 py-1.5 text-[10.5px] text-[#f3ead8] placeholder-[#8a6d50] focus:outline-none resize-none custom-scrollbar"
+          />
+        ) : (
+          <p className="text-[10.5px] text-[#d6c7b2] bg-[#0f0906]/75 border border-[#8b6914]/25 rounded-lg px-2.5 py-2 flex-1 min-h-[54px] max-h-32 overflow-y-auto custom-scrollbar whitespace-pre-wrap leading-relaxed">
+            {item.description || item.content || (
+              <span className="italic text-[#8a6d50]">Sin descripción</span>
+            )}
+          </p>
+        )}
+
+        {/* Action buttons */}
+        {!hoverOnly && (
+          <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8b6914]/25">
+            <div className="flex items-center gap-1.5 flex-wrap">
+            {!readOnly && typeof onTransferItem === 'function' && transferTargets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (giveOpenId === item.id) {
+                    setGiveOpenId(null);
+                  } else {
+                    setGiveOpenId(item.id);
+                    setGiveTargetId(transferTargets[0]?.id || '');
+                    setGiveQty(1);
+                  }
+                }}
+                className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
+                  giveOpenId === item.id
+                    ? 'bg-[#0284c7] text-white border-[#7dd3fc]'
+                    : 'bg-[#0c4a6e]/65 hover:bg-[#0369a1] text-[#e0f2fe] border-[#38bdf8]/55'
+                }`}
+                title="Traspasar este objeto a otro personaje jugador"
+              >
+                <i className="ph-bold ph-gift text-[11px]"></i>
+                <span>Dar</span>
+              </button>
+            )}
+
+            {!readOnly && typeof onToggleEquipWeapon === 'function' && isEquipableWeapon(item) && (() => {
+              const equippedNow = typeof isWeaponEquipped === 'function' && isWeaponEquipped(item);
+              return (
+                <button
+                  type="button"
+                  onClick={() => onToggleEquipWeapon(item)}
+                  className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
+                    equippedNow
+                      ? 'bg-[#7a1c1c]/80 hover:bg-[#992424] text-[#fecaca] border-[#ef4444]/60'
+                      : 'bg-[#1a5c2a] hover:bg-[#237a38] text-white border-[#4ade80]/60'
+                  }`}
+                  title={equippedNow ? 'Quitar esta arma de la pestaña Combate' : 'Equipar esta arma en la pestaña Combate'}
+                >
+                  <i className={`ph-bold ${equippedNow ? 'ph-x-circle' : 'ph-sword'} text-[11px]`}></i>
+                  <span>{equippedNow ? 'Desequipar' : 'Equipar'}</span>
+                </button>
+              );
+            })()}
+
+            {typeof onSlotAction === 'function' && (
+              <button
+                type="button"
+                onClick={() => onSlotAction(item)}
+                className="px-2 py-1 rounded bg-[#1a5c2a] hover:bg-[#237a38] text-white font-bold text-[10px] transition-colors"
+              >
+                {slotActionLabel || 'Acción'}
+              </button>
+            )}
+
+            {isPlayerView && typeof isConsumable === 'function' && isConsumable(item.name) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const q = Number(item.quantity) || 1;
+                  if (q <= 1) {
+                    onRemoveItem?.(item.id);
+                    setSelectedId(null);
+                  } else {
+                    onUpdateItem?.(item.id, 'quantity', q - 1);
+                  }
+                }}
+                className="px-2 py-1 rounded bg-[#7a1c1c] hover:bg-[#992424] text-white font-bold text-[10px] transition-colors"
+              >
+                Usar uno
+              </button>
+            )}
+
+            {editableNow && canToggleForSale && (
+              <button
+                type="button"
+                onClick={() => onUpdateItem(item.id, 'forSale', !item.forSale)}
+                className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
+                  item.forSale
+                    ? 'bg-[#1a5c2a]/70 text-[#dcfce7] border-[#4ade80]/60'
+                    : 'bg-[#2a1d13] text-[#a08060] border-[#8b6914]/35 hover:text-[#f3ead8]'
+                }`}
+              >
+                <i className="ph-bold ph-storefront text-[10px]"></i>
+                <span>{item.forSale ? 'En venta' : 'Vender'}</span>
+              </button>
+            )}
+
+            {editableNow && typeof isQuickCombatItem === 'function' && (
+              <button
+                type="button"
+                onClick={() => onUpdateItem(item.id, 'showInCombat', !isQuickCombatItem(item))}
+                className={`px-2 py-1 rounded text-[10px] font-bold border flex items-center gap-1 transition-colors ${
+                  isQuickCombatItem(item)
+                    ? 'bg-[#7a3c10]/60 text-[#fde68a] border-[#f59e0b]/60'
+                    : 'bg-[#2a1d13] text-[#a08060] border-[#8b6914]/35 hover:text-[#f3ead8]'
+                }`}
+                title="Mostrar en acceso rápido de Combate"
+              >
+                <i className="ph-bold ph-crosshair text-[10px]"></i>
+                <span>Combate</span>
+              </button>
+            )}
+
+            {typeof onRemoveItem === 'function' && !readOnly && (
+              <div className="ml-auto">
+                {isPlayerView ? (
+                  discardConfirmId === item.id ? (
                     <div className="flex items-center gap-1">
                       <span className="text-[9px] text-[#fca5a5] font-bold">¿Descartar?</span>
                       <button
                         type="button"
                         onClick={() => {
-                          onRemoveItem(selectedItem.id);
+                          onRemoveItem(item.id);
                           setDiscardConfirmId(null);
                           setSelectedId(null);
                         }}
@@ -609,9 +570,8 @@ export default function ItemSlotGrid({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setDiscardConfirmId(selectedItem.id)}
-                      className="px-1.5 py-0.5 rounded bg-[#3a1a1a]/80 hover:bg-[#5a2424] text-[#fca5a5] text-[10px] font-bold"
-                      title="Descartar objeto"
+                      onClick={() => setDiscardConfirmId(item.id)}
+                      className="px-2 py-1 rounded bg-[#3a1a1a]/80 hover:bg-[#5a2424] text-[#fca5a5] text-[10px] font-bold"
                     >
                       Descartar
                     </button>
@@ -620,36 +580,304 @@ export default function ItemSlotGrid({
                   <button
                     type="button"
                     onClick={() => {
-                      onRemoveItem(selectedItem.id);
+                      onRemoveItem(item.id);
                       setSelectedId(null);
                     }}
-                    className="px-1.5 py-0.5 rounded bg-[#3a1a1a]/80 hover:bg-[#5a2424] text-[#fca5a5] text-[10px] font-bold"
+                    className="px-2 py-1 rounded bg-[#3a1a1a]/80 hover:bg-[#5a2424] text-[#fca5a5] text-[10px] font-bold"
                     title="Eliminar objeto"
                   >
                     <i className="ph-bold ph-trash"></i>
                   </button>
-                )
-              )}
+                )}
+              </div>
+            )}
             </div>
-          </div>
 
-          {/* Description */}
-          {canEdit ? (
-            <textarea
-              value={selectedItem.description || ''}
-              onChange={(e) => onUpdateItem(selectedItem.id, 'description', e.target.value)}
-              placeholder="Descripción, propiedades o notas del objeto..."
-              className="w-full h-16 bg-[#120c08] border border-[#8b6914]/35 focus:border-[#f5d07a] rounded-lg px-2 py-1 text-[10px] text-[#f3ead8] placeholder-[#8a6d50] focus:outline-none resize-none custom-scrollbar"
+            {/* Inline Transfer-to-PJ Panel */}
+            {giveOpenId === item.id && transferTargets.length > 0 && typeof onTransferItem === 'function' && (() => {
+              const maxQty = Math.max(1, Number(item.quantity ?? item.qty ?? 1) || 1);
+              const safeQty = Math.max(1, Math.min(maxQty, Number(giveQty) || 1));
+              const chosenId = transferTargets.some(t => t.id === giveTargetId) ? giveTargetId : transferTargets[0].id;
+              return (
+                <div className="rounded-lg bg-[#0c1622] border border-[#38bdf8]/45 p-2 space-y-1.5">
+                  <div className="text-[9.5px] uppercase font-bold tracking-wider text-[#7dd3fc]">
+                    Entregar a PJ
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={chosenId}
+                      onChange={(e) => setGiveTargetId(e.target.value)}
+                      className="flex-1 min-w-0 bg-[#110b07] border border-[#38bdf8]/45 rounded px-1.5 py-1 text-[10.5px] font-bold text-[#e0f2fe] focus:outline-none"
+                    >
+                      {transferTargets.map(t => (
+                        <option key={t.id} value={t.id} className="bg-[#18110c] text-[#f3ead8]">
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    {maxQty > 1 && (
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <input
+                          type="number"
+                          min="1"
+                          max={maxQty}
+                          value={safeQty}
+                          onChange={(e) => setGiveQty(Math.max(1, Math.min(maxQty, parseInt(e.target.value, 10) || 1)))}
+                          title={`Cantidad (máx. ${maxQty})`}
+                          className="w-11 text-center bg-[#110b07] border border-[#38bdf8]/45 rounded py-1 text-[10.5px] font-mono font-bold text-[#f5d07a] focus:outline-none"
+                        />
+                        {safeQty < maxQty && (
+                          <button
+                            type="button"
+                            onClick={() => setGiveQty(maxQty)}
+                            className="px-1.5 py-1 rounded bg-[#1e293b] hover:bg-[#334155] text-[9.5px] font-bold text-[#bae6fd]"
+                          >
+                            Todo
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setGiveOpenId(null)}
+                      className="px-2 py-0.5 rounded bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#c9a96e] text-[10px] font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onTransferItem(item, chosenId, safeQty);
+                        setGiveOpenId(null);
+                        if (safeQty >= maxQty) setSelectedId(null);
+                      }}
+                      className="px-2.5 py-0.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-[10px] font-extrabold inline-flex items-center gap-1 shadow"
+                    >
+                      <i className="ph-bold ph-paper-plane-tilt text-[10px]"></i>
+                      <span>Entregar{maxQty > 1 ? ` (×${safeQty})` : ''}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
+        {hoverOnly && (
+          <div className="text-[9.5px] text-[#8a7052] italic text-center pt-0.5 border-t border-[#8b6914]/20">
+            Haz clic en la casilla para fijar y editar
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const gridColumn = (
+    <div className="flex-1 min-w-0 flex flex-col gap-2">
+      {/* BG3 Category Filter Strip + Search */}
+      <div className="flex items-center gap-1 flex-wrap">
+        {ITEM_FILTER_BUCKETS.map((b) => {
+          const count = bucketCounts[b.id] || 0;
+          if (b.id !== 'all' && count === 0) return null;
+          const active = activeBucket === b.id;
+          return (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => setActiveBucket(b.id)}
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-all flex items-center gap-1 ${
+                active
+                  ? 'bg-gradient-to-b from-[#3b2511] to-[#24160a] text-[#f5d07a] border-[#d4a84b]/80 shadow-sm'
+                  : 'bg-[#1b120b]/85 hover:bg-[#2a1c10] text-[#b89b72] hover:text-[#f2e0b6] border-[#8b6914]/35'
+              }`}
+            >
+              <span>{b.label}</span>
+              <span className={`text-[9px] font-mono ${active ? 'text-[#fde68a]' : 'text-[#8a7052]'}`}>
+                {count}
+              </span>
+            </button>
+          );
+        })}
+
+        {items.length >= 4 && (
+          <div className="relative ml-auto min-w-[110px] flex-1 max-w-[175px]">
+            <i className="ph-bold ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-[#c9a227]/80"></i>
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filtrar mochila..."
+              className="w-full pl-6 pr-2 py-0.5 rounded-md bg-[#120b07] border border-[#8b6914]/45 text-[10px] text-[#f3ead8] placeholder-[#8a6d50] focus:outline-none focus:border-[#d4a84b]"
             />
-          ) : (
-            <p className="text-[10px] text-[#d6c7b2] bg-[#120c08]/70 border border-[#8b6914]/25 rounded-lg px-2 py-1.5 max-h-24 overflow-y-auto custom-scrollbar whitespace-pre-wrap">
-              {selectedItem.description || selectedItem.content || (
-                <span className="italic text-[#8a6d50]">Sin descripción</span>
+          </div>
+        )}
+      </div>
+
+      {/* Dense Carved BG3 Slot Matrix (8×4 = 32 compact slots) */}
+      <div
+        className={`rounded-xl p-2 bg-gradient-to-b from-[#110b07] to-[#0b0704] border border-[#8b6914]/50 shadow-[inset_0_3px_14px_rgba(0,0,0,0.85)] grid gap-1.5 ${
+          narrow ? 'grid-cols-5' : 'grid-cols-6 sm:grid-cols-8'
+        }`}
+      >
+        {filteredItems.map((item) => {
+          const rarity = getItemRarityStyle(item);
+          const isSelected = selectedItem?.id === item.id;
+          const isHovered = hoveredId === item.id;
+          const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
+          const priceLabel = showPrice ? formatPriceBadge(item) : '';
+          const inCombat = typeof isQuickCombatItem === 'function' && isQuickCombatItem(item);
+          const equipped = typeof isWeaponEquipped === 'function' && isWeaponEquipped(item);
+          const name = item.name || item.title || 'Sin nombre';
+          const hasArt = Boolean(item.cardImage || item.imageUrl);
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onMouseEnter={() => setHoveredId(item.id)}
+              onMouseLeave={() => setHoveredId(prev => (prev === item.id ? null : prev))}
+              onClick={() => {
+                setSelectedId(isSelected ? null : item.id);
+                setIconPickerOpen(false);
+                setDiscardConfirmId(null);
+                setGiveOpenId(null);
+              }}
+              title={`${name}${qty > 1 ? ` (×${qty})` : ''}${rarity.key !== 'common' ? ` · ${rarity.label}` : ''}`}
+              className={`group relative aspect-square rounded-[7px] flex items-center justify-center p-1 transition-all select-none overflow-hidden ${
+                isSelected
+                  ? 'ring-2 ring-[#f5d07a] scale-[1.05] z-10'
+                  : isHovered
+                    ? 'scale-[1.04] brightness-110 z-[5]'
+                    : 'hover:brightness-110'
+              }`}
+              style={{
+                background: rarity.bg,
+                border: `1px solid ${isSelected ? '#f5d07a' : rarity.border}`,
+                boxShadow: isSelected
+                  ? '0 0 14px rgba(245,208,122,0.5), inset 0 1px 0 rgba(255,255,255,0.18)'
+                  : `${rarity.glow || 'inset 0 2px 6px rgba(0,0,0,0.65)'}`,
+              }}
+            >
+              {/* Subtle Expedition 33 top-left gold corner tick */}
+              <span
+                className="absolute top-0 left-0 w-2 h-2 border-t border-l pointer-events-none opacity-65"
+                style={{ borderColor: isSelected ? '#fef08a' : rarity.border }}
+              />
+
+              {/* Crisp Compact RPG Icon or Art */}
+              <ItemRpgIcon
+                item={item}
+                size={hasArt ? 46 : 24}
+                showRarityTint={rarity.key !== 'common'}
+                className={hasArt ? 'w-full h-full object-cover rounded-[5px]' : 'transition-transform group-hover:scale-110 drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]'}
+              />
+
+              {/* Subtle bottom rarity bar */}
+              <span
+                className="absolute inset-x-0 bottom-0 h-[2px] pointer-events-none"
+                style={{ backgroundColor: isSelected ? '#f5d07a' : rarity.border }}
+              />
+
+              {/* Compact quantity badge bottom-right */}
+              {qty > 1 && (
+                <span className="absolute bottom-0.5 right-0.5 px-1 py-px rounded-[3px] bg-black/85 border border-[#c9a227]/45 text-[8.5px] font-mono font-black text-[#f5d07a] leading-none shadow">
+                  {qty}
+                </span>
               )}
-            </p>
-          )}
+
+              {/* Equipped sword indicator top-left */}
+              {equipped && (
+                <span
+                  className="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-[3px] bg-[#14532d]/95 border border-[#4ade80]/80 text-[#dcfce7] flex items-center justify-center shadow"
+                  title="Equipada en Combate"
+                >
+                  <i className="ph-bold ph-sword text-[8px]"></i>
+                </span>
+              )}
+
+              {/* Combat quick-access indicator */}
+              {inCombat && !equipped && (
+                <span
+                  className="absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-[3px] bg-[#7a3c10]/90 border border-[#f5d07a]/55 flex items-center justify-center text-[7.5px] text-[#fde68a]"
+                  title="Visible en Combate"
+                >
+                  <i className="ph-bold ph-crosshair"></i>
+                </span>
+              )}
+
+              {/* Price badge (shops) */}
+              {priceLabel && !equipped && (
+                <span className="absolute top-0.5 right-0.5 px-1 py-px rounded bg-[#2a1b08]/90 border border-[#d4af37]/50 text-[7.5px] font-mono font-bold text-[#fde68a] leading-none">
+                  {priceLabel}
+                </span>
+              )}
+
+              {/* For sale badge */}
+              {item.forSale && !priceLabel && (
+                <span
+                  className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-[#1a5c2a]/90 border border-[#86efac]/50 flex items-center justify-center text-[7.5px] text-[#dcfce7]"
+                  title="En venta"
+                >
+                  <i className="ph-bold ph-coins"></i>
+                </span>
+              )}
+            </button>
+          );
+        })}
+
+        {/* Recessed Empty BG3 Sockets */}
+        {Array.from({ length: emptyFillerCount }).map((_, idx) => (
+          <div
+            key={`empty-${idx}`}
+            style={{ boxShadow: 'inset 0 2px 7px rgba(0,0,0,0.85)' }}
+            className="relative aspect-square rounded-[7px] border border-[#8b6914]/18 bg-[#0a0705]/90 flex items-center justify-center pointer-events-none"
+          >
+            <span className="absolute top-0.5 left-0.5 w-1.5 h-1.5 border-t border-l border-[#8b6914]/20" />
+            <span className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 border-b border-r border-[#8b6914]/20" />
+            {filteredItems.length === 0 && idx === 0 && (
+              <span className="text-[7.5px] text-[#8b6914]/45 text-center px-0.5 leading-tight">
+                {emptyLabel}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* BG3 Carry Weight Bar */}
+      {maxWeightLb != null && maxWeightLb > 0 && (
+        <div className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-[#120b07] border border-[#8b6914]/35">
+          <i className="ph-bold ph-barbell text-xs text-[#c9a96e]"></i>
+          <div className="flex-1 h-1.5 rounded-full bg-black/80 border border-[#8b6914]/30 overflow-hidden">
+            <div
+              className="h-full transition-all duration-300"
+              style={{ width: `${weightPct}%`, backgroundColor: weightBarColor }}
+            />
+          </div>
+          <span className="text-[10px] font-mono font-bold text-[#d8c39e] flex-shrink-0">
+            {totalWeightLb.toFixed(totalWeightLb % 1 === 0 ? 0 : 1)} / {maxWeightLb} lb
+          </span>
         </div>
       )}
+    </div>
+  );
+
+  if (splitLayout) {
+    return (
+      <div className="flex flex-col md:flex-row gap-3 items-stretch">
+        {gridColumn}
+        <div className="w-full md:w-[270px] flex-shrink-0">
+          {renderInspector(inspectedItem, isHoverPreviewOnly)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {gridColumn}
+      {selectedItem && renderInspector(selectedItem, false)}
     </div>
   );
 }

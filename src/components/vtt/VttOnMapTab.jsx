@@ -69,6 +69,9 @@ export default function VttOnMapTab({
       if (placements[c.id]?.hidden) counts.hidden += 1;
       if (c.type === 'player') {
         counts.players += 1;
+        if (c.factionId && factionMap.has(c.factionId)) {
+          counts.byFaction.set(c.factionId, (counts.byFaction.get(c.factionId) || 0) + 1);
+        }
       } else if (c.factionId && factionMap.has(c.factionId)) {
         counts.byFaction.set(c.factionId, (counts.byFaction.get(c.factionId) || 0) + 1);
       } else {
@@ -97,7 +100,7 @@ export default function VttOnMapTab({
       if (effectiveFilter === 'players') return c.type === 'player';
       if (effectiveFilter === 'hidden') return Boolean(placements[c.id]?.hidden);
       if (effectiveFilter === 'unassigned') return c.type !== 'player' && (!c.factionId || !factionMap.has(c.factionId));
-      if (effectiveFilter !== 'all') return c.type !== 'player' && c.factionId === effectiveFilter;
+      if (effectiveFilter !== 'all') return c.factionId === effectiveFilter;
       return true;
     });
   }, [placedCreatures, placements, search, effectiveFilter, factionMap]);
@@ -122,18 +125,20 @@ export default function VttOnMapTab({
   // Grouped by Faction
   const factionGroups = useMemo(() => {
     const groups = [];
-    const players = filteredCreatures.filter(c => c.type === 'player');
-    if (players.length > 0) {
+    const playersNoFaction = filteredCreatures.filter(
+      c => c.type === 'player' && (!c.factionId || !factionMap.has(c.factionId))
+    );
+    if (playersNoFaction.length > 0) {
       groups.push({
         key: 'players',
         label: 'Grupo (PJ)',
         color: '#38bdf8',
         icon: 'ph-shield-star',
-        items: players,
+        items: playersNoFaction,
       });
     }
     (factions || []).forEach(f => {
-      const members = filteredCreatures.filter(c => c.type !== 'player' && c.factionId === f.id);
+      const members = filteredCreatures.filter(c => c.factionId === f.id);
       if (members.length > 0) {
         groups.push({
           key: `fac_${f.id}`,

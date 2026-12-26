@@ -920,7 +920,18 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
   const toggleImmunity      = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.immunities     || []; return { ...c, immunities:      a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
   const toggleVulnerability = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.vulnerabilities|| []; return { ...c, vulnerabilities: a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
   const toggleArmorProf       = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.armorProf  || []; return { ...c, armorProf:  a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
-  const toggleWeaponProf      = (id, v) => setCreatures(prev => prev.map(c => { if (c.id !== id) return c; const a = c.weaponProf || []; return { ...c, weaponProf: a.includes(v) ? a.filter(x => x !== v) : [...a, v] }; }));
+  const toggleWeaponProf      = (id, v) => setCreatures(prev => prev.map(c => {
+    if (c.id !== id) return c;
+    const a = c.weaponProf || [];
+    const nextProf = a.includes(v) ? a.filter(x => x !== v) : [...a, v];
+    const syncedWeapons = (c.weapons || []).map(w => {
+      if (!w || w.isSpell) return w;
+      const copy = { ...w };
+      delete copy.hitProficient;
+      return copy;
+    });
+    return { ...c, weaponProf: nextProf, weapons: syncedWeapons };
+  }));
   const toggleSavingThrowProf = (id, stat) =>
     setCreatures(prev => prev.map(c => {
       if (c.id !== id) return c;

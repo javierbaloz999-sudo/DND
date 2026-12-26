@@ -1044,7 +1044,15 @@ export default function ExpandableDetails({
                                     <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#e8d4a8]/70 border border-[#8b6914]/30">
                                       <button
                                         type="button"
-                                        onClick={() => onUpdateWeapon(creature.id, idx, 'hit', '')}
+                                        onClick={() => {
+                                          const updated = (creature.weapons || []).map((w, i) => {
+                                            if (i !== idx) return w;
+                                            const copy = { ...w, hit: '' };
+                                            delete copy.hitProficient;
+                                            return copy;
+                                          });
+                                          onUpdate(creature.id, { weapons: updated });
+                                        }}
                                         className={`inline-flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[10px] font-bold transition-colors ${
                                           !calc.hasManualHit
                                             ? 'bg-[#1a3a6b] text-[#f2e0b6] shadow-sm'

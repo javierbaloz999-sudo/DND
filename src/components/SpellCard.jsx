@@ -85,6 +85,20 @@ export default function SpellCard({
           detail: { creatureId: creature.id, spellName: spellData.name || spellName },
         }));
       }
+      if (creature?.id) {
+        const ct = String(spellData.castingTime || spellData.casting_time || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        const ecoKind = /adicional|bonus|bono/.test(ct)
+          ? 'bonus'
+          : /reaccion|reaction/.test(ct)
+            ? 'reaction'
+            : 'action';
+        window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+          detail: { creatureId: creature.id, kind: ecoKind },
+        }));
+      }
     };
 
     // 1. Area of Effect spells → aim AoE template on VTT map (slot spent on confirm)
@@ -92,6 +106,7 @@ export default function SpellCard({
       const detail = {
         casterId: creature?.id || null,
         spellName: spellData.name || spellName,
+        spellLevel: activeCastLevel,
         areaKind: parsedArea.kind,
         sizeFt: parsedArea.sizeFt,
         areaLabel: action.area,
@@ -113,6 +128,7 @@ export default function SpellCard({
       casterId: creature?.id || null,
       casterName: creature?.name || '',
       spellName: spellData.name || spellName,
+      spellLevel: activeCastLevel,
       mode: targeting.mode,
       maxTargets: targeting.maxTargets,
       repeatable: targeting.repeatable,

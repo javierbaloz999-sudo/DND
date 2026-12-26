@@ -3,6 +3,7 @@ import TokenAvatar from '../TokenAvatar.jsx';
 import ItemSlotGrid from '../ItemSlotGrid.jsx';
 import { generateId } from '../../utils/index.jsx';
 import { formatCoinsSummary } from '../../hooks/usePartyTreasury.js';
+import { NPC_BACKPACK_PRESETS } from '../../data/npcBackpackPresets.js';
 import {
   getUnifiedCreatureItems,
   priceStringToGold,
@@ -26,13 +27,19 @@ export default function VttInventoryModal({
   creature,
   initialTab = 'bag', // 'bag' | 'purse'
   isPlayerView = false,
+  transferTargets = [],
+  onTransferItem = null,
   onUpdateCreature,
   onClose,
 }) {
   const isPlayer = creature?.type === 'player';
   const [tab, setTab] = useState(() => (isPlayer && initialTab === 'purse' ? 'purse' : 'bag'));
   const [addingItem, setAddingItem] = useState(false);
+  const [kitsOpen, setKitsOpen] = useState(false);
+  const [kitFilter, setKitFilter] = useState('all'); // 'all' | 'loot' | 'shop'
+  const [kitReplaceMode, setKitReplaceMode] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [transferToast, setTransferToast] = useState('');
   const [newName, setNewName] = useState('');
   const [newQty, setNewQty] = useState(1);
   const [newValue, setNewValue] = useState('');
@@ -97,6 +104,47 @@ export default function VttInventoryModal({
     setAddingItem(false);
   };
 
+  const handleApplyPresetKit = (preset) => {
+    if (!preset) return;
+    const markForSale = !isPlayer && Boolean(preset.defaultForSale);
+    const baseList = kitReplaceMode ? [] : [...unifiedItems];
+
+    for (const raw of preset.items) {
+      const qty = Math.max(1, Number(raw.quantity) || 1);
+      const matchIdx = baseList.findIndex(
+        x => (x.name || '').toLowerCase() === (raw.name || '').toLowerCase()
+          && (x.rarity || '') === (raw.rarity || '')
+          && Boolean(x.forSale) === markForSale
+      );
+      if (matchIdx >= 0) {
+        baseList[matchIdx] = {
+          ...baseList[matchIdx],
+          quantity: (Number(baseList[matchIdx].quantity) || 1) + qty,
+        };
+      } else {
+        baseList.push({
+          ...raw,
+          id: generateId(),
+          quantity: qty,
+          itemCategory: raw.category || 'Equipo',
+          rarity: raw.rarity || '',
+          ...(markForSale ? { forSale: true } : {}),
+        });
+      }
+    }
+
+    const patch = { items: baseList, merchantItems: [] };
+    if (markForSale && !creature.isMerchant) {
+      patch.isMerchant = true;
+    }
+    onUpdateCreature(creature.id, patch);
+    setKitsOpen(false);
+    setTransferToast(
+      `${kitReplaceMode ? 'Mochila reemplazada' : 'Kit añadido'}: ${preset.name} (${preset.items.length} tipos${markForSale ? ' · En venta' : ''})`
+    );
+    setTimeout(() => setTransferToast(''), 3000);
+  };
+
   const handleCoinChange = (coinKey, nextVal) => {
     const num = Math.max(0, parseInt(nextVal, 10) || 0);
     onUpdateCreature(creature.id, { [coinKey]: num });
@@ -116,7 +164,7 @@ export default function VttInventoryModal({
       className="fixed inset-0 z-[74] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] rounded-2xl bg-[#18110c] border-2 border-[#c9a227]/65 shadow-2xl flex flex-col overflow-hidden text-[#f3ead8]"
+        className="w-full max-w-4xl max-h-[88vh] rounded-2xl bg-[#18110c] border-2 border-[#c9a227]/65 shadow-2xl flex flex-col overflow-hidden text-[#f3ead8]"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -332,6 +380,19 @@ export default function VttInventoryModal({
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   <button
                     type="button"
+                    onClick={() => { setKitsOpen(v => !v); setAddingItem(false); }}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                      kitsOpen
+                        ? 'bg-[#d4a84b] border-[#f5d07a] text-[#1a0e05]'
+                        : 'bg-[#2a1a0e] hover:bg-[#3d2512] border-[#c9a227]/60 text-[#f5d07a]'
+                    }`}
+                    title="Cargar una mochila preestablecida (Guardia, Herrero, Alquimista, Herbolario, Arcanista...)"
+                  >
+                    <i className="ph-fill ph-package text-xs"></i>
+                    <span>Kits</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setCatalogOpen(true)}
                     className="px-2.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#4a2e16] border border-[#c9a227]/60 text-[#f5d07a] text-[11px] font-bold flex items-center gap-1 transition-colors"
                     title="Importar objetos desde el Catálogo Visual (PHB, Open5e o Packs)"
@@ -341,7 +402,7 @@ export default function VttInventoryModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAddingItem(v => !v)}
+                    onClick={() => { setAddingItem(v => !v); setKitsOpen(false); }}
                     className="px-2.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#237a38] text-white text-[11px] font-bold flex items-center gap-1 transition-colors"
                   >
                     <i className={`ph-bold ${addingItem ? 'ph-x' : 'ph-plus'} text-xs`}></i>
@@ -350,6 +411,101 @@ export default function VttInventoryModal({
                 </div>
                 )}
               </div>
+
+              {/* Preset NPC Backpack Kits Picker */}
+              {!isPlayerView && kitsOpen && (
+                <div className="rounded-xl p-3 bg-[#140d08] border border-[#d4a84b]/55 space-y-2.5 shadow-xl">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-cinzel font-bold text-xs text-[#f5d07a]">
+                        Mochilas Preestablecidas
+                      </span>
+                      <div className="inline-flex rounded-md bg-[#0d0805] border border-[#8b6914]/40 p-0.5 ml-1">
+                        {[
+                          { id: 'all', label: 'Todos' },
+                          { id: 'loot', label: 'PNJ / Botín' },
+                          { id: 'shop', label: 'Vendedores' },
+                        ].map(f => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setKitFilter(f.id)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                              kitFilter === f.id
+                                ? 'bg-[#d4a84b] text-[#1a0e05]'
+                                : 'text-[#c9a96e] hover:text-white'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex rounded-md bg-[#0d0805] border border-[#8b6914]/40 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setKitReplaceMode(false)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${!kitReplaceMode ? 'bg-[#1a5c2a] text-white' : 'text-[#c9a96e]'}`}
+                        >
+                          Añadir
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setKitReplaceMode(true)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${kitReplaceMode ? 'bg-[#7a1c1c] text-white' : 'text-[#c9a96e]'}`}
+                        >
+                          Reemplazar
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setKitsOpen(false)}
+                        className="text-[#a08060] hover:text-white text-xs px-1"
+                        title="Cerrar kits"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[250px] overflow-y-auto custom-scrollbar pr-0.5">
+                    {NPC_BACKPACK_PRESETS.filter(p => kitFilter === 'all' || p.kind === kitFilter).map(preset => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleApplyPresetKit(preset)}
+                        className="group text-left rounded-xl p-2.5 bg-gradient-to-b from-[#1e140c] to-[#120b07] hover:from-[#2c1c0f] hover:to-[#1a1008] border border-[#8b6914]/40 hover:border-[#f5d07a]/80 transition-all flex flex-col gap-1.5 shadow"
+                      >
+                        <div className="flex items-center gap-2">
+                          <div
+                            className="w-8 h-8 rounded-lg bg-[#0e0906] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0"
+                          >
+                            <i className={`ph-bold ${preset.icon} text-base`} style={{ color: preset.color }}></i>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-cinzel font-bold text-[11.5px] text-[#f5d07a] truncate group-hover:text-white">
+                              {preset.name}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[9.5px] text-[#c9a96e]">
+                              <span>{preset.items.length} objetos</span>
+                              {preset.kind === 'shop' && !isPlayer && (
+                                <span className="px-1.5 py-px rounded-full bg-[#1a5c2a]/50 border border-[#4ade80]/40 text-[#86efac] font-bold text-[8.5px]">
+                                  Tienda
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <p className="text-[10px] text-[#b89b72] line-clamp-2 leading-snug">
+                          {preset.summary}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {!isPlayerView && addingItem && (
                 <form
@@ -410,9 +566,18 @@ export default function VttInventoryModal({
                 </form>
               )}
 
-              {/* BG3 Slot Grid */}
+              {transferToast && (
+                <div className="px-3 py-1.5 rounded-lg bg-[#0c4a6e]/70 border border-[#38bdf8]/55 text-[#e0f2fe] text-xs font-bold flex items-center gap-2">
+                  <i className="ph-bold ph-gift text-[#7dd3fc]"></i>
+                  <span>{transferToast}</span>
+                </div>
+              )}
+
+              {/* BG3 Slot Grid (8×4 dense carved sockets + side Inspector + Carry Weight) */}
               <ItemSlotGrid
                 items={unifiedItems}
+                splitLayout={true}
+                maxWeightLb={isPlayer ? Math.max(15, (parseInt(creature.stats?.str, 10) || 10) * 15) : null}
                 isPlayerView={isPlayerView}
                 showPrice={!isPlayer && Boolean(creature.isMerchant)}
                 canToggleForSale={!isPlayerView && !isPlayer}
@@ -423,6 +588,13 @@ export default function VttInventoryModal({
                   const patch = buildToggleWeaponEquipPatch(creature, item);
                   if (patch) onUpdateCreature(creature.id, patch);
                 }}
+                transferTargets={!isPlayerView ? transferTargets : []}
+                onTransferItem={!isPlayerView && onTransferItem ? ((item, toId, qty) => {
+                  onTransferItem(creature.id, toId, item, qty);
+                  const dest = transferTargets.find(t => t.id === toId);
+                  setTransferToast(`Entregado: ${item.name}${qty > 1 ? ` ×${qty}` : ''} → ${dest?.name || 'PJ'}`);
+                  setTimeout(() => setTransferToast(''), 2600);
+                }) : null}
                 onUpdateItem={handleUpdateItem}
                 onRemoveItem={handleRemoveItem}
               />

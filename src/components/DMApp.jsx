@@ -746,6 +746,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             initialConfig={aoeModalState.initialConfig || null}
             onApplyHpChange={handleApplyHpChange}
             onToggleBossStat={combat.toggleBossStat}
+            onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
             onSendLogEntry={handleSendLogEntry}
             onClose={() => setAoeModalState(null)}
           />
@@ -1211,6 +1212,51 @@ export default function DMApp({ isDark, onToggleTheme }) {
             creature={invCreature}
             initialTab={vttInventoryState.tab}
             isPlayerView={Boolean(vttInventoryState.isPlayerView)}
+            transferTargets={players.filter(p => p.id !== invCreature.id)}
+            onTransferItem={(fromId, toId, item, qty = 1) => {
+              const fromC = combat.creatures.find(c => c.id === fromId);
+              const toC = combat.creatures.find(c => c.id === toId);
+              if (!fromC || !toC || !item) return;
+              const giveQty = Math.max(1, Number(qty) || 1);
+              const fromItems = getUnifiedCreatureItems(fromC);
+              const nextFromItems = [];
+              for (const it of fromItems) {
+                if (it.id === item.id) {
+                  const curQ = Math.max(1, Number(it.quantity ?? it.qty ?? 1) || 1);
+                  if (curQ > giveQty) {
+                    nextFromItems.push({ ...it, quantity: curQ - giveQty });
+                  }
+                } else {
+                  nextFromItems.push(it);
+                }
+              }
+              handleCreatureUpdate(fromId, { items: nextFromItems, merchantItems: [] });
+
+              const toItems = getUnifiedCreatureItems(toC);
+              const matchIdx = toItems.findIndex(
+                x => (x.name || '').toLowerCase() === (item.name || '').toLowerCase()
+                  && (x.rarity || '') === (item.rarity || '')
+              );
+              let nextToItems;
+              if (matchIdx >= 0) {
+                nextToItems = toItems.map((x, idx) =>
+                  idx === matchIdx
+                    ? { ...x, quantity: (Number(x.quantity ?? x.qty ?? 1) || 1) + giveQty }
+                    : x
+                );
+              } else {
+                const { forSale: _omit, ...cleanItem } = item;
+                nextToItems = [
+                  ...toItems,
+                  {
+                    ...cleanItem,
+                    id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    quantity: giveQty,
+                  },
+                ];
+              }
+              handleCreatureUpdate(toId, { items: nextToItems, merchantItems: [] });
+            }}
             onUpdateCreature={handleCreatureUpdate}
             onClose={() => setVttInventoryState(null)}
           />

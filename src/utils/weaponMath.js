@@ -175,12 +175,14 @@ export function inferWeaponProficient(weapon, creature, fallbackProficiency = 'm
   if (typeof weapon?.hitProficient === 'boolean') return weapon.hitProficient;
   const profs = Array.isArray(creature?.weaponProf) ? creature.weaponProf : [];
   if (profs.length === 0) return creature?.type !== 'player';
+  const normProfs = profs.map(normalize);
+  const hasProf = (needle) => normProfs.some(p => p.includes(needle));
   const name = normalize(weapon?.name);
-  if (CROSSBOW_RE.test(name) && profs.includes('Ballestas')) return true;
-  if (FIREARM_RE.test(name) && profs.includes('Armas de fuego')) return true;
-  const req = weapon?.proficiency || fallbackProficiency || 'martial';
-  if (req === 'simple') return profs.includes('Armas simples');
-  return profs.includes('Armas marciales');
+  if (CROSSBOW_RE.test(name) && hasProf('ballesta')) return true;
+  if (FIREARM_RE.test(name) && hasProf('fuego')) return true;
+  const req = normalize(weapon?.proficiency || fallbackProficiency || 'martial');
+  if (req === 'simple' || req.includes('simple')) return hasProf('simple');
+  return hasProf('marcial') || hasProf('martial');
 }
 
 export function formatSigned(n) {

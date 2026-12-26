@@ -263,3 +263,243 @@ export function getAvailableOnHitRiders(attacker, target, weapon) {
 
   return riders;
 }
+
+const ABSORB_ELEMENT_TYPES = new Set(['acido', 'frio', 'fuego', 'relampago', 'trueno']);
+
+export function isAbsorbableElement(damageType) {
+  if (!damageType) return false;
+  const norm = String(damageType).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  return ABSORB_ELEMENT_TYPES.has(norm);
+}
+
+export function findLowestSpellSlot(creature, minLevel = 1) {
+  if (!creature?.classResources) return null;
+  for (let lv = minLevel; lv <= 9; lv++) {
+    const k = `slot${lv}`;
+    const r = creature.classResources[k];
+    if (r && r.max > 0 && r.current > 0) {
+      return { key: k, slotLevel: lv, current: r.current, max: r.max, label: `Nv.${lv}` };
+    }
+  }
+  const pact = creature.classResources.pactSlots;
+  if (pact && pact.max > 0 && pact.current > 0) {
+    const charLv = Number(creature.characterLevel) || 1;
+    const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+    if (pactLv >= minLevel) {
+      return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max, label: `Pacto Nv.${pactLv}` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks which defensive BG3-style reactions a target creature can use against an incoming hit:
+ *  - Shield (+5 AC, turns hit into miss when total < AC + 5)
+ *  - Uncanny Dodge (Rogue Lv.5+, halves attack damage)
+ *  - Absorb Elements (halves Acid/Cold/Fire/Lightning/Thunder damage)
+ */
+export function getTargetDefensiveReactions(target, { hasReaction = true, attackTotal = null, targetAc = 10, isCrit = false, damageType = '' } = {}) {
+  if (!target || !hasReaction) return [];
+  const list = [];
+  const spells = Array.isArray(target.spells) ? target.spells.map(s => String(s).trim()) : [];
+  const cls = String(target.characterClass || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const level = Math.max(1, Number(target.characterLevel) || 1);
+
+  // 1. Shield (+5 AC) — only useful if not a Nat 20 crit and AC + 5 actually blocks the hit
+  const hasShieldSpell = spells.some(s => /^escudo$|^shield$/i.test(s));
+  if (hasShieldSpell && !isCrit && attackTotal != null && attackTotal < targetAc + 5) {
+    const slot = findLowestSpellSlot(target, 1);
+    if (slot) {
+      list.push({
+        id: 'shield',
+        name: 'Escudo (+5 CA)',
+        desc: `Sube CA a ${targetAc + 5} y evita el golpe`,
+        slot,
+        icon: 'ph-shield',
+        color: '#38bdf8',
+      });
+    }
+  }
+
+  // 2. Uncanny Dodge (Rogue Lv.5+)
+  if ((cls.includes('picaro') || cls.includes('rogue')) && level >= 5) {
+    list.push({
+      id: 'uncanny_dodge',
+      name: 'Esquiva Asombrosa',
+      desc: 'Reduce el daño del ataque a la mitad (½)',
+      slot: null,
+      icon: 'ph-wind',
+      color: '#c084fc',
+    });
+  }
+
+  // 3. Absorb Elements (Acid, Cold, Fire, Lightning, Thunder)
+  const hasAbsorb = spells.some(s => /absorber elementos|absorb elements/i.test(s));
+  if (hasAbsorb && isAbsorbableElement(damageType)) {
+    const slot = findLowestSpellSlot(target, 1);
+    if (slot) {
+      list.push({
+        id: 'absorb_elements',
+        name: 'Absorber Elementos',
+        desc: `Resistencia a ${damageType} (½ daño)`,
+        slot,
+        icon: 'ph-sparkle',
+        color: '#4ade80',
+      });
+    }
+  }
+
+  return list;
+}
+
+/**
+ * Evaluates D&D 5e Advantage / Disadvantage / Auto-Crit from attacker & target conditions.
+ * Returns { rollMode: 'normal'|'advantage'|'disadvantage', autoCrit: boolean, advReasons: string[], disadvReasons: string[] }
+ */
+export function computeAttackAdvantageFromConditions(
+  attacker,
+  target,
+  { isRanged = false, distFt = 5, longRangeDisadvantage = false, hostileWithin5ft = false } = {}
+) {
+  const advReasons = [];
+  const disadvReasons = [];
+  let autoCrit = false;
+
+  const normConds = (c) =>
+    (Array.isArray(c?.conditions) ? c.conditions : []).map(x =>
+      String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+    );
+  const aConds = normConds(attacker);
+  const tConds = normConds(target);
+
+  // Attacker conditions
+  if (aConds.some(k => k.includes('envenenado') || k.includes('poisoned'))) {
+    disadvReasons.push('Envenenado');
+  }
+  if (aConds.some(k => k.includes('cegado') || k.includes('blinded'))) {
+    disadvReasons.push('Cegado');
+  }
+  if (aConds.some(k => k.includes('asustado') || k.includes('frightened'))) {
+    disadvReasons.push('Asustado');
+  }
+  if (aConds.some(k => k.includes('derribado') || k.includes('prone'))) {
+    disadvReasons.push('Derribado');
+  }
+  if (aConds.some(k => k.includes('inmovilizado') || k.includes('apresado') || k.includes('restrained'))) {
+    disadvReasons.push('Inmovilizado');
+  }
+  if (aConds.some(k => k.includes('invisible'))) {
+    advReasons.push('Atacante invisible');
+  }
+
+  // Target conditions
+  if (tConds.some(k => k.includes('cegado') || k.includes('blinded'))) {
+    advReasons.push('Objetivo cegado');
+  }
+  if (tConds.some(k => k.includes('inmovilizado') || k.includes('restrained'))) {
+    advReasons.push('Objetivo inmovilizado');
+  }
+  if (tConds.some(k => k.includes('aturdido') || k.includes('stunned'))) {
+    advReasons.push('Objetivo aturdido');
+  }
+  if (tConds.some(k => k.includes('paralizado') || k.includes('paralyzed'))) {
+    advReasons.push('Objetivo paralizado');
+    if (distFt <= 5.5) autoCrit = true;
+  }
+  if (tConds.some(k => k.includes('inconsciente') || k.includes('unconscious'))) {
+    advReasons.push('Objetivo inconsciente');
+    if (distFt <= 5.5) autoCrit = true;
+  }
+  if (tConds.some(k => k.includes('derribado') || k.includes('prone'))) {
+    if (!isRanged && distFt <= 5.5) {
+      advReasons.push('Derribado (cuerpo a cuerpo)');
+    } else if (distFt > 5.5) {
+      disadvReasons.push('Derribado (a distancia)');
+    }
+  }
+  if (tConds.some(k => k.includes('invisible'))) {
+    disadvReasons.push('Objetivo invisible');
+  }
+
+  // Range / melee threat
+  if (longRangeDisadvantage) {
+    disadvReasons.push('Alcance largo');
+  }
+  if (isRanged && hostileWithin5ft) {
+    disadvReasons.push('Enemigo cuerpo a cuerpo');
+  }
+
+  // 5e cancellation rule: any Adv + any Disadv = normal
+  let rollMode = 'normal';
+  if (advReasons.length > 0 && disadvReasons.length === 0) rollMode = 'advantage';
+  else if (disadvReasons.length > 0 && advReasons.length === 0) rollMode = 'disadvantage';
+
+  return { rollMode, autoCrit, advReasons, disadvReasons };
+}
+
+/**
+ * Exact D&D 5e d20 hit probability percentage (Natural 1 always misses, Natural 20 always hits).
+ */
+export function computeHitProbabilityPct(attackBonus, targetAc, rollMode = 'normal') {
+  const bonus = Number(attackBonus) || 0;
+  const ac = Number(targetAc) || 10;
+  const need = Math.max(2, Math.min(20, ac - bonus));
+  const p = (21 - need) / 20;
+  if (rollMode === 'advantage') return Math.round((1 - (1 - p) * (1 - p)) * 100);
+  if (rollMode === 'disadvantage') return Math.round((p * p) * 100);
+  return Math.round(p * 100);
+}
+
+function segmentsIntersectSimple(a, b, c, d) {
+  const ccw = (p1, p2, p3) => (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+  return (ccw(a, c, d) !== ccw(b, c, d)) && (ccw(a, b, c) !== ccw(a, b, d));
+}
+
+function rayBlockedByWalls(p1, p2, walls) {
+  for (const w of walls) {
+    if (!w) continue;
+    // Open doors or climbable low obstacles do not block line of sight
+    if (w.kind === 'door' && w.open) continue;
+    if (w.kind === 'climb' || w.kind === 'low') continue;
+    const pts = Array.isArray(w.points) ? w.points : (w.x1 != null ? [{ x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }] : []);
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (segmentsIntersectSimple(p1, p2, pts[i], pts[i + 1])) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Estimates D&D 5e Line of Sight & Cover against VTT walls by casting 5 rays
+ * (center + 4 corners around the target token).
+ * Returns { cover: 'none'|'half'|'three_quarters'|'total', acBonus: 0|2|5, blocked: boolean, label: string }
+ */
+export function computeLineOfSightAndCover(fromPt, toPt, walls = [], sampleRadius = 0.011) {
+  if (!fromPt || !toPt || !Array.isArray(walls) || walls.length === 0) {
+    return { cover: 'none', acBonus: 0, blocked: false, label: '' };
+  }
+  const targets = [
+    { x: toPt.x, y: toPt.y },
+    { x: toPt.x - sampleRadius, y: toPt.y - sampleRadius },
+    { x: toPt.x + sampleRadius, y: toPt.y - sampleRadius },
+    { x: toPt.x - sampleRadius, y: toPt.y + sampleRadius },
+    { x: toPt.x + sampleRadius, y: toPt.y + sampleRadius },
+  ];
+  let clearCount = 0;
+  for (const t of targets) {
+    if (!rayBlockedByWalls(fromPt, t, walls)) clearCount += 1;
+  }
+  if (clearCount === 0) {
+    return { cover: 'total', acBonus: 0, blocked: true, label: 'Sin línea de visión' };
+  }
+  if (clearCount <= 2) {
+    return { cover: 'three_quarters', acBonus: 5, blocked: false, label: 'Cobertura ¾ (+5 CA)' };
+  }
+  if (clearCount <= 4) {
+    return { cover: 'half', acBonus: 2, blocked: false, label: 'Cobertura ½ (+2 CA)' };
+  }
+  return { cover: 'none', acBonus: 0, blocked: false, label: '' };
+}

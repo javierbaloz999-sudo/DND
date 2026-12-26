@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import TokenAvatar from './TokenAvatar.jsx';
 import { ItemRpgIcon } from '../utils/itemIcons.jsx';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import { rollDice } from '../utils/dice.js';
 import {
   weaponSupportsAmmo,
@@ -14,7 +15,12 @@ import { computeWeaponRolls } from '../utils/weaponMath.js';
 import {
   parseWeaponHitBonus,
   parseWeaponDamage,
+  parseWeaponRangeFt,
   getAvailableOnHitRiders,
+  getTargetDefensiveReactions,
+  isAbsorbableElement,
+  computeAttackAdvantageFromConditions,
+  computeHitProbabilityPct,
 } from '../utils/vttWeaponAttack.js';
 
 function getRivRelation(creature, damageType) {
@@ -57,15 +63,38 @@ export default function WeaponAttackModal({
   weapon,
   longRangeDisadvantage = false,
   movedFt = 0,
+  distFt = 5,
+  hostileWithin5ft = false,
+  coverAcBonus = 0,
+  coverLabel = '',
+  shieldAcBonus = 0,
+  highGroundBonus = 0,
+  isReaction = false,
+  targetHasReaction = true,
   onApplyHpChange,
   onUpdateClassResource = null,
   onUpdateItem = null,
   onSendLogEntry = null,
   onClose,
 }) {
-  const [advMode, setAdvMode] = useState(longRangeDisadvantage ? 'dis' : 'normal');
+  const condEval = useMemo(() => {
+    const rInfo = parseWeaponRangeFt(weapon);
+    return computeAttackAdvantageFromConditions(attacker, target, {
+      isRanged: rInfo.isRanged,
+      distFt,
+      longRangeDisadvantage,
+      hostileWithin5ft,
+    });
+  }, [attacker, target, weapon, distFt, longRangeDisadvantage, hostileWithin5ft]);
+
+  const [advMode, setAdvMode] = useState(() =>
+    condEval.rollMode === 'advantage' ? 'adv' : condEval.rollMode === 'disadvantage' ? 'dis' : 'normal'
+  );
   const [rollingKind, setRollingKind] = useState(null); // null | 'attack' | 'damage'
   const [attackRoll, setAttackRoll] = useState(null); // { d20, d20Alt?, bonus, total, outcome: 'hit'|'crit'|'miss' }
+  const [usedShield, setUsedShield] = useState(false);
+  const [useUncannyDodge, setUseUncannyDodge] = useState(false);
+  const [useAbsorbElements, setUseAbsorbElements] = useState(false);
   const ammoConsumedRef = useRef(false);
 
   // Ammunition detection for ranged / thrown weapons
@@ -106,9 +135,9 @@ export default function WeaponAttackModal({
     [baseCalc, activeAmmo]
   );
 
-  const hitBonus = fullCalc.hitTotal != null
+  const hitBonus = (fullCalc.hitTotal != null
     ? fullCalc.hitTotal
-    : (parseWeaponHitBonus(weapon) + (ammoEffect?.magicBonus || 0));
+    : (parseWeaponHitBonus(weapon) + (ammoEffect?.magicBonus || 0))) + (Number(highGroundBonus) || 0);
   const { diceExpr: fallbackDiceExpr, damageType: fallbackDamageType } = useMemo(
     () => parseWeaponDamage(weapon),
     [weapon]
@@ -144,12 +173,55 @@ export default function WeaponAttackModal({
 
   if (!attacker || !target || !weapon) return null;
 
-  const targetAc = Number(target.ac) || 10;
+  const targetAc = (Number(target.ac) || 10) + (Number(coverAcBonus) || 0) + (Number(shieldAcBonus) || 0);
   const hitBonusSigned = hitBonus >= 0 ? `+${hitBonus}` : `${hitBonus}`;
   const weaponRiv = getRivRelation(target, damageType);
   const dmgStyle = damageType ? DAMAGE_TYPE_STYLES[damageType] : null;
   const isHit = attackRoll?.outcome === 'hit' || attackRoll?.outcome === 'crit';
   const isCrit = attackRoll?.outcome === 'crit';
+
+  // Detect available defensive reactions on the target (Shield, Uncanny Dodge, Absorb Elements)
+  const defensiveReactions = useMemo(() => {
+    if (!isHit || usedShield) return [];
+    const effDmgType = (ammoEffect?.extraComps?.find(c => isAbsorbableElement(c.type))?.type) || damageType;
+    return getTargetDefensiveReactions(target, {
+      hasReaction: targetHasReaction,
+      attackTotal: attackRoll?.total ?? null,
+      targetAc,
+      isCrit,
+      damageType: effDmgType,
+    });
+  }, [isHit, usedShield, ammoEffect, damageType, target, targetHasReaction, attackRoll?.total, targetAc, isCrit]);
+
+  const handleUseShieldReaction = (shieldDef) => {
+    if (!shieldDef?.slot || usedShield) return;
+    setUsedShield(true);
+    setUseUncannyDodge(false);
+    setUseAbsorbElements(false);
+    if (target?.id) {
+      window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+        detail: { creatureId: target.id, text: 'ESCUDO +5 CA', tone: 'reaction' },
+      }));
+      window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+        detail: { creatureId: target.id, kind: 'shield' },
+      }));
+      emitVttVfx({ kind: 'shield', targetId: target.id, color: '#38bdf8' });
+    }
+    if (onUpdateClassResource) {
+      onUpdateClassResource(target.id, shieldDef.slot.key, Math.max(0, shieldDef.slot.current - 1));
+    }
+    window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+      detail: { creatureId: target.id, kind: 'reaction' },
+    }));
+    setAttackRoll(prev => (prev ? { ...prev, outcome: 'miss', blockedByShield: true } : prev));
+    onSendLogEntry?.({
+      id: `shield_${Date.now()}`,
+      kind: 'chat',
+      name: target.name || 'DM',
+      text: `🛡️ **Escudo (+5 CA · ${shieldDef.slot.label})**: ${target.name} sube su CA a **${targetAc + 5}** y desvía el ataque de ${attacker.name} (${attackRoll?.total ?? '?'}).`,
+      ts: Date.now(),
+    });
+  };
 
   // Compute combined damage preview string for the button label
   const activeRidersList = useMemo(() => {
@@ -210,6 +282,12 @@ export default function WeaponAttackModal({
   }, [parsedWeaponDice, diceExpr, ammoEffect, activeRidersList, isCrit]);
 
   const handleRollAttack = () => {
+    // Spend Action in BG3 Turn Economy (unless triggered as a Reaction like Opportunity Attack)
+    if (attacker?.id && !isReaction) {
+      window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+        detail: { creatureId: attacker.id, kind: 'action' },
+      }));
+    }
     // Consume 1 unit of selected ammunition when firing (hit or miss!)
     if (activeAmmo && !ammoConsumedRef.current && onUpdateItem) {
       const curQty = Number(activeAmmo.quantity) || 0;
@@ -243,7 +321,37 @@ export default function WeaponAttackModal({
         let outcome;
         if (d20 === 20) outcome = 'crit';
         else if (d20 === 1) outcome = 'miss';
-        else outcome = total >= targetAc ? 'hit' : 'miss';
+        else if (total >= targetAc) outcome = condEval.autoCrit ? 'crit' : 'hit';
+        else outcome = 'miss';
+
+        if (target?.id) {
+          const isRangedWpn = parseWeaponRangeFt(weapon).isRanged;
+          if (isRangedWpn && attacker?.id) {
+            emitVttVfx({
+              kind: 'projectile',
+              fromId: attacker.id,
+              toId: target.id,
+              damageType: ammoEffect?.extraComps?.[0]?.type || damageType,
+              miss: outcome === 'miss',
+            });
+          } else if (outcome !== 'miss') {
+            emitVttVfx({
+              kind: 'slash',
+              targetId: target.id,
+              crit: outcome === 'crit',
+              damageType,
+            });
+          }
+          if (outcome === 'crit') {
+            window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+              detail: { creatureId: target.id, text: '¡CRÍTICO!', tone: 'crit' },
+            }));
+          } else if (outcome === 'miss') {
+            window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+              detail: { creatureId: target.id, text: 'FALLO', tone: 'miss' },
+            }));
+          }
+        }
 
         setAttackRoll({ d20, d20Alt, bonus: hitBonus, total, outcome });
         setRollingKind(null);
@@ -342,7 +450,10 @@ export default function WeaponAttackModal({
               groupSum += r;
               cursor += 1;
             }
-            const riv = getRivRelation(target, g.damageType);
+            let riv = getRivRelation(target, g.damageType);
+            if (useAbsorbElements && !riv && isAbsorbableElement(g.damageType)) {
+              riv = 'resist';
+            }
             const afterRiv = applyRiv(groupSum, riv);
             finalTotalDamage += afterRiv;
             if (g.kind === 'weapon') {
@@ -354,8 +465,28 @@ export default function WeaponAttackModal({
         } else {
           // Fallback if expression was non-standard
           const raw = Math.max(0, (Number(totalRolled) || 0) + (parsedWeaponDice?.flat || 0) + flatBonusSum);
-          finalTotalDamage = applyRiv(raw, weaponRiv);
+          const riv = (useAbsorbElements && !weaponRiv && isAbsorbableElement(damageType)) ? 'resist' : weaponRiv;
+          finalTotalDamage = applyRiv(raw, riv);
           breakdownParts.push(`${finalTotalDamage}${damageType ? ` ${damageType}` : ''}`);
+        }
+
+        // Apply Uncanny Dodge (halves total attack damage) + spend target's reaction/slot
+        const reactionTags = [];
+        if (useUncannyDodge) {
+          finalTotalDamage = Math.floor(finalTotalDamage / 2);
+          reactionTags.push('Esquiva Asombrosa ½');
+          window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+            detail: { creatureId: target.id, kind: 'reaction' },
+          }));
+        } else if (useAbsorbElements) {
+          const absDef = defensiveReactions.find(r => r.id === 'absorb_elements');
+          if (absDef?.slot && onUpdateClassResource) {
+            onUpdateClassResource(target.id, absDef.slot.key, Math.max(0, absDef.slot.current - 1));
+          }
+          reactionTags.push('Absorber Elementos ½');
+          window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+            detail: { creatureId: target.id, kind: 'reaction' },
+          }));
         }
 
         // Spend any consumed Smite spell slot or Maneuver superiority die
@@ -378,11 +509,12 @@ export default function WeaponAttackModal({
           const moveNote = movedFt > 0 ? ` (avanza ${movedFt} ft)` : '';
           const ammoNote = activeAmmo ? ` [${activeAmmo.name}]` : '';
           const critTag = isCrit ? ' 💥 **CRÍTICO**' : '';
+          const reactNote = reactionTags.length > 0 ? ` · 🛡️ ${reactionTags.join(', ')}` : '';
           onSendLogEntry({
             id: `wpn_hit_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             kind: 'chat',
             name: attacker.name || 'DM',
-            text: `⚔️ ${attacker.name}${moveNote} impacta a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'} vs CA ${targetAc})${critTag} → **−${finalTotalDamage} PG** [${breakdownParts.join(' ')}]`,
+            text: `⚔️ ${attacker.name}${moveNote} impacta a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'} vs CA ${targetAc})${critTag} → **−${finalTotalDamage} PG** [${breakdownParts.join(' ')}]${reactNote}`,
             ts: Date.now(),
           });
         }
@@ -439,46 +571,99 @@ export default function WeaponAttackModal({
         </div>
 
         {/* Advantage / Disadvantage strip (before rolling attack) */}
-        {!attackRoll && (
-          <div className="px-4 py-2 bg-[#1c120a] border-b border-[#8b6914]/30 flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg bg-[#120b06] border border-[#8b6914]/40 p-0.5">
-              {[
-                { id: 'dis', label: 'Desv.' },
-                { id: 'normal', label: 'Normal' },
-                { id: 'adv', label: 'Ventaja' },
-              ].map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setAdvMode(opt.id)}
-                  className={`px-2.5 py-1 rounded text-[10px] font-bold transition-colors ${
-                    advMode === opt.id
-                      ? opt.id === 'adv'
-                        ? 'bg-[#15803d] text-white'
-                        : opt.id === 'dis'
-                          ? 'bg-[#7f1d1d] text-white'
-                          : 'bg-[#d4a84b] text-[#1a0e05]'
-                      : 'text-[#c9a96e]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center gap-1.5 text-[10.5px] text-[#c9a96e]">
-              {longRangeDisadvantage && (
-                <span className="px-2 py-0.5 rounded-full bg-[#7f1d1d]/60 border border-[#f87171]/50 text-[#fecaca] font-bold text-[9.5px]">
-                  Alcance largo (Desv.)
-                </span>
+        {!attackRoll && (() => {
+          const hitPct = computeHitProbabilityPct(
+            hitBonus,
+            targetAc,
+            advMode === 'adv' ? 'advantage' : advMode === 'dis' ? 'disadvantage' : 'normal'
+          );
+          const pctCls = hitPct >= 70
+            ? 'bg-[#14532d]/70 border-[#4ade80]/55 text-[#bbf7d0]'
+            : hitPct >= 45
+              ? 'bg-[#78350f]/70 border-[#fbbf24]/55 text-[#fde68a]'
+              : 'bg-[#7f1d1d]/70 border-[#f87171]/55 text-[#fecaca]';
+          return (
+            <div className="px-4 py-2 bg-[#1c120a] border-b border-[#8b6914]/30 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex rounded-lg bg-[#120b06] border border-[#8b6914]/40 p-0.5">
+                  {[
+                    { id: 'dis', label: 'Desv.' },
+                    { id: 'normal', label: 'Normal' },
+                    { id: 'adv', label: 'Ventaja' },
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAdvMode(opt.id)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-colors ${
+                        advMode === opt.id
+                          ? opt.id === 'adv'
+                            ? 'bg-[#15803d] text-white'
+                            : opt.id === 'dis'
+                              ? 'bg-[#7f1d1d] text-white'
+                              : 'bg-[#d4a84b] text-[#1a0e05]'
+                          : 'text-[#c9a96e]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 text-[10.5px] text-[#c9a96e] flex-wrap">
+                  <span
+                    className={`px-2 py-0.5 rounded-full border font-mono font-black text-[10px] ${pctCls}`}
+                    title={`Probabilidad de impactar contra CA ${targetAc} con bono ${hitBonus >= 0 ? `+${hitBonus}` : hitBonus}`}
+                  >
+                    {hitPct}% impacto
+                  </span>
+                  {movedFt > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#14532d]/60 border border-[#4ade80]/50 text-[#bbf7d0] font-bold text-[9.5px]">
+                      Avanzó {movedFt} ft
+                    </span>
+                  )}
+                  {coverAcBonus > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#0c4a6e]/70 border border-[#38bdf8]/55 text-[#bae6fd] font-bold text-[9.5px]">
+                      🛡 {coverLabel || `Cobertura +${coverAcBonus} CA`}
+                    </span>
+                  )}
+                  {highGroundBonus !== 0 && (
+                    <span className={`px-2 py-0.5 rounded-full border font-bold text-[9.5px] ${
+                      highGroundBonus > 0
+                        ? 'bg-[#14532d]/70 border-[#4ade80]/60 text-[#bbf7d0]'
+                        : 'bg-[#7f1d1d]/70 border-[#f87171]/60 text-[#fecaca]'
+                    }`}>
+                      {highGroundBonus > 0 ? `▲ Altura (+${highGroundBonus} Atq)` : `▼ Terreno bajo (${highGroundBonus} Atq)`}
+                    </span>
+                  )}
+                  {shieldAcBonus > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#0c4a6e]/80 border border-[#38bdf8] text-[#bae6fd] font-bold text-[9.5px]">
+                      🛡 Escudo (+5 CA)
+                    </span>
+                  )}
+                </div>
+              </div>
+              {(condEval.advReasons.length > 0 || condEval.disadvReasons.length > 0 || condEval.autoCrit) && (
+                <div className="flex items-center gap-1 flex-wrap">
+                  {condEval.advReasons.map(r => (
+                    <span key={`adv-${r}`} className="px-1.5 py-0.2 rounded-full bg-[#14532d]/55 border border-[#4ade80]/45 text-[#bbf7d0] text-[9px] font-bold">
+                      ▲ {r}
+                    </span>
+                  ))}
+                  {condEval.disadvReasons.map(r => (
+                    <span key={`dis-${r}`} className="px-1.5 py-0.2 rounded-full bg-[#7f1d1d]/55 border border-[#f87171]/45 text-[#fecaca] text-[9px] font-bold">
+                      ▼ {r}
+                    </span>
+                  ))}
+                  {condEval.autoCrit && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-[#78350f]/75 border border-[#fbbf24]/60 text-[#fde68a] text-[9px] font-black">
+                      ★ Crítico automático (≤5 ft)
+                    </span>
+                  )}
+                </div>
               )}
-              {movedFt > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#14532d]/60 border border-[#4ade80]/50 text-[#bbf7d0] font-bold text-[9.5px]">
-                  Avanzó {movedFt} ft
-                </span>
-              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Matchup Card: Attacker → Target */}
         <div className="p-3.5 space-y-3">
@@ -655,6 +840,65 @@ export default function WeaponAttackModal({
               </button>
             </div>
           </div>
+
+          {/* BG3 Defensive Reactions on Target (Shield +5 AC, Uncanny Dodge, Absorb Elements) */}
+          {isHit && defensiveReactions.length > 0 && (
+            <div className="rounded-xl border border-[#c084fc]/55 bg-[#22122d]/85 p-2.5 space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider font-extrabold text-[#e9d5ff] flex items-center gap-1">
+                <i className="ph-fill ph-sparkle text-[#e879f9]"></i>
+                <span>Reacción defensiva de {target.name}</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {defensiveReactions.map(r => {
+                  if (r.id === 'shield') {
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => handleUseShieldReaction(r)}
+                        title={r.desc}
+                        className="px-2.5 py-1 rounded-lg bg-[#0c4a6e] hover:bg-[#0284c7] border border-[#38bdf8]/75 text-[#e0f2fe] text-[10.5px] font-extrabold inline-flex items-center gap-1.5 shadow transition-colors"
+                      >
+                        <i className="ph-bold ph-shield text-xs text-[#7dd3fc]"></i>
+                        <span>Usar Escudo (+5 CA · {r.slot.label})</span>
+                      </button>
+                    );
+                  }
+                  const isActive = r.id === 'uncanny_dodge' ? useUncannyDodge : useAbsorbElements;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        if (r.id === 'uncanny_dodge') {
+                          setUseUncannyDodge(v => !v);
+                          setUseAbsorbElements(false);
+                        } else {
+                          setUseAbsorbElements(v => !v);
+                          setUseUncannyDodge(false);
+                        }
+                      }}
+                      title={r.desc}
+                      className={`px-2.5 py-1 rounded-lg border text-[10.5px] font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                        isActive
+                          ? 'bg-[#6b21a8] border-[#e879f9] text-white shadow'
+                          : 'bg-[#140d07] hover:bg-[#2a1738] border-[#c084fc]/50 text-[#e9d5ff]'
+                      }`}
+                    >
+                      <i className={`ph-bold ${r.icon} text-xs`} style={{ color: r.color }}></i>
+                      <span>{r.name}{r.slot ? ` (${r.slot.label})` : ''}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {attackRoll?.blockedByShield && (
+            <div className="rounded-xl border border-[#38bdf8]/55 bg-[#0c2d48]/70 px-3 py-2 text-center text-xs font-extrabold text-[#bae6fd]">
+              🛡️ ¡Ataque desviado con Escudo (CA {targetAc + 5})!
+            </div>
+          )}
 
           {/* BG3-Style On-Hit Riders Prompt (appears ONLY after Hit/Crit & BEFORE rolling damage!) */}
           {isHit && riders.length > 0 && (

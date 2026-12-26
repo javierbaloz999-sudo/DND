@@ -76,7 +76,21 @@ export default function CombatList({
   const [anchorKey, setAnchorKey] = useState(null);
   const [linkNameDraft, setLinkNameDraft] = useState('');
   const { factions, addFaction, updateFaction, removeFaction } = useFactions();
-  const [groupByFaction, setGroupByFaction] = useState(false);
+  const [groupByFaction, setGroupByFaction] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dndTracker_FactionsPaneOpen');
+      if (saved === 'true') return true;
+      if (saved === 'false') return false;
+    } catch { /* ignore */ }
+    return factions.length > 0;
+  });
+  const toggleFactionsPane = (nextVal) => {
+    setGroupByFaction(prev => {
+      const resolved = typeof nextVal === 'boolean' ? nextVal : !prev;
+      try { localStorage.setItem('dndTracker_FactionsPaneOpen', String(resolved)); } catch { /* ignore */ }
+      return resolved;
+    });
+  };
   const [filterFactionId, setFilterFactionId] = useState(null); // null | 'unassigned' | factionId
   const [dropFactionId, setDropFactionId] = useState(null);
   const [facFormMode, setFacFormMode] = useState(null); // null | 'new' | factionId
@@ -96,7 +110,7 @@ export default function CombatList({
     setFacDraftImage('');
     setFacDraftFrame('gold');
     setFacDraftMode('circle');
-    setGroupByFaction(true);
+    toggleFactionsPane(true);
   };
 
   const openEditFacForm = (fac) => {
@@ -146,11 +160,11 @@ export default function CombatList({
       if (k.startsWith('single:')) {
         const cid = k.slice(7);
         const c = creatures.find(x => x.id === cid);
-        if (c && c.type !== 'player') onUpdate(cid, { factionId: nextFac });
+        if (c) onUpdate(cid, { factionId: nextFac });
       } else if (k.startsWith('group:')) {
         const gid = k.slice(6);
         creatures
-          .filter(x => x.groupId === gid && x.type !== 'player')
+          .filter(x => x.groupId === gid)
           .forEach(x => onUpdate(x.id, { factionId: nextFac }));
       }
     });
@@ -327,8 +341,8 @@ export default function CombatList({
             <>
               <button
                 type="button"
-                onClick={() => setGroupByFaction(v => !v)}
-                title="Agrupar entidades en secciones colapsables por Facción"
+                onClick={() => toggleFactionsPane()}
+                title={groupByFaction ? 'Contraer panel derecho de Facciones' : 'Desplegar panel derecho de Facciones'}
                 className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${
                   groupByFaction
                     ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
@@ -383,6 +397,19 @@ export default function CombatList({
             </>
           ) : (
             <>
+              <button
+                type="button"
+                onClick={() => toggleFactionsPane()}
+                title={groupByFaction ? 'Contraer panel derecho de Facciones' : 'Desplegar panel derecho de Facciones'}
+                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${
+                  groupByFaction
+                    ? 'bg-[#3d2512] text-[#f2e0b6] border-[#3d2512]'
+                    : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/35 hover:border-[#8b6914]'
+                }`}
+              >
+                <i className="ph-bold ph-flag-banner text-[10px]"></i>
+                Facciones{factions.length > 0 ? ` (${factions.length})` : ''}
+              </button>
               {onOpenAoeModal && (
                 <button
                   type="button"
@@ -514,8 +541,8 @@ export default function CombatList({
         </form>
       )}
 
-      {/* Inline Create / Edit Faction form in Prep mode */}
-      {isPrepMode && facFormMode && (
+      {/* Inline Create / Edit Faction form */}
+      {facFormMode && (
         <form
           onSubmit={handleSaveFacForm}
           className="px-3 py-2.5 bg-[#f5ead4] border-b border-[#8b6914]/35 flex flex-col gap-2 flex-shrink-0"
@@ -711,7 +738,29 @@ export default function CombatList({
             })();
 
             if (!isPrepMode) {
-              return <div key={itemKey}>{cardEl}</div>;
+              if (!groupByFaction) return <div key={itemKey}>{cardEl}</div>;
+              return (
+                <div
+                  key={itemKey}
+                  draggable
+                  onDragStart={e => {
+                    if (e.target.closest('input, textarea, select')) {
+                      e.preventDefault();
+                      return;
+                    }
+                    const keysToMove = [itemKey];
+                    setDragKeys(keysToMove);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', JSON.stringify(keysToMove));
+                  }}
+                  onDragEnd={() => {
+                    setDragKeys([]);
+                    setDropFactionId(null);
+                  }}
+                >
+                  {cardEl}
+                </div>
+              );
             }
 
             return (
@@ -787,9 +836,8 @@ export default function CombatList({
           const getItemFactionId = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.factionId : it.creature?.factionId);
           const facIdSet = new Set(factions.map(f => f.id));
 
-          const activeItems = (isPrepMode && groupByFaction && filterFactionId)
+          const activeItems = (groupByFaction && filterFactionId)
             ? renderItems.filter(it => {
-                if (getItemType(it) === 'player') return false;
                 const fid = getItemFactionId(it);
                 if (filterFactionId === 'unassigned') return !fid || !facIdSet.has(fid);
                 return fid === filterFactionId;
@@ -818,13 +866,30 @@ export default function CombatList({
         })()}
       </div>
 
-      {/* Fixed Right Factions Drop-Zone Column (always visible while scrolling creatures) */}
-      {isPrepMode && groupByFaction && (() => {
-        const getItemType = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.type : it.creature?.type);
+      {/* Collapsible Sticky Right Factions Drop-Zone Column (always visible while scrolling creatures) */}
+      {!groupByFaction && (
+        <aside className="sticky top-2 self-start flex-shrink-0 border-l border-[#8b6914]/30 bg-[#f0e6cc]/40 rounded-br-xl p-1 flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleFactionsPane(true)}
+            title="Expandir panel de Facciones"
+            className="w-7 py-2 rounded-lg bg-[#faf4e8] hover:bg-[#e8d4a8] border border-[#8b6914]/40 text-[#5c3317] flex flex-col items-center gap-1.5 transition-colors shadow-sm"
+          >
+            <i className="ph-bold ph-caret-double-left text-xs text-[#8b6914]"></i>
+            <i className="ph-bold ph-flag-banner text-xs text-[#8b6914]"></i>
+            {factions.length > 0 && (
+              <span className="text-[9px] font-mono font-bold px-1 rounded bg-[#3d2512] text-[#f2e0b6]">
+                {factions.length}
+              </span>
+            )}
+          </button>
+        </aside>
+      )}
+      {groupByFaction && (() => {
         const getItemFactionId = (it) => (it.kind === 'group' ? it.entries[0]?.creature?.factionId : it.creature?.factionId);
         const facIdSet = new Set(factions.map(f => f.id));
-        const nonPlayerItems = renderItems.filter(it => getItemType(it) !== 'player');
-        const unassignedCount = nonPlayerItems.filter(it => {
+        const allFactionableItems = renderItems;
+        const unassignedCount = allFactionableItems.filter(it => {
           const fid = getItemFactionId(it);
           return !fid || !facIdSet.has(fid);
         }).length;
@@ -852,14 +917,24 @@ export default function CombatList({
                 <i className="ph-bold ph-flag-banner text-[#8b6914]"></i>
                 Facciones
               </span>
-              <button
-                type="button"
-                onClick={() => openNewFacForm()}
-                className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] transition-colors"
-                title="Crear nueva facción"
-              >
-                + Nueva
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => openNewFacForm()}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] transition-colors"
+                  title="Crear nueva facción"
+                >
+                  + Nueva
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleFactionsPane(false)}
+                  className="p-1 rounded bg-[#faf4e8] hover:bg-[#e8d4a8] border border-[#8b6914]/35 text-[#6b4c2a] transition-colors"
+                  title="Contraer panel de Facciones"
+                >
+                  <i className="ph-bold ph-caret-double-right text-[11px]"></i>
+                </button>
+              </div>
             </div>
 
             <p className="text-[9.5px] text-[#6b4c2a] px-1 leading-snug">
@@ -890,7 +965,7 @@ export default function CombatList({
               </div>
             ) : (
               factions.map(fac => {
-                const count = nonPlayerItems.filter(it => getItemFactionId(it) === fac.id).length;
+                const count = allFactionableItems.filter(it => getItemFactionId(it) === fac.id).length;
                 const isSelectedFilter = filterFactionId === fac.id;
                 const isDropTarget = dropFactionId === fac.id;
 

@@ -1,8 +1,10 @@
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { DAMAGE_TYPES, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { rollDice } from '../utils/dice.js';
+import { isAbsorbableElement, findLowestSpellSlot } from '../utils/vttWeaponAttack.js';
 
 const ABILITIES = [
   { key: 'str', label: 'FUE' },
@@ -48,6 +50,7 @@ export default function AoeSaveModal({
   initialConfig = null,
   onApplyHpChange,
   onToggleBossStat = null,
+  onUpdateClassResource = null,
   onSendLogEntry = null,
   onClose,
 }) {
@@ -77,7 +80,7 @@ export default function AoeSaveModal({
     return new Set(living);
   });
 
-  // { [creatureId]: { d20: number|null, bonus: number, total: number|null, passed: boolean|null, physicalInput?: string, usedLr?: boolean } }
+  // { [creatureId]: { d20: number|null, bonus: number, total: number|null, passed: boolean|null, physicalInput?: string, usedLr?: boolean, usedAbsorb?: boolean } }
   const [results, setResults] = useState({});
 
   useEffect(() => {
@@ -216,13 +219,36 @@ export default function AoeSaveModal({
     });
   };
 
+  const handleUseAbsorbElements = (c, slot) => {
+    if (!slot) return;
+    if (onUpdateClassResource) {
+      onUpdateClassResource(c.id, slot.key, Math.max(0, slot.current - 1));
+    }
+    window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+      detail: { creatureId: c.id, kind: 'reaction' },
+    }));
+    setResults(prev => {
+      const cur = prev[c.id] || { d20: null, bonus: getSaveBonus(c, ability), total: null, passed: null };
+      return {
+        ...prev,
+        [c.id]: { ...cur, usedAbsorb: true },
+      };
+    });
+  };
+
   const handleApplyAllDamage = () => {
     if (!onApplyHpChange || selectedCreatures.length === 0) return;
+    emitVttVfx({
+      kind: 'aoe_burst',
+      targetIds: selectedCreatures.map(c => c.id),
+      damageType,
+    });
     const summaryParts = [];
     selectedCreatures.forEach(c => {
       const res = results[c.id];
       const passed = ability === 'none' ? false : Boolean(res?.passed);
-      const riv = getRivRelation(c, damageType);
+      let riv = getRivRelation(c, damageType);
+      if (res?.usedAbsorb && !riv) riv = 'resist';
       const finalDmg = computeFinalDamage(baseDamage, passed, onSuccess, riv);
       if (finalDmg > 0) {
         onApplyHpChange(c.id, true, finalDmg);
@@ -511,12 +537,18 @@ export default function AoeSaveModal({
                 ? false
                 : (typeof res?.passed === 'boolean' ? res.passed : null);
               const riv = getRivRelation(c, damageType);
+              const effRiv = (res?.usedAbsorb && !riv) ? 'resist' : riv;
               const canPreviewDamage = baseDamage > 0 && (ability === 'none' || passedState !== null);
               const finalDmg = isSelected && canPreviewDamage
-                ? computeFinalDamage(baseDamage, Boolean(passedState), onSuccess, riv)
+                ? computeFinalDamage(baseDamage, Boolean(passedState), onSuccess, effRiv)
                 : 0;
               const lrArr = Array.isArray(c.legRes) ? c.legRes : [];
               const freeLrCount = lrArr.filter(v => !v).length;
+              const canAbsorbElem = !res?.usedAbsorb
+                && !riv
+                && isAbsorbableElement(damageType)
+                && (Array.isArray(c.spells) ? c.spells : []).some(s => /absorber elementos|absorb elements/i.test(String(s)));
+              const absorbSlot = canAbsorbElem ? findLowestSpellSlot(c, 1) : null;
 
               return (
                 <div
@@ -623,6 +655,23 @@ export default function AoeSaveModal({
                             >
                               RL ({freeLrCount})
                             </button>
+                          )}
+
+                          {absorbSlot && (
+                            <button
+                              type="button"
+                              onClick={() => handleUseAbsorbElements(c, absorbSlot)}
+                              title={`Usar Reacción: Absorber Elementos (${absorbSlot.label}) para ½ daño de ${damageType}`}
+                              className="px-1.5 py-1 rounded-lg bg-[#14532d] hover:bg-[#166534] border border-[#4ade80]/60 text-[#dcfce7] text-[10px] font-bold"
+                            >
+                              Abs. ½
+                            </button>
+                          )}
+
+                          {res?.usedAbsorb && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#14532d]/70 border border-[#4ade80]/50 text-[#bbf7d0] text-[9.5px] font-bold">
+                              🛡️ ½
+                            </span>
                           )}
                         </>
                       )}

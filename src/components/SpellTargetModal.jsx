@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { rollDice } from '../utils/dice.js';
@@ -294,6 +295,11 @@ export default function SpellTargetModal({
     if (onApplyHpChange && hasDiceRoll) {
       perCreature.forEach(({ creature, total }) => {
         if (total > 0) {
+          if (isHealing) {
+            emitVttVfx({ kind: 'heal', targetId: creature.id });
+          } else {
+            emitVttVfx({ kind: 'aoe_burst', targetIds: [creature.id], damageType });
+          }
           onApplyHpChange(creature.id, !isHealing, total);
         }
         summaryParts.push(`${creature.name} ${isHealing ? `+${total}` : `−${total}`} PG`);

@@ -1,7 +1,73 @@
 import { useState, useEffect, useCallback } from 'react';
 
 const STORAGE_KEY = 'dndTracker_Factions';
+const RELATIONS_STORAGE_KEY = 'dndTracker_FactionRelations';
 const FACTIONS_UPDATED_EVENT = 'dnd-factions-updated';
+
+export const PARTY_NODE_ID = '__party__';
+export const ENEMIES_NODE_ID = '__enemies__';
+export const NEUTRALS_NODE_ID = '__neutrals__';
+
+export function makeFactionPairKey(a, b) {
+  const sA = String(a || '');
+  const sB = String(b || '');
+  return sA < sB ? `${sA}::${sB}` : `${sB}::${sA}`;
+}
+
+export function loadFactionRelations() {
+  try {
+    const raw = localStorage.getItem(RELATIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveFactionRelations(map) {
+  try {
+    localStorage.setItem(RELATIONS_STORAGE_KEY, JSON.stringify(map || {}));
+    window.dispatchEvent(new Event(FACTIONS_UPDATED_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Returns the diplomacy node ID for a creature:
+ * - Its factionId if assigned (and not controlled by a player)
+ * - PARTY_NODE_ID for players (or tokens controlled by a player)
+ * - ENEMIES_NODE_ID for unaffiliated enemy/boss creatures
+ * - NEUTRALS_NODE_ID for unaffiliated neutral creatures
+ */
+export function getCreatureDiplomacyNode(creature, placements = null) {
+  if (!creature) return NEUTRALS_NODE_ID;
+  const controlledBy = placements?.[creature.id]?.controlledBy;
+  if (creature.type === 'player' || controlledBy) {
+    return creature.factionId || PARTY_NODE_ID;
+  }
+  if (creature.factionId) return creature.factionId;
+  if (creature.type === 'enemy' || creature.type === 'boss') return ENEMIES_NODE_ID;
+  return NEUTRALS_NODE_ID;
+}
+
+/**
+ * Resolves the diplomacy stance ('ally' | 'neutral' | 'hostile') between two nodes.
+ */
+export function getFactionRelation(relationsMap, nodeA, nodeB) {
+  if (!nodeA || !nodeB) return 'neutral';
+  if (nodeA === nodeB) return 'ally';
+  const key = makeFactionPairKey(nodeA, nodeB);
+  const saved = relationsMap?.[key];
+  if (saved === 'ally' || saved === 'neutral' || saved === 'hostile') return saved;
+  // Smart defaults when not explicitly configured
+  if (nodeA === NEUTRALS_NODE_ID || nodeB === NEUTRALS_NODE_ID) {
+    return (nodeA === ENEMIES_NODE_ID || nodeB === ENEMIES_NODE_ID) ? 'hostile' : 'neutral';
+  }
+  // Distinct factions, party vs enemies, or party vs rival faction default to hostile
+  return 'hostile';
+}
 
 export const FACTION_COLORS = [
   { id: 'crimson',  label: 'Carmesí',   hex: '#dc2626', bg: 'rgba(220,38,38,0.16)',  border: 'rgba(220,38,38,0.55)',  text: '#fca5a5' },
@@ -83,15 +149,33 @@ export function findOrCreateFactionByName(name) {
 
 export function useFactions() {
   const [factions, setFactions] = useState(() => loadFactions());
+  const [factionRelations, setFactionRelationsState] = useState(() => loadFactionRelations());
 
   useEffect(() => {
-    const sync = () => setFactions(loadFactions());
+    const sync = () => {
+      setFactions(loadFactions());
+      setFactionRelationsState(loadFactionRelations());
+    };
     window.addEventListener(FACTIONS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(FACTIONS_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
+  }, []);
+
+  const setFactionRelation = useCallback((nodeA, nodeB, stance) => {
+    if (!nodeA || !nodeB || nodeA === nodeB) return;
+    const key = makeFactionPairKey(nodeA, nodeB);
+    const next = { ...loadFactionRelations(), [key]: stance };
+    saveFactionRelations(next);
+    setFactionRelationsState(next);
+  }, []);
+
+  const replaceFactionRelations = useCallback((nextMap) => {
+    const clean = nextMap && typeof nextMap === 'object' ? { ...nextMap } : {};
+    saveFactionRelations(clean);
+    setFactionRelationsState(clean);
   }, []);
 
   const addFaction = useCallback(({ name, color = '#dc2626', icon = 'ph-flag-banner', iconImage = '', iconFrame = 'gold', iconMode = 'circle', notes = '' }) => {
@@ -139,5 +223,8 @@ export function useFactions() {
     updateFaction,
     removeFaction,
     getFactionById,
+    factionRelations,
+    setFactionRelation,
+    replaceFactionRelations,
   };
 }

@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import Bg3HotbarIcon from './Bg3HotbarIcon.jsx';
 import { SCHOOL_COLORS, WARLOCK_SLOTS } from '../../constants/index.js';
 import { getAllSpellsMap } from '../../utils/customSpells.js';
 import {
@@ -50,8 +51,21 @@ function resolveBestSpellSlot(creature, spellLevel) {
 /**
  * Expedition 33-inspired floating tactical ribbon menu anchored beside a clicked VTT token.
  */
+function parsePotionHealDice(item) {
+  const txt = `${item?.name || ''} ${item?.description || ''}`;
+  const m = txt.match(/(\d+d\d+(?:\s*[+-]\s*\d+)?)/i);
+  if (m) return m[1].replace(/\s+/g, '');
+  const low = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/suprem/.test(low)) return '10d4+20';
+  if (/superior/.test(low)) return '8d4+8';
+  if (/mayor|greater/.test(low)) return '4d4+4';
+  return '2d4+2';
+}
+
 export default function VttTokenActionMenu({
   creature,
+  economy = null,
+  isPlayerView = false,
   anchorX = 0,
   anchorY = 0,
   flipLeft = false,
@@ -98,6 +112,16 @@ export default function VttTokenActionMenu({
     });
   }, [creature]);
 
+  const healingPotions = useMemo(() => {
+    const items = Array.isArray(creature?.items) ? creature.items : [];
+    return items.filter(it => {
+      const name = typeof it === 'string' ? it : (it?.name || '');
+      const qty = typeof it === 'object' ? (Number(it?.quantity ?? 1) || 0) : 1;
+      if (qty <= 0) return false;
+      return /poci[oó]n.*cur|healing\s*potion|elixir.*cur|b[aá]lsamo.*cur/i.test(name);
+    });
+  }, [creature]);
+
   const totalItemsCount = useMemo(
     () => (Array.isArray(creature?.items) ? creature.items.length : 0),
     [creature]
@@ -107,7 +131,7 @@ export default function VttTokenActionMenu({
 
   const openBackpack = () => {
     window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
-      detail: { creatureId: creature.id, tab: 'bag', isPlayerView: false },
+      detail: { creatureId: creature.id, tab: 'bag', isPlayerView: Boolean(isPlayerView) },
     }));
     onClose?.();
   };
@@ -136,7 +160,7 @@ export default function VttTokenActionMenu({
       } else if (k === 'q') {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
-          detail: { creatureId: creature?.id, tab: 'bag', isPlayerView: false },
+          detail: { creatureId: creature?.id, tab: 'bag', isPlayerView: Boolean(isPlayerView) },
         }));
         onClose?.();
       } else if (k === 'c') {
@@ -169,6 +193,18 @@ export default function VttTokenActionMenu({
           detail: { creatureId: creature.id, spellName: data.name || name },
         }));
       }
+      const ct = String(data.castingTime || data.casting_time || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const ecoKind = /adicional|bonus|bono/.test(ct)
+        ? 'bonus'
+        : /reaccion|reaction/.test(ct)
+          ? 'reaction'
+          : 'action';
+      window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+        detail: { creatureId: creature.id, kind: ecoKind },
+      }));
     };
 
     onClose?.();
@@ -177,6 +213,7 @@ export default function VttTokenActionMenu({
       const detail = {
         casterId: creature.id,
         spellName: data.name || name,
+        spellLevel: castLevel,
         areaKind: targeting.parsedArea.kind,
         sizeFt: targeting.parsedArea.sizeFt,
         areaLabel: action.area,
@@ -197,6 +234,7 @@ export default function VttTokenActionMenu({
       casterId: creature.id,
       casterName: creature.name || '',
       spellName: data.name || name,
+      spellLevel: castLevel,
       mode: targeting.mode,
       maxTargets: targeting.maxTargets,
       repeatable: targeting.repeatable,
@@ -248,6 +286,14 @@ export default function VttTokenActionMenu({
   };
 
   const handleTacticalAction = (act) => {
+    window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+      detail: {
+        creatureId: creature.id,
+        kind: 'action',
+        dash: act.id === 'dash',
+        disengage: act.id === 'disengage',
+      },
+    }));
     onSendLogEntry?.({
       id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'chat',
@@ -255,6 +301,26 @@ export default function VttTokenActionMenu({
       text: `⚔️ ${creature.name} usa **${act.label}** — ${act.note}.`,
       ts: Date.now(),
     });
+    onClose?.();
+  };
+
+  const handleStartShove = () => {
+    window.dispatchEvent(new CustomEvent('dnd-physical-action', {
+      detail: { kind: 'shove', actorId: creature.id },
+    }));
+    onClose?.();
+  };
+
+  const handleStartThrowPotion = (potionItem = null) => {
+    const diceExpr = parsePotionHealDice(potionItem);
+    window.dispatchEvent(new CustomEvent('dnd-physical-action', {
+      detail: {
+        kind: 'throw_potion',
+        actorId: creature.id,
+        potionItem,
+        diceExpr,
+      },
+    }));
     onClose?.();
   };
 
@@ -346,10 +412,13 @@ export default function VttTokenActionMenu({
           spellEntries={spellEntries}
           nonSlotResources={nonSlotResources}
           consumables={consumables}
+          healingPotions={healingPotions}
           onQuickWeaponRoll={handleQuickWeaponRoll}
           onQuickWeaponDamage={handleQuickWeaponDamage}
           onCastSpell={handleCastSpell}
           onTacticalAction={handleTacticalAction}
+          onStartShove={handleStartShove}
+          onStartThrowPotion={handleStartThrowPotion}
           onSpendResource={handleSpendResource}
           onOpenFullSheet={(tab) => { onOpenFullSheet?.(tab); onClose?.(); }}
         />
@@ -371,6 +440,13 @@ export default function VttTokenActionMenu({
           <span className="text-[9px] font-mono text-[#a08060]">
             CA {creature.ac ?? 10}
           </span>
+          {economy && (
+            <span className="inline-flex items-center gap-0.5 pl-0.5" title="Acción · Adicional · Reacción">
+              <span className={`w-1.5 h-1.5 rounded-full ${economy.action !== false ? 'bg-[#4ade80]' : 'bg-[#44403c]'}`} />
+              <span className={`w-1.5 h-1.5 rotate-45 rounded-[1px] ${economy.bonus !== false ? 'bg-[#fb923c]' : 'bg-[#44403c]'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${economy.reaction !== false ? 'bg-[#c084fc]' : 'bg-[#44403c]'}`} />
+            </span>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -443,10 +519,13 @@ export default function VttTokenActionMenu({
           spellEntries={spellEntries}
           nonSlotResources={nonSlotResources}
           consumables={consumables}
+          healingPotions={healingPotions}
           onQuickWeaponRoll={handleQuickWeaponRoll}
           onQuickWeaponDamage={handleQuickWeaponDamage}
           onCastSpell={handleCastSpell}
           onTacticalAction={handleTacticalAction}
+          onStartShove={handleStartShove}
+          onStartThrowPotion={handleStartThrowPotion}
           onSpendResource={handleSpendResource}
           onOpenFullSheet={(tab) => { onOpenFullSheet?.(tab); onClose?.(); }}
         />
@@ -462,10 +541,13 @@ function SubmenuPanel({
   spellEntries,
   nonSlotResources,
   consumables,
+  healingPotions = [],
   onQuickWeaponRoll,
   onQuickWeaponDamage,
   onCastSpell,
   onTacticalAction,
+  onStartShove,
+  onStartThrowPotion,
   onSpendResource,
   onOpenFullSheet,
 }) {
@@ -504,12 +586,17 @@ function SubmenuPanel({
                 <div
                   key={`${w.name}_${i}`}
                   onClick={() => onQuickWeaponRoll(w)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#2c1b0e] border border-[#8b6914]/35 hover:border-[#d4a84b]/70 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+                  className="px-2 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#2c1b0e] border border-[#8b6914]/35 hover:border-[#d4a84b]/70 cursor-pointer flex items-center justify-between gap-2 transition-colors"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#f2e0b6] truncate">{w.name}</div>
-                    <div className="text-[10px] font-mono text-[#c9a96e]">
-                      {hitTxt ? `Atq ${hitTxt}` : 'Ataque'} {dmgTxt ? `· ${dmgTxt}` : ''}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                      <Bg3HotbarIcon kind="weapon" subkind={w.name} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#f2e0b6] truncate">{w.name}</div>
+                      <div className="text-[10px] font-mono text-[#c9a96e]">
+                        {hitTxt ? `Atq ${hitTxt}` : 'Ataque'} {dmgTxt ? `· ${dmgTxt}` : ''}
+                      </div>
                     </div>
                   </div>
                   {dmgTxt && /\d+d\d+/.test(dmgTxt) && (
@@ -558,8 +645,14 @@ function SubmenuPanel({
                       : 'bg-[#1c120a] hover:bg-[#2c1938] border-[#8b6914]/35 hover:border-[#c084fc]/70'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <i className={`ph-bold ${sc.icon} text-xs flex-shrink-0`} style={{ color: sc.color }}></i>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                      <Bg3HotbarIcon
+                        kind="spell"
+                        damageType={entry.data?.damageType || ''}
+                        spellName={entry.name}
+                      />
+                    </div>
                     <span className="text-xs font-bold text-[#f2e0b6] truncate">{entry.name}</span>
                     {entry.data?.concentration && (
                       <span className="text-[8px] font-black px-1 rounded bg-[#8b6914]/30 text-[#f5d07a]">C</span>
@@ -599,6 +692,59 @@ function SubmenuPanel({
             </button>
           </div>
           <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {/* BG3 Physical Actions: Shove & Throw Potion */}
+            <div className="pb-1 mb-1 border-b border-[#8b6914]/30 space-y-1">
+              <button
+                type="button"
+                onClick={onStartShove}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#2a170a] hover:bg-[#3d210e] border border-[#fb923c]/45 hover:border-[#fbbf24] flex items-center gap-2 transition-colors"
+              >
+                <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#fb923c]/50 flex items-center justify-center flex-shrink-0">
+                  <Bg3HotbarIcon kind="tactical" subkind="shove" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#ffedd5]">Empujar (Shove)</div>
+                  <div className="text-[9.5px] text-[#c9a96e] truncate">Empuja 5–10 ft o derriba (Adic.)</div>
+                </div>
+              </button>
+
+              {healingPotions.length > 0 ? (
+                healingPotions.map((pot, idx) => (
+                  <button
+                    key={pot.id || idx}
+                    type="button"
+                    onClick={() => onStartThrowPotion(pot)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#0f291c] hover:bg-[#163d29] border border-[#4ade80]/45 hover:border-[#86efac] flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-[#08170f] border border-[#4ade80]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                        <Bg3HotbarIcon kind="potion" item={pot} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#dcfce7] truncate">Lanzar {pot.name}</div>
+                        <div className="text-[9.5px] text-[#86efac]/80 truncate">20 ft · cura al aliado al impactar</div>
+                      </div>
+                    </div>
+                    <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#071a10] text-[#86efac] flex-shrink-0">
+                      ×{pot.quantity ?? 1}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onStartThrowPotion(null)}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#0f2419]/80 hover:bg-[#163625] border border-[#4ade80]/30 hover:border-[#4ade80]/60 flex items-center gap-2 transition-colors"
+                >
+                  <i className="ph-bold ph-flask text-sm text-[#4ade80] flex-shrink-0"></i>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#bbf7d0]">Lanzar poción (2d4+2)</div>
+                    <div className="text-[9.5px] text-[#86efac]/75 truncate">20 ft · cura rápida a un aliado</div>
+                  </div>
+                </button>
+              )}
+            </div>
+
             {nonSlotResources.length > 0 && (
               <div className="pb-1 mb-1 border-b border-[#8b6914]/30 space-y-1">
                 {nonSlotResources.map(res => (

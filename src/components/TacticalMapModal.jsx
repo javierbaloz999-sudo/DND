@@ -16,6 +16,8 @@ import {
   getTokenDiameterPx,
   snapPointToGrid,
   snapPointToGridVertex,
+  getCellPolygon,
+  parseCellKey,
   cellKey,
   getAllVisibleCellKeys,
   getOccupiedCellKeys,
@@ -30,11 +32,26 @@ import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import MapEditorModal from './modules/MapEditorModal.jsx';
 import VttViewBoundsOverlay, { computeDefaultBoundsAroundPlayers, clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
 import VttTokenActionMenu from './vtt/VttTokenActionMenu.jsx';
+import VttTurnEconomyBar from './vtt/VttTurnEconomyBar.jsx';
+import VttExamineTooltip from './vtt/VttExamineTooltip.jsx';
+import VttEffectsOverlay, { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
+import { playVttSfx, isVttSfxMuted, setVttSfxMuted } from '../utils/vttAudio.js';
+import { VTT_PROP_TYPES, VTT_PROP_MAP, loadVttPropsStore, saveVttPropsStore } from '../utils/vttProps.js';
+import ShoveModal from './ShoveModal.jsx';
+import ReactionPromptModal, { getCounterspellSlots } from './ReactionPromptModal.jsx';
 import { getLocalImage, saveLocalImage, storeOriginalImageFile, compressDataUrlForShare } from '../utils/moduleImageStore.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import SpellTargetModal from './SpellTargetModal.jsx';
 import WeaponAttackModal from './WeaponAttackModal.jsx';
-import { parseWeaponRangeFt, parseCreatureSpeedFt } from '../utils/vttWeaponAttack.js';
+import {
+  parseWeaponRangeFt,
+  parseCreatureSpeedFt,
+  parseWeaponHitBonus,
+  computeAttackAdvantageFromConditions,
+  computeHitProbabilityPct,
+  computeLineOfSightAndCover,
+} from '../utils/vttWeaponAttack.js';
+import { computeWeaponRolls } from '../utils/weaponMath.js';
 import HealthOrb from './HealthOrb.jsx';
 import { rollQuickInitiative } from '../hooks/useCombatLogic.js';
 import TokenAvatar from './TokenAvatar.jsx';
@@ -90,7 +107,8 @@ import {
 } from './vtt/VttPartyNavigation.jsx';
 import VttSceneTreeView from './vtt/VttSceneTreeView.jsx';
 import { loadMusicMoods, loadSpotifyAuth, playSpotifyUri } from '../utils/spotifyService.js';
-import { useFactions } from '../utils/factions.js';
+import { useFactions, getFactionRelation, getCreatureDiplomacyNode } from '../utils/factions.js';
+import FactionDiplomacyModal from './vtt/FactionDiplomacyModal.jsx';
 import ResourceShareBar from './modules/ResourceShareBar.jsx';
 import QuickGiveItemModal from './modules/QuickGiveItemModal.jsx';
 import { formatCoinsSummary } from '../hooks/usePartyTreasury.js';
@@ -594,7 +612,11 @@ export default function TacticalMapModal({
   const [partyOverviewOpen, setPartyOverviewOpen] = useState(false);
   const [mapJournalIds, setMapJournalIds] = useState(() => new Set(loadMapJournalEntries().map(e => e.id)));
   const knownQuests = useMemo(() => collectKnownQuests(creatures), [creatures, mapJournalIds]);
-  const { factions, addFaction, updateFaction, removeFaction, getFactionById } = useFactions();
+  const {
+    factions, addFaction, updateFaction, removeFaction, getFactionById,
+    factionRelations, setFactionRelation, replaceFactionRelations,
+  } = useFactions();
+  const [diplomacyOpen, setDiplomacyOpen] = useState(false);
 
   const playerCreatures = useMemo(
     () => (creatures || []).filter(c => c?.type === 'player'),
@@ -613,6 +635,7 @@ export default function TacticalMapModal({
 
   const handleSelectPreviewPlayer = useCallback((nextId) => {
     setPreviewPlayerId(nextId);
+    setSelectedCreatureId(nextId);
     const loc = playerLocations.get(nextId);
     if (loc?.mapId && loc.mapId !== activeMap?.id) {
       setSelectedMapId(loc.mapId);
@@ -1623,9 +1646,115 @@ export default function TacticalMapModal({
   const [spellTargetModalConfig, setSpellTargetModalConfig] = useState(null);
   const [pendingWeaponAttack, setPendingWeaponAttack] = useState(null); // { attackerId, weapon, rangeInfo, speedFt, attackerPos, hoveredTargetId, proposedApproach }
   const [weaponAttackModalState, setWeaponAttackModalState] = useState(null);
+  const [turnEconomy, setTurnEconomy] = useState({}); // { [creatureId]: { action, bonus, reaction, moveUsedFt, dashed } }
+  const [pendingPhysicalAction, setPendingPhysicalAction] = useState(null); // { kind: 'shove'|'throw_potion'|'jump'|'help', actorId, actorPos, rangeFt, potionItem?, diceExpr?, hoverPt? }
+  const [shoveModalState, setShoveModalState] = useState(null); // { attacker, target }
+  const [reactionPrompt, setReactionPrompt] = useState(null); // { kind: 'opportunity_attack' | 'counterspell', ... }
+  const [floatingTexts, setFloatingTexts] = useState([]); // BG3 Floating Combat Text popups over tokens
+  const [tokenPulseById, setTokenPulseById] = useState({}); // { [creatureId]: 'hit' | 'heal' }
+  const [hoveredExamineId, setHoveredExamineId] = useState(null);
+  const [turnStartNotice, setTurnStartNotice] = useState(null); // { creatureId, name, isDying, hazards, concentration }
+  const [turnBanner, setTurnBanner] = useState(null); // { id, name, round, type }
+  const [sfxMuted, setSfxMuted] = useState(() => isVttSfxMuted());
+  const [shiftHeld, setShiftHeld] = useState(false);
+  const [vttPropsStore, setVttPropsStore] = useState(() => loadVttPropsStore());
+  const [placingPropKind, setPlacingPropKind] = useState(null); // null | prop type id
+  const [activePropId, setActivePropId] = useState(null);
+  const [propsMenuOpen, setPropsMenuOpen] = useState(false);
+  const turnBannerTimerRef = useRef(null);
+  const examineTimerRef = useRef(null);
+  const prevHpByIdRef = useRef(new Map());
+  const prevCondsByIdRef = useRef(new Map());
+
+  const pushFloatingText = useCallback((creatureId, text, tone = 'status') => {
+    const pos = placementsRef.current?.[creatureId];
+    if (!pos || !text) return;
+    const id = `ft_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const jitterX = (Math.random() - 0.5) * 0.014;
+    const jitterY = tone === 'crit' || tone === 'reaction' ? -0.02 : 0;
+    setFloatingTexts(prev => [...prev.slice(-14), { id, creatureId, x: pos.x + jitterX, y: pos.y + jitterY, text, tone }]);
+    setTimeout(() => {
+      setFloatingTexts(prev => prev.filter(f => f.id !== id));
+    }, 1650);
+  }, []);
+
+  const triggerTokenPulse = useCallback((creatureId, kind) => {
+    setTokenPulseById(prev => ({ ...prev, [creatureId]: kind }));
+    setTimeout(() => {
+      setTokenPulseById(prev => {
+        if (prev[creatureId] !== kind) return prev;
+        const copy = { ...prev };
+        delete copy[creatureId];
+        return copy;
+      });
+    }, 520);
+  }, []);
+
+  useEffect(() => {
+    const onFloatEvent = (ev) => {
+      const d = ev?.detail;
+      if (!d?.creatureId || !d?.text) return;
+      pushFloatingText(d.creatureId, d.text, d.tone || 'status');
+    };
+    window.addEventListener('dnd-vtt-float-text', onFloatEvent);
+    return () => window.removeEventListener('dnd-vtt-float-text', onFloatEvent);
+  }, [pushFloatingText]);
+
+  useEffect(() => {
+    const prevMap = prevHpByIdRef.current;
+    const prevConds = prevCondsByIdRef.current;
+    const nextMap = new Map();
+    const nextConds = new Map();
+    (creatures || []).forEach(c => {
+      if (!c) return;
+      const curHp = Number(c.currentHp ?? 0);
+      nextMap.set(c.id, curHp);
+      const curCondList = Array.isArray(c.conditions) ? c.conditions : [];
+      nextConds.set(c.id, new Set(curCondList));
+      if (prevMap.has(c.id)) {
+        const prevHp = prevMap.get(c.id);
+        const delta = curHp - prevHp;
+        if (delta !== 0 && placementsRef.current?.[c.id]) {
+          pushFloatingText(
+            c.id,
+            delta < 0 ? `${delta} PG` : `+${delta} PG`,
+            delta < 0 ? 'damage' : 'heal'
+          );
+          triggerTokenPulse(c.id, delta < 0 ? 'hit' : 'heal');
+          if (delta > 0) {
+            emitVttVfx({ kind: 'heal', targetId: c.id });
+          }
+        }
+      }
+      if (prevConds.has(c.id) && placementsRef.current?.[c.id]) {
+        const oldSet = prevConds.get(c.id);
+        curCondList.forEach(cond => {
+          if (cond && !oldSet.has(cond)) {
+            pushFloatingText(c.id, String(cond).toUpperCase(), 'status');
+          }
+        });
+      }
+    });
+    prevHpByIdRef.current = nextMap;
+    prevCondsByIdRef.current = nextConds;
+  }, [creatures, pushFloatingText, triggerTokenPulse]);
   const [drawerTab, setDrawerTab] = useState('combate');
   const [drawerHpInput, setDrawerHpInput] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dndTracker_VttSidebarOpen');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch { /* ignore */ }
+    return true;
+  });
+  const toggleSidebarOpen = (nextVal) => {
+    setSidebarOpen(prev => {
+      const resolved = typeof nextVal === 'boolean' ? nextVal : !prev;
+      try { localStorage.setItem('dndTracker_VttSidebarOpen', String(resolved)); } catch { /* ignore */ }
+      return resolved;
+    });
+  };
   const [rightTab, setRightTab] = useState('tokens'); // 'log' | 'tokens' | 'scenes' | 'groups'
   const [selectedSessionId, setSelectedSessionId] = useState(initialSessionId || 'all');
   const [selectedSceneBlockId, setSelectedSceneBlockId] = useState(null);
@@ -2620,20 +2749,127 @@ export default function TacticalMapModal({
       setCombatDrawerId(null);
       setOpenFlyout(null);
     };
+    const onSpendTurnEconomy = (e) => {
+      const { creatureId, kind, feet, dash, disengage } = e?.detail || {};
+      if (!creatureId || !kind) return;
+      setSelectedCreatureId(creatureId);
+      setTurnEconomy(prev => {
+        const cur = prev[creatureId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false, disengaged: false, shieldAcBonus: 0 };
+        if (kind === 'move') {
+          return { ...prev, [creatureId]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + (Number(feet) || 0) } };
+        }
+        if (kind === 'shield') {
+          return { ...prev, [creatureId]: { ...cur, reaction: false, shieldAcBonus: 5 } };
+        }
+        if (dash && (cur.action === false || cur.dashed)) {
+          return prev;
+        }
+        if (dash) {
+          pushFloatingText(creatureId, 'CORRER (×2 MOV)', 'status');
+        } else if (disengage) {
+          pushFloatingText(creatureId, 'DESTRABARSE', 'status');
+        }
+        return {
+          ...prev,
+          [creatureId]: {
+            ...cur,
+            [kind]: false,
+            ...(dash ? { action: false, dashed: true } : {}),
+            ...(disengage ? { action: false, disengaged: true } : {}),
+          },
+        };
+      });
+    };
+    const onPhysicalAction = (e) => {
+      const detail = e?.detail;
+      if (!detail?.kind || !detail?.actorId) return;
+      if (!isVisibleRef.current || !activeMapIdRef.current) return;
+      const actorEntry = placementsRef.current?.[detail.actorId];
+      if (!actorEntry) return;
+      if (detail.kind === 'hide') {
+        const actorObj = (creaturesRef.current || []).find(c => c.id === detail.actorId);
+        if (!actorObj) return;
+        const isCunningRogue = /picaro|rogue/i.test(String(actorObj.characterClass || '')) && (Number(actorObj.characterLevel) || 1) >= 2;
+        const ecoKind = isCunningRogue ? 'bonus' : 'action';
+        window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+          detail: { creatureId: actorObj.id, kind: ecoKind },
+        }));
+        const dexScore = Number(actorObj.stats?.dex) || 10;
+        const dexMod = Math.floor((dexScore - 10) / 2);
+        const pb = Number(actorObj.profBonus) || (Math.floor(((Number(actorObj.characterLevel) || 1) - 1) / 4) + 2);
+        const hasStealthProf = Array.isArray(actorObj.skillProfs) && actorObj.skillProfs.some(s => /sigilo|stealth/i.test(String(s)));
+        const stealthMod = dexMod + (hasStealthProf ? pb : 0);
+        // Compute highest Passive Perception among nearby hostile creatures
+        let highestPP = 10;
+        (creaturesRef.current || []).forEach(other => {
+          if (!other || other.id === actorObj.id || !placementsRef.current?.[other.id]) return;
+          if (!areCreaturesHostile(actorObj, other) || isCreatureIncapacitated(other)) return;
+          const wisMod = Math.floor(((Number(other.stats?.wis) || 10) - 10) / 2);
+          const pp = 10 + wisMod;
+          if (pp > highestPP) highestPP = pp;
+        });
+        const modStr = stealthMod >= 0 ? `+${stealthMod}` : `${stealthMod}`;
+        rollDice(`1d20${modStr}`, `Sigilo — ${actorObj.name}`, (tot) => {
+          const total = Number(tot) || 10;
+          const success = total >= highestPP;
+          if (success) {
+            playVttSfx('stealth');
+            const curConds = Array.isArray(actorObj.conditions) ? actorObj.conditions : [];
+            if (!curConds.includes('Invisible')) {
+              combatActions?.onToggleCondition?.(actorObj.id, 'Invisible');
+            }
+            pushFloatingText(actorObj.id, `OCULTO (${total})`, 'reaction');
+            onSendLogEntry?.({
+              id: `hide_${Date.now()}`,
+              kind: 'chat',
+              name: actorObj.name,
+              text: `🥷 **Sigilo (${total} vs PP ${highestPP})**: ${actorObj.name} se oculta (**Ventaja** en su próximo ataque).`,
+              ts: Date.now(),
+            });
+          } else {
+            pushFloatingText(actorObj.id, `DESCUBIERTO (${total})`, 'miss');
+            onSendLogEntry?.({
+              id: `hide_${Date.now()}`,
+              kind: 'chat',
+              name: actorObj.name,
+              text: `👁️ **Sigilo (${total} vs PP ${highestPP})**: ${actorObj.name} no logra ocultarse.`,
+              ts: Date.now(),
+            });
+          }
+        }, null, { force: true });
+        return;
+      }
+      setPendingPhysicalAction({
+        ...detail,
+        actorPos: { x: actorEntry.x, y: actorEntry.y },
+        rangeFt: Number(detail.rangeFt) || (detail.kind === 'shove' || detail.kind === 'help' ? 5 : detail.kind === 'jump' ? 15 : 20),
+      });
+      setPendingSpellAoe(null);
+      setPendingSpellTarget(null);
+      setPendingWeaponAttack(null);
+      setActionMenuCreatureId(null);
+      setCombatDrawerId(null);
+      setTool('move');
+    };
     const onClearSpellAoe = () => {
       setRuler(null);
       setPendingSpellAoe(null);
       setPendingSpellTarget(null);
       setPendingWeaponAttack(null);
+      setPendingPhysicalAction(null);
     };
     window.addEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
     window.addEventListener('dnd-cast-spell-target', onCastSpellTarget);
     window.addEventListener('dnd-attack-weapon-target', onAttackWeaponTarget);
+    window.addEventListener('dnd-spend-turn-economy', onSpendTurnEconomy);
+    window.addEventListener('dnd-physical-action', onPhysicalAction);
     window.addEventListener('dnd-clear-spell-aoe', onClearSpellAoe);
     return () => {
       window.removeEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
       window.removeEventListener('dnd-cast-spell-target', onCastSpellTarget);
       window.removeEventListener('dnd-attack-weapon-target', onAttackWeaponTarget);
+      window.removeEventListener('dnd-spend-turn-economy', onSpendTurnEconomy);
+      window.removeEventListener('dnd-physical-action', onPhysicalAction);
       window.removeEventListener('dnd-clear-spell-aoe', onClearSpellAoe);
     };
   }, []);
@@ -2643,7 +2879,9 @@ export default function TacticalMapModal({
     if (!isVisible) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        if (pendingWeaponAttack) {
+        if (pendingPhysicalAction) {
+          setPendingPhysicalAction(null);
+        } else if (pendingWeaponAttack) {
           setPendingWeaponAttack(null);
         } else if (pendingSpellTarget) {
           setPendingSpellTarget(null);
@@ -2676,7 +2914,7 @@ export default function TacticalMapModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVisible, onClose, pendingWeaponAttack, pendingSpellTarget, pendingSpellAoe, placingCreatureId, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
+  }, [isVisible, onClose, pendingPhysicalAction, pendingWeaponAttack, pendingSpellTarget, pendingSpellAoe, placingCreatureId, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -2724,6 +2962,208 @@ export default function TacticalMapModal({
   const activeCreature = turnIndex >= 0 ? (creatures[turnIndex] || null) : null;
   const activeCreatureId = activeCreature?.id || null;
   const activeGroupId = activeCreature?.groupId || null;
+
+  // In Vista PJ, default to the active turn PJ whenever entering Vista PJ or advancing to a PJ's turn
+  useEffect(() => {
+    if (!playerPreview || turnIndex < 0) return;
+    if (activeCreature && activeCreature.type === 'player') {
+      setPreviewPlayerId(activeCreature.id);
+    }
+  }, [playerPreview, turnIndex, activeCreature?.id, activeCreature?.type]);
+
+  // Auto-reset BG3 Turn Economy whenever turnIndex / activeCreatureId changes
+  useEffect(() => {
+    if (turnIndex < 0) {
+      setTurnEconomy({});
+      return;
+    }
+    // Snap selection to the newly active turn creature so the Turn Economy bar follows the active turn by default
+    if (activeCreatureId) {
+      setSelectedCreatureId(activeCreatureId);
+    }
+    const idsToReset = new Set();
+    if (activeCreatureId) idsToReset.add(activeCreatureId);
+    if (activeGroupId) {
+      (creaturesRef.current || []).forEach(c => {
+        if (c.groupId === activeGroupId) idsToReset.add(c.id);
+      });
+    }
+    if (idsToReset.size === 0) return;
+    setTurnEconomy(prev => {
+      const next = { ...prev };
+      idsToReset.forEach(id => {
+        next[id] = { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false, disengaged: false, shieldAcBonus: 0 };
+      });
+      return next;
+    });
+
+    // BG3 Start-of-turn automation: Death Save prompt for 0 HP PJ, Hazard Zone warning, Concentration reminder
+    if (activeCreatureId) {
+      const curC = (creaturesRef.current || []).find(c => c.id === activeCreatureId);
+      if (curC) {
+        // Cinematic non-blocking Turn Banner (1.45s) + subtle tabletop turn drum SFX
+        playVttSfx('turn');
+        if (turnBannerTimerRef.current) clearTimeout(turnBannerTimerRef.current);
+        const bId = `tb_${Date.now()}`;
+        setTurnBanner({ id: bId, name: curC.name, round, type: curC.type });
+        turnBannerTimerRef.current = setTimeout(() => {
+          setTurnBanner(prev => (prev?.id === bId ? null : prev));
+        }, 1500);
+        const isDying = curC.type === 'player' && Number(curC.currentHp ?? 1) <= 0;
+        const pos = placementsRef.current?.[curC.id];
+        const insideHazards = [];
+        if (pos && Array.isArray(checkZones)) {
+          checkZones.forEach(z => {
+            if (!z) return;
+            const inCircle = z.shape === 'circle' && Math.hypot(pos.x - z.cx, pos.y - z.cy) <= (z.r || 0.04);
+            const inRect = z.shape !== 'circle' && pos.x >= z.x && pos.x <= z.x + z.w && pos.y >= z.y && pos.y <= z.y + z.h;
+            if (inCircle || inRect) insideHazards.push(z.label || z.title || 'Zona de peligro');
+          });
+        }
+        const conds = Array.isArray(curC.conditions) ? curC.conditions : [];
+        const hasConc = curC.concentration || conds.some(cd => /concentraci/i.test(cd));
+        if (isDying || insideHazards.length > 0 || hasConc) {
+          setTurnStartNotice({
+            creatureId: curC.id,
+            name: curC.name,
+            isDying,
+            hazards: insideHazards,
+            concentration: typeof curC.concentration === 'string' && curC.concentration ? curC.concentration : hasConc,
+          });
+        } else {
+          setTurnStartNotice(null);
+        }
+      } else {
+        setTurnStartNotice(null);
+      }
+    } else {
+      setTurnStartNotice(null);
+    }
+  }, [turnIndex, round, activeCreatureId, activeGroupId]);
+
+  // Hold Shift to preview BG3/DOS2 red hostile enemy sight zones on the map
+  useEffect(() => {
+    if (!isVisible) return undefined;
+    const onDown = (e) => {
+      if (e.key === 'Shift') {
+        const tag = (e.target?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+        setShiftHeld(true);
+      }
+    };
+    const onUp = (e) => {
+      if (e.key === 'Shift') setShiftHeld(false);
+    };
+    const onBlur = () => setShiftHeld(false);
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isVisible]);
+
+  const mapProps = useMemo(
+    () => (activeMap?.id ? (vttPropsStore[activeMap.id] || []) : []),
+    [vttPropsStore, activeMap?.id]
+  );
+
+  const updateMapProps = useCallback((updater) => {
+    const mid = activeMapIdRef.current;
+    if (!mid) return;
+    setVttPropsStore(prev => {
+      const curList = prev[mid] || [];
+      const nextList = typeof updater === 'function' ? updater(curList) : updater;
+      const nextStore = { ...prev, [mid]: nextList };
+      saveVttPropsStore(nextStore);
+      return nextStore;
+    });
+  }, []);
+
+  const getHighGroundBonus = useCallback((fromPos, toPos, isRanged) => {
+    if (!isRanged || !fromPos || !toPos || cfg.grid.type === 'none') return 0;
+    const sFrom = snapPointToGrid(fromPos.x, fromPos.y, cfg.grid, refW, refH, 1);
+    const sTo = snapPointToGrid(toPos.x, toPos.y, cfg.grid, refW, refH, 1);
+    const fromElev = cellLayers[cellKey(sFrom.col, sFrom.row)]?.elevation ? 1 : 0;
+    const toElev = cellLayers[cellKey(sTo.col, sTo.row)]?.elevation ? 1 : 0;
+    if (fromElev > toElev) return 2;
+    if (fromElev < toElev) return -2;
+    return 0;
+  }, [cfg.grid, refW, refH, cellLayers]);
+
+  const detonateVttProp = useCallback((prop) => {
+    if (!prop) return;
+    const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+    const scaleFt = cfg.grid?.scaleUnit === 'm'
+      ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+      : (Number(cfg.grid?.scaleValue) || 5);
+    const radFt = meta.radiusFt || 15;
+
+    // Collect this prop + any chained powder/oil barrels inside its blast radius!
+    const explodedIds = new Set([prop.id]);
+    const queue = [prop];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const curMeta = VTT_PROP_MAP.get(cur.kind) || meta;
+      const curRad = curMeta.radiusFt || 15;
+      for (const other of mapProps) {
+        if (explodedIds.has(other.id)) continue;
+        if (other.kind !== 'powder_barrel' && other.kind !== 'oil_barrel') continue;
+        const dFt = measureMapDistance(cur, other, cfg.grid, refW, refH).cells * scaleFt;
+        if (dFt <= curRad + 1) {
+          explodedIds.add(other.id);
+          queue.push(other);
+        }
+      }
+    }
+
+    // Visual explosion + sound
+    emitVttVfx({ kind: 'aoe_burst', centerPos: { x: prop.x, y: prop.y }, damageType: meta.damageType || 'Fuego' });
+    updateMapProps(cur => cur.filter(p => !explodedIds.has(p.id)));
+    setActivePropId(null);
+
+    // Optional difficult terrain puddle (oil / water)
+    if (meta.leavesDifficult && cfg.grid.type !== 'none') {
+      const centerSnap = snapPointToGrid(prop.x, prop.y, cfg.grid, refW, refH, 1);
+      const puddleKeys = computeVisibleCellKeys(prop, Math.max(1, Math.round(radFt / scaleFt)), cfg.grid, refW, refH, walls);
+      puddleKeys.add(cellKey(centerSnap.col, centerSnap.row));
+      updateCellLayers(cur => {
+        const next = { ...cur };
+        puddleKeys.forEach(k => { next[k] = { ...(next[k] || {}), difficult: true }; });
+        return next;
+      }, { syncNow: true });
+    }
+
+    // Find all placed creatures within blast radius (not blocked by solid wall)
+    const hitCreatures = (creaturesRef.current || []).filter(c => {
+      const pos = placementsRef.current?.[c.id];
+      if (!pos) return false;
+      const dFt = measureMapDistance(prop, pos, cfg.grid, refW, refH).cells * scaleFt;
+      if (dFt > radFt + 0.8) return false;
+      if (walls.length > 0 && checkPathAgainstWalls([prop, pos], walls).blocked) return false;
+      return true;
+    });
+
+    onSendLogEntry?.({
+      id: `prop_${Date.now()}`,
+      kind: 'chat',
+      name: 'DM',
+      text: `${meta.emoji} **${meta.name}** detona${explodedIds.size > 1 ? ` (reacción en cadena ×${explodedIds.size})` : ''}${hitCreatures.length > 0 ? ` — alcanza a ${hitCreatures.map(c => c.name).join(', ')}` : ''}.`,
+      ts: Date.now(),
+    });
+
+    if (meta.diceExpr && hitCreatures.length > 0 && onOpenAoeModal) {
+      onOpenAoeModal(hitCreatures, {
+        title: `${meta.name}${explodedIds.size > 1 ? ` (×${explodedIds.size})` : ''}`,
+        ability: meta.saveAbility || 'dex',
+        dc: meta.dc || 13,
+        diceExpr: meta.diceExpr,
+        damageType: meta.damageType || 'Fuego',
+      });
+    }
+  }, [cfg.grid, refW, refH, mapProps, walls, updateMapProps, updateCellLayers, onSendLogEntry, onOpenAoeModal]);
 
   const clientToNorm = useCallback((clientX, clientY) => {
     const el = mapBoxRef.current;
@@ -3949,6 +4389,10 @@ export default function TacticalMapModal({
       setPlacingCreatureId(null);
       return;
     }
+    if (pendingPhysicalAction) {
+      setPendingPhysicalAction(null);
+      return;
+    }
     if (pendingWeaponAttack) {
       setPendingWeaponAttack(null);
       return;
@@ -4130,29 +4574,141 @@ export default function TacticalMapModal({
         setPendingSpellAoe(null);
         setTool('move');
 
-        // Auto-open Group Saves modal if 1 or more non-covered tokens are caught inside the spell area
-        if (onOpenAoeModal) {
-          const hitCreatures = placedCreatures.filter(c => {
-            const pos = placementsRef.current?.[c.id];
-            if (!pos) return false;
-            if (!isPointInSpellArea({ x: pos.x, y: pos.y }, finalRuler, cfg.grid, refW, refH)) return false;
-            // D&D 5e Total Cover: a solid wall / closed door between the spell's origin (p1) and target blocks the effect
-            if (checkPathAgainstWalls([finalRuler.p1, { x: pos.x, y: pos.y }], walls).blocked) return false;
-            return true;
-          });
-          if (hitCreatures.length > 0) {
-            onOpenAoeModal(hitCreatures, {
-              title: pendingSpellAoe.spellName,
-              ability: pendingSpellAoe.saveAbility || 'dex',
-              dc: pendingSpellAoe.dc || 14,
-              diceExpr: pendingSpellAoe.dice || '',
-              damageType: pendingSpellAoe.damageType || '',
+        const openAoeResolution = () => {
+          if (onOpenAoeModal) {
+            const hitCreatures = placedCreatures.filter(c => {
+              const pos = placementsRef.current?.[c.id];
+              if (!pos) return false;
+              if (!isPointInSpellArea({ x: pos.x, y: pos.y }, finalRuler, cfg.grid, refW, refH)) return false;
+              // D&D 5e Total Cover: a solid wall / closed door between the spell's origin (p1) and target blocks the effect
+              if (checkPathAgainstWalls([finalRuler.p1, { x: pos.x, y: pos.y }], walls).blocked) return false;
+              return true;
             });
+            if (hitCreatures.length > 0) {
+              onOpenAoeModal(hitCreatures, {
+                title: pendingSpellAoe.spellName,
+                ability: pendingSpellAoe.saveAbility || 'dex',
+                dc: pendingSpellAoe.dc || 14,
+                diceExpr: pendingSpellAoe.dice || '',
+                damageType: pendingSpellAoe.damageType || '',
+              });
+            }
           }
+        };
+
+        // Check if any hostile caster within 60 ft can react with Counterspell!
+        const csCands = (vttMode === 'play' || playerPreview)
+          ? findCounterspellCandidates(pendingSpellAoe.casterId, pendingSpellAoe.casterPos)
+          : [];
+        if (csCands.length > 0) {
+          const casterObj = (creaturesRef.current || []).find(c => c.id === pendingSpellAoe.casterId) || null;
+          setReactionPrompt({
+            kind: 'counterspell',
+            caster: casterObj,
+            spellName: pendingSpellAoe.spellName,
+            spellLevel: Number(pendingSpellAoe.spellLevel) || 0,
+            candidates: csCands,
+            onAllowSpell: openAoeResolution,
+            onCountered: () => setRuler(null),
+          });
+        } else {
+          openAoeResolution();
         }
         return;
       }
     }
+    // Barrelmancy: click on map to place selected interactive barrel/prop
+    if (placingPropKind && activeMap) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 2) {
+        setPlacingPropKind(null);
+        return;
+      }
+      if (e.button === 0) {
+        const rawPt = clientToNorm(e.clientX, e.clientY);
+        if (!rawPt) return;
+        const pos = (snapEnabled && cfg.grid.type !== 'none')
+          ? snapPointToGrid(rawPt.x, rawPt.y, cfg.grid, refW, refH, 1)
+          : rawPt;
+        const meta = VTT_PROP_MAP.get(placingPropKind) || VTT_PROP_TYPES[0];
+        const newProp = {
+          id: `prop_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: meta.id,
+          name: meta.name,
+          x: pos.x,
+          y: pos.y,
+          hp: meta.hp,
+          maxHp: meta.hp,
+        };
+        updateMapProps(cur => [...cur, newProp]);
+        setPortalToast(`${meta.emoji} ${meta.name} colocado (clic para detonar)`);
+        setTimeout(() => setPortalToast(''), 2000);
+        setPlacingPropKind(null);
+      }
+      return;
+    }
+
+    // BG3 Jump (Saltar): click anywhere on map within STR jump distance (ignores difficult terrain!)
+    if (pendingPhysicalAction?.kind === 'jump' && activeMap) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 2) {
+        setPendingPhysicalAction(null);
+        return;
+      }
+      if (e.button === 0) {
+        const rawPt = clientToNorm(e.clientX, e.clientY);
+        if (!rawPt) return;
+        const aid = pendingPhysicalAction.actorId;
+        const actorPos = pendingPhysicalAction.actorPos || placements[aid];
+        if (!actorPos) return;
+        const actorSize = placements[aid]?.size || 1;
+        const dest = (snapEnabled && cfg.grid.type !== 'none')
+          ? snapPointToGrid(rawPt.x, rawPt.y, cfg.grid, refW, refH, actorSize)
+          : rawPt;
+        const scaleFt = cfg.grid?.scaleUnit === 'm'
+          ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+          : (Number(cfg.grid?.scaleValue) || 5);
+        const jumpDistFt = Math.round(measureMapDistance(actorPos, dest, cfg.grid, refW, refH).cells * scaleFt);
+        if (jumpDistFt > pendingPhysicalAction.rangeFt + 0.8) {
+          setPortalToast(`Salto demasiado largo (máx. ${pendingPhysicalAction.rangeFt} ft)`);
+          setTimeout(() => setPortalToast(''), 2000);
+          return;
+        }
+        if (walls.length > 0 && checkPathAgainstWalls([actorPos, dest], walls).blocked) {
+          setPortalToast('Hay un muro bloqueando el salto');
+          setTimeout(() => setPortalToast(''), 2000);
+          return;
+        }
+        const actorObj = creatureMap.get(aid);
+        updatePlacements(cur => {
+          const curEntry = cur[aid];
+          if (!curEntry) return cur;
+          return { ...cur, [aid]: { ...curEntry, x: dest.x, y: dest.y } };
+        }, { touchedIds: [aid] });
+        setTurnEconomy(prev => {
+          const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+          return {
+            ...prev,
+            [aid]: { ...cur, bonus: false, moveUsedFt: (cur.moveUsedFt || 0) + jumpDistFt },
+          };
+        });
+        emitVttVfx({ kind: 'jump_arc', fromPos: actorPos, toPos: dest });
+        triggerTokenPulse(aid, 'jump');
+        pushFloatingText(aid, `SALTO (${jumpDistFt} ft)`, 'status');
+        onSendLogEntry?.({
+          id: `jump_${Date.now()}`,
+          kind: 'chat',
+          name: actorObj?.name || 'DM',
+          text: `🦘 **Saltar**: ${actorObj?.name || 'Criatura'} salta **${jumpDistFt} ft** (Acción Adicional, ignora terreno difícil).`,
+          ts: Date.now(),
+        });
+        setPendingPhysicalAction(null);
+      }
+      return;
+    }
+
     // Click-to-place mode for an unplaced token
     if (placingCreatureId && activeMap) {
       e.preventDefault();
@@ -4325,6 +4881,19 @@ export default function TacticalMapModal({
   };
 
   const handleViewportPointerMove = (e) => {
+    // Live BG3 parabolic Jump (Saltar) hover preview
+    if (pendingPhysicalAction?.kind === 'jump' && activeMap) {
+      const rawPt = clientToNorm(e.clientX, e.clientY);
+      if (rawPt) {
+        const actorSize = placements[pendingPhysicalAction.actorId]?.size || 1;
+        const snapped = (snapEnabled && cfg.grid.type !== 'none')
+          ? snapPointToGrid(rawPt.x, rawPt.y, cfg.grid, refW, refH, actorSize)
+          : rawPt;
+        setPendingPhysicalAction(prev => (prev && prev.kind === 'jump' ? { ...prev, hoverPt: { x: snapped.x, y: snapped.y } } : prev));
+      }
+      return;
+    }
+
     // Live fixed-size spell AoE hover preview (no resize — exact spell dimensions)
     if (pendingSpellAoe && activeMap) {
       const p = clientToNorm(e.clientX, e.clientY);
@@ -4479,9 +5048,77 @@ export default function TacticalMapModal({
           if (!entry) return cur;
           return { ...cur, [creatureId]: { ...entry, x: curX, y: curY } };
         }, { touchedIds: [creatureId] });
+        // Deduct moved distance from BG3 Turn Economy in Jugar mode & Vista PJ (free repositioning in Diseño)
+        if (vttMode === 'play' || playerPreview) {
+          const scaleFt = cfg.grid?.scaleUnit === 'm'
+            ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+            : (Number(cfg.grid?.scaleValue) || 5);
+          const pts = [
+            { x: draggingToken.startX, y: draggingToken.startY },
+            ...(draggingToken.waypoints || []),
+            { x: curX, y: curY },
+          ];
+          emitVttVfx({ kind: 'move_trail', points: pts, color: '#facc15' });
+          const mRes = measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
+          const movedFeet = Math.round((mRes?.effectiveCells ?? mRes?.cells ?? 0) * scaleFt);
+          if (movedFeet > 0) {
+            setTurnEconomy(prev => {
+              const cur = prev[creatureId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+              return { ...prev, [creatureId]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + movedFeet } };
+            });
+          }
+
+          // BG3 Opportunity Attack Reaction check (leaving melee reach of hostile creature without Disengage)
+          const moverObj = (creaturesRef.current || []).find(c => c.id === creatureId);
+          const moverDisengaged = Boolean(turnEconomy[creatureId]?.disengaged);
+          if (moverObj && !moverDisengaged && movedFeet > 0) {
+            const oaCandidates = [];
+            for (const w of (creaturesRef.current || [])) {
+              if (!w || w.id === creatureId) continue;
+              const wPos = placementsRef.current?.[w.id];
+              if (!wPos) continue;
+              if (!areCreaturesHostile(moverObj, w)) continue;
+              if (isCreatureIncapacitated(w)) continue;
+              if (turnEconomy[w.id]?.reaction === false) continue;
+              const meleeWeapon = getBestMeleeWeapon(w);
+              const reachFt = parseWeaponRangeFt(meleeWeapon).normalFt || 5;
+              // Check if mover was inside reach at start or any intermediate waypoint and exited reach
+              let leftReach = false;
+              for (let i = 0; i < pts.length - 1; i++) {
+                const dFromFt = measureMapDistance(pts[i], wPos, cfg.grid, refW, refH).cells * scaleFt;
+                const dToFt = measureMapDistance(pts[i + 1], wPos, cfg.grid, refW, refH).cells * scaleFt;
+                if (dFromFt <= reachFt + 0.8 && dToFt > reachFt + 0.8) {
+                  leftReach = true;
+                  break;
+                }
+              }
+              if (leftReach) {
+                oaCandidates.push({ creature: w, weapon: meleeWeapon });
+              }
+            }
+            if (oaCandidates.length > 0) {
+              setReactionPrompt({
+                kind: 'opportunity_attack',
+                mover: moverObj,
+                candidates: oaCandidates,
+              });
+            }
+          }
+        }
       } else {
         // Clean single-click (no drag): toggle Expedition 33 floating action menu beside token
-        setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
+        // In Vista PJ simulation, allow opening action menu for the active turn creature, the simulated PJ, or their controlled summons
+        if (playerPreview) {
+          const simId = previewSimPlayerId || previewPlayerId || playerCreatures[0]?.id || null;
+          const isOwn = creatureId === simId
+            || placements[creatureId]?.controlledBy === simId
+            || (turnIndex >= 0 && creatureId === activeCreatureId);
+          if (isOwn) {
+            setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
+          }
+        } else {
+          setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
+        }
       }
       setDraggingToken(null);
     }
@@ -4520,6 +5157,53 @@ export default function TacticalMapModal({
     return { valid: true };
   }, [placements, cfg.grid, refW, refH, walls]);
 
+  const areCreaturesHostile = useCallback((a, b) => {
+    if (!a || !b || a.id === b.id) return false;
+    const nodeA = getCreatureDiplomacyNode(a, placementsRef.current);
+    const nodeB = getCreatureDiplomacyNode(b, placementsRef.current);
+    return getFactionRelation(factionRelations, nodeA, nodeB) === 'hostile';
+  }, [factionRelations]);
+
+  const isCreatureIncapacitated = useCallback((c) => {
+    if (!c || (c.currentHp ?? 1) <= 0) return true;
+    const conds = Array.isArray(c.conditions) ? c.conditions : [];
+    return conds.some(k => ['Inconsciente', 'Paralizado', 'Aturdido', 'Petrificado'].includes(k));
+  }, []);
+
+  const getBestMeleeWeapon = useCallback((c) => {
+    const list = Array.isArray(c?.weapons) ? c.weapons.filter(w => w && w.name) : [];
+    const melee = list.find(w => !parseWeaponRangeFt(w).isRanged);
+    return melee || list[0] || { name: 'Ataque cuerpo a cuerpo', hit: '+4', dmg: '1d6+2 Contundente' };
+  }, []);
+
+  const findCounterspellCandidates = useCallback((casterId, casterPos) => {
+    if (!casterId || !casterPos) return [];
+    const list = creaturesRef.current || [];
+    const casterObj = list.find(c => c.id === casterId);
+    if (!casterObj) return [];
+    const scaleFt = cfg.grid?.scaleUnit === 'm'
+      ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+      : (Number(cfg.grid?.scaleValue) || 5);
+    const out = [];
+    for (const c of list) {
+      if (!c || c.id === casterId) continue;
+      if (!areCreaturesHostile(casterObj, c)) continue;
+      if (isCreatureIncapacitated(c)) continue;
+      if (turnEconomy[c.id]?.reaction === false) continue;
+      const hasCs = (Array.isArray(c.spells) ? c.spells : []).some(s => /contrahechizo|counterspell/i.test(String(s)));
+      if (!hasCs) continue;
+      const slots = getCounterspellSlots(c);
+      if (slots.length === 0) continue;
+      const pos = placementsRef.current?.[c.id];
+      if (!pos) continue;
+      const distFt = measureMapDistance(casterPos, pos, cfg.grid, refW, refH).cells * scaleFt;
+      if (distFt > 60.8) continue;
+      if (walls.length > 0 && checkPathAgainstWalls([casterPos, pos], walls).blocked) continue;
+      out.push({ creature: c, slots });
+    }
+    return out;
+  }, [areCreaturesHostile, isCreatureIncapacitated, turnEconomy, cfg.grid, refW, refH, walls]);
+
   const confirmPendingSpellTarget = useCallback((targetState, finalSelections) => {
     if (!targetState) return;
     const list = creaturesRef.current || [];
@@ -4533,23 +5217,42 @@ export default function TacticalMapModal({
     targetState.onConfirmCast?.();
     setPendingSpellTarget(null);
 
-    // Save-only spells (e.g. Sacred Flame, Bane, Hold Person) open AoeSaveModal directly
-    if (targetState.isSave && !targetState.isAttack && !targetState.isHealing && onOpenAoeModal) {
-      onOpenAoeModal(entries.map(t => t.creature), {
-        title: targetState.spellName,
-        ability: targetState.saveAbility || 'dex',
-        dc: targetState.dc || 14,
-        diceExpr: targetState.perHitDice || '',
-        damageType: targetState.damageType || '',
+    const openTargetResolution = () => {
+      if (targetState.isSave && !targetState.isAttack && !targetState.isHealing && onOpenAoeModal) {
+        onOpenAoeModal(entries.map(t => t.creature), {
+          title: targetState.spellName,
+          ability: targetState.saveAbility || 'dex',
+          dc: targetState.dc || 14,
+          diceExpr: targetState.perHitDice || '',
+          damageType: targetState.damageType || '',
+        });
+        return;
+      }
+      setSpellTargetModalConfig({
+        ...targetState,
+        targets: entries,
+      });
+    };
+
+    const csCands = (vttMode === 'play' || playerPreview)
+      ? findCounterspellCandidates(targetState.casterId, targetState.casterPos)
+      : [];
+    if (csCands.length > 0) {
+      const casterObj = list.find(c => c.id === targetState.casterId) || null;
+      setReactionPrompt({
+        kind: 'counterspell',
+        caster: casterObj,
+        spellName: targetState.spellName,
+        spellLevel: Number(targetState.spellLevel) || 0,
+        candidates: csCands,
+        onAllowSpell: openTargetResolution,
+        onCountered: () => {},
       });
       return;
     }
 
-    setSpellTargetModalConfig({
-      ...targetState,
-      targets: entries,
-    });
-  }, [onOpenAoeModal]);
+    openTargetResolution();
+  }, [onOpenAoeModal, vttMode, playerPreview, findCounterspellCandidates]);
 
   const computeWeaponApproachPlan = useCallback((targetId, attackState) => {
     if (!attackState || !targetId || targetId === attackState.attackerId) return null;
@@ -4612,7 +5315,7 @@ export default function TacticalMapModal({
     const approachPath = pathRes.path.slice(0, stopIdx + 1);
     const dest = approachPath[approachPath.length - 1];
     const moveMeasure = measureWaypointPathWithTerrain(approachPath, cfg.grid, refW, refH, cellLayers, attackerSize);
-    const moveFt = Math.round((moveMeasure?.totalCells ?? (approachPath.length - 1)) * scaleFt);
+    const moveFt = Math.round((moveMeasure?.effectiveCells ?? moveMeasure?.cells ?? (approachPath.length - 1)) * scaleFt);
     const withinSpeed = moveFt <= (attackState.speedFt || 30);
 
     return {
@@ -4628,6 +5331,106 @@ export default function TacticalMapModal({
   }, [placements, cfg.grid, refW, refH, walls, cellLayers]);
 
   const handleTokenPointerDown = (e, creatureId) => {
+    if (pendingPhysicalAction) {
+      if (pendingPhysicalAction.kind === 'jump') {
+        e.stopPropagation();
+        e.preventDefault();
+        setPortalToast(`Haz clic en una casilla vacía dentro del anillo azul (máx. ${pendingPhysicalAction.rangeFt} ft)`);
+        setTimeout(() => setPortalToast(''), 2000);
+        return;
+      }
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const actorId = pendingPhysicalAction.actorId;
+      const actorPos = pendingPhysicalAction.actorPos;
+      const targetPos = placements[creatureId];
+      if (!targetPos || !actorPos) return;
+      if ((pendingPhysicalAction.kind === 'shove' || pendingPhysicalAction.kind === 'help') && creatureId === actorId) return;
+
+      const scaleFt = cfg.grid?.scaleUnit === 'm'
+        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+        : (Number(cfg.grid?.scaleValue) || 5);
+      const distFt = measureMapDistance(actorPos, targetPos, cfg.grid, refW, refH).cells * scaleFt;
+      if (distFt > pendingPhysicalAction.rangeFt + 0.8) {
+        setPortalToast(`Fuera de alcance (máx. ${pendingPhysicalAction.rangeFt} ft)`);
+        setTimeout(() => setPortalToast(''), 2000);
+        return;
+      }
+      if (creatureId !== actorId && walls.length > 0 && checkPathAgainstWalls([actorPos, targetPos], walls).blocked) {
+        setPortalToast('Bloqueado por un muro');
+        setTimeout(() => setPortalToast(''), 2000);
+        return;
+      }
+
+      const actorObj = (creaturesRef.current || []).find(c => c.id === actorId);
+      const targetObj = (creaturesRef.current || []).find(c => c.id === creatureId);
+      if (!actorObj || !targetObj) return;
+
+      if (pendingPhysicalAction.kind === 'shove') {
+        setShoveModalState({ attacker: actorObj, target: targetObj });
+        setPendingPhysicalAction(null);
+        return;
+      }
+
+      if (pendingPhysicalAction.kind === 'help') {
+        setTurnEconomy(prev => {
+          const cur = prev[actorId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+          return { ...prev, [actorId]: { ...cur, action: false } };
+        });
+        const isTargetDown = Number(targetObj.currentHp ?? 1) <= 0;
+        if (isTargetDown) {
+          combatActions?.onApplyHpChange?.(creatureId, false, 1);
+          combatActions?.onUpdate?.(creatureId, { deathSaves: { successes: 0, failures: 0 } });
+          emitVttVfx({ kind: 'heal', targetId: creatureId });
+          pushFloatingText(creatureId, 'AYUDA · +1 PG', 'heal');
+          onSendLogEntry?.({
+            id: `help_${Date.now()}`,
+            kind: 'chat',
+            name: actorObj.name || 'DM',
+            text: `🤝 **Ayudar**: ${actorObj.name} socorre a **${targetObj.name}** y lo reanima con **1 PG**.`,
+            ts: Date.now(),
+          });
+        } else {
+          emitVttVfx({ kind: 'shield', targetId: creatureId, color: '#facc15' });
+          pushFloatingText(creatureId, 'AYUDA · VENTAJA', 'status');
+          onSendLogEntry?.({
+            id: `help_${Date.now()}`,
+            kind: 'chat',
+            name: actorObj.name || 'DM',
+            text: `🤝 **Ayudar**: ${actorObj.name} asiste a **${targetObj.name}** → **Ventaja** en su próxima tirada.`,
+            ts: Date.now(),
+          });
+        }
+        setPendingPhysicalAction(null);
+        return;
+      }
+
+      if (pendingPhysicalAction.kind === 'throw_potion') {
+        const pot = pendingPhysicalAction.potionItem;
+        if (pot?.id && combatActions?.onUpdateItem) {
+          const curQ = Number(pot.quantity) || 1;
+          combatActions.onUpdateItem(actorId, pot.id, 'quantity', Math.max(0, curQ - 1));
+        }
+        setTurnEconomy(prev => {
+          const cur = prev[actorId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+          return { ...prev, [actorId]: { ...cur, action: false } };
+        });
+        setSpellTargetModalConfig({
+          spellName: pot?.name ? `Lanzar ${pot.name}` : 'Lanzar Poción de Curación',
+          casterName: actorObj.name || '',
+          targets: [{ creature: targetObj, count: 1 }],
+          mode: 'single',
+          isHealing: true,
+          isAttack: false,
+          autoHit: true,
+          perHitDice: pendingPhysicalAction.diceExpr || '2d4+2',
+          damageType: 'Curación',
+        });
+        setPendingPhysicalAction(null);
+        return;
+      }
+    }
     if (pendingWeaponAttack) {
       if (e.button !== 0) return;
       e.stopPropagation();
@@ -4643,15 +5446,56 @@ export default function TacticalMapModal({
       const targetObj = (creaturesRef.current || []).find(c => c.id === creatureId);
       if (!attackerObj || !targetObj) return;
 
-      // If out of reach, execute the proposed BG3 approach move first!
+      // If out of reach, execute the proposed BG3 approach move first & track movement economy!
       if (plan.needsMove && plan.dest) {
         const aid = pendingWeaponAttack.attackerId;
+        if (Array.isArray(plan.path) && plan.path.length >= 2) {
+          emitVttVfx({ kind: 'move_trail', points: plan.path, color: '#4ade80' });
+        }
         updatePlacements(cur => {
           const curEntry = cur[aid];
           if (!curEntry) return cur;
           return { ...cur, [aid]: { ...curEntry, x: plan.dest.x, y: plan.dest.y } };
         }, { touchedIds: [aid] });
+        if ((vttMode === 'play' || playerPreview) && plan.moveFt > 0) {
+          setTurnEconomy(prev => {
+            const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+            return { ...prev, [aid]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + plan.moveFt } };
+          });
+        }
       }
+
+      const scaleFtNow = cfg.grid?.scaleUnit === 'm'
+        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+        : (Number(cfg.grid?.scaleValue) || 5);
+      const finalAttackerPos = plan.needsMove && plan.dest ? plan.dest : pendingWeaponAttack.attackerPos;
+      const targetPosNow = placements[creatureId];
+      const distFtNow = targetPosNow && finalAttackerPos
+        ? Math.round(measureMapDistance(finalAttackerPos, targetPosNow, cfg.grid, refW, refH).cells * scaleFtNow)
+        : 5;
+      const hostileWithin5ftNow = (creatures || []).some(other => {
+        if (!other || other.id === attackerObj.id) return false;
+        const oPos = placements[other.id];
+        if (!oPos) return false;
+        if (!areCreaturesHostile(attackerObj, other) || isCreatureIncapacitated(other)) return false;
+        const dFt = measureMapDistance(finalAttackerPos, oPos, cfg.grid, refW, refH).cells * scaleFtNow;
+        return dFt <= 5.8;
+      });
+
+      const coverInfo = (finalAttackerPos && targetPosNow)
+        ? computeLineOfSightAndCover(finalAttackerPos, targetPosNow, walls)
+        : { cover: 'none', acBonus: 0, blocked: false, label: '' };
+      if (coverInfo.blocked && pendingWeaponAttack.rangeInfo?.isRanged) {
+        setPortalToast('Sin línea de visión (bloqueado por un muro)');
+        setTimeout(() => setPortalToast(''), 2200);
+        return;
+      }
+
+      const hgBonusNow = getHighGroundBonus(
+        finalAttackerPos,
+        targetPosNow,
+        Boolean(pendingWeaponAttack.rangeInfo?.isRanged)
+      );
 
       setWeaponAttackModalState({
         attacker: attackerObj,
@@ -4659,6 +5503,12 @@ export default function TacticalMapModal({
         weapon: pendingWeaponAttack.weapon,
         longRangeDisadvantage: Boolean(plan.longRangeDisadvantage),
         movedFt: plan.moveFt || 0,
+        distFt: distFtNow,
+        hostileWithin5ft: hostileWithin5ftNow,
+        coverAcBonus: coverInfo.acBonus || 0,
+        coverLabel: coverInfo.label || '',
+        shieldAcBonus: turnEconomy[targetObj.id]?.shieldAcBonus || 0,
+        highGroundBonus: hgBonusNow,
       });
       setPendingWeaponAttack(null);
       return;
@@ -5124,6 +5974,28 @@ export default function TacticalMapModal({
             );
           })()}
 
+          {/* Faction Diplomacy Diagram button (Design mode) */}
+          {vttMode === 'design' && (
+            <button
+              type="button"
+              onClick={() => setDiplomacyOpen(true)}
+              title="Diagrama de alianzas entre facciones: define qué bandos son Aliados, Neutrales u Hostiles"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all ${
+                diplomacyOpen
+                  ? 'bg-[#d97706] border-[#fde68a] text-white shadow-md'
+                  : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#f59e0b]/55 text-[#fde68a]'
+              }`}
+            >
+              <i className="ph-bold ph-graph text-xs"></i>
+              <span>Alianzas</span>
+              {factions.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-black/35 text-[9.5px] font-mono">
+                  {factions.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* DM Player-View Preview toggle (1-click exact preview of what players see) */}
           {vttMode !== 'structure' && activeMap && (
             <button
@@ -5234,51 +6106,38 @@ export default function TacticalMapModal({
           )}
         </div>
 
-        {/* Center: live turn bar */}
-        <div className="flex items-center gap-1.5 bg-[#2c1a0e]/90 border border-[#8b6914]/45 rounded-lg px-2 py-1 text-xs">
-          <span className="font-cinzel font-bold text-[#d4a84b] text-[11px]">R{round}</span>
-          {activeCreature && (
-            <span className="text-[#f2e0b6] font-bold truncate max-w-[140px]">
-              · {activeCreature.groupName || activeCreature.name}
-            </span>
-          )}
-          {activeCreature && placements[activeCreature.id] && (
-            <button
-              type="button"
-              onClick={() => handleCenterOnToken(activeCreature.id)}
-              title="Centrar cámara en la peana del turno activo"
-              className="p-1 rounded hover:bg-[#5c3317] text-[#f2d08b]"
-            >
-              <i className="ph-bold ph-crosshair text-xs"></i>
-            </button>
-          )}
-          {onPrevTurn && (
-            <button
-              type="button"
-              onClick={onPrevTurn}
-              title="Turno anterior"
-              className="p-1 rounded hover:bg-[#5c3317] text-[#d4a84b]"
-            >
-              <i className="ph-bold ph-caret-left text-xs"></i>
-            </button>
-          )}
-          {onNextTurn && (
-            <button
-              type="button"
-              onClick={onNextTurn}
-              title="Siguiente turno"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] font-bold text-[11px] transition-colors"
-            >
-              <span>Turno</span>
-              <i className="ph-bold ph-caret-right text-xs"></i>
-            </button>
-          )}
-        </div>
+        {/* Center: Scene Hierarchy Breadcrumb (inline, never overlaps map selector or initiative!) */}
+        {!pickingSpawnForPin && vttMode !== 'structure' && sceneBreadcrumb.length > 1 ? (
+          <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1a1109]/92 border border-[#8b6914]/55 text-[11px] font-bold text-[#f2e0b6]">
+            {sceneBreadcrumb.map((step, i) => {
+              const isLast = i === sceneBreadcrumb.length - 1;
+              return (
+                <span key={step.id} className="inline-flex items-center gap-1">
+                  {i > 0 && <i className="ph-bold ph-caret-right text-[10px] text-[#8b6914]"></i>}
+                  {isLast ? (
+                    <span className="text-[#f2d08b] truncate max-w-[140px]">{step.title}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMapId(step.id)}
+                      className="inline-flex items-center gap-1 text-[#c9a96e] hover:text-white transition-colors truncate max-w-[140px]"
+                      title={`Volver a ${step.title}`}
+                    >
+                      {step.isHub && <i className="ph-bold ph-buildings text-[11px] text-[#f59e0b]"></i>}
+                      <span>{step.title}</span>
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="hidden lg:block" />
+        )}
 
-        {/* Right: organized dropdown menus & key 1-click actions */}
+        {/* Right: VTT-specific actions (DM Screen & Monedero only shown here in Fullscreen VTT to avoid duplicating main Header) */}
         <div ref={menuBarRef} className="flex items-center gap-1.5 flex-wrap relative">
-          {/* DM Screen, Party Treasury (Monedero) & Music quick buttons */}
-          {onOpenDmScreen && !playerPreview && (
+          {fullscreenVtt && onOpenDmScreen && !playerPreview && (
             <button
               type="button"
               onClick={onOpenDmScreen}
@@ -5289,7 +6148,7 @@ export default function TacticalMapModal({
               <span className="hidden xl:inline">Pantalla DM</span>
             </button>
           )}
-          {partyTreasury && onOpenTreasury && (
+          {fullscreenVtt && partyTreasury && onOpenTreasury && (
             <button
               type="button"
               onClick={onOpenTreasury}
@@ -5308,6 +6167,88 @@ export default function TacticalMapModal({
               )}
             </button>
           )}
+          {/* Barrelmancy Props Placement Dropdown */}
+          {!playerPreview && activeMap && vttMode !== 'structure' && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setPropsMenuOpen(v => !v)}
+                title="Colocar barriles explosivos, aceite, agua o braseros interactivos en el mapa (DOS2 / BG3)"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border transition-colors text-[11px] font-bold ${
+                  placingPropKind || propsMenuOpen
+                    ? 'bg-[#7c2d12] border-[#fb923c] text-[#ffedd5]'
+                    : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#f2e0b6]'
+                }`}
+              >
+                <i className="ph-bold ph-fire text-[#fb923c] text-xs"></i>
+                <span className="hidden xl:inline">Barriles</span>
+                {mapProps.length > 0 && (
+                  <span className="px-1 rounded-full bg-black/40 text-[9px] font-mono text-[#fde68a]">
+                    {mapProps.length}
+                  </span>
+                )}
+              </button>
+              {propsMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-xl bg-[#160e07]/96 border border-[#d4a84b]/60 shadow-2xl p-1.5 space-y-1">
+                  <div className="text-[9.5px] uppercase tracking-wider font-bold text-[#a08060] px-2 pt-0.5">
+                    Colocar en el mapa
+                  </div>
+                  {VTT_PROP_TYPES.map(pt => (
+                    <button
+                      key={pt.id}
+                      type="button"
+                      onClick={() => {
+                        setPlacingPropKind(pt.id);
+                        setPropsMenuOpen(false);
+                        setPendingPhysicalAction(null);
+                        setPendingWeaponAttack(null);
+                        setPendingSpellAoe(null);
+                        setPendingSpellTarget(null);
+                        setPortalToast(`Haz clic en el mapa para colocar ${pt.name} (clic der. cancela)`);
+                        setTimeout(() => setPortalToast(''), 2400);
+                      }}
+                      className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] flex items-center gap-2 transition-colors"
+                    >
+                      <span className="text-sm leading-none">{pt.emoji}</span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-[#f2e0b6]">{pt.name}</div>
+                        <div className="text-[9px] text-[#a08060] truncate">{pt.desc}</div>
+                      </div>
+                    </button>
+                  ))}
+                  {mapProps.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => { updateMapProps([]); setPropsMenuOpen(false); }}
+                      className="w-full text-left px-2 py-1 rounded-lg text-[10px] font-bold text-[#f87171] hover:bg-[#450a0a]/60 border-t border-[#8b6914]/25 mt-1 pt-1.5"
+                    >
+                      Limpiar barriles del mapa ({mapProps.length})
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tactical Web Audio SFX Mute/Unmute toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !sfxMuted;
+              setSfxMuted(next);
+              setVttSfxMuted(next);
+              if (!next) playVttSfx('shield');
+            }}
+            title={sfxMuted ? 'Activar sonidos táctiles de combate (SFX)' : 'Silenciar sonidos táctiles de combate (SFX)'}
+            className={`px-2 py-1 rounded-lg border transition-colors text-[11px] font-bold ${
+              sfxMuted
+                ? 'bg-[#1a1109] border-[#8b6914]/35 text-[#78716c]'
+                : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#d4a84b]/45 text-[#fde68a]'
+            }`}
+          >
+            <i className={`ph-bold ${sfxMuted ? 'ph-speaker-slash' : 'ph-speaker-high'} text-xs`}></i>
+          </button>
+
           {onToggleMusic && (
             <button
               type="button"
@@ -5601,7 +6542,7 @@ export default function TacticalMapModal({
 
           <button
             type="button"
-            onClick={() => setSidebarOpen(v => !v)}
+            onClick={() => toggleSidebarOpen()}
             title="Mostrar / ocultar panel de peanas"
             className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
               sidebarOpen
@@ -6915,6 +7856,78 @@ export default function TacticalMapModal({
             );
           })()}
 
+          {/* BG3 Turn Economy (Top-Right of map) + Slim Customizable Hotbar (Bottom-Center of map) */}
+          {activeMap && vttMode !== 'structure' && (() => {
+            const ecoId = selectedCreatureId
+              || (turnIndex >= 0 ? activeCreatureId : null)
+              || (playerPreview ? (previewSimPlayerId || previewPlayerId || playerCreatures[0]?.id || null) : null);
+            const ecoCreature = ecoId ? creatureMap.get(ecoId) : null;
+            if (!ecoCreature || !placements[ecoId]) return null;
+            return (
+              <VttTurnEconomyBar
+                creature={ecoCreature}
+                economy={turnEconomy[ecoId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false }}
+                isActiveTurn={turnIndex >= 0 && ecoId === activeCreatureId}
+                combatActive={turnIndex >= 0}
+                onEndTurn={onNextTurn}
+                onUpdateClassResource={combatActions?.onUpdateClassResource}
+                onOpenActionMenu={(cid) => setActionMenuCreatureId(prev => (prev === cid ? null : cid))}
+                onToggleResource={(cid, kind) => {
+                  setTurnEconomy(prev => {
+                    const cur = prev[cid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+                    return { ...prev, [cid]: { ...cur, [kind]: cur[kind] === false ? true : false } };
+                  });
+                }}
+                onResetEconomy={(cid) => {
+                  setTurnEconomy(prev => ({
+                    ...prev,
+                    [cid]: { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false, disengaged: false, shieldAcBonus: 0 },
+                  }));
+                }}
+              />
+            );
+          })()}
+
+          {/* Pending Physical Action Banner (BG3 Shove / Throw Potion) */}
+          {pendingPhysicalAction && (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              className={`absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border-2 shadow-2xl text-xs font-bold backdrop-blur-md ${
+                pendingPhysicalAction.kind === 'shove'
+                  ? 'bg-[#3a1f0a]/95 border-[#fb923c] text-[#ffedd5]'
+                  : pendingPhysicalAction.kind === 'jump'
+                    ? 'bg-[#0c2d48]/95 border-[#38bdf8] text-[#e0f2fe]'
+                    : 'bg-[#0f3322]/95 border-[#4ade80] text-[#dcfce7]'
+              }`}
+            >
+              <i className={`ph-bold ${
+                pendingPhysicalAction.kind === 'shove'
+                  ? 'ph-hand-palm text-[#fb923c]'
+                  : pendingPhysicalAction.kind === 'jump'
+                    ? 'ph-arrow-arc-right text-[#38bdf8]'
+                    : pendingPhysicalAction.kind === 'help'
+                      ? 'ph-first-aid-kit text-[#4ade80]'
+                      : 'ph-flask text-[#4ade80]'
+              } text-sm animate-pulse`}></i>
+              <span>
+                {pendingPhysicalAction.kind === 'shove'
+                  ? 'Empujar (Shove) — Haz clic en un objetivo adyacente (5 ft)'
+                  : pendingPhysicalAction.kind === 'jump'
+                    ? `Saltar (máx. ${pendingPhysicalAction.rangeFt} ft) — Haz clic en el mapa para aterrizar`
+                    : pendingPhysicalAction.kind === 'help'
+                      ? 'Ayudar (5 ft) — Haz clic en un aliado adyacente'
+                      : `${pendingPhysicalAction.potionItem?.name ? `Lanzar ${pendingPhysicalAction.potionItem.name}` : 'Lanzar poción'} — Haz clic en un aliado a ≤ 20 ft`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingPhysicalAction(null)}
+                className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#f2e0b6] text-[10px] font-bold transition-colors"
+              >
+                Cancelar (Esc)
+              </button>
+            </div>
+          )}
+
           {/* Pending Weapon Attack Target + BG3 Approach Banner */}
           {pendingWeaponAttack && (() => {
             const plan = pendingWeaponAttack.proposedApproach;
@@ -7010,6 +8023,8 @@ export default function TacticalMapModal({
             return (
               <VttTokenActionMenu
                 creature={targetC}
+                economy={turnEconomy[targetC.id] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false }}
+                isPlayerView={playerPreview}
                 anchorX={anchorX}
                 anchorY={anchorY}
                 flipLeft={flipLeft}
@@ -7724,11 +8739,11 @@ export default function TacticalMapModal({
                   </svg>
                 )}
 
-                {/* Spell / Weapon Max Range Ring around Caster/Attacker */}
+                {/* Spell / Weapon / Physical Action Max Range Ring */}
                 {(() => {
                   const activeSpell = pendingSpellAoe || pendingSpellTarget;
-                  const ringCenter = activeSpell?.casterPos || pendingWeaponAttack?.attackerPos || null;
-                  const ringFt = activeSpell?.rangeFt || pendingWeaponAttack?.rangeInfo?.normalFt || 0;
+                  const ringCenter = activeSpell?.casterPos || pendingWeaponAttack?.attackerPos || pendingPhysicalAction?.actorPos || null;
+                  const ringFt = activeSpell?.rangeFt || pendingWeaponAttack?.rangeInfo?.normalFt || pendingPhysicalAction?.rangeFt || 0;
                   if (!ringCenter || !(ringFt > 0)) return null;
                   const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
                   const stepX = refW / cols;
@@ -7743,20 +8758,24 @@ export default function TacticalMapModal({
                   const maxCells = ringFt / scaleFt;
                   const rx = maxCells * stepX;
                   const ry = maxCells * stepY;
-                  const ringColor = pendingWeaponAttack
-                    ? 'rgba(251, 191, 36, 0.78)'
-                    : activeSpell.isHealing
-                      ? 'rgba(74, 222, 128, 0.75)'
-                      : pendingSpellTarget
-                        ? 'rgba(192, 132, 252, 0.78)'
-                        : 'rgba(56, 189, 248, 0.7)';
-                  const fillColor = pendingWeaponAttack
-                    ? 'rgba(251, 191, 36, 0.05)'
-                    : activeSpell.isHealing
-                      ? 'rgba(74, 222, 128, 0.05)'
-                      : pendingSpellTarget
-                        ? 'rgba(192, 132, 252, 0.05)'
-                        : 'rgba(56, 189, 248, 0.04)';
+                  const ringColor = pendingPhysicalAction
+                    ? (pendingPhysicalAction.kind === 'shove' ? 'rgba(251, 146, 60, 0.85)' : pendingPhysicalAction.kind === 'jump' ? 'rgba(56, 189, 248, 0.85)' : 'rgba(74, 222, 128, 0.8)')
+                    : pendingWeaponAttack
+                      ? 'rgba(251, 191, 36, 0.78)'
+                      : activeSpell?.isHealing
+                        ? 'rgba(74, 222, 128, 0.75)'
+                        : pendingSpellTarget
+                          ? 'rgba(192, 132, 252, 0.78)'
+                          : 'rgba(56, 189, 248, 0.7)';
+                  const fillColor = pendingPhysicalAction
+                    ? (pendingPhysicalAction.kind === 'shove' ? 'rgba(251, 146, 60, 0.06)' : pendingPhysicalAction.kind === 'jump' ? 'rgba(56, 189, 248, 0.07)' : 'rgba(74, 222, 128, 0.06)')
+                    : pendingWeaponAttack
+                      ? 'rgba(251, 191, 36, 0.05)'
+                      : activeSpell?.isHealing
+                        ? 'rgba(74, 222, 128, 0.05)'
+                        : pendingSpellTarget
+                          ? 'rgba(192, 132, 252, 0.05)'
+                          : 'rgba(56, 189, 248, 0.04)';
                   return (
                     <svg
                       viewBox={`0 0 ${refW} ${refH}`}
@@ -7872,26 +8891,109 @@ export default function TacticalMapModal({
                       const lastSegB = pts[pts.length - 1];
                       const mx = (lastSegA.x + lastSegB.x) / 2;
                       const my = (lastSegA.y + lastSegB.y) / 2;
+
+                      // BG3 Movement Economy coloring + live Opportunity Attack threat rings (Jugar / Vista PJ)
+                      const isPlayDrag = vttMode === 'play' || playerPreview;
+                      const moverObj = creatureMap.get(draggingToken.creatureId);
+                      const scaleFt = cfg.grid?.scaleUnit === 'm'
+                        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                        : (Number(cfg.grid?.scaleValue) || 5);
+                      const dragMoveFt = Math.round((dragMeasure.effectiveCells ?? dragMeasure.cells ?? 0) * scaleFt);
+                      const moverEco = turnEconomy[draggingToken.creatureId] || { moveUsedFt: 0, dashed: false, disengaged: false };
+                      const baseSpdFt = parseCreatureSpeedFt(moverObj);
+                      const maxSpdFt = moverEco.dashed ? baseSpdFt * 2 : baseSpdFt;
+                      const remSpdFt = Math.max(0, maxSpdFt - (moverEco.moveUsedFt || 0));
+                      const dashSpdFt = remSpdFt + baseSpdFt;
+                      const moveTier = !isPlayDrag
+                        ? 'free'
+                        : dragMoveFt <= remSpdFt
+                          ? 'normal'
+                          : dragMoveFt <= dashSpdFt
+                            ? 'dash'
+                            : 'over';
+
+                      // Live AoO check before releasing token
+                      const threatenedHostiles = [];
+                      const provokedNames = [];
+                      if (isPlayDrag && moverObj && !moverEco.disengaged && dragMoveFt > 0) {
+                        for (const w of placedCreatures) {
+                          if (!w || w.id === moverObj.id) continue;
+                          const wPos = placements[w.id];
+                          if (!wPos) continue;
+                          if (!areCreaturesHostile(moverObj, w) || isCreatureIncapacitated(w)) continue;
+                          if (turnEconomy[w.id]?.reaction === false) continue;
+                          const reachFt = parseWeaponRangeFt(getBestMeleeWeapon(w)).normalFt || 5;
+                          let nearOrIn = false;
+                          let provokes = false;
+                          for (let i = 0; i < effectiveDragPath.length - 1; i++) {
+                            const dFrom = measureMapDistance(effectiveDragPath[i], wPos, cfg.grid, refW, refH).cells * scaleFt;
+                            const dTo = measureMapDistance(effectiveDragPath[i + 1], wPos, cfg.grid, refW, refH).cells * scaleFt;
+                            if (dFrom <= reachFt + 5.5 || dTo <= reachFt + 5.5) nearOrIn = true;
+                            if (dFrom <= reachFt + 0.8 && dTo > reachFt + 0.8) provokes = true;
+                          }
+                          if (nearOrIn || provokes) {
+                            threatenedHostiles.push({ w, wPos, reachFt, provokes });
+                            if (provokes) provokedNames.push(w.name);
+                          }
+                        }
+                      }
+
                       const strokeColor = dragWallCheck.blocked
                         ? '#f87171'
-                        : dragWallCheck.climbCrossings > 0
-                          ? '#34d399'
-                          : dragWallCheck.routed
-                            ? '#38bdf8'
-                            : (dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15');
-                      const textFill = dragWallCheck.blocked
+                        : provokedNames.length > 0
+                          ? '#ef4444'
+                          : dragWallCheck.climbCrossings > 0
+                            ? '#34d399'
+                            : dragWallCheck.routed
+                              ? '#38bdf8'
+                              : moveTier === 'over'
+                                ? '#ef4444'
+                                : moveTier === 'dash'
+                                  ? '#f59e0b'
+                                  : moveTier === 'normal'
+                                    ? '#22c55e'
+                                    : (dragMeasure.difficultCells > 0 ? '#f59e0b' : '#facc15');
+                      const textFill = (dragWallCheck.blocked || moveTier === 'over' || provokedNames.length > 0)
                         ? '#fecaca'
-                        : dragWallCheck.routed
-                          ? '#bae6fd'
-                          : '#fef08a';
+                        : moveTier === 'dash'
+                          ? '#fde68a'
+                          : moveTier === 'normal'
+                            ? '#bbf7d0'
+                            : dragWallCheck.routed
+                              ? '#bae6fd'
+                              : '#fef08a';
+                      const tierSuffix = moveTier === 'dash' ? ' · Correr' : moveTier === 'over' ? ' · Excede mov.' : '';
                       const labelText = dragWallCheck.blocked
                         ? `Cruza barrera (DM) · ${dragMeasure.label}`
                         : dragWallCheck.routed
-                          ? `Rodeo · ${dragMeasure.label}`
-                          : dragMeasure.label;
+                          ? `Rodeo · ${dragMeasure.label}${tierSuffix}`
+                          : `${dragMeasure.label}${tierSuffix}`;
                       const boxW = Math.max(122, labelText.length * 7.2 + 18);
+                      const aooText = provokedNames.length > 0
+                        ? `⚔ Provoca AoO (${provokedNames.slice(0, 2).join(', ')})`
+                        : '';
+                      const aooBoxW = aooText ? Math.max(140, aooText.length * 6.8 + 18) : 0;
+                      const stepPx = (cfg.grid?.sizePx || 50);
+
                       return (
                         <g>
+                          {/* Hostile melee reach threat rings while dragging */}
+                          {threatenedHostiles.map(({ w, wPos, reachFt, provokes }) => {
+                            const rCells = Math.max(1, reachFt / scaleFt) + 0.5;
+                            const rPx = rCells * stepPx;
+                            return (
+                              <circle
+                                key={`threat-${w.id}`}
+                                cx={wPos.x * refW}
+                                cy={wPos.y * refH}
+                                r={rPx}
+                                fill={provokes ? 'rgba(239,68,68,0.14)' : 'rgba(239,68,68,0.06)'}
+                                stroke={provokes ? '#ef4444' : 'rgba(248,113,113,0.55)'}
+                                strokeWidth={provokes ? '2.4' : '1.4'}
+                                strokeDasharray={provokes ? '6 4' : '4 5'}
+                              />
+                            );
+                          })}
                           <polyline
                             points={polyStr}
                             fill="none"
@@ -7923,6 +9025,30 @@ export default function TacticalMapModal({
                           >
                             {labelText}
                           </text>
+                          {aooText && (
+                            <g>
+                              <rect
+                                x={mx - aooBoxW / 2}
+                                y={my - 51}
+                                width={aooBoxW}
+                                height="21"
+                                rx="6"
+                                fill="rgba(127,29,29,0.95)"
+                                stroke="#f87171"
+                                strokeWidth="1.4"
+                              />
+                              <text
+                                x={mx}
+                                y={my - 36.5}
+                                textAnchor="middle"
+                                fill="#fecaca"
+                                fontSize="10.5"
+                                fontWeight="900"
+                              >
+                                {aooText}
+                              </text>
+                            </g>
+                          )}
                         </g>
                       );
                     })()}
@@ -8170,6 +9296,323 @@ export default function TacticalMapModal({
                   );
                 })()}
 
+                {/* Live BG3 Parabolic Jump Arc Preview SVG while choosing landing hex */}
+                {pendingPhysicalAction?.kind === 'jump' && pendingPhysicalAction.actorPos && pendingPhysicalAction.hoverPt && (() => {
+                  const aPos = pendingPhysicalAction.actorPos;
+                  const hPos = pendingPhysicalAction.hoverPt;
+                  const scaleFt = cfg.grid?.scaleUnit === 'm'
+                    ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                    : (Number(cfg.grid?.scaleValue) || 5);
+                  const dFt = Math.round(measureMapDistance(aPos, hPos, cfg.grid, refW, refH).cells * scaleFt);
+                  const tooFar = dFt > pendingPhysicalAction.rangeFt + 0.8;
+                  const wallBlocked = walls.length > 0 && checkPathAgainstWalls([aPos, hPos], walls).blocked;
+                  const valid = !tooFar && !wallBlocked;
+                  const x1 = aPos.x * refW;
+                  const y1 = aPos.y * refH;
+                  const x2 = hPos.x * refW;
+                  const y2 = hPos.y * refH;
+                  const dist = Math.hypot(x2 - x1, y2 - y1) || 1;
+                  const lift = Math.max(30, Math.min(90, dist * 0.42));
+                  const cx = (x1 + x2) / 2;
+                  const cy = Math.min(y1, y2) - lift;
+                  const pathD = `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+                  const strokeCol = valid ? '#38bdf8' : '#ef4444';
+                  const lbl = wallBlocked ? '🚫 Muro' : tooFar ? `🚫 ${dFt} ft (máx. ${pendingPhysicalAction.rangeFt})` : `🦘 Saltar · ${dFt} ft`;
+                  const boxW = Math.max(106, lbl.length * 6.8 + 16);
+                  return (
+                    <svg
+                      viewBox={`0 0 ${refW} ${refH}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="absolute inset-0 w-full h-full pointer-events-none z-[26] overflow-visible"
+                    >
+                      <path
+                        d={pathD}
+                        fill="none"
+                        stroke={strokeCol}
+                        strokeWidth="3.5"
+                        strokeDasharray="7 5"
+                        strokeLinecap="round"
+                      />
+                      <circle
+                        cx={x2}
+                        cy={y2}
+                        r="18"
+                        fill={valid ? 'rgba(56,189,248,0.18)' : 'rgba(239,68,68,0.18)'}
+                        stroke={strokeCol}
+                        strokeWidth="2.2"
+                        strokeDasharray="5 4"
+                      />
+                      <rect
+                        x={x2 - boxW / 2}
+                        y={y2 - 42}
+                        width={boxW}
+                        height="21"
+                        rx="6"
+                        fill="rgba(12,24,38,0.94)"
+                        stroke={strokeCol}
+                        strokeWidth="1.3"
+                      />
+                      <text
+                        x={x2}
+                        y={y2 - 27.5}
+                        textAnchor="middle"
+                        fill={valid ? '#bae6fd' : '#fecaca'}
+                        fontSize="10.5"
+                        fontWeight="800"
+                      >
+                        {lbl}
+                      </text>
+                    </svg>
+                  );
+                })()}
+
+                {/* BG3/DOS2 Red Hostile Enemy Sight Zones Overlay (hold Shift) */}
+                {shiftHeld && cfg.grid.type !== 'none' && (() => {
+                  const refActorId = selectedCreatureId || activeCreatureId || playerCreatures[0]?.id || null;
+                  const refActor = refActorId ? creatureMap.get(refActorId) : null;
+                  if (!refActor) return null;
+                  const sightSet = new Set();
+                  for (const w of placedCreatures) {
+                    if (!w || w.id === refActor.id) continue;
+                    const wPos = placements[w.id];
+                    if (!wPos || wPos.hidden) continue;
+                    if (!areCreaturesHostile(refActor, w) || isCreatureIncapacitated(w)) continue;
+                    const rad = Math.min(12, computeCreatureVisionCells(w, explorationCfg, cfg.grid) || 12);
+                    const vis = computeVisibleCellKeys(wPos, rad, cfg.grid, refW, refH, walls);
+                    vis.forEach(k => sightSet.add(k));
+                  }
+                  if (sightSet.size === 0) return null;
+                  const polys = [];
+                  sightSet.forEach(k => {
+                    const parsed = parseCellKey(k);
+                    if (!parsed) return;
+                    const poly = getCellPolygon(parsed.col, parsed.row, cfg.grid, refW, refH);
+                    if (poly) polys.push({ k, poly });
+                  });
+                  return (
+                    <svg
+                      viewBox={`0 0 ${refW} ${refH}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="absolute inset-0 w-full h-full pointer-events-none z-[19]"
+                    >
+                      {polys.map(({ k, poly }) => (
+                        <polygon
+                          key={`hs-${k}`}
+                          points={poly}
+                          fill="rgba(220, 38, 38, 0.24)"
+                          stroke="rgba(248, 113, 113, 0.32)"
+                          strokeWidth="0.9"
+                        />
+                      ))}
+                    </svg>
+                  );
+                })()}
+
+                {/* Barrelmancy Interactive Props Layer (Powder/Oil/Water Barrels & Braziers) */}
+                {mapProps.map(prop => {
+                  const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+                  const propOpen = activePropId === prop.id;
+                  return (
+                    <div
+                      key={prop.id}
+                      onPointerDown={e => {
+                        e.stopPropagation();
+                        setActivePropId(prev => (prev === prop.id ? null : prop.id));
+                      }}
+                      title={`${meta.name} (${prop.hp}/${prop.maxHp} PV) · Clic para detonar o eliminar`}
+                      className="absolute cursor-pointer select-none group"
+                      style={{
+                        left: `${prop.x * 100}%`,
+                        top: `${prop.y * 100}%`,
+                        transform: 'translate(-50%, -50%)',
+                        zIndex: propOpen ? 46 : 22,
+                      }}
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg border-2 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.85)] transition-transform group-hover:scale-110"
+                        style={{ backgroundColor: meta.bg, borderColor: meta.color }}
+                      >
+                        <span className="text-base leading-none">{meta.emoji}</span>
+                      </div>
+                      {propOpen && (
+                        <div
+                          onPointerDown={e => e.stopPropagation()}
+                          className="vtt-pop-in absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1.5 rounded-xl bg-[#160d07]/96 border border-[#d4a84b]/70 shadow-2xl flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => detonateVttProp(prop)}
+                            className="px-2 py-1 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] text-white text-[10px] font-black inline-flex items-center gap-1"
+                          >
+                            <span>💥</span>
+                            <span>{meta.diceExpr ? `Detonar (${meta.diceExpr})` : 'Romper'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { updateMapProps(cur => cur.filter(p => p.id !== prop.id)); setActivePropId(null); }}
+                            className="px-1.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f87171] text-[10px] font-bold"
+                            title="Quitar del mapa"
+                          >
+                            <i className="ph-bold ph-trash"></i>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* BG3 / Foundry-style 60fps SVG Visual Effects Layer (slash, projectiles, AoE bursts, heal, shield, move trails) */}
+                <VttEffectsOverlay
+                  refW={refW}
+                  refH={refH}
+                  placementsRef={placementsRef}
+                  enabled={true}
+                />
+
+                {/* BG3 Floating Combat Text Layer (-18 PG, +12 PG, ¡CRÍTICO!, FALLO, ESCUDO +5 CA) */}
+                {floatingTexts.map(ft => {
+                  const toneCls = ft.tone === 'damage'
+                    ? 'text-[#fecaca] bg-[#7f1d1d]/95 border-[#f87171]'
+                    : ft.tone === 'heal'
+                      ? 'text-[#bbf7d0] bg-[#14532d]/95 border-[#4ade80]'
+                      : ft.tone === 'crit'
+                        ? 'text-[#fef08a] bg-[#78350f]/95 border-[#facc15] text-xs tracking-wider'
+                        : ft.tone === 'miss'
+                          ? 'text-[#e2e8f0] bg-[#1e293b]/92 border-[#94a3b8]'
+                          : ft.tone === 'reaction'
+                            ? 'text-[#e9d5ff] bg-[#4c1d95]/95 border-[#c084fc]'
+                            : 'text-[#fde68a] bg-[#2c1a0e]/95 border-[#d4a84b]';
+                  return (
+                    <div
+                      key={ft.id}
+                      className={`vtt-float-text pointer-events-none select-none absolute px-2 py-0.5 rounded-full border-2 font-mono font-black text-[11px] whitespace-nowrap shadow-[0_6px_16px_rgba(0,0,0,0.85)] ${toneCls}`}
+                      style={{
+                        left: `${ft.x * 100}%`,
+                        top: `${ft.y * 100}%`,
+                        zIndex: 55,
+                      }}
+                    >
+                      {ft.text}
+                    </div>
+                  );
+                })}
+
+                {/* BG3 Hover Hit % + Advantage/Disadvantage Floating Badge (top z-index so adjacent tokens never cover it) */}
+                {pendingWeaponAttack?.hoveredTargetId && (() => {
+                  const tId = pendingWeaponAttack.hoveredTargetId;
+                  const atkObj = creatureMap.get(pendingWeaponAttack.attackerId);
+                  const tgtObj = creatureMap.get(tId);
+                  const tgtPos = placements[tId];
+                  if (!atkObj || !tgtObj || !tgtPos) return null;
+                  const plan = pendingWeaponAttack.proposedApproach;
+                  const wCalc = computeWeaponRolls(pendingWeaponAttack.weapon, atkObj);
+                  const atkBonus = wCalc.hitTotal != null ? wCalc.hitTotal : parseWeaponHitBonus(pendingWeaponAttack.weapon);
+                  const scaleFtHover = cfg.grid?.scaleUnit === 'm'
+                    ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                    : (Number(cfg.grid?.scaleValue) || 5);
+                  const effAtkPos = plan?.needsMove && plan?.dest ? plan.dest : pendingWeaponAttack.attackerPos;
+                  const dFt = effAtkPos
+                    ? Math.round(measureMapDistance(effAtkPos, tgtPos, cfg.grid, refW, refH).cells * scaleFtHover)
+                    : 5;
+                  const hostileNear = placedCreatures.some(o => {
+                    if (!o || o.id === atkObj.id) return false;
+                    const oPos = placements[o.id];
+                    if (!oPos || !areCreaturesHostile(atkObj, o) || isCreatureIncapacitated(o)) return false;
+                    return measureMapDistance(effAtkPos, oPos, cfg.grid, refW, refH).cells * scaleFtHover <= 5.8;
+                  });
+                  const evalCond = computeAttackAdvantageFromConditions(atkObj, tgtObj, {
+                    isRanged: Boolean(pendingWeaponAttack.rangeInfo?.isRanged),
+                    distFt: dFt,
+                    longRangeDisadvantage: Boolean(plan?.longRangeDisadvantage),
+                    hostileWithin5ft: hostileNear,
+                  });
+                  const coverInfo = effAtkPos
+                    ? computeLineOfSightAndCover(effAtkPos, tgtPos, walls)
+                    : { cover: 'none', acBonus: 0, blocked: false, label: '' };
+                  const hgBonus = getHighGroundBonus(
+                    effAtkPos,
+                    tgtPos,
+                    Boolean(pendingWeaponAttack.rangeInfo?.isRanged)
+                  );
+                  const shieldBonus = turnEconomy[tId]?.shieldAcBonus || 0;
+                  const effTargetAc = (Number(tgtObj.ac) || 10) + (coverInfo.acBonus || 0) + shieldBonus;
+                  const pct = computeHitProbabilityPct(atkBonus + hgBonus, effTargetAc, evalCond.rollMode);
+                  const pctBg = coverInfo.blocked
+                    ? 'bg-[#450a0a]/95 border-[#ef4444] text-[#fecaca]'
+                    : pct >= 70
+                      ? 'bg-[#14532d]/95 border-[#4ade80] text-[#bbf7d0]'
+                      : pct >= 45
+                        ? 'bg-[#78350f]/95 border-[#fbbf24] text-[#fde68a]'
+                        : 'bg-[#7f1d1d]/95 border-[#f87171] text-[#fecaca]';
+                  const tgtDiam = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, tgtPos.size || 1));
+                  return (
+                    <div
+                      className="pointer-events-none select-none absolute whitespace-nowrap flex flex-col items-center gap-0.5"
+                      style={{
+                        left: `${tgtPos.x * 100}%`,
+                        top: `${tgtPos.y * 100}%`,
+                        transform: `translate(-50%, calc(-50% - ${Math.round(tgtDiam / 2 + 18)}px))`,
+                        zIndex: 62,
+                      }}
+                    >
+                      <div className={`px-2 py-0.5 rounded-full border-2 font-mono font-black text-[11px] shadow-[0_6px_16px_rgba(0,0,0,0.9)] flex items-center gap-1 ${pctBg}`}>
+                        {coverInfo.blocked ? (
+                          <span>🚫 Sin línea de visión</span>
+                        ) : (
+                          <>
+                            <span>{pct}%</span>
+                            {evalCond.rollMode === 'advantage' && (
+                              <span className="text-[9px] text-[#4ade80] uppercase">▲ VENT</span>
+                            )}
+                            {evalCond.rollMode === 'disadvantage' && (
+                              <span className="text-[9px] text-[#fca5a5] uppercase">▼ DESV</span>
+                            )}
+                            {evalCond.autoCrit && (
+                              <span className="text-[9px] text-[#fde047]">★ CRIT</span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                      {!coverInfo.blocked && (coverInfo.acBonus > 0 || shieldBonus > 0 || hgBonus !== 0) && (
+                        <div className="flex items-center gap-1">
+                          {hgBonus !== 0 && (
+                            <div className={`px-1.5 py-0.2 rounded-full border text-[9px] font-bold shadow ${
+                              hgBonus > 0
+                                ? 'bg-[#14532d]/95 border-[#4ade80] text-[#bbf7d0]'
+                                : 'bg-[#7f1d1d]/95 border-[#f87171] text-[#fecaca]'
+                            }`}>
+                              {hgBonus > 0 ? '▲ +2 Altura' : '▼ -2 Bajo'}
+                            </div>
+                          )}
+                          {(coverInfo.acBonus > 0 || shieldBonus > 0) && (
+                            <div className="px-1.5 py-0.2 rounded-full bg-[#0c4a6e]/95 border border-[#38bdf8] text-[#bae6fd] text-[9px] font-bold shadow">
+                              🛡 {coverInfo.acBonus > 0 ? coverInfo.label : ''}{coverInfo.acBonus > 0 && shieldBonus > 0 ? ' · ' : ''}{shieldBonus > 0 ? 'Escudo +5' : ''}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* BG3 Quick "Examinar" Hover Card (DM exact stats / Vista PJ narrative health) */}
+                {hoveredExamineId && !draggingToken && !pendingWeaponAttack && !pendingSpellTarget && !pendingPhysicalAction && !actionMenuCreatureId && (() => {
+                  const exCreature = creatureMap.get(hoveredExamineId);
+                  const exPos = placements[hoveredExamineId];
+                  if (!exCreature || !exPos) return null;
+                  const exDiam = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, exPos.size || 1));
+                  return (
+                    <VttExamineTooltip
+                      creature={exCreature}
+                      faction={getFactionById(exCreature.factionId)}
+                      pos={exPos}
+                      tokenDiameter={exDiam}
+                      isPlayerView={playerPreview}
+                      shieldActive={(turnEconomy[hoveredExamineId]?.shieldAcBonus || 0) > 0}
+                    />
+                  );
+                })()}
+
                 {/* Placed Creature Tokens Layer */}
                 {placedCreatures.map(c => {
                   const entry = placements[c.id];
@@ -8207,13 +9650,25 @@ export default function TacticalMapModal({
                       key={c.id}
                       onPointerDown={e => handleTokenPointerDown(e, c.id)}
                       onContextMenu={e => handleViewportContextMenu(e, c.id)}
-                      onMouseEnter={() => {
+                      onMouseEnter={e => {
                         if (pendingWeaponAttack && c.id !== pendingWeaponAttack.attackerId) {
                           const plan = computeWeaponApproachPlan(c.id, pendingWeaponAttack);
                           setPendingWeaponAttack(prev => (prev ? { ...prev, hoveredTargetId: c.id, proposedApproach: plan } : null));
+                          return;
+                        }
+                        if (examineTimerRef.current) clearTimeout(examineTimerRef.current);
+                        if (e.altKey) {
+                          setHoveredExamineId(c.id);
+                        } else {
+                          examineTimerRef.current = setTimeout(() => setHoveredExamineId(c.id), 260);
                         }
                       }}
                       onMouseLeave={() => {
+                        if (examineTimerRef.current) {
+                          clearTimeout(examineTimerRef.current);
+                          examineTimerRef.current = null;
+                        }
+                        setHoveredExamineId(prev => (prev === c.id ? null : prev));
                         if (pendingWeaponAttack?.hoveredTargetId === c.id) {
                           setPendingWeaponAttack(prev => (prev ? { ...prev, hoveredTargetId: null, proposedApproach: null } : null));
                         }
@@ -8241,7 +9696,7 @@ export default function TacticalMapModal({
                             ? `${c.name}${faction ? ` · ${faction.name}` : ''}`
                             : `${c.name}${faction ? ` · ${faction.name}` : ''} · PG ${c.currentHp ?? 0}/${c.maxHp ?? 0}${entry.hidden ? ' (Oculto)' : ''}`
                       }
-                      className={`group ${pendingSpellTarget ? (spellTargetCheck?.valid ? 'cursor-crosshair' : 'cursor-not-allowed') : 'cursor-grab active:cursor-grabbing'}`}
+                      className={`group ${pendingSpellTarget ? (spellTargetCheck?.valid ? 'cursor-crosshair' : 'cursor-not-allowed') : pendingPhysicalAction?.kind === 'jump' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'} ${tokenPulseById[c.id] === 'hit' ? 'vtt-token-hit' : tokenPulseById[c.id] === 'heal' ? 'vtt-token-heal' : tokenPulseById[c.id] === 'jump' ? 'vtt-token-jump' : ''}`}
                     >
                       {/* Spell target valid / selected halo */}
                       {pendingSpellTarget && spellTargetCheck?.valid && (
@@ -9353,27 +10808,77 @@ export default function TacticalMapModal({
           })()}
         </div>
 
-        {/* ── Right Sidebar: AboveVTT 3-Tab Panel (Game Log / Tokens / Escenas) ── */}
+        {/* ── Right Sidebar: Collapsible AboveVTT Panel (slim icon rail when collapsed) ── */}
+        {!sidebarOpen && (
+          <aside className="w-11 flex-shrink-0 bg-[#140d07] border-l border-[#8b6914]/40 flex flex-col items-center py-2 gap-1.5 select-none">
+            <button
+              type="button"
+              onClick={() => toggleSidebarOpen(true)}
+              title="Expandir panel derecho (Log, En Mapa, Tokens, Escenas)"
+              className="w-8 h-8 rounded-lg bg-[#22160c] hover:bg-[#332214] border border-[#d4a84b]/50 text-[#f5d07a] flex items-center justify-center transition-colors mb-1"
+            >
+              <i className="ph-bold ph-caret-double-left text-sm"></i>
+            </button>
+            {(playerPreview
+              ? [{ id: 'log', label: 'Log / Chat', icon: 'ph-chat-circle-text', badge: rollLog.length || null }]
+              : [
+                  { id: 'log',    label: 'Log / Chat', icon: 'ph-chat-circle-text', badge: rollLog.length || null },
+                  { id: 'onmap',  label: 'En Mapa',    icon: 'ph-swords',           badge: placedCreatures.length || null },
+                  { id: 'tokens', label: 'Tokens',     icon: 'ph-user-circle',      badge: null },
+                  { id: 'scenes', label: 'Escenas',    icon: 'ph-images',           badge: visibleMaps.length || null },
+                ]
+            ).map(t => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => { setRightTab(t.id); toggleSidebarOpen(true); }}
+                title={`Abrir ${t.label}`}
+                className="relative w-8 h-9 rounded-lg bg-[#1c120a] hover:bg-[#2c1a0e] border border-[#8b6914]/35 hover:border-[#d4a84b]/65 text-[#c9a96e] hover:text-[#f5d07a] flex flex-col items-center justify-center transition-colors"
+              >
+                <i className={`ph-bold ${t.icon} text-sm`}></i>
+                {t.badge != null && (
+                  <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#3d2512] border border-[#d4a84b]/60 text-[8px] font-mono font-bold text-[#f5d07a] flex items-center justify-center">
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </aside>
+        )}
         {sidebarOpen && (
           <aside className="w-80 flex-shrink-0 bg-[#181009] border-l border-[#8b6914]/40 flex flex-col overflow-hidden">
-            {/* Session preloader selector */}
-            {moduleSessions.length > 0 && (
-              <div className="px-2.5 py-2 border-b border-[#8b6914]/30 bg-[#160f09] flex items-center gap-2 flex-shrink-0">
-                <i className="ph-bold ph-calendar-check text-[#d4a84b] text-xs flex-shrink-0" title="Filtrar escenas y recursos por sesión"></i>
-                <select
-                  value={selectedSessionId}
-                  onChange={e => handleSessionFilterChange(e.target.value)}
-                  className="flex-1 min-w-0 bg-[#22160c] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[11px] font-bold text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
-                >
-                  <option value="all">Todo el módulo</option>
-                  {moduleSessions.map(s => (
-                    <option key={s.id} value={s.id}>
-                      Sesión #{s.sessionNumber}: {s.title || `Sesión ${s.sessionNumber}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {/* Session preloader selector + Collapse button */}
+            <div className="px-2.5 py-2 border-b border-[#8b6914]/30 bg-[#160f09] flex items-center gap-2 flex-shrink-0">
+              {moduleSessions.length > 0 ? (
+                <>
+                  <i className="ph-bold ph-calendar-check text-[#d4a84b] text-xs flex-shrink-0" title="Filtrar escenas y recursos por sesión"></i>
+                  <select
+                    value={selectedSessionId}
+                    onChange={e => handleSessionFilterChange(e.target.value)}
+                    className="flex-1 min-w-0 bg-[#22160c] border border-[#8b6914]/45 rounded-lg px-2 py-1 text-[11px] font-bold text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b] cursor-pointer"
+                  >
+                    <option value="all">Todo el módulo</option>
+                    {moduleSessions.map(s => (
+                      <option key={s.id} value={s.id}>
+                        Sesión #{s.sessionNumber}: {s.title || `Sesión ${s.sessionNumber}`}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <span className="flex-1 text-[10.5px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b]">
+                  Panel VTT
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => toggleSidebarOpen(false)}
+                title="Contraer panel derecho para ampliar el mapa"
+                className="w-7 h-7 rounded-lg bg-[#22160c] hover:bg-[#332214] border border-[#8b6914]/45 text-[#d4a84b] hover:text-[#fde68a] flex items-center justify-center flex-shrink-0 transition-colors"
+              >
+                <i className="ph-bold ph-caret-double-right text-xs"></i>
+              </button>
+            </div>
 
             {/* Top 4-tab icon switcher (hidden in Vista PJ: only Chat/Log is visible) */}
             {!playerPreview && (
@@ -10051,32 +11556,7 @@ export default function TacticalMapModal({
           </div>
         </div>
       )}
-      {/* Scene Hierarchy Breadcrumb (Hub › Sub-scene) */}
-      {!pickingSpawnForPin && vttMode !== 'structure' && sceneBreadcrumb.length > 1 && (
-        <div className="fixed top-14 left-4 z-40 flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1a1109]/92 border border-[#8b6914]/60 text-[11px] font-bold text-[#f2e0b6] shadow-lg backdrop-blur-sm">
-          {sceneBreadcrumb.map((step, i) => {
-            const isLast = i === sceneBreadcrumb.length - 1;
-            return (
-              <span key={step.id} className="inline-flex items-center gap-1">
-                {i > 0 && <i className="ph-bold ph-caret-right text-[10px] text-[#8b6914]"></i>}
-                {isLast ? (
-                  <span className="text-[#f2d08b] truncate max-w-[140px]">{step.title}</span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMapId(step.id)}
-                    className="inline-flex items-center gap-1 text-[#c9a96e] hover:text-white transition-colors truncate max-w-[140px]"
-                    title={`Volver a ${step.title}`}
-                  >
-                    {step.isHub && <i className="ph-bold ph-buildings text-[11px] text-[#f59e0b]"></i>}
-                    <span>{step.title}</span>
-                  </button>
-                )}
-              </span>
-            );
-          })}
-        </div>
-      )}
+      {/* Scene Hierarchy Breadcrumb is now rendered inline in the VTT Top Command Bar (zero overlap!) */}
 
       {/* Floating mode / spawn-picker / portal transition banners */}
       {pickingSpawnForPin && (
@@ -10746,6 +12226,221 @@ export default function TacticalMapModal({
           onClose={() => setSpellTargetModalConfig(null)}
         />
       )}
+      {/* Cinematic non-blocking Turn Announcement Banner */}
+      {activeMap && vttMode !== 'structure' && turnBanner && turnIndex >= 0 && (
+        <div
+          key={turnBanner.id}
+          className="vtt-turn-banner pointer-events-none select-none fixed top-[64px] left-1/2 z-[65] px-5 py-1.5 rounded-full bg-gradient-to-r from-[#1a0f08]/90 via-[#2c1a0e]/95 to-[#1a0f08]/90 border border-[#f5d07a]/70 shadow-[0_10px_28px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center gap-2.5"
+        >
+          <i className="ph-bold ph-swords text-sm text-[#f5d07a]"></i>
+          <span className="font-cinzel font-black text-xs sm:text-sm text-[#f5e6c8] tracking-wider uppercase">
+            Turno de {turnBanner.name}
+          </span>
+          <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-[#3d2512] border border-[#d4a84b]/50 text-[#f5d07a]">
+            R{turnBanner.round}
+          </span>
+        </div>
+      )}
+
+      {/* BG3 Start-of-Turn Automation Banner (Death Save at 0 PV, Hazard Zone, Concentration) */}
+      {activeMap && vttMode !== 'structure' && turnStartNotice && turnIndex >= 0 && (
+        <div
+          onPointerDown={e => e.stopPropagation()}
+          className="fixed bottom-[82px] left-1/2 -translate-x-1/2 z-[66] max-w-[92vw] flex items-center gap-2.5 flex-wrap px-3.5 py-2 rounded-2xl bg-[#160d07]/95 border-2 border-[#d4a84b]/70 shadow-[0_14px_34px_rgba(0,0,0,0.88)] backdrop-blur-md text-xs text-[#f2e0b6]"
+        >
+          {turnStartNotice.isDying && (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#fecaca]">
+                <i className="ph-bold ph-skull text-sm text-[#ef4444]"></i>
+                <span>{turnStartNotice.name} inicia turno a 0 PV</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const cid = turnStartNotice.creatureId;
+                  const cObj = creatureMap.get(cid);
+                  if (!cObj) return;
+                  rollDice('1d20', `Salvación de Muerte — ${cObj.name}`, (tot, rolls) => {
+                    const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number' ? rolls[0] : (Number(tot) || 10);
+                    const ds = cObj.deathSaves || { successes: 0, failures: 0 };
+                    if (d20 === 20) {
+                      combatActions?.onApplyHpChange?.(cid, false, 1);
+                      combatActions?.onUpdate?.(cid, { deathSaves: { successes: 0, failures: 0 } });
+                      pushFloatingText(cid, '¡20 NAT · REVIVE!', 'heal');
+                      onSendLogEntry?.({
+                        id: `ds_${Date.now()}`,
+                        kind: 'chat',
+                        name: cObj.name,
+                        text: `💀 **Salvación de Muerte (20 Natural)**: ${cObj.name} recupera **1 PG** y vuelve consciente.`,
+                        ts: Date.now(),
+                      });
+                    } else if (d20 === 1) {
+                      const nextF = Math.min(3, (ds.failures || 0) + 2);
+                      combatActions?.onUpdate?.(cid, { deathSaves: { ...ds, failures: nextF } });
+                      pushFloatingText(cid, `1 NAT · FALLO (${nextF}/3)`, 'damage');
+                      onSendLogEntry?.({
+                        id: `ds_${Date.now()}`,
+                        kind: 'chat',
+                        name: cObj.name,
+                        text: `💀 **Salvación de Muerte (1 Natural)**: ${cObj.name} acumula **2 fallos** (${nextF}/3).`,
+                        ts: Date.now(),
+                      });
+                    } else if (d20 >= 10) {
+                      const nextS = Math.min(3, (ds.successes || 0) + 1);
+                      combatActions?.onUpdate?.(cid, { deathSaves: { ...ds, successes: nextS } });
+                      pushFloatingText(cid, `ÉXITO MUERTE (${nextS}/3)`, 'heal');
+                      onSendLogEntry?.({
+                        id: `ds_${Date.now()}`,
+                        kind: 'chat',
+                        name: cObj.name,
+                        text: `💀 **Salvación de Muerte (${d20})**: Éxito para ${cObj.name} (${nextS}/3).`,
+                        ts: Date.now(),
+                      });
+                    } else {
+                      const nextF = Math.min(3, (ds.failures || 0) + 1);
+                      combatActions?.onUpdate?.(cid, { deathSaves: { ...ds, failures: nextF } });
+                      pushFloatingText(cid, `FALLO MUERTE (${nextF}/3)`, 'damage');
+                      onSendLogEntry?.({
+                        id: `ds_${Date.now()}`,
+                        kind: 'chat',
+                        name: cObj.name,
+                        text: `💀 **Salvación de Muerte (${d20})**: Fallo para ${cObj.name} (${nextF}/3).`,
+                        ts: Date.now(),
+                      });
+                    }
+                    setTurnStartNotice(null);
+                  }, null, { force: true });
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] text-white font-bold text-[11px] inline-flex items-center gap-1 transition-colors"
+              >
+                <i className="ph-bold ph-dice-five text-xs"></i>
+                Tirar Salvación (1d20)
+              </button>
+            </div>
+          )}
+
+          {turnStartNotice.hazards?.length > 0 && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#7c2d12]/80 border border-[#fb923c]/60 text-[#fed7aa] font-bold text-[11px]">
+              <i className="ph-bold ph-warning text-xs text-[#fb923c]"></i>
+              Zona: {turnStartNotice.hazards.join(', ')}
+            </span>
+          )}
+
+          {turnStartNotice.concentration && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#451a03]/85 border border-[#f59e0b]/55 text-[#fde68a] font-bold text-[11px]">
+              <i className="ph-bold ph-sparkle text-xs text-[#f59e0b]"></i>
+              Concentración{typeof turnStartNotice.concentration === 'string' ? `: ${turnStartNotice.concentration}` : ' activa'}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setTurnStartNotice(null)}
+            className="p-1 rounded-md text-[#a08060] hover:text-[#f2e0b6] hover:bg-white/10 transition-colors"
+            title="Ocultar aviso"
+          >
+            <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        </div>
+      )}
+
+      {/* BG3 Turn Economy + Hotbar is now rendered inside the map viewport (top-right + bottom-center) */}
+
+      {/* Faction Diplomacy Diagram Modal (Design Mode) */}
+      {diplomacyOpen && (
+        <FactionDiplomacyModal
+          factions={factions}
+          factionRelations={factionRelations}
+          creatures={creatures}
+          placements={placements}
+          onSetRelation={setFactionRelation}
+          onReplaceRelations={replaceFactionRelations}
+          onClose={() => setDiplomacyOpen(false)}
+        />
+      )}
+
+      {/* BG3 Reaction Prompt Modal (Opportunity Attack & Counterspell) */}
+      {reactionPrompt && (
+        <ReactionPromptModal
+          prompt={reactionPrompt}
+          onSpendReaction={(cid) => {
+            setTurnEconomy(prev => {
+              const cur = prev[cid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+              return { ...prev, [cid]: { ...cur, reaction: false } };
+            });
+          }}
+          onTriggerOpportunityAttack={(watcher, weapon, mover) => {
+            setWeaponAttackModalState({
+              attacker: watcher,
+              target: mover,
+              weapon,
+              longRangeDisadvantage: false,
+              movedFt: 0,
+              isReaction: true,
+            });
+          }}
+          onUpdateClassResource={combatActions?.onUpdateClassResource}
+          onSendLogEntry={onSendLogEntry}
+          onClose={() => setReactionPrompt(null)}
+        />
+      )}
+
+      {/* BG3 Shove (Empujar / Derribar) Modal */}
+      {shoveModalState && (
+        <ShoveModal
+          attacker={shoveModalState.attacker}
+          target={shoveModalState.target}
+          onSpendAction={() => {
+            const aid = shoveModalState.attacker.id;
+            setTurnEconomy(prev => {
+              const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+              // BG3 style: spends Bonus Action if available, otherwise Action
+              if (cur.bonus !== false) return { ...prev, [aid]: { ...cur, bonus: false } };
+              return { ...prev, [aid]: { ...cur, action: false } };
+            });
+          }}
+          onPushTarget={(targetId, distFt) => {
+            const aid = shoveModalState.attacker.id;
+            const aPos = placements[aid];
+            const tPos = placements[targetId];
+            if (!aPos || !tPos) return;
+            const dx = (tPos.x - aPos.x) * refW;
+            const dy = (tPos.y - aPos.y) * refH;
+            const len = Math.hypot(dx, dy) || 1;
+            const scaleFt = cfg.grid?.scaleUnit === 'm'
+              ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+              : (Number(cfg.grid?.scaleValue) || 5);
+            const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
+            const cellPx = refW / cols;
+            const pushPx = (distFt / scaleFt) * cellPx;
+            const rawDest = {
+              x: Math.max(0.02, Math.min(0.98, tPos.x + ((dx / len) * pushPx) / refW)),
+              y: Math.max(0.02, Math.min(0.98, tPos.y + ((dy / len) * pushPx) / refH)),
+            };
+            const wallClamp = clampPointToFirstWall(tPos, rawDest, walls);
+            const finalRaw = wallClamp.clamped ? wallClamp.point : rawDest;
+            const snapped = cfg.grid.type !== 'none'
+              ? snapPointToGrid(finalRaw.x, finalRaw.y, cfg.grid, refW, refH, tPos.size || 1)
+              : finalRaw;
+            updatePlacements(cur => {
+              const entry = cur[targetId];
+              if (!entry) return cur;
+              return { ...cur, [targetId]: { ...entry, x: snapped.x, y: snapped.y } };
+            }, { touchedIds: [targetId] });
+          }}
+          onKnockProne={(targetId) => {
+            const targetObj = (creaturesRef.current || []).find(c => c.id === targetId);
+            if (!targetObj) return;
+            const conds = Array.isArray(targetObj.conditions) ? targetObj.conditions : [];
+            if (!conds.includes('Derribado')) {
+              combatActions?.onToggleCondition?.(targetId, 'Derribado');
+            }
+          }}
+          onSendLogEntry={onSendLogEntry}
+          onClose={() => setShoveModalState(null)}
+        />
+      )}
+
       {/* BG3-Style Weapon Attack Resolution Modal (Attack -> On-Hit Riders/Smite -> Roll & Apply Damage) */}
       {weaponAttackModalState && (
         <WeaponAttackModal
@@ -10754,6 +12449,14 @@ export default function TacticalMapModal({
           weapon={weaponAttackModalState.weapon}
           longRangeDisadvantage={weaponAttackModalState.longRangeDisadvantage}
           movedFt={weaponAttackModalState.movedFt}
+          distFt={weaponAttackModalState.distFt ?? 5}
+          hostileWithin5ft={Boolean(weaponAttackModalState.hostileWithin5ft)}
+          coverAcBonus={weaponAttackModalState.coverAcBonus || 0}
+          coverLabel={weaponAttackModalState.coverLabel || ''}
+          shieldAcBonus={weaponAttackModalState.shieldAcBonus || 0}
+          highGroundBonus={weaponAttackModalState.highGroundBonus || 0}
+          isReaction={Boolean(weaponAttackModalState.isReaction)}
+          targetHasReaction={turnEconomy[weaponAttackModalState.target?.id]?.reaction !== false}
           onApplyHpChange={combatActions?.onApplyHpChange}
           onUpdateClassResource={combatActions?.onUpdateClassResource}
           onUpdateItem={combatActions?.onUpdateItem}

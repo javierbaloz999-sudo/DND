@@ -197,7 +197,11 @@ export default function VttTokensTab({
     creatures.forEach(c => {
       if (q && !(c.name || '').toLowerCase().includes(q)) return;
       if (c.type === 'player') {
-        playersList.push(c);
+        if (c.factionId && byFac.has(c.factionId)) {
+          byFac.get(c.factionId).push(c);
+        } else {
+          playersList.push(c);
+        }
         return;
       }
       if (hasBlockCreatureFilter && !activeBlockCreatureIds.has(c.id)) return;
@@ -308,8 +312,8 @@ export default function VttTokensTab({
         </div>
 
         <div className="flex items-center gap-0.5 flex-shrink-0 relative" onClick={e => e.stopPropagation()}>
-          {/* Faction quick assign (non-players when factions exist) */}
-          {c.type !== 'player' && onSetCreatureFaction && factions.length > 0 && (
+          {/* Faction quick assign (PJs and NPCs when factions exist) */}
+          {onSetCreatureFaction && factions.length > 0 && (
             <div className="relative">
               <button
                 type="button"

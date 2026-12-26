@@ -306,21 +306,10 @@ export default function VttInitiativeBar({
                     <button
                       type="button"
                       onClick={onPrevTurn}
-                      title="Turno anterior"
+                      title="Retroceder al turno anterior"
                       className="w-7 h-7 rounded-full bg-[#160f09]/75 hover:bg-[#3d2512]/90 border border-[#d4a84b]/35 text-[#f5d07a] flex items-center justify-center transition-colors shadow"
                     >
                       <i className="ph-bold ph-caret-left text-xs"></i>
-                    </button>
-                  )}
-                  {onNextTurn && (
-                    <button
-                      type="button"
-                      onClick={onNextTurn}
-                      title="Siguiente turno"
-                      className="h-7 px-2.5 rounded-full bg-[#7a1c1c]/85 hover:bg-[#991b1b] border border-[#d4a84b]/60 text-[#f2e0b6] text-[10px] font-extrabold flex items-center gap-0.5 transition-colors shadow"
-                    >
-                      <span className="hidden sm:inline">Turno</span>
-                      <i className="ph-bold ph-caret-right text-xs"></i>
                     </button>
                   )}
                 </>
