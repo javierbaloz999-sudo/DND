@@ -6,6 +6,7 @@ import {
   normalizeSpellSearch,
 } from '../utils/customSpells.js';
 import CustomSpellModal from './CustomSpellModal.jsx';
+import Bg3HotbarIcon, { resolveSpellIconSpec } from './vtt/Bg3HotbarIcon.jsx';
 
 const CLASSES = ['Artificiero', 'Bardo', 'Brujo', 'Clérigo', 'Druida', 'Explorador', 'Hechicero', 'Mago', 'Paladín'];
 const LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -235,21 +236,27 @@ export default function SpellPickerModal({
         {/* Pending (staged) spells */}
         {pending.length > 0 && (
           <div className="px-4 py-2 border-b border-[#8b6914]/30 flex flex-wrap gap-1 bg-[#faf4e8]/65">
-            {pending.map(name => (
-              <span
-                key={name}
-                className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#4a1c6b]/15 text-[#4a1c6b] border border-[#4a1c6b]/35 px-2 py-0.5 rounded-full"
-              >
-                {name}
-                <button
-                  type="button"
-                  onClick={() => unstageSpell(name)}
-                  className="text-[#4a1c6b] hover:text-[#2c1a0e] transition-colors leading-none"
+            {pending.map(name => {
+              const d = spellsMap[name];
+              const spec = resolveSpellIconSpec(name, d?.damageType || '', d?.school || '', d?.description || '');
+              const PendingIcon = spec.Icon;
+              return (
+                <span
+                  key={name}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#4a1c6b]/15 text-[#4a1c6b] border border-[#4a1c6b]/35 px-2 py-0.5 rounded-full"
                 >
-                  <i className="ph-bold ph-x text-[8px]"></i>
-                </button>
-              </span>
-            ))}
+                  <PendingIcon aria-hidden="true" className="w-3 h-3 flex-shrink-0" style={{ color: spec.accent.pillColor }} />
+                  {name}
+                  <button
+                    type="button"
+                    onClick={() => unstageSpell(name)}
+                    className="text-[#4a1c6b] hover:text-[#2c1a0e] transition-colors leading-none"
+                  >
+                    <i className="ph-bold ph-x text-[8px]"></i>
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
 
@@ -277,8 +284,16 @@ export default function SpellPickerModal({
                 role="button"
                 tabIndex={0}
                 onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stageSpell(name); } }}
-                className="w-full text-left px-4 py-2 hover:bg-[#e8d4a8]/65 transition-colors border-b border-[#8b6914]/15 last:border-0 flex items-center gap-2 cursor-pointer"
+                className="w-full text-left px-4 py-2 hover:bg-[#e8d4a8]/65 transition-colors border-b border-[#8b6914]/15 last:border-0 flex items-center gap-2.5 cursor-pointer"
               >
+                <Bg3HotbarIcon
+                  kind="spell"
+                  spellName={name}
+                  damageType={data.damageType || ''}
+                  school={data.school || ''}
+                  description={data.description || ''}
+                  size="picker"
+                />
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-semibold text-[#2c1a0e] truncate flex items-center gap-1.5">
                     <span className="truncate">{name}</span>

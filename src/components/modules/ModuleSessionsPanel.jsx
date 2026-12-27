@@ -55,9 +55,10 @@ const RESOURCE_ACCORDIONS = [
 ];
 
 const CREATURE_ACCORDIONS = [
-  { id: 'neutral', label: 'PNJ',      subtitle: 'Aliados / Neutrales', icon: 'ph-person-simple', accentBorder: 'border-l-[#22c55e]', iconCls: 'text-[#1a5c2a]' },
-  { id: 'enemy',   label: 'Enemigos', subtitle: 'Hostiles',            icon: 'ph-skull',         accentBorder: 'border-l-[#ef4444]', iconCls: 'text-[#7a1c1c]' },
-  { id: 'boss',    label: 'Jefes',    subtitle: 'Bosses',              icon: 'ph-crown-simple',  accentBorder: 'border-l-[#a855f7]', iconCls: 'text-[#4a1c6b]' },
+  { id: 'player',  label: 'PJs',      subtitle: 'Personajes Jugadores', icon: 'ph-shield-star',   accentBorder: 'border-l-[#38bdf8]', iconCls: 'text-[#1a3a6b]' },
+  { id: 'neutral', label: 'PNJ',      subtitle: 'Aliados / Neutrales',  icon: 'ph-person-simple', accentBorder: 'border-l-[#22c55e]', iconCls: 'text-[#1a5c2a]' },
+  { id: 'enemy',   label: 'Enemigos', subtitle: 'Hostiles',             icon: 'ph-skull',         accentBorder: 'border-l-[#ef4444]', iconCls: 'text-[#7a1c1c]' },
+  { id: 'boss',    label: 'Jefes',    subtitle: 'Bosses',               icon: 'ph-crown-simple',  accentBorder: 'border-l-[#a855f7]', iconCls: 'text-[#4a1c6b]' },
 ];
 
 const CREATURE_ROLE_META = {
@@ -206,6 +207,7 @@ export default function ModuleSessionsPanel({
   const { factions, addFaction, updateFaction, removeFaction, getFactionById } = useFactions();
   const [paletteTab, setPaletteTab] = useState('resources'); // 'resources' | 'creatures'
   const [charGroupMode, setCharGroupMode] = useState('role'); // 'faction' | 'role'
+  const [charScope, setCharScope] = useState('all'); // 'all' | 'session'
   const [openFactionAccordions, setOpenFactionAccordions] = useState({});
   const [dragOverFactionId, setDragOverFactionId] = useState(null);
   const [factionFormMode, setFactionFormMode] = useState(null); // null | 'new' | factionId
@@ -227,6 +229,7 @@ export default function ModuleSessionsPanel({
     encounter: true,
   });
   const [openCharAccordions, setOpenCharAccordions] = useState({
+    player: true,
     neutral: true,
     enemy: true,
     boss: true,
@@ -355,18 +358,19 @@ export default function ModuleSessionsPanel({
   }, [linkedResources, paletteSearch]);
 
   const allModuleEntities = useMemo(
-    () => (allCreatures || []).filter(c => c && c.type !== 'player'),
+    () => (allCreatures || []).filter(Boolean),
     [allCreatures]
   );
 
   const linkedCreatures = useMemo(() => {
     if (!selected) return [];
-    return allModuleEntities.filter(c => sessionLinkedCreatureSet.has(c.id));
+    return allModuleEntities.filter(c => c.type === 'player' || sessionLinkedCreatureSet.has(c.id));
   }, [selected, allModuleEntities, sessionLinkedCreatureSet]);
 
   const paletteCreatures = useMemo(() => {
     const q = paletteSearch.trim().toLowerCase();
-    return linkedCreatures.filter(c => {
+    const source = charScope === 'session' ? linkedCreatures : allModuleEntities;
+    return source.filter(c => {
       if (!q) return true;
       return (
         (c.name || '').toLowerCase().includes(q) ||
@@ -374,7 +378,7 @@ export default function ModuleSessionsPanel({
         (c.monsterType || '').toLowerCase().includes(q)
       );
     });
-  }, [linkedCreatures, paletteSearch]);
+  }, [charScope, linkedCreatures, allModuleEntities, paletteSearch]);
 
   const handleCreateSessionResource = (type) => {
     if (!selected || !onAddResource) return;
@@ -459,7 +463,7 @@ export default function ModuleSessionsPanel({
       factions.forEach(f => { next[f.id] = open; });
       setOpenFactionAccordions(next);
     } else {
-      setOpenCharAccordions({ neutral: open, enemy: open, boss: open });
+      setOpenCharAccordions({ player: open, neutral: open, enemy: open, boss: open });
     }
   };
 
@@ -1038,31 +1042,59 @@ export default function ModuleSessionsPanel({
               </div>
 
               {paletteTab === 'creatures' && (
-                <div className="grid grid-cols-2 gap-1 bg-[#faf4e8] p-0.5 rounded-lg border border-[#8b6914]/35">
-                  <button
-                    type="button"
-                    onClick={() => setCharGroupMode('faction')}
-                    className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
-                      charGroupMode === 'faction'
-                        ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
-                        : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                    }`}
-                  >
-                    <i className="ph-bold ph-flag-banner text-xs"></i>
-                    <span>Por Facciones ({factions.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCharGroupMode('role')}
-                    className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
-                      charGroupMode === 'role'
-                        ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
-                        : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                    }`}
-                  >
-                    <i className="ph-bold ph-users text-xs"></i>
-                    <span>Por Rol</span>
-                  </button>
+                <div className="space-y-1">
+                  <div className="grid grid-cols-2 gap-1 bg-[#faf4e8] p-0.5 rounded-lg border border-[#8b6914]/35">
+                    <button
+                      type="button"
+                      onClick={() => setCharGroupMode('faction')}
+                      className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
+                        charGroupMode === 'faction'
+                          ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
+                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-flag-banner text-xs"></i>
+                      <span>Por Facciones ({factions.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCharGroupMode('role')}
+                      className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
+                        charGroupMode === 'role'
+                          ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
+                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-users text-xs"></i>
+                      <span>Por Rol</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 bg-[#faf4e8]/75 p-0.5 rounded-lg border border-[#8b6914]/25">
+                    <button
+                      type="button"
+                      onClick={() => setCharScope('all')}
+                      className={`py-0.5 rounded text-[10px] font-bold transition-colors ${
+                        charScope === 'all'
+                          ? 'bg-[#3d2512] text-[#f2e0b6]'
+                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                      }`}
+                      title="Ver todos los personajes del módulo para clasificarlos en facciones"
+                    >
+                      Todos del módulo ({allModuleEntities.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCharScope('session')}
+                      className={`py-0.5 rounded text-[10px] font-bold transition-colors ${
+                        charScope === 'session'
+                          ? 'bg-[#3d2512] text-[#f2e0b6]'
+                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
+                      }`}
+                      title="Ver solo los personajes añadidos a esta sesión"
+                    >
+                      Solo sesión ({linkedCreatures.length})
+                    </button>
+                  </div>
                 </div>
               )}
 

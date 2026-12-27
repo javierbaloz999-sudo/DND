@@ -197,7 +197,11 @@ export default function VttTokensTab({
     creatures.forEach(c => {
       if (q && !(c.name || '').toLowerCase().includes(q)) return;
       if (c.type === 'player') {
-        playersList.push(c);
+        if (c.factionId && byFac.has(c.factionId)) {
+          byFac.get(c.factionId).push(c);
+        } else {
+          playersList.push(c);
+        }
         return;
       }
       if (hasBlockCreatureFilter && !activeBlockCreatureIds.has(c.id)) return;
@@ -308,8 +312,8 @@ export default function VttTokensTab({
         </div>
 
         <div className="flex items-center gap-0.5 flex-shrink-0 relative" onClick={e => e.stopPropagation()}>
-          {/* Faction quick assign (non-players when factions exist) */}
-          {c.type !== 'player' && onSetCreatureFaction && factions.length > 0 && (
+          {/* Faction quick assign (PJs and NPCs when factions exist) */}
+          {onSetCreatureFaction && factions.length > 0 && (
             <div className="relative">
               <button
                 type="button"
@@ -378,19 +382,7 @@ export default function VttTokensTab({
               <i className={`${inActiveBlock ? 'ph-fill' : 'ph-bold'} ph-bookmark-simple`}></i>
             </button>
           )}
-          {/* Quick Purse (PJs only) */}
-          {c.type === 'player' && (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: c.id, tab: 'purse' } }))}
-              title={`Monedero de ${c.name} (${formatCoinsSummary(c)})`}
-              className="p-1 rounded text-xs text-[#f5d07a] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className="ph-fill ph-coins"></i>
-            </button>
-          )}
-
-          {/* Quick Backpack (PJs: bag editor; NPCs: direct BG3 shop/buy view) */}
+          {/* Quick Backpack & Purse (PJs: bag+purse modal; NPCs: direct BG3 shop/buy view) */}
           {(() => {
             const itemCount = getUnifiedCreatureItems(c).length;
             const isNpc = c.type !== 'player';
@@ -407,7 +399,7 @@ export default function VttTokensTab({
                 title={
                   isNpc
                     ? `Ver mochila / comprar de ${c.name} (${itemCount} ${itemCount === 1 ? 'objeto' : 'objetos'})`
-                    : `Mochila de ${c.name} (${itemCount} ${itemCount === 1 ? 'objeto' : 'objetos'})`
+                    : `Mochila y monedero de ${c.name} (${itemCount} ${itemCount === 1 ? 'objeto' : 'objetos'} · ${formatCoinsSummary(c)})`
                 }
                 className={`relative p-1 rounded text-xs transition-colors ${
                   c.isMerchant

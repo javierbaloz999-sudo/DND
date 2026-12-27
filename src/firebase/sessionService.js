@@ -10,6 +10,7 @@ import { db } from './config.js';
 // class, level, actionDescription) remain strictly DM-controlled.
 export const PLAYER_EDITABLE_FIELDS = [
   'currentHp', 'tempHp', 'conditions', 'deathSaves',
+  'concentrationSpell', 'exhaustionLevel',
   'classResources', 'notes', 'items',
   'gold', 'silver', 'electrum', 'copper',
   'weapons', 'spells', 'preparedSpells', 'spellSlotsUsed',
@@ -17,6 +18,18 @@ export const PLAYER_EDITABLE_FIELDS = [
   'backgroundLore',
   'personalJournal',
 ];
+
+function computeHealthTier(cur, max) {
+  const c = Number(cur) || 0;
+  const m = Math.max(1, Number(max) || 1);
+  if (c <= 0) return 'Caído';
+  const pct = c / m;
+  if (pct >= 1) return 'Ileso';
+  if (pct >= 0.75) return 'Magullado';
+  if (pct >= 0.5) return 'Herido';
+  if (pct >= 0.25) return 'Malherido';
+  return 'Agonizando';
+}
 
 // Generate a short session/token id
 const shortId = () => Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -67,6 +80,7 @@ export function sanitizeCreatureForSession(creature) {
     tokenMode: creature.tokenMode || 'circle',
     characterClass: creature.characterClass || '',
     isDefeated: (creature.currentHp ?? 1) <= 0,
+    healthTier: computeHealthTier(creature.currentHp, creature.maxHp),
   });
 }
 
@@ -406,11 +420,13 @@ export async function publishTacticalBoard(sessionId, boardPayload) {
       walls: Array.isArray(boardPayload.walls) ? boardPayload.walls : [],
       publicPins: Array.isArray(boardPayload.publicPins) ? boardPayload.publicPins : [],
       publicZones: Array.isArray(boardPayload.publicZones) ? boardPayload.publicZones : [],
+      props: Array.isArray(boardPayload.props) ? boardPayload.props : [],
       showWallsToPlayers: Boolean(boardPayload.showWallsToPlayers),
       showMapToAbsentPlayers: Boolean(boardPayload.showMapToAbsentPlayers),
       viewBounds: boardPayload.viewBounds || null,
       visionConfig: boardPayload.visionConfig || null,
       lastPing: null,
+      lastVfx: null,
       updatedAt: now,
     })
   );
@@ -457,6 +473,25 @@ export async function sendTacticalBoardPing(sessionId, ping) {
       y: ping.y,
       color: ping.color || '#facc15',
       name: ping.name || '',
+      ts: Date.now(),
+    }),
+  });
+}
+
+export async function updateTacticalBoardProps(sessionId, props) {
+  if (!sessionId) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    props: Array.isArray(props) ? props : [],
+    updatedAt: Date.now(),
+  });
+}
+
+export async function sendTacticalBoardVfx(sessionId, vfx) {
+  if (!sessionId || !vfx) return;
+  await updateDoc(doc(db, 'sessions', sessionId, 'tacticalBoard', 'current'), {
+    lastVfx: cleanUndefined({
+      id: vfx.id || `vfx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      ...vfx,
       ts: Date.now(),
     }),
   });

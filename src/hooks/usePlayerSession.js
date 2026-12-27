@@ -221,6 +221,7 @@ export function usePlayerSession(sessionId, shareToken) {
             tokenFrame:   c.tokenFrame || 'auto',
             tokenMode:    c.tokenMode || 'circle',
             groupId:      c.groupId || null,
+            initiative:   c.initiative ?? 0,
             race:         c.race || '',
             species:      c.species || '',
             darkvision:   c.darkvision ?? null,
@@ -244,7 +245,10 @@ export function usePlayerSession(sessionId, shareToken) {
             tokenFrame: c.tokenFrame || 'auto',
             tokenMode:  c.tokenMode || 'circle',
             groupId:    c.groupId || null,
+            initiative: c.initiative ?? 0,
             isDefeated: Boolean(c.isDefeated),
+            isDead:     Boolean(c.isDefeated),
+            healthTier: c.healthTier || (c.isDefeated ? 'Caído' : 'Ileso'),
           }));
         setEnemies(enemyList);
 

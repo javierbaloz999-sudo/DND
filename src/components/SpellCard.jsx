@@ -3,6 +3,7 @@ import { SCHOOL_COLORS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { computeSpellAction, parseSpellAreaOfEffect, parseSpellRangeFt, normalizeSaveAbilityKey, parseSpellTargeting } from '../utils/spellMath.js';
 import { rollDice } from '../utils/dice.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
+import Bg3HotbarIcon from './vtt/Bg3HotbarIcon.jsx';
 
 const LEVEL_LABELS = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
 
@@ -85,6 +86,20 @@ export default function SpellCard({
           detail: { creatureId: creature.id, spellName: spellData.name || spellName },
         }));
       }
+      if (creature?.id) {
+        const ct = String(spellData.castingTime || spellData.casting_time || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        const ecoKind = /adicional|bonus|bono/.test(ct)
+          ? 'bonus'
+          : /reaccion|reaction/.test(ct)
+            ? 'reaction'
+            : 'action';
+        window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+          detail: { creatureId: creature.id, kind: ecoKind },
+        }));
+      }
     };
 
     // 1. Area of Effect spells → aim AoE template on VTT map (slot spent on confirm)
@@ -92,6 +107,7 @@ export default function SpellCard({
       const detail = {
         casterId: creature?.id || null,
         spellName: spellData.name || spellName,
+        spellLevel: activeCastLevel,
         areaKind: parsedArea.kind,
         sizeFt: parsedArea.sizeFt,
         areaLabel: action.area,
@@ -113,6 +129,7 @@ export default function SpellCard({
       casterId: creature?.id || null,
       casterName: creature?.name || '',
       spellName: spellData.name || spellName,
+      spellLevel: activeCastLevel,
       mode: targeting.mode,
       maxTargets: targeting.maxTargets,
       repeatable: targeting.repeatable,
@@ -160,7 +177,14 @@ export default function SpellCard({
           onClick={() => setOpen(o => !o)}
           className="flex-1 flex items-center gap-1.5 text-left min-w-0"
         >
-          <i className={`ph-bold ${schoolStyle.icon} text-base ml-0.5 flex-shrink-0`} style={{ color: schoolStyle.color }}></i>
+          <Bg3HotbarIcon
+            kind="spell"
+            spellName={spellName}
+            damageType={action.damageType || spellData.damageType || ''}
+            school={spellData.school || ''}
+            description={spellData.description || ''}
+            size="card"
+          />
           <span className="flex-1 min-w-0 text-xs font-bold text-[#2c1a0e] truncate">{spellName}</span>
           {spellData.isCustom && (
             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35 flex-shrink-0">

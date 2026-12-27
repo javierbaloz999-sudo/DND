@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { CONDITION_ICONS, CONDITION_DESCRIPTIONS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { CONDITION_DESCRIPTIONS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { ConditionIcon, DamageTypeIcon } from './RpgStatusIcons.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 
@@ -28,7 +29,7 @@ function RivBadges({ creature }) {
                   style={{ color: dmg.color, borderColor: `${dmg.color}50`, backgroundColor: `${dmg.color}18` }}
                   className="inline-flex items-center gap-0.5 text-[8px] font-bold px-1 py-0 rounded border leading-tight"
                 >
-                  <i className={`ph-bold ${dmg.icon} text-[8px]`}></i>
+                  <DamageTypeIcon type={val} size={9} />
                   {val}
                 </span>
               );
@@ -69,7 +70,7 @@ function ConditionBadge({ cond }) {
   return (
     <div onMouseEnter={handleEnter} onMouseLeave={handleLeave}>
       <span className="inline-flex items-center gap-0.5 text-[9px] bg-[#2c1a0e]/40 text-[#c8a96e] border border-[#8b6914]/30 rounded px-1 py-0.5 cursor-default">
-        <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[9px]`}></i>
+        <ConditionIcon condition={cond} size={10} />
         {cond}
       </span>
       {tooltipPos && CONDITION_DESCRIPTIONS[cond] && createPortal(
@@ -78,7 +79,7 @@ function ConditionBadge({ cond }) {
           style={{ left: tooltipPos.x, top: tooltipPos.y - 8, transform: 'translateY(-100%)' }}
         >
           <div className="font-bold mb-0.5 flex items-center gap-1">
-            <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
+            <ConditionIcon condition={cond} size={12} />
             {cond}
           </div>
           <div className="leading-snug opacity-90">{CONDITION_DESCRIPTIONS[cond]}</div>

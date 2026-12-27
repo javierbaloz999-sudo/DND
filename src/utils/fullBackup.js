@@ -89,6 +89,23 @@ export async function importFullBackup(file, { preserveExistingSpotify = true } 
     throw new Error('Este archivo no es un Respaldo Completo de la app (esperado formato dnd-full-backup-v1).');
   }
 
+  // Limpiar claves antiguas de la app que no vengan en el respaldo para que el PC destino
+  // quede idéntico al origen (respetando claves efímeras y Spotify si ya está configurado).
+  const incomingKeys = new Set(Object.keys(bundle.localStorage));
+  const keysToRemove = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const existingKey = localStorage.key(i);
+    if (!existingKey || !existingKey.startsWith('dndTracker_')) continue;
+    if (NEVER_EXPORT_KEYS.has(existingKey)) continue;
+    if (preserveExistingSpotify && PRESERVE_IF_PRESENT_KEYS.has(existingKey)) continue;
+    if (!incomingKeys.has(existingKey)) {
+      keysToRemove.push(existingKey);
+    }
+  }
+  for (const oldKey of keysToRemove) {
+    localStorage.removeItem(oldKey);
+  }
+
   let restoredKeys = 0;
   for (const [key, val] of Object.entries(bundle.localStorage)) {
     if (!key || NEVER_EXPORT_KEYS.has(key)) continue;

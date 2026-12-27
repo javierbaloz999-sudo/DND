@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import ItemCardPreview from './ItemCardPreview.jsx';
 import WeaponIcon from './WeaponIcon.jsx';
 import {
@@ -82,6 +83,7 @@ function makeInitialCard(initial, defaultKind = 'wondrous') {
     category: base.category === 'ranged' ? 'ranged' : 'melee',
     proficiency: base.proficiency === 'simple' ? 'simple' : 'martial',
     mastery: base.mastery || '',
+    hits: parseInt(base.hits, 10) || 0,
     value: base.value ?? 0,
     weight: base.weight ?? 0,
   };
@@ -650,9 +652,9 @@ export default function ItemCardForgeModal({
 
   // ── Read-only card modal (Player view) ─────────────────────────────────────
   if (readOnly) {
-    return (
+    return createPortal(
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        className="fixed inset-0 z-[95] flex items-center justify-center p-4"
         role="dialog"
         aria-modal="true"
         aria-label={card.name || 'Carta de objeto'}
@@ -693,13 +695,14 @@ export default function ItemCardForgeModal({
             </button>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[95] flex items-center justify-center p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Forja de Cartas Imprimibles D&D 5e"
@@ -915,7 +918,7 @@ export default function ItemCardForgeModal({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     <div>
                       <label className="block text-[9px] font-bold text-[#6b4c2a] mb-0.5">Categoría</label>
                       <select
@@ -957,6 +960,20 @@ export default function ItemCardForgeModal({
                       >
                         <option value="">Ninguna</option>
                         {MASTERIES.map(m => <option key={m} value={m}>{m}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[9px] font-bold text-[#6b4c2a] mb-0.5" title="Golpes por Acción de Ataque (Auto = por clase/nivel o Multiataque)">Golpes</label>
+                      <select
+                        value={Number(card.hits) || 0}
+                        onChange={e => setCard(c => ({ ...c, hits: parseInt(e.target.value, 10) || 0 }))}
+                        className="w-full bg-white border border-[#8b6914]/35 rounded px-1 py-1 text-[11px] font-bold text-[#2c1a0e]"
+                      >
+                        <option value={0}>Auto</option>
+                        <option value={1}>1 golpe</option>
+                        <option value={2}>2 golpes</option>
+                        <option value={3}>3 golpes</option>
+                        <option value={4}>4 golpes</option>
                       </select>
                     </div>
                   </div>
@@ -2042,6 +2059,7 @@ export default function ItemCardForgeModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

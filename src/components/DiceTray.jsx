@@ -99,6 +99,7 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
   const [isDraggingFab, setIsDraggingFab] = useState(false);
   const dragStateRef = useRef(null);
   const didDragRef = useRef(false);
+  const floatRef = useRef(null);
 
   const clampPos = useCallback((right, bottom) => {
     const maxR = Math.max(16, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 64);
@@ -111,8 +112,13 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
 
   const handleDragStart = (e) => {
     if (e.button !== 0) return;
-    const startRight = customPos ? customPos.right : defaultRightOffset;
-    const startBottom = customPos ? customPos.bottom : 18;
+    let startRight = customPos ? customPos.right : defaultRightOffset;
+    let startBottom = customPos ? customPos.bottom : 18;
+    if (!customPos && floatRef.current) {
+      const rect = floatRef.current.getBoundingClientRect();
+      startRight = Math.max(8, window.innerWidth - rect.right);
+      startBottom = Math.max(8, window.innerHeight - rect.bottom);
+    }
     didDragRef.current = false;
     dragStateRef.current = {
       startX: e.clientX,
@@ -155,6 +161,11 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
   };
   // Panel UI
   const [panelOpen,     setPanelOpen]     = useState(false);
+  const [autoCallbackTray, setAutoCallbackTray] = useState(false);
+  const panelOpenRef      = useRef(false);
+  panelOpenRef.current    = panelOpen;
+  const autoOpenedRef     = useRef(false);
+  const autoCloseTimerRef = useRef(null);
   const [diceMode,      setDiceMode]      = useState(getInitialDiceMode); // 'fast' | '3d'
   const [diceCounts,    setDiceCounts]    = useState(EMPTY_COUNTS);
   const [modifier,      setModifier]      = useState(0);
@@ -198,7 +209,22 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
 
   useEffect(() => { modRef.current = modifier; }, [modifier]);
   useEffect(() => { secretRef.current = secretRoll; }, [secretRoll]);
-  useEffect(() => () => clearInterval(fastTimerRef.current), []);
+  useEffect(() => () => {
+    clearInterval(fastTimerRef.current);
+    clearTimeout(autoCloseTimerRef.current);
+  }, []);
+
+  const scheduleAutoMinimizeIfNeeded = useCallback(() => {
+    if (!autoOpenedRef.current) return;
+    clearTimeout(autoCloseTimerRef.current);
+    autoCloseTimerRef.current = setTimeout(() => {
+      if (autoOpenedRef.current) {
+        autoOpenedRef.current = false;
+        setAutoCallbackTray(false);
+        setPanelOpen(false);
+      }
+    }, 950);
+  }, []);
 
   const toggleDiceMode = () => {
     const next = diceMode === 'fast' ? '3d' : 'fast';
@@ -326,16 +352,17 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
     }));
     skipLogRef.current = false;
     if (onResultRef.current) {
-      onResultRef.current(total, rolls);
+      onResultRef.current(total, keptRoll !== null ? [keptRoll] : rolls);
       onResultRef.current = null;
     }
+    scheduleAutoMinimizeIfNeeded();
   }
 
   // ── Core roll dispatcher ──────────────────────────────────────────────────
   const doRoll = useCallback((rawRollArray, rawLabel, mod, onResult) => {
-    // Auto-upgrade single 1d20 to 2d20 when Advantage / Disadvantage is active
+    // Auto-upgrade single 1d20 to 2d20 when Advantage / Disadvantage is active (manual rolls only)
     const isSingleD20 = !breakdownRef.current && rawRollArray.length === 1 && rawRollArray[0].qty === 1 && rawRollArray[0].sides === 20;
-    const rollAdv = isSingleD20 ? advMode : 'normal';
+    const rollAdv = (isSingleD20 && !onResult) ? advMode : 'normal';
     const rollArray = rollAdv !== 'normal'
       ? [{ ...rawRollArray[0], qty: 2 }]
       : rawRollArray;
@@ -353,6 +380,14 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
     setRolling(true);
     setHasRolled(false);
     hasRolledRef.current = false;
+    clearTimeout(autoCloseTimerRef.current);
+    if (onResult && !panelOpenRef.current) {
+      autoOpenedRef.current = true;
+      setAutoCallbackTray(true);
+    } else if (!onResult) {
+      autoOpenedRef.current = false;
+      setAutoCallbackTray(false);
+    }
     setPanelOpen(true); // ensure panel (and canvas) is in DOM
 
     if (diceMode === 'fast' || initFailed) {
@@ -441,7 +476,8 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
           },
         }));
         skipLogRef.current = false;
-        if (onResult) onResult(total, rolls);
+        if (onResult) onResult(total, keptRoll !== null ? [keptRoll] : rolls);
+        scheduleAutoMinimizeIfNeeded();
       };
 
       // Quick lightweight CSS tumble (~320 ms) before settling on the real rolled numbers
@@ -578,14 +614,39 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
   );
 
   // ─────────────────────────────────────────────────────────────────────────
+  // When auto-opened for a combat modal roll, dock cleanly to bottom-left so it
+  // never covers centered modal confirm buttons; also keep the collapsed FAB
+  // above the VTT right-sidebar chat input if a legacy right-bottom pos was saved.
+  const isVttChatZone = !panelOpen
+    && customPos
+    && resolvedPos.right < 335
+    && resolvedPos.bottom < 102
+    && typeof document !== 'undefined'
+    && Boolean(document.querySelector('.vtt-table-surface'));
+
+  const floatStyle = (panelOpen && autoCallbackTray)
+    ? {
+        zIndex: 80,
+        left: '14px',
+        bottom: '58px',
+      }
+    : customPos
+      ? {
+          zIndex: 80,
+          right: `${resolvedPos.right}px`,
+          bottom: `${isVttChatZone ? 104 : resolvedPos.bottom}px`,
+        }
+      : {
+          zIndex: 80,
+          left: '14px',
+          bottom: '58px',
+        };
+
   return createPortal(
     <div
+      ref={floatRef}
       className="dp-float"
-      style={{
-        zIndex: 8999,
-        right: `${resolvedPos.right}px`,
-        bottom: `${resolvedPos.bottom}px`,
-      }}
+      style={floatStyle}
     >
 
       {/* ── Collapsed trigger (click to open, hold left-click to drag) ── */}
@@ -598,6 +659,9 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
               didDragRef.current = false;
               return;
             }
+            clearTimeout(autoCloseTimerRef.current);
+            autoOpenedRef.current = false;
+            setAutoCallbackTray(false);
             setPanelOpen(true);
           }}
           style={{ cursor: isDraggingFab ? 'grabbing' : 'grab', touchAction: 'none' }}
@@ -615,6 +679,13 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
           dimensions (display:none would collapse them and break WebGL). ── */}
       <div
         className="dp-panel"
+        onPointerDown={() => {
+          if (autoOpenedRef.current) {
+            clearTimeout(autoCloseTimerRef.current);
+            autoOpenedRef.current = false;
+            setAutoCallbackTray(false);
+          }
+        }}
         style={panelOpen ? {} : {
           visibility: 'hidden',
           pointerEvents: 'none',

@@ -20,7 +20,7 @@ export default function SettingsModal({
     setBackupStatus('');
     try {
       const info = await exportFullBackup();
-      setBackupStatus(`Respaldo exportado (${info?.imagesCount ?? 0} imágenes incluidas).`);
+      setBackupStatus(`Respaldo exportado (${info?.keyCount ?? 0} bloques, ${info?.imageCount ?? 0} imágenes · ${info?.sizeLabel || ''}).`);
     } catch (err) {
       setBackupStatus(`Error al exportar: ${err?.message || 'desconocido'}`);
     } finally {
@@ -40,7 +40,7 @@ export default function SettingsModal({
     setBackupStatus('');
     try {
       const info = await importFullBackup(file, { preserveExistingSpotify: true });
-      setBackupStatus(`Respaldo importado (${info?.imagesCount ?? 0} imágenes). Recargando…`);
+      setBackupStatus(`Respaldo importado (${info?.keyCount ?? 0} bloques, ${info?.imageCount ?? 0} imágenes). Recargando…`);
       setTimeout(() => window.location.reload(), 900);
     } catch (err) {
       setBackupStatus(`Error al importar: ${err?.message || 'archivo inválido'}`);

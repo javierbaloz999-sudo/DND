@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import Bg3HotbarIcon, { resolveSpellIconSpec } from './Bg3HotbarIcon.jsx';
 import { SCHOOL_COLORS, WARLOCK_SLOTS } from '../../constants/index.js';
 import { getAllSpellsMap } from '../../utils/customSpells.js';
 import {
@@ -8,6 +9,7 @@ import {
 } from '../../utils/spellMath.js';
 import { rollDice } from '../../utils/dice.js';
 import { computeWeaponRolls } from '../../utils/weaponMath.js';
+import { hasConfiguredSpellSlots } from '../../utils/vttWeaponAttack.js';
 
 const TACTICAL_ACTIONS = [
   { id: 'dash', label: 'Correr (Dash)', icon: 'ph-person-simple-run', note: 'Duplica su velocidad este turno' },
@@ -20,29 +22,34 @@ const TACTICAL_ACTIONS = [
 const LEVEL_SHORT = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
 
 function resolveBestSpellSlot(creature, spellLevel) {
-  if (spellLevel <= 0 || !creature?.classResources) return null;
-  for (let lv = spellLevel; lv <= 9; lv++) {
-    const k = `slot${lv}`;
-    const r = creature.classResources[k];
-    if (r && r.max > 0 && r.current > 0) {
-      return { key: k, slotLevel: lv, current: r.current, max: r.max };
+  if (spellLevel <= 0 || !creature) return null;
+  if (creature.classResources && typeof creature.classResources === 'object') {
+    for (let lv = spellLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0 && r.current > 0) {
+        return { key: k, slotLevel: lv, current: r.current, max: r.max };
+      }
+    }
+    const pact = creature.classResources.pactSlots;
+    if (pact && pact.max > 0 && pact.current > 0) {
+      const charLv = Number(creature.characterLevel) || 1;
+      const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+      if (pactLv >= spellLevel) {
+        return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max };
+      }
+    }
+    // Check if creature has slots of that level at all (even at 0)
+    for (let lv = spellLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0) {
+        return { key: k, slotLevel: lv, current: 0, max: r.max };
+      }
     }
   }
-  const pact = creature.classResources.pactSlots;
-  if (pact && pact.max > 0 && pact.current > 0) {
-    const charLv = Number(creature.characterLevel) || 1;
-    const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
-    if (pactLv >= spellLevel) {
-      return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max };
-    }
-  }
-  // Check if creature has slots of that level at all (even at 0)
-  for (let lv = spellLevel; lv <= 9; lv++) {
-    const k = `slot${lv}`;
-    const r = creature.classResources[k];
-    if (r && r.max > 0) {
-      return { key: k, slotLevel: lv, current: 0, max: r.max };
-    }
+  if (creature.type !== 'player' && !hasConfiguredSpellSlots(creature)) {
+    return { key: '__npc_free__', slotLevel: spellLevel, current: 1, max: 1, freeNpc: true };
   }
   return null;
 }
@@ -50,8 +57,21 @@ function resolveBestSpellSlot(creature, spellLevel) {
 /**
  * Expedition 33-inspired floating tactical ribbon menu anchored beside a clicked VTT token.
  */
+function parsePotionHealDice(item) {
+  const txt = `${item?.name || ''} ${item?.description || ''}`;
+  const m = txt.match(/(\d+d\d+(?:\s*[+-]\s*\d+)?)/i);
+  if (m) return m[1].replace(/\s+/g, '');
+  const low = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/suprem/.test(low)) return '10d4+20';
+  if (/superior/.test(low)) return '8d4+8';
+  if (/mayor|greater/.test(low)) return '4d4+4';
+  return '2d4+2';
+}
+
 export default function VttTokenActionMenu({
   creature,
+  economy = null,
+  isPlayerView = false,
   anchorX = 0,
   anchorY = 0,
   flipLeft = false,
@@ -98,7 +118,29 @@ export default function VttTokenActionMenu({
     });
   }, [creature]);
 
+  const healingPotions = useMemo(() => {
+    const items = Array.isArray(creature?.items) ? creature.items : [];
+    return items.filter(it => {
+      const name = typeof it === 'string' ? it : (it?.name || '');
+      const qty = typeof it === 'object' ? (Number(it?.quantity ?? 1) || 0) : 1;
+      if (qty <= 0) return false;
+      return /poci[oó]n.*cur|healing\s*potion|elixir.*cur|b[aá]lsamo.*cur/i.test(name);
+    });
+  }, [creature]);
+
+  const totalItemsCount = useMemo(
+    () => (Array.isArray(creature?.items) ? creature.items.length : 0),
+    [creature]
+  );
+
   const hasSpells = spellEntries.length > 0;
+
+  const openBackpack = () => {
+    window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
+      detail: { creatureId: creature.id, tab: 'bag', isPlayerView: Boolean(isPlayerView) },
+    }));
+    onClose?.();
+  };
 
   // Keyboard shortcuts while the Expedition 33 menu is open
   useEffect(() => {
@@ -114,32 +156,39 @@ export default function VttTokenActionMenu({
         else onClose?.();
       } else if (k === 'f') {
         e.preventDefault();
+        e.stopPropagation();
         setActiveSub(prev => (prev === 'attack' ? null : 'attack'));
       } else if (k === 'e' && hasSpells) {
         e.preventDefault();
+        e.stopPropagation();
         setActiveSub(prev => (prev === 'magic' ? null : 'magic'));
       } else if (k === 'w') {
         e.preventDefault();
+        e.stopPropagation();
         setActiveSub(prev => (prev === 'actions' ? null : 'actions'));
       } else if (k === 'q') {
         e.preventDefault();
-        if (consumables.length > 0) {
-          setActiveSub(prev => (prev === 'items' ? null : 'items'));
-        } else {
-          onOpenFullSheet?.('combate');
-          onClose?.();
-        }
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
+          detail: { creatureId: creature?.id, tab: 'bag', isPlayerView: Boolean(isPlayerView) },
+        }));
+        onClose?.();
+      } else if (k === 'c') {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenFullSheet?.('combate');
+        onClose?.();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeSub, hasSpells, consumables.length, onOpenFullSheet, onClose]);
+  }, [activeSub, hasSpells, creature?.id, isPlayerView, onOpenFullSheet, onClose]);
 
   if (!creature) return null;
 
   const handleCastSpell = (entry) => {
     const { name, data, level, slot } = entry;
-    const canSpend = level === 0 || !slot || slot.current > 0;
+    const canSpend = level === 0 || (Boolean(slot) && slot.current > 0);
     if (!canSpend) return;
 
     const castLevel = slot ? slot.slotLevel : level;
@@ -147,7 +196,7 @@ export default function VttTokenActionMenu({
     const action = targeting.action;
 
     const commitCast = () => {
-      if (slot && slot.current > 0 && onUpdateClassResource) {
+      if (slot && !slot.freeNpc && slot.current > 0 && onUpdateClassResource) {
         onUpdateClassResource(creature.id, slot.key, slot.current - 1);
       }
       if (data.concentration && creature.id) {
@@ -155,6 +204,18 @@ export default function VttTokenActionMenu({
           detail: { creatureId: creature.id, spellName: data.name || name },
         }));
       }
+      const ct = String(data.castingTime || data.casting_time || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const ecoKind = /adicional|bonus|bono/.test(ct)
+        ? 'bonus'
+        : /reaccion|reaction/.test(ct)
+          ? 'reaction'
+          : 'action';
+      window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+        detail: { creatureId: creature.id, kind: ecoKind },
+      }));
     };
 
     onClose?.();
@@ -163,6 +224,7 @@ export default function VttTokenActionMenu({
       const detail = {
         casterId: creature.id,
         spellName: data.name || name,
+        spellLevel: castLevel,
         areaKind: targeting.parsedArea.kind,
         sizeFt: targeting.parsedArea.sizeFt,
         areaLabel: action.area,
@@ -183,6 +245,7 @@ export default function VttTokenActionMenu({
       casterId: creature.id,
       casterName: creature.name || '',
       spellName: data.name || name,
+      spellLevel: castLevel,
       mode: targeting.mode,
       maxTargets: targeting.maxTargets,
       repeatable: targeting.repeatable,
@@ -234,6 +297,14 @@ export default function VttTokenActionMenu({
   };
 
   const handleTacticalAction = (act) => {
+    window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+      detail: {
+        creatureId: creature.id,
+        kind: 'action',
+        dash: act.id === 'dash',
+        disengage: act.id === 'disengage',
+      },
+    }));
     onSendLogEntry?.({
       id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'chat',
@@ -241,6 +312,26 @@ export default function VttTokenActionMenu({
       text: `⚔️ ${creature.name} usa **${act.label}** — ${act.note}.`,
       ts: Date.now(),
     });
+    onClose?.();
+  };
+
+  const handleStartShove = () => {
+    window.dispatchEvent(new CustomEvent('dnd-physical-action', {
+      detail: { kind: 'shove', actorId: creature.id },
+    }));
+    onClose?.();
+  };
+
+  const handleStartThrowPotion = (potionItem = null) => {
+    const diceExpr = parsePotionHealDice(potionItem);
+    window.dispatchEvent(new CustomEvent('dnd-physical-action', {
+      detail: {
+        kind: 'throw_potion',
+        actorId: creature.id,
+        potionItem,
+        diceExpr,
+      },
+    }));
     onClose?.();
   };
 
@@ -285,25 +376,30 @@ export default function VttTokenActionMenu({
       onClick: () => setActiveSub(prev => (prev === 'actions' ? null : 'actions')),
     },
     {
-      id: 'items',
+      id: 'bag',
       keyHint: 'Q',
-      label: consumables.length > 0 ? 'Objetos' : 'Ficha',
-      sub: consumables.length > 0 ? `${consumables.length}` : null,
-      icon: consumables.length > 0 ? 'ph-flask' : 'ph-scroll',
+      label: 'Mochila',
+      sub: totalItemsCount > 0 ? `${totalItemsCount}` : null,
+      icon: 'ph-backpack',
       accent: '#4ade80',
+      onClick: openBackpack,
+    },
+    {
+      id: 'sheet',
+      keyHint: 'C',
+      label: 'Ficha',
+      sub: null,
+      icon: 'ph-scroll',
+      accent: '#e8d4a8',
       onClick: () => {
-        if (consumables.length > 0) {
-          setActiveSub(prev => (prev === 'items' ? null : 'items'));
-        } else {
-          onOpenFullSheet?.('combate');
-          onClose?.();
-        }
+        onOpenFullSheet?.('combate');
+        onClose?.();
       },
     },
   ];
 
   // Slight organic staggered offsets reminiscent of Expedition 33 ribbons
-  const staggerOffsets = [0, 8, 14, 6];
+  const staggerOffsets = [0, 6, 10, 6, 2];
 
   return (
     <div
@@ -327,50 +423,52 @@ export default function VttTokenActionMenu({
           spellEntries={spellEntries}
           nonSlotResources={nonSlotResources}
           consumables={consumables}
+          healingPotions={healingPotions}
           onQuickWeaponRoll={handleQuickWeaponRoll}
           onQuickWeaponDamage={handleQuickWeaponDamage}
           onCastSpell={handleCastSpell}
           onTacticalAction={handleTacticalAction}
+          onStartShove={handleStartShove}
+          onStartThrowPotion={handleStartThrowPotion}
           onSpendResource={handleSpendResource}
           onOpenFullSheet={(tab) => { onOpenFullSheet?.(tab); onClose?.(); }}
         />
       )}
 
       {/* Main Expedition 33 Painterly Ribbon Stack */}
-      <div className={`flex flex-col ${flipLeft ? 'items-end' : 'items-start'} gap-1.5`}>
+      <div className={`flex flex-col ${flipLeft ? 'items-end' : 'items-start'} gap-1`}>
         {/* Subtle gold whisper nameplate */}
         <div
-          className="flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[#0d0805]/85 border border-[#d4a84b]/45 shadow-lg backdrop-blur-sm mb-0.5"
-          style={{ marginLeft: flipLeft ? 0 : '4px', marginRight: flipLeft ? '4px' : 0 }}
+          className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#0d0805]/90 border border-[#d4a84b]/45 shadow-lg backdrop-blur-sm mb-0.5"
+          style={{ marginLeft: flipLeft ? 0 : '2px', marginRight: flipLeft ? '2px' : 0 }}
         >
-          <span className="font-cinzel font-bold text-[11px] text-[#f5d07a] max-w-[140px] truncate">
+          <span className="font-cinzel font-bold text-[10px] text-[#f5d07a] max-w-[125px] truncate">
             {creature.name}
           </span>
-          <span className="text-[9.5px] font-mono text-[#c9a96e]">
+          <span className="text-[9px] font-mono text-[#c9a96e]">
             {creature.currentHp ?? 0}/{creature.maxHp ?? 0}
           </span>
-          <span className="text-[9.5px] font-mono text-[#a08060]">
+          <span className="text-[9px] font-mono text-[#a08060]">
             CA {creature.ac ?? 10}
           </span>
-          <button
-            type="button"
-            onClick={() => { onOpenFullSheet?.('combate'); onClose?.(); }}
-            title="Abrir ficha completa"
-            className="text-[#c9a96e] hover:text-[#f5d07a] transition-colors"
-          >
-            <i className="ph-bold ph-arrows-out-simple text-[11px]"></i>
-          </button>
+          {economy && (
+            <span className="inline-flex items-center gap-0.5 pl-0.5" title="Acción · Adicional · Reacción">
+              <span className={`w-1.5 h-1.5 rounded-full ${economy.action !== false ? 'bg-[#4ade80]' : 'bg-[#44403c]'}`} />
+              <span className={`w-1.5 h-1.5 rotate-45 rounded-[1px] ${economy.bonus !== false ? 'bg-[#fb923c]' : 'bg-[#44403c]'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${economy.reaction !== false ? 'bg-[#c084fc]' : 'bg-[#44403c]'}`} />
+            </span>
+          )}
           <button
             type="button"
             onClick={onClose}
             title="Cerrar (Esc)"
             className="text-[#8a7052] hover:text-[#f2e0b6] transition-colors"
           >
-            <i className="ph-bold ph-x text-[10px]"></i>
+            <i className="ph-bold ph-x text-[9.5px]"></i>
           </button>
         </div>
 
-        {/* Tapered Black & Gold Ribbons */}
+        {/* Compact Tapered Black & Gold Ribbons */}
         {ribbons.map((r, idx) => {
           const isActive = activeSub === r.id;
           const offset = staggerOffsets[idx % staggerOffsets.length];
@@ -383,18 +481,18 @@ export default function VttTokenActionMenu({
                 marginLeft: flipLeft ? 0 : `${offset}px`,
                 marginRight: flipLeft ? `${offset}px` : 0,
                 clipPath: flipLeft
-                  ? 'polygon(12px 0%, 100% 0%, 100% 100%, 0% 100%)'
-                  : 'polygon(0% 0%, calc(100% - 12px) 0%, 100% 100%, 0% 100%)',
+                  ? 'polygon(10px 0%, 100% 0%, 100% 100%, 0% 100%)'
+                  : 'polygon(0% 0%, calc(100% - 10px) 0%, 100% 100%, 0% 100%)',
               }}
-              className={`group relative min-w-[162px] px-3 py-1.5 flex items-center gap-2.5 transition-all duration-150 shadow-[0_6px_18px_rgba(0,0,0,0.7)] border-b-2 ${
+              className={`group relative min-w-[136px] px-2.5 py-1 flex items-center gap-2 transition-all duration-150 shadow-[0_4px_14px_rgba(0,0,0,0.72)] border-b-[1.5px] ${
                 isActive
-                  ? 'bg-gradient-to-r from-[#2c1a0a]/95 via-[#1f1207]/95 to-[#120a04]/90 border-[#f5d07a] translate-x-1'
-                  : 'bg-gradient-to-r from-[#140c06]/92 via-[#0e0804]/90 to-[#0a0603]/82 hover:from-[#26170b]/95 hover:to-[#140c06]/90 border-[#d4a84b]/65 hover:border-[#f5d07a] hover:translate-x-1'
+                  ? 'bg-gradient-to-r from-[#2c1a0a]/95 via-[#1f1207]/95 to-[#120a04]/92 border-[#f5d07a] translate-x-1'
+                  : 'bg-gradient-to-r from-[#120a05]/90 via-[#0e0804]/86 to-[#0a0603]/78 hover:from-[#26170b]/95 hover:to-[#140c06]/90 border-[#d4a84b]/65 hover:border-[#f5d07a] hover:translate-x-1'
               }`}
             >
               {/* Crisp Expedition 33 Hotkey Box */}
               <span
-                className={`w-5 h-5 rounded-[4px] border text-[10px] font-mono font-black flex items-center justify-center flex-shrink-0 transition-colors ${
+                className={`w-4 h-4 rounded-[3px] border text-[9px] font-mono font-black flex items-center justify-center flex-shrink-0 transition-colors ${
                   isActive
                     ? 'bg-[#f5d07a] border-[#fef08a] text-[#140d07]'
                     : 'bg-[#1a1008]/90 border-[#d4a84b]/75 text-[#f5d07a] group-hover:bg-[#d4a84b] group-hover:text-[#140d07]'
@@ -404,18 +502,18 @@ export default function VttTokenActionMenu({
               </span>
 
               {/* Label */}
-              <span className="font-cinzel font-bold text-[13px] tracking-wide text-[#f2e0b6] group-hover:text-white flex-1 text-left">
+              <span className="font-cinzel font-bold text-[11.5px] tracking-wide text-[#f2e0b6] group-hover:text-white flex-1 text-left">
                 {r.label}
               </span>
 
               {/* Count / Icon */}
               {r.sub && (
-                <span className="text-[9.5px] font-mono font-bold text-[#c9a96e]/90">
+                <span className="text-[9px] font-mono font-bold text-[#c9a96e]/90">
                   {r.sub}
                 </span>
               )}
               <i
-                className={`ph-bold ${r.icon} text-xs opacity-80 group-hover:opacity-100`}
+                className={`ph-bold ${r.icon} text-[11px] opacity-85 group-hover:opacity-100`}
                 style={{ color: r.accent }}
               ></i>
             </button>
@@ -432,10 +530,13 @@ export default function VttTokenActionMenu({
           spellEntries={spellEntries}
           nonSlotResources={nonSlotResources}
           consumables={consumables}
+          healingPotions={healingPotions}
           onQuickWeaponRoll={handleQuickWeaponRoll}
           onQuickWeaponDamage={handleQuickWeaponDamage}
           onCastSpell={handleCastSpell}
           onTacticalAction={handleTacticalAction}
+          onStartShove={handleStartShove}
+          onStartThrowPotion={handleStartThrowPotion}
           onSpendResource={handleSpendResource}
           onOpenFullSheet={(tab) => { onOpenFullSheet?.(tab); onClose?.(); }}
         />
@@ -451,10 +552,13 @@ function SubmenuPanel({
   spellEntries,
   nonSlotResources,
   consumables,
+  healingPotions = [],
   onQuickWeaponRoll,
   onQuickWeaponDamage,
   onCastSpell,
   onTacticalAction,
+  onStartShove,
+  onStartThrowPotion,
   onSpendResource,
   onOpenFullSheet,
 }) {
@@ -493,12 +597,17 @@ function SubmenuPanel({
                 <div
                   key={`${w.name}_${i}`}
                   onClick={() => onQuickWeaponRoll(w)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#2c1b0e] border border-[#8b6914]/35 hover:border-[#d4a84b]/70 cursor-pointer flex items-center justify-between gap-2 transition-colors"
+                  className="px-2 py-1.5 rounded-lg bg-[#1c120a] hover:bg-[#2c1b0e] border border-[#8b6914]/35 hover:border-[#d4a84b]/70 cursor-pointer flex items-center justify-between gap-2 transition-colors"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#f2e0b6] truncate">{w.name}</div>
-                    <div className="text-[10px] font-mono text-[#c9a96e]">
-                      {hitTxt ? `Atq ${hitTxt}` : 'Ataque'} {dmgTxt ? `· ${dmgTxt}` : ''}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                      <Bg3HotbarIcon kind="weapon" subkind={w.name} label={w.name} size="sm" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#f2e0b6] truncate">{w.name}</div>
+                      <div className="text-[10px] font-mono text-[#c9a96e]">
+                        {hitTxt ? `Atq ${hitTxt}` : 'Ataque'} {dmgTxt ? `· ${dmgTxt}` : ''}
+                      </div>
                     </div>
                   </div>
                   {dmgTxt && /\d+d\d+/.test(dmgTxt) && (
@@ -534,21 +643,35 @@ function SubmenuPanel({
           <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
             {spellEntries.map(entry => {
               const sc = SCHOOL_COLORS[entry.data?.school] || { color: '#c084fc', icon: 'ph-sparkle' };
-              const noSlots = entry.level > 0 && entry.slot && entry.slot.current <= 0;
+              const spellSpec = resolveSpellIconSpec(entry.name, entry.data?.damageType || '', entry.data?.school || '', entry.data?.description || '');
+              const noSlots = entry.level > 0 && (!entry.slot || entry.slot.current <= 0);
               return (
                 <button
                   key={entry.name}
                   type="button"
                   disabled={noSlots}
                   onClick={() => onCastSpell(entry)}
+                  style={!noSlots ? { borderColor: spellSpec.accent.border } : undefined}
                   className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
                     noSlots
                       ? 'bg-[#140d07]/60 border-[#8b6914]/20 opacity-45 cursor-not-allowed'
-                      : 'bg-[#1c120a] hover:bg-[#2c1938] border-[#8b6914]/35 hover:border-[#c084fc]/70'
+                      : 'bg-[#1c120a] hover:bg-[#2a1d12] hover:brightness-110'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <i className={`ph-bold ${sc.icon} text-xs flex-shrink-0`} style={{ color: sc.color }}></i>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className="w-7 h-7 rounded-lg bg-[#140d07] border flex items-center justify-center flex-shrink-0 overflow-hidden"
+                      style={{ borderColor: spellSpec.accent.border }}
+                    >
+                      <Bg3HotbarIcon
+                        kind="spell"
+                        damageType={entry.data?.damageType || ''}
+                        spellName={entry.name}
+                        school={entry.data?.school || ''}
+                        description={entry.data?.description || ''}
+                        size="sm"
+                      />
+                    </div>
                     <span className="text-xs font-bold text-[#f2e0b6] truncate">{entry.name}</span>
                     {entry.data?.concentration && (
                       <span className="text-[8px] font-black px-1 rounded bg-[#8b6914]/30 text-[#f5d07a]">C</span>
@@ -558,7 +681,7 @@ function SubmenuPanel({
                     <span className="text-[9.5px] font-mono text-[#c9a96e]">
                       {LEVEL_SHORT[entry.level] || `Nv.${entry.level}`}
                     </span>
-                    {entry.slot && (
+                    {entry.slot && !entry.slot.freeNpc && (
                       <span
                         className={`text-[9px] font-mono font-bold px-1 rounded ${
                           entry.slot.current > 0 ? 'bg-[#14532d]/70 text-[#bbf7d0]' : 'bg-[#7f1d1d]/70 text-[#fecaca]'
@@ -588,6 +711,59 @@ function SubmenuPanel({
             </button>
           </div>
           <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {/* BG3 Physical Actions: Shove & Throw Potion */}
+            <div className="pb-1 mb-1 border-b border-[#8b6914]/30 space-y-1">
+              <button
+                type="button"
+                onClick={onStartShove}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#2a170a] hover:bg-[#3d210e] border border-[#fb923c]/45 hover:border-[#fbbf24] flex items-center gap-2 transition-colors"
+              >
+                <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#fb923c]/50 flex items-center justify-center flex-shrink-0">
+                  <Bg3HotbarIcon kind="tactical" subkind="shove" size="sm" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#ffedd5]">Empujar (Shove)</div>
+                  <div className="text-[9.5px] text-[#c9a96e] truncate">Empuja 5–10 ft o derriba (Adic.)</div>
+                </div>
+              </button>
+
+              {healingPotions.length > 0 ? (
+                healingPotions.map((pot, idx) => (
+                  <button
+                    key={pot.id || idx}
+                    type="button"
+                    onClick={() => onStartThrowPotion(pot)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#0f291c] hover:bg-[#163d29] border border-[#4ade80]/45 hover:border-[#86efac] flex items-center justify-between gap-2 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-[#08170f] border border-[#4ade80]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                        <Bg3HotbarIcon kind="potion" item={pot} size="sm" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#dcfce7] truncate">Lanzar {pot.name}</div>
+                        <div className="text-[9.5px] text-[#86efac]/80 truncate">20 ft · cura al aliado al impactar</div>
+                      </div>
+                    </div>
+                    <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#071a10] text-[#86efac] flex-shrink-0">
+                      ×{pot.quantity ?? 1}
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onStartThrowPotion(null)}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#0f2419]/80 hover:bg-[#163625] border border-[#4ade80]/30 hover:border-[#4ade80]/60 flex items-center gap-2 transition-colors"
+                >
+                  <i className="ph-bold ph-flask text-sm text-[#4ade80] flex-shrink-0"></i>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#bbf7d0]">Lanzar poción (2d4+2)</div>
+                    <div className="text-[9.5px] text-[#86efac]/75 truncate">20 ft · cura rápida a un aliado</div>
+                  </div>
+                </button>
+              )}
+            </div>
+
             {nonSlotResources.length > 0 && (
               <div className="pb-1 mb-1 border-b border-[#8b6914]/30 space-y-1">
                 {nonSlotResources.map(res => (

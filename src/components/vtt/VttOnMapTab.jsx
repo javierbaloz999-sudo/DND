@@ -69,6 +69,9 @@ export default function VttOnMapTab({
       if (placements[c.id]?.hidden) counts.hidden += 1;
       if (c.type === 'player') {
         counts.players += 1;
+        if (c.factionId && factionMap.has(c.factionId)) {
+          counts.byFaction.set(c.factionId, (counts.byFaction.get(c.factionId) || 0) + 1);
+        }
       } else if (c.factionId && factionMap.has(c.factionId)) {
         counts.byFaction.set(c.factionId, (counts.byFaction.get(c.factionId) || 0) + 1);
       } else {
@@ -97,7 +100,7 @@ export default function VttOnMapTab({
       if (effectiveFilter === 'players') return c.type === 'player';
       if (effectiveFilter === 'hidden') return Boolean(placements[c.id]?.hidden);
       if (effectiveFilter === 'unassigned') return c.type !== 'player' && (!c.factionId || !factionMap.has(c.factionId));
-      if (effectiveFilter !== 'all') return c.type !== 'player' && c.factionId === effectiveFilter;
+      if (effectiveFilter !== 'all') return c.factionId === effectiveFilter;
       return true;
     });
   }, [placedCreatures, placements, search, effectiveFilter, factionMap]);
@@ -122,18 +125,20 @@ export default function VttOnMapTab({
   // Grouped by Faction
   const factionGroups = useMemo(() => {
     const groups = [];
-    const players = filteredCreatures.filter(c => c.type === 'player');
-    if (players.length > 0) {
+    const playersNoFaction = filteredCreatures.filter(
+      c => c.type === 'player' && (!c.factionId || !factionMap.has(c.factionId))
+    );
+    if (playersNoFaction.length > 0) {
       groups.push({
         key: 'players',
         label: 'Grupo (PJ)',
         color: '#38bdf8',
         icon: 'ph-shield-star',
-        items: players,
+        items: playersNoFaction,
       });
     }
     (factions || []).forEach(f => {
-      const members = filteredCreatures.filter(c => c.type !== 'player' && c.factionId === f.id);
+      const members = filteredCreatures.filter(c => c.factionId === f.id);
       if (members.length > 0) {
         groups.push({
           key: `fac_${f.id}`,
@@ -200,7 +205,10 @@ export default function VttOnMapTab({
     return (
       <div
         key={c.id}
-        onClick={() => onOpenCombatDrawer?.(c.id)}
+        onClick={() => {
+          onCenterToken?.(c.id);
+          onOpenCombatDrawer?.(c.id);
+        }}
         className={`group rounded-xl border p-2 cursor-pointer transition-all ${
           isActive
             ? 'bg-[#2a1d0f] border-[#4ade80]/80 shadow-[0_0_12px_rgba(74,222,128,0.18)]'
@@ -293,24 +301,6 @@ export default function VttOnMapTab({
 
           {/* Action icons */}
           <div className="flex items-center gap-0.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => onCenterToken?.(c.id)}
-              title="Centrar cámara en esta peana"
-              className="p-1 rounded text-xs text-[#a08060] hover:text-[#f2d08b] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className="ph-bold ph-crosshair"></i>
-            </button>
-            {c.type === 'player' && (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: c.id, tab: 'purse' } }))}
-                title={`Monedero de ${c.name} (${formatCoinsSummary(c)})`}
-                className="p-1 rounded text-xs text-[#f5d07a] hover:bg-[#3d2512] transition-colors"
-              >
-                <i className="ph-fill ph-coins"></i>
-              </button>
-            )}
             {(c.type === 'player' || c.isMerchant || itemCount > 0) && (
               <button
                 type="button"
@@ -324,7 +314,7 @@ export default function VttOnMapTab({
                 title={
                   isNpc
                     ? `Ver mochila / comprar de ${c.name} (${itemCount})`
-                    : `Mochila de ${c.name} (${itemCount})`
+                    : `Mochila y monedero de ${c.name} (${itemCount} · ${formatCoinsSummary(c)})`
                 }
                 className="relative p-1 rounded text-xs text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
               >

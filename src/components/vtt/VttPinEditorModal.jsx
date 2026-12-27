@@ -3,6 +3,7 @@ import { CLUE_CATEGORIES } from '../../utils/journalUtils.js';
 import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 import { DND_CHECK_GROUPS, getCheckModifierDetails } from '../../constants/dndChecks.js';
 import CheckConsequencesEditor from '../modules/CheckConsequencesEditor.jsx';
+import { PinRpgIcon } from '../RpgStatusIcons.jsx';
 
 export const MAP_PINS_STORAGE_KEY = 'dndTracker_TacticalMapPins';
 
@@ -431,7 +432,7 @@ export function VttPinEditorModal({
                     : 'bg-[#24170c] border-[#8b6914]/35 text-[#c9a96e] hover:bg-[#2c1a0e]'
                 }`}
               >
-                <i className={`ph-bold ${k.icon} text-base`} style={{ color: k.color }}></i>
+                <PinRpgIcon icon={k.icon} size={17} style={{ color: k.color }} />
                 <span className="text-[10.5px] font-bold leading-tight">{k.label}</span>
               </button>
             ))}
@@ -476,7 +477,7 @@ export function VttPinEditorModal({
                       : 'bg-[#24170c] text-[#c9a96e] border-[#8b6914]/35 hover:bg-[#3d2512]'
                   }`}
                 >
-                  <i className={`ph-bold ${ic.icon} text-sm`}></i>
+                  <PinRpgIcon icon={ic.icon} size={15} />
                   <span className="text-[9px] font-bold leading-tight truncate max-w-full">
                     {ic.label}
                   </span>
@@ -1060,7 +1061,7 @@ export function VttPinPlayPopover({
               className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border border-white/15"
               style={{ backgroundColor: `${meta.color}25`, color: meta.color }}
             >
-              <i className={`ph-bold ${pin.icon || meta.icon} text-base`}></i>
+              <PinRpgIcon icon={pin.icon || meta.icon} size={17} />
             </div>
             <div className="min-w-0">
               <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#c9a96e]">

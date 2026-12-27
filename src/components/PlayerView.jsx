@@ -10,6 +10,7 @@ import DiceTray from './DiceTray.jsx';
 import { PlayerRequestModal } from './PlayerRequestModal.jsx';
 import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
+import VttInventoryModal from './vtt/VttInventoryModal.jsx';
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
 
 const PLAYER_VIEW_MODE_KEY = 'dndTracker_PlayerViewMode';
@@ -110,6 +111,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [requestToast, setRequestToast] = useState(null); // { tone, text }
   const [turnBanner, setTurnBanner] = useState(null); // { name, isSelf }
   const [merchantShopOpen, setMerchantShopOpen] = useState(false);
+  const [bagModalOpen, setBagModalOpen] = useState(false);
   const lastMerchantOpenedAtRef = useRef(0);
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
@@ -254,6 +256,50 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
     window.addEventListener('dnd-roll-result', handler);
     return () => window.removeEventListener('dnd-roll-result', handler);
   }, [myCreature?.id, myCreature?.name, appendRoll]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Track spell concentration when casting from SpellCard in PlayerView
+  useEffect(() => {
+    if (!myCreature?.id || !canEdit) return;
+    const handler = (e) => {
+      if (e?.detail?.creatureId !== myCreature.id) return;
+      const curConds = Array.isArray(myCreature.conditions) ? myCreature.conditions : [];
+      if (!curConds.includes('Concentración')) {
+        upd({ conditions: [...curConds, 'Concentración'] });
+      }
+    };
+    window.addEventListener('dnd-set-concentration', handler);
+    return () => window.removeEventListener('dnd-set-concentration', handler);
+  }, [myCreature?.id, myCreature?.conditions, canEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Allow Expedition 33 / Hotbar inventory shortcut to open player's quick BG3 backpack
+  useEffect(() => {
+    if (!myCreature?.id) return;
+    const onOpenInv = (e) => {
+      if (!e?.detail?.creatureId || e.detail.creatureId === myCreature.id) {
+        setBagModalOpen(true);
+      }
+    };
+    window.addEventListener('dnd-open-vtt-inventory', onOpenInv);
+    return () => window.removeEventListener('dnd-open-vtt-inventory', onOpenInv);
+  }, [myCreature?.id]);
+
+  const handleEndMyTurn = useCallback(() => {
+    if (!myCreature || !appendRoll) return;
+    const isTurnNow = (combatInfo?.turnIndex ?? -1) >= 0 && (
+      combatInfo?.activeCreatureId === myCreature.id
+      || (Boolean(combatInfo?.activeGroupId) && myCreature.groupId === combatInfo.activeGroupId)
+    );
+    if (!isTurnNow) return;
+    appendRoll({
+      id: `et_msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'end_turn',
+      endTurnId: `et_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      creatureId: myCreature.id,
+      name: myCreature.name,
+      text: `⏭️ **${myCreature.name}** finaliza su turno.`,
+      ts: Date.now(),
+    });
+  }, [myCreature, appendRoll, combatInfo?.turnIndex, combatInfo?.activeCreatureId, combatInfo?.activeGroupId]);
 
   // Fog-of-War & scene-presence sanitized combat info (never leaks hidden/unplaced/fogged enemies in initiative)
   const visibleCombatInfo = useMemo(() => {
@@ -549,7 +595,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       {!isMapProjectedMode && (
         <PlayerHeader
           characterName={myCreature.name}
-          combatInfo={combatInfo}
+          combatInfo={visibleCombatInfo}
           onPopOut={handlePopOut}
           isDark={isDark}
           onToggleTheme={onToggleTheme}
@@ -797,7 +843,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada pendiente!">
                       d20
                     </span>
-                  ) : activeTab !== 'chat' && unreadChatCount > 0 ? (
+                  ) : drawerTab !== 'chat' && unreadChatCount > 0 ? (
                     <span className="ml-0.5 px-1.5 rounded-full bg-[#7a1c1c] text-white text-[9px] font-black">
                       {unreadChatCount > 99 ? '99+' : unreadChatCount}
                     </span>
@@ -861,6 +907,12 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             onMoveMyToken={moveMyToken}
             onSendPing={sendBoardPing}
             onUsePortal={handlePlayerUsePortal}
+            myCreature={myCreature}
+            canEdit={canEdit}
+            onUpdateMyCreature={upd}
+            onSendLogEntry={appendRoll}
+            onEndMyTurn={handleEndMyTurn}
+            onOpenBackpack={() => setBagModalOpen(true)}
             onClickMyToken={(cid) => {
               if (cid) setSelectedSheetId(cid);
               setSheetDrawerOpen(true);
@@ -879,6 +931,15 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                 >
                   <i className="ph-bold ph-user-circle text-xs"></i>
                   <span>Mi Ficha</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBagModalOpen(true)}
+                  title="Abrir mi mochila rápida (BG3)"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#d4a84b]/55 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] text-[11px] font-bold transition-colors"
+                >
+                  <i className="ph-bold ph-backpack text-xs"></i>
+                  <span className="hidden sm:inline">Mochila</span>
                 </button>
                 <button
                   type="button"
@@ -1057,7 +1118,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                     <span className="ml-0.5 text-[9px] px-1.5 rounded-full bg-[#d4a84b] text-[#1a0e05] font-black animate-pulse" title="¡Tienes una tirada pendiente!">
                       d20
                     </span>
-                  ) : activeTab !== 'chat' && unreadChatCount > 0 ? (
+                  ) : drawerTab !== 'chat' && unreadChatCount > 0 ? (
                     <span className="ml-0.5 px-1.5 rounded-full bg-[#7a1c1c] text-white text-[9px] font-black">
                       {unreadChatCount > 99 ? '99+' : unreadChatCount}
                     </span>
@@ -1177,6 +1238,46 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             {(activeMerchantShop.items || []).length}
           </span>
         </button>
+      )}
+
+      {/* Quick BG3 Backpack Modal for online player */}
+      {bagModalOpen && myCreature && (
+        <VttInventoryModal
+          creature={myCreature}
+          initialTab="bag"
+          isPlayerView={true}
+          transferTargets={[]}
+          onUpdateCreature={(_id, patch) => {
+            if (canEdit) upd(patch);
+          }}
+          onApplyHpChange={(_id, isDamage, amount) => {
+            if (!canEdit) return;
+            const amt = Math.max(0, Number(amount) || 0);
+            if (!amt) return;
+            const prevHp = Number(myCreature.currentHp) || 0;
+            const curTemp = Number(myCreature.tempHp) || 0;
+            let nextTemp = curTemp;
+            let newHp = prevHp;
+            if (isDamage) {
+              const absorbed = Math.min(curTemp, amt);
+              nextTemp = curTemp - absorbed;
+              newHp = Math.max(0, prevHp - (amt - absorbed));
+            } else {
+              newHp = Math.min(myCreature.maxHp || 0, prevHp + amt);
+            }
+            const curConds = Array.isArray(myCreature.conditions) ? myCreature.conditions : [];
+            const patch = { currentHp: newHp, tempHp: nextTemp };
+            if (newHp <= 0) {
+              patch.conditions = curConds.filter(c => c !== 'Concentración').concat(curConds.includes('Inconsciente') ? [] : ['Inconsciente']);
+            } else if (prevHp <= 0 && newHp > 0) {
+              patch.conditions = curConds.filter(c => c !== 'Inconsciente');
+              patch.deathSaves = { successes: 0, failures: 0 };
+            }
+            upd(patch);
+          }}
+          onSendLogEntry={appendRoll}
+          onClose={() => setBagModalOpen(false)}
+        />
       )}
 
       {/* BG3-style Merchant Shop Modal projected by DM */}

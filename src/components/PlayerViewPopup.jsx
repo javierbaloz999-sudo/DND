@@ -8,7 +8,8 @@ import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
-import { CONDITION_ICONS, CONDITIONS } from '../constants/index.js';
+import { CONDITIONS } from '../constants/index.js';
+import { ConditionIcon } from './RpgStatusIcons.jsx';
 
 const COIN_KEYS   = ['gold', 'electrum', 'silver', 'copper'];
 const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
@@ -61,9 +62,21 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
   useEffect(() => {
     if (!myCreature || !appendRoll) return;
     const handler = (e) => {
-      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret } = e.detail || {};
-      if (secret) return;
-      appendRoll({ name: myCreature.name, total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll });
+      const { total, rolls, mod, label, ts, breakdown, dieSides, advMode, keptRoll, secret, skipLog } = e.detail || {};
+      if (skipLog) return;
+      appendRoll({
+        name: myCreature.name,
+        total,
+        rolls,
+        mod,
+        label,
+        ts,
+        breakdown,
+        dieSides,
+        advMode,
+        keptRoll,
+        ...(secret ? { toDmOnly: true, senderCreatureId: myCreature.id, targetNames: ['DM'] } : {}),
+      });
     };
     window.addEventListener('dnd-roll-result', handler);
     return () => window.removeEventListener('dnd-roll-result', handler);
@@ -90,13 +103,32 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
     if (!canEdit) return;
     const amount = parseInt(hpInput) || 0;
     if (!amount) return;
-    const newHp = isDamage
-      ? Math.max(0, (myCreature.currentHp || 0) - amount)
-      : Math.min(myCreature.maxHp || 0, (myCreature.currentHp || 0) + amount);
+    const prevHp = Number(myCreature.currentHp) || 0;
+    const curTemp = Number(myCreature.tempHp) || 0;
+    let nextTemp = curTemp;
+    let newHp = prevHp;
+    if (isDamage) {
+      const absorbed = Math.min(curTemp, amount);
+      nextTemp = curTemp - absorbed;
+      const remDmg = amount - absorbed;
+      newHp = Math.max(0, prevHp - remDmg);
+    } else {
+      newHp = Math.min(myCreature.maxHp || 0, prevHp + amount);
+    }
+    const curConds = Array.isArray(myCreature.conditions) ? myCreature.conditions : [];
+    const patch = { currentHp: newHp, tempHp: nextTemp };
+    if (newHp <= 0) {
+      const nextConds = curConds.filter(c => c !== 'Concentración');
+      if (!nextConds.includes('Inconsciente')) nextConds.push('Inconsciente');
+      patch.conditions = nextConds;
+    } else if (prevHp <= 0 && newHp > 0) {
+      patch.conditions = curConds.filter(c => c !== 'Inconsciente');
+      patch.deathSaves = { successes: 0, failures: 0 };
+    }
     setFlashCls(isDamage ? 'flash-damage' : 'flash-heal');
     setTimeout(() => setFlashCls(''), 700);
     setHpInput('');
-    upd({ currentHp: newHp, tempHp: myCreature.tempHp || 0 });
+    upd(patch);
   };
 
   const toggleCondition = (cond) => {
@@ -442,7 +474,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
                   className={`inline-flex items-center gap-1 text-[10px] bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-1.5 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
                   title={canEdit ? 'Clic para quitar' : undefined}
                 >
-                  <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[10px]`}></i>
+                  <ConditionIcon condition={cond} size={11} />
                   {cond}
                 </button>
               ))}
