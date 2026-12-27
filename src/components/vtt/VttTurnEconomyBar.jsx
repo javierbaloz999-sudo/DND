@@ -130,10 +130,10 @@ export default function VttTurnEconomyBar({
   const remainingMove = Math.max(0, maxMove - usedMove);
   const movePct = maxMove > 0 ? Math.max(0, Math.min(100, Math.round((remainingMove / maxMove) * 100))) : 0;
 
-  const hasAction = economy?.action !== false;
-  const hasBonus = economy?.bonus !== false;
-  const hasReaction = economy?.reaction !== false;
-  const attacksRemaining = Number(economy?.attacksRemaining) || 0;
+  const hasAction = !combatActive || economy?.action !== false;
+  const hasBonus = !combatActive || economy?.bonus !== false;
+  const hasReaction = !combatActive || economy?.reaction !== false;
+  const attacksRemaining = combatActive ? (Number(economy?.attacksRemaining) || 0) : 0;
   const maxAttacksAuto = useMemo(() => getMaxAttacksPerAction(creature), [creature]);
   const attacksMax = Math.max(Number(economy?.attacksMax) || 0, maxAttacksAuto);
   const canAttackWeapon = hasAction || attacksRemaining > 0;
@@ -608,13 +608,15 @@ export default function VttTurnEconomyBar({
               {creature.name}
             </div>
             <div className="text-[8.5px] text-[#a08060] font-semibold">
-              {isActiveTurn ? 'Turno activo' : 'Seleccionado'}
+              {!combatActive ? 'Exploración · Libre' : (isActiveTurn ? 'Turno activo' : 'Seleccionado')}
             </div>
           </div>
         </div>
 
-        {/* 3 BG3 Action Economy Gems */}
-        <div className="flex items-center gap-1">
+        {/* 3 BG3 Action Economy Gems + Movement Gauge (hidden in free Exploration mode) */}
+        {combatActive ? (
+          <>
+            <div className="flex items-center gap-1">
           <button
             type="button"
             disabled={isPlayerView}
@@ -714,6 +716,13 @@ export default function VttTurnEconomyBar({
             </button>
           )}
         </div>
+          </>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0c4a6e]/65 border border-[#38bdf8]/45 text-[#bae6fd] text-[9.5px] font-bold">
+            <i className="ph-bold ph-compass text-xs text-[#7dd3fc]"></i>
+            <span>Sin turnos</span>
+          </span>
+        )}
 
         {/* BG3 End Turn Button */}
         {combatActive && onEndTurn && (
@@ -951,10 +960,7 @@ export default function VttTurnEconomyBar({
               const hotkey = idx < 9 ? idx + 1 : null;
               const costDot = slot.cost === 'bonus' ? '#fb923c' : slot.cost === 'reaction' ? '#c084fc' : '#4ade80';
               const showDivider = idx > 0 && slots[idx - 1].group !== slot.group;
-              const spellAccent = slot.spellRole ? SPELL_ROLE_ACCENTS[slot.spellRole] : null;
-              const slotStyle = !slot.spent && spellAccent
-                ? { borderColor: spellAccent.border, boxShadow: spellAccent.shadow }
-                : undefined;
+              const isSpellSlot = slot.group === 'spells';
               return (
                 <Fragment key={slot.id}>
                   {showDivider && (
@@ -986,7 +992,6 @@ export default function VttTurnEconomyBar({
                     onMouseLeave={() => setHoveredSlot(prev => (prev?.slot?.id === slot.id ? null : prev))}
                     onFocus={() => setHoveredSlot({ slot, hotkey })}
                     onBlur={() => setHoveredSlot(prev => (prev?.slot?.id === slot.id ? null : prev))}
-                    style={!lockedOutOfTurn ? slotStyle : undefined}
                     className={`group relative w-[52px] h-[52px] rounded-xl bg-gradient-to-b ${slot.bg} border flex flex-col items-center justify-center gap-0.5 px-1 transition-all flex-shrink-0 shadow-inner ${
                       editOpen
                         ? dragIdx === idx
@@ -998,8 +1003,8 @@ export default function VttTurnEconomyBar({
                           ? 'opacity-45 grayscale-[40%] cursor-not-allowed border-[#57534e]/45'
                           : slot.spent
                             ? 'opacity-45 grayscale-[45%] border-[#57534e]/40 hover:-translate-y-0.5 hover:brightness-115 active:scale-95'
-                            : spellAccent
-                              ? 'hover:-translate-y-0.5 hover:brightness-125 active:scale-95'
+                            : isSpellSlot
+                              ? 'border-[#d4a84b]/55 shadow-[inset_0_1px_0_rgba(242,208,139,0.14)] hover:border-[#f5d07a] hover:-translate-y-0.5 hover:brightness-115 active:scale-95'
                               : 'border-[#8b6914]/65 hover:border-[#f5d07a] hover:-translate-y-0.5 hover:brightness-115 active:scale-95'
                     }`}
                   >

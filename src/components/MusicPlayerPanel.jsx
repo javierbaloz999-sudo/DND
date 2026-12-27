@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import EditablePlaylistSection from './EditablePlaylistSection.jsx';
 import {
   DEFAULT_MUSIC_MOODS,
   RECOMMENDED_MOOD_PRESETS,
@@ -57,6 +58,7 @@ export default function MusicPlayerPanel({
   combatCreatures = [],
 }) {
   const [moods, setMoods] = useState(() => loadMusicMoods());
+  const [panelTab, setPanelTab] = useState('playlists'); // 'playlists' | 'spotify'
   const [activeMoodId, setActiveMoodId] = useState(null);
   const [activeThemeLabel, setActiveThemeLabel] = useState(null);
   const [editingMoodId, setEditingMoodId] = useState(null);
@@ -615,28 +617,32 @@ export default function MusicPlayerPanel({
           <i className="ph-bold ph-music-notes text-base text-[#1db954] flex-shrink-0"></i>
           <div className="min-w-0">
             <div className="font-cinzel font-black text-xs text-[#f2d08b] truncate">
-              DJ del DM · Spotify
+              DJ del DM · {panelTab === 'playlists' ? 'Playlists' : 'Spotify'}
             </div>
             <div className="text-[10px] text-[#cbb187] truncate">
-              {isConnected ? 'Premium conectado (1 clic)' : 'Modo Embed · Conecta Premium para autoplay'}
+              {panelTab === 'playlists'
+                ? 'YouTube · Spotify · MP3 + Discord'
+                : (isConnected ? 'Premium conectado (1 clic)' : 'Modo Embed · Conecta Premium para autoplay')}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1 flex-shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowConnectSetup(v => !v)}
-            title={isConnected ? 'Ajustes de conexión Spotify' : 'Conectar cuenta Spotify Premium'}
-            className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${
-              isConnected
-                ? 'bg-[#1db954]/20 border-[#1db954]/55 text-[#86efac]'
-                : 'bg-[#1db954] hover:bg-[#1ed760] border-[#1db954] text-[#0b1f12]'
-            }`}
-          >
-            <i className="ph-bold ph-spotify-logo text-xs"></i>
-            <span>{isConnected ? 'Conectado' : 'Conectar'}</span>
-          </button>
+          {panelTab === 'spotify' && (
+            <button
+              type="button"
+              onClick={() => setShowConnectSetup(v => !v)}
+              title={isConnected ? 'Ajustes de conexión Spotify' : 'Conectar cuenta Spotify Premium'}
+              className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${
+                isConnected
+                  ? 'bg-[#1db954]/20 border-[#1db954]/55 text-[#86efac]'
+                  : 'bg-[#1db954] hover:bg-[#1ed760] border-[#1db954] text-[#0b1f12]'
+              }`}
+            >
+              <i className="ph-bold ph-spotify-logo text-xs"></i>
+              <span>{isConnected ? 'Conectado' : 'Conectar'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -648,8 +654,93 @@ export default function MusicPlayerPanel({
         </div>
       </div>
 
+      {/* Mode Switcher: Playlists Editables (Discord) | Spotify Connect */}
+      <div className="px-3 py-1.5 bg-[#160e08] border-b border-[#8b6914]/30 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setPanelTab('playlists')}
+          className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            panelTab === 'playlists'
+              ? 'bg-[#d4a84b] text-[#1a0e05]'
+              : 'text-[#cbb187] hover:bg-white/5 hover:text-[#f2e0b6]'
+          }`}
+        >
+          <i className="ph-bold ph-playlist text-xs"></i>
+          <span>Playlists y Discord</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelTab('spotify')}
+          className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            panelTab === 'spotify'
+              ? 'bg-[#1db954] text-[#0b1f12]'
+              : 'text-[#cbb187] hover:bg-white/5 hover:text-[#f2e0b6]'
+          }`}
+        >
+          <i className="ph-bold ph-spotify-logo text-xs"></i>
+          <span>Spotify</span>
+        </button>
+      </div>
+
       {/* ── Body ── */}
       <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-3">
+
+        {panelTab === 'playlists' && (
+          <EditablePlaylistSection
+            moods={moods}
+            activeMoodId={activeMoodId}
+            onSelectMood={(id) => setActiveMoodId(id)}
+            onAddMoodClick={() => setShowAddMood(v => !v)}
+            onDeleteMood={handleDeleteMood}
+          />
+        )}
+
+        {panelTab === 'playlists' && showAddMood && (
+          <div className="p-2.5 rounded-xl bg-[#241910] border border-[#8b6914]/50 space-y-2">
+            <div className="text-[10.5px] font-bold text-[#f2d08b]">Nuevo mood / escena</div>
+            <input
+              type="text"
+              value={newMoodName}
+              onChange={e => setNewMoodName(e.target.value)}
+              placeholder="Ej. Taberna del Cuervo, Combate en el río…"
+              className="w-full px-2 py-1 rounded-lg bg-[#120b06] border border-[#8b6914]/45 text-xs text-[#f2e0b6] focus:outline-none focus:border-[#d4a84b]"
+            />
+            <div className="flex flex-wrap gap-1">
+              {MOOD_ICON_OPTIONS.map((opt, idx) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => setNewMoodIconIdx(idx)}
+                  title={opt.label}
+                  className={`w-6 h-6 rounded border flex items-center justify-center ${
+                    newMoodIconIdx === idx ? 'bg-[#3d2512] border-[#f2d08b]' : 'bg-[#120b06] border-[#8b6914]/30'
+                  }`}
+                >
+                  <i className={`ph-bold ${opt.icon} text-xs`} style={{ color: opt.color }}></i>
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowAddMood(false)}
+                className="px-2 py-1 rounded text-[10px] font-bold text-[#cbb187]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!newMoodName.trim()}
+                onClick={handleAddCustomMood}
+                className="px-2.5 py-1 rounded bg-[#d4a84b] hover:bg-[#e5bd62] disabled:opacity-40 text-[#1a0e05] text-[10px] font-bold"
+              >
+                Crear mood
+              </button>
+            </div>
+          </div>
+        )}
+
+        {panelTab === 'spotify' && (<>
 
         {/* Status / Error banners */}
         {statusMsg && (
@@ -1325,6 +1416,7 @@ export default function MusicPlayerPanel({
             />
           </div>
         )}
+        </>)}
       </div>
       </div>
     </>

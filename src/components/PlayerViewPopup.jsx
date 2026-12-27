@@ -176,9 +176,16 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
   const hpPct     = ((myCreature.currentHp || 0) / Math.max(myCreature.maxHp || 1, 1)) * 100;
   const isDead    = (myCreature.currentHp || 0) <= 0;
   const classIcon = getClassIconUrl(myCreature.characterClass);
+  const isMyTurnNow = (round || 0) > 0 && (
+    activeCreatureId
+      ? activeCreatureId === myCreature.id
+      : (turnIndex >= 0 && sortedCreatures[turnIndex]?.id === myCreature.id)
+  );
+  const activeConcentration = myCreature.concentrationSpell || '';
 
   return (
     <div className="min-h-screen bg-[#1a1008] flex justify-center selection:bg-[#8b6914]/30">
+    {isMyTurnNow && <div className="pv-turn-vignette" aria-hidden="true" />}
     <div className="w-full flex flex-col bg-[#f2e8d5]" style={{ maxWidth: '400px' }}>
 
       {/* ── Compact sticky header ── */}
@@ -464,9 +471,9 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
             </div>
           )}
 
-          {/* Conditions */}
+          {/* Conditions + quick Rest button */}
           {((myCreature.conditions || []).length > 0 || canEdit) && (
-            <div className="flex flex-wrap gap-1 mt-2">
+            <div className="flex flex-wrap items-center gap-1 mt-2">
               {(myCreature.conditions || []).map(cond => (
                 <button
                   key={cond}
@@ -489,6 +496,38 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
+              )}
+              <button
+                type="button"
+                onClick={() => setRequestModal({ kind: 'rest', data: { suggested: 'short' } })}
+                className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-[#6b4c2a] bg-[#f5e7cb] hover:bg-[#ebd4a6] border border-[#8b6914]/35 rounded px-2 py-0.5 transition-colors"
+                title="Solicitar descanso corto o largo al DM"
+              >
+                <i className="ph-bold ph-campfire text-[11px] text-[#8b5a14]" />
+                Descanso
+              </button>
+            </div>
+          )}
+
+          {/* Active concentration badge */}
+          {activeConcentration && (
+            <div className="mt-2 flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-[#241630] border border-[#c084fc]/50 text-[#f3e8ff] text-[10px] shadow-sm">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <i className="ph-bold ph-sparkle text-[#d8b4fe] text-xs flex-shrink-0" />
+                <span className="truncate font-bold">Concentración: {activeConcentration}</span>
+              </span>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => upd({
+                    concentrationSpell: '',
+                    conditions: (myCreature.conditions || []).filter(c => c !== 'Concentración'),
+                  })}
+                  className="text-[#d8b4fe] hover:text-white px-1 leading-none font-bold"
+                  title="Soltar concentración"
+                >
+                  ×
+                </button>
               )}
             </div>
           )}

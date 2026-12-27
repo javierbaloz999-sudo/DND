@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
 import { rollDice } from '../utils/dice.js';
-import { DAMAGE_TYPE_STYLES, CONDITIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+import { DAMAGE_TYPE_STYLES, CONDITIONS, CONDITION_DESCRIPTIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
 import { ConditionIcon, DamageTypeIcon } from './RpgStatusIcons.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
@@ -188,12 +188,18 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
         <div className="flex flex-wrap gap-1 mb-3">
           {(creature.conditions || []).map(cond => {
             const isConcSpell = cond === 'Concentración' && Boolean(creature.concentrationSpell);
+            const desc = CONDITION_DESCRIPTIONS[cond] || '';
+            const tip = [
+              isConcSpell ? `Concentrado en ${creature.concentrationSpell}` : cond,
+              desc,
+              canEdit ? '(Clic para quitar)' : '',
+            ].filter(Boolean).join('\n');
             return (
               <button
                 key={cond}
                 onClick={() => toggleCondition(cond)}
                 className={`inline-flex items-center gap-1 text-xs bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-2 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
-                title={canEdit ? (isConcSpell ? `Concentrado en ${creature.concentrationSpell} — clic para quitar` : 'Clic para quitar') : undefined}
+                title={tip}
               >
                 <ConditionIcon condition={cond} size={12} />
                 {isConcSpell ? `Concentración: ${creature.concentrationSpell}` : cond}
@@ -211,6 +217,17 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
+          )}
+          {onRequestDM && (
+            <button
+              type="button"
+              onClick={() => onRequestDM('rest', { suggested: 'short' })}
+              title="Solicitar Descanso Corto o Largo al DM"
+              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold bg-[#1a3a6b]/10 hover:bg-[#1a3a6b]/20 text-[#1a3a6b] border border-[#1a3a6b]/30 rounded px-2 py-0.5 transition-colors"
+            >
+              <i className="ph-bold ph-moon-stars text-[11px]"></i>
+              <span>Descanso</span>
+            </button>
           )}
         </div>
 

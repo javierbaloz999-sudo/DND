@@ -2573,6 +2573,7 @@ export default function TacticalMapModal({
         turnEconomyRef.current = restored;
         setTurnEconomy(restored);
         setReactionPrompt(null);
+        setWeaponAttackModalState(prev => (prev?.isReaction ? null : prev));
       }
     } else if (last.kind === 'walls') {
       updateWalls(last.prevWalls || [], { syncNow: true });
@@ -4826,8 +4827,8 @@ export default function TacticalMapModal({
           }
         };
 
-        // Check if any hostile caster within 60 ft can react with Counterspell!
-        const rawCsCands = (vttMode === 'play' || playerPreview)
+        // Check if any hostile caster within 60 ft can react with Counterspell (only in active turn-based combat!)
+        const rawCsCands = ((vttMode === 'play' || playerPreview) && turnIndex >= 0)
           ? findCounterspellCandidates(pendingSpellAoe.casterId, pendingSpellAoe.casterPos)
           : [];
         const csCands = playerPreview
@@ -4915,7 +4916,8 @@ export default function TacticalMapModal({
           return;
         }
         const actorObj = creatureMap.get(aid);
-        if (vttMode === 'play' || playerPreview) {
+        const enforceJumpCombat = (vttMode === 'play' || playerPreview) && turnIndex >= 0;
+        if (enforceJumpCombat) {
           const curEco = turnEconomy[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
           if (curEco.bonus === false) {
             setPortalToast('Sin Acción Adicional disponible para saltar');
@@ -4942,13 +4944,15 @@ export default function TacticalMapModal({
           if (!curEntry) return cur;
           return { ...cur, [aid]: { ...curEntry, x: dest.x, y: dest.y } };
         }, { touchedIds: [aid] });
-        setTurnEconomy(prev => {
-          const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
-          return {
-            ...prev,
-            [aid]: { ...cur, bonus: false, moveUsedFt: (cur.moveUsedFt || 0) + jumpDistFt },
-          };
-        });
+        if (enforceJumpCombat) {
+          setTurnEconomy(prev => {
+            const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+            return {
+              ...prev,
+              [aid]: { ...cur, bonus: false, moveUsedFt: (cur.moveUsedFt || 0) + jumpDistFt },
+            };
+          });
+        }
         emitVttVfx({ kind: 'jump_arc', fromPos: actorPos, toPos: dest });
         triggerTokenPulse(aid, 'jump');
         pushFloatingText(aid, `SALTO (${jumpDistFt} ft)`, 'status');
@@ -4956,10 +4960,10 @@ export default function TacticalMapModal({
           id: `jump_${Date.now()}`,
           kind: 'chat',
           name: actorObj?.name || 'DM',
-          text: `🦘 **Saltar**: ${actorObj?.name || 'Criatura'} salta **${jumpDistFt} ft** (Acción Adicional, ignora terreno difícil).`,
+          text: `🦘 **Saltar**: ${actorObj?.name || 'Criatura'} salta **${jumpDistFt} ft**${enforceJumpCombat ? ' (Acción Adicional, ignora terreno difícil)' : ' (Exploración)'}.`,
           ts: Date.now(),
         });
-        if ((vttMode === 'play' || playerPreview) && actorObj) {
+        if (enforceJumpCombat && actorObj) {
           checkOpportunityAttacksOnPath(actorObj, [actorPos, dest], scaleFt);
         }
         setPendingPhysicalAction(null);
@@ -5409,25 +5413,27 @@ export default function TacticalMapModal({
           if (!entry) return cur;
           return { ...cur, [creatureId]: { ...entry, x: curX, y: curY } };
         }, { touchedIds: [creatureId] });
-        // Deduct moved distance from BG3 Turn Economy in Jugar mode & Vista PJ (free repositioning in Diseño)
+        // Deduct moved distance & check AoO ONLY during active turn-based combat (free exploration otherwise!)
         if (vttMode === 'play' || playerPreview) {
-          const scaleFt = cfg.grid?.scaleUnit === 'm'
-            ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
-            : (Number(cfg.grid?.scaleValue) || 5);
           emitVttVfx({ kind: 'move_trail', points: effectivePts, color: '#facc15' });
-          const mRes = measureWaypointPathWithTerrain(effectivePts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
-          const movedFeet = Math.round((mRes?.effectiveCells ?? mRes?.cells ?? 0) * scaleFt);
-          if (movedFeet > 0) {
-            setTurnEconomy(prev => {
-              const cur = prev[creatureId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
-              return { ...prev, [creatureId]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + movedFeet } };
-            });
-          }
+          if (turnIndex >= 0) {
+            const scaleFt = cfg.grid?.scaleUnit === 'm'
+              ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+              : (Number(cfg.grid?.scaleValue) || 5);
+            const mRes = measureWaypointPathWithTerrain(effectivePts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
+            const movedFeet = Math.round((mRes?.effectiveCells ?? mRes?.cells ?? 0) * scaleFt);
+            if (movedFeet > 0) {
+              setTurnEconomy(prev => {
+                const cur = prev[creatureId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+                return { ...prev, [creatureId]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + movedFeet } };
+              });
+            }
 
-          // BG3 Opportunity Attack Reaction check (leaving melee reach of visible hostile creature without Disengage)
-          const moverObj = (creaturesRef.current || []).find(c => c.id === creatureId);
-          if (moverObj && movedFeet > 0) {
-            checkOpportunityAttacksOnPath(moverObj, effectivePts, scaleFt);
+            // BG3 Opportunity Attack Reaction check (leaving melee reach of visible hostile creature without Disengage)
+            const moverObj = (creaturesRef.current || []).find(c => c.id === creatureId);
+            if (moverObj && movedFeet > 0) {
+              checkOpportunityAttacksOnPath(moverObj, effectivePts, scaleFt);
+            }
           }
         }
       } else {
@@ -5538,7 +5544,7 @@ export default function TacticalMapModal({
       });
     };
 
-    const rawCsCands = (vttMode === 'play' || playerPreview)
+    const rawCsCands = ((vttMode === 'play' || playerPreview) && turnIndex >= 0)
       ? findCounterspellCandidates(targetState.casterId, targetState.casterPos)
       : [];
     const csCands = playerPreview
@@ -5559,7 +5565,7 @@ export default function TacticalMapModal({
     }
 
     openTargetResolution();
-  }, [onOpenAoeModal, vttMode, playerPreview, findCounterspellCandidates]);
+  }, [onOpenAoeModal, vttMode, playerPreview, turnIndex, findCounterspellCandidates]);
 
   const computeWeaponApproachPlan = useCallback((targetId, attackState) => {
     if (!attackState || !targetId || targetId === attackState.attackerId) return null;
@@ -5763,7 +5769,8 @@ export default function TacticalMapModal({
         : (Number(cfg.grid?.scaleValue) || 5);
       if (plan.needsMove && plan.dest) {
         const aid = pendingWeaponAttack.attackerId;
-        if (vttMode === 'play' || playerPreview) {
+        const enforceApproachCombat = (vttMode === 'play' || playerPreview) && turnIndex >= 0;
+        if (enforceApproachCombat) {
           const curEco = turnEconomy[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
           const baseSp = parseCreatureSpeedFt(attackerObj);
           const maxMoveFt = curEco.dashed ? baseSp * 2 : baseSp;
@@ -5788,7 +5795,7 @@ export default function TacticalMapModal({
           if (!curEntry) return cur;
           return { ...cur, [aid]: { ...curEntry, x: plan.dest.x, y: plan.dest.y } };
         }, { touchedIds: [aid] });
-        if ((vttMode === 'play' || playerPreview) && plan.moveFt > 0) {
+        if (enforceApproachCombat && plan.moveFt > 0) {
           setTurnEconomy(prev => {
             const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
             return { ...prev, [aid]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + plan.moveFt } };
@@ -6284,6 +6291,50 @@ export default function TacticalMapModal({
               <span>Estructura</span>
             </button>
           </div>
+
+          {/* Sub-mode switcher inside Jugar: Libre (Exploración sin turnos) vs Combate (por turnos) */}
+          {vttMode === 'play' && !playerPreview && (
+            <div className="inline-flex items-center rounded-xl p-0.5 text-[11px] font-bold bg-[#140d07]/90 border border-[#8b6914]/50 shadow-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  if (turnIndex >= 0) {
+                    combatActions?.onExitCombat?.();
+                    setTurnEconomy({});
+                    setReactionPrompt(null);
+                    setTurnStartNotice(null);
+                    setTurnBanner(null);
+                    setInitRollToast('🧭 Modo Exploración (Libre) — PV, estados y ranuras conservados');
+                    window.setTimeout(() => setInitRollToast(''), 3000);
+                  }
+                }}
+                title="Modo Exploración (sin turnos): movimiento libre, sin economía de acción ni reacciones (conserva PV, estados y ranuras)"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-all ${
+                  turnIndex < 0
+                    ? 'bg-[#0284c7] text-white shadow'
+                    : 'text-[#c9a96e] hover:text-[#bae6fd] hover:bg-white/5'
+                }`}
+              >
+                <i className="ph-bold ph-compass text-xs"></i>
+                <span>Libre</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (turnIndex < 0) handleRollNonPlayerInitiatives();
+                }}
+                title="Modo Combate (por turnos): tira iniciativas, activa economía de turno, reacciones y rangos de amenaza"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-all ${
+                  turnIndex >= 0
+                    ? 'bg-[#991b1b] text-white shadow'
+                    : 'text-[#c9a96e] hover:text-[#fecaca] hover:bg-white/5'
+                }`}
+              >
+                <i className="ph-bold ph-swords text-xs"></i>
+                <span>Combate</span>
+              </button>
+            </div>
+          )}
 
           {/* Linked Scene Description quick-read button (if this scene has a Module Description linked) */}
           {vttMode !== 'structure' && activeMap?.id && sceneMeta[activeMap.id]?.descriptionResourceId && (() => {
@@ -9384,8 +9435,8 @@ export default function TacticalMapModal({
                       const mx = (lastSegA.x + lastSegB.x) / 2;
                       const my = (lastSegA.y + lastSegB.y) / 2;
 
-                      // BG3 Movement Economy coloring + live Opportunity Attack threat rings (Jugar / Vista PJ)
-                      const isPlayDrag = vttMode === 'play' || playerPreview;
+                      // BG3 Movement Economy coloring + live Opportunity Attack threat rings (active turn-based combat only!)
+                      const isPlayDrag = (vttMode === 'play' || playerPreview) && turnIndex >= 0;
                       const moverObj = creatureMap.get(draggingToken.creatureId);
                       const scaleFt = cfg.grid?.scaleUnit === 'm'
                         ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
@@ -12926,7 +12977,9 @@ export default function TacticalMapModal({
           onSpendReaction={(cid) => {
             setTurnEconomy(prev => {
               const cur = prev[cid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
-              return { ...prev, [cid]: { ...cur, reaction: false } };
+              const next = { ...prev, [cid]: { ...cur, reaction: false } };
+              turnEconomyRef.current = next;
+              return next;
             });
           }}
           onTriggerOpportunityAttack={(watcher, weapon, mover) => {
