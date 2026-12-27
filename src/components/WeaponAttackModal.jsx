@@ -4,6 +4,7 @@ import TokenAvatar from './TokenAvatar.jsx';
 import { ItemRpgIcon } from '../utils/itemIcons.jsx';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
+import { ModalCornerFiligree } from './vtt/VttOrnaments.jsx';
 import { rollDice } from '../utils/dice.js';
 import {
   weaponSupportsAmmo,
@@ -21,6 +22,7 @@ import {
   isAbsorbableElement,
   computeAttackAdvantageFromConditions,
   computeHitProbabilityPct,
+  getMaxAttacksPerAction,
 } from '../utils/vttWeaponAttack.js';
 
 function getRivRelation(creature, damageType) {
@@ -71,6 +73,9 @@ export default function WeaponAttackModal({
   highGroundBonus = 0,
   isReaction = false,
   targetHasReaction = true,
+  attacksRemaining = 0,
+  maxAttacks = 0,
+  isPlayerView = false,
   onApplyHpChange,
   onUpdateClassResource = null,
   onUpdateItem = null,
@@ -96,6 +101,19 @@ export default function WeaponAttackModal({
   const [useUncannyDodge, setUseUncannyDodge] = useState(false);
   const [useAbsorbElements, setUseAbsorbElements] = useState(false);
   const ammoConsumedRef = useRef(false);
+  const attackSpentRef = useRef(false);
+  const effectiveMaxAttacks = useMemo(
+    () => (Number(maxAttacks) > 0 ? Number(maxAttacks) : getMaxAttacksPerAction(attacker, weapon)),
+    [maxAttacks, attacker, weapon]
+  );
+  const strikeLabel = useMemo(() => {
+    if (isReaction || effectiveMaxAttacks <= 1) return '';
+    const rem = Number(attacksRemaining) || 0;
+    const currentIdx = rem > 0
+      ? Math.max(1, effectiveMaxAttacks - rem + 1)
+      : 1;
+    return `Golpe ${Math.min(currentIdx, effectiveMaxAttacks)}/${effectiveMaxAttacks}`;
+  }, [isReaction, effectiveMaxAttacks, attacksRemaining]);
 
   // Ammunition detection for ranged / thrown weapons
   const supportsAmmo = useMemo(() => weaponSupportsAmmo(weapon), [weapon]);
@@ -194,7 +212,7 @@ export default function WeaponAttackModal({
   }, [isHit, usedShield, ammoEffect, damageType, target, targetHasReaction, attackRoll?.total, targetAc, isCrit]);
 
   const handleUseShieldReaction = (shieldDef) => {
-    if (!shieldDef?.slot || usedShield) return;
+    if (!shieldDef || usedShield) return;
     setUsedShield(true);
     setUseUncannyDodge(false);
     setUseAbsorbElements(false);
@@ -207,18 +225,19 @@ export default function WeaponAttackModal({
       }));
       emitVttVfx({ kind: 'shield', targetId: target.id, color: '#38bdf8' });
     }
-    if (onUpdateClassResource) {
+    if (onUpdateClassResource && shieldDef.slot && !shieldDef.slot.freeNpc) {
       onUpdateClassResource(target.id, shieldDef.slot.key, Math.max(0, shieldDef.slot.current - 1));
     }
     window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
       detail: { creatureId: target.id, kind: 'reaction' },
     }));
     setAttackRoll(prev => (prev ? { ...prev, outcome: 'miss', blockedByShield: true } : prev));
+    const slotNote = shieldDef.slot?.label ? ` · ${shieldDef.slot.label}` : '';
     onSendLogEntry?.({
       id: `shield_${Date.now()}`,
       kind: 'chat',
       name: target.name || 'DM',
-      text: `🛡️ **Escudo (+5 CA · ${shieldDef.slot.label})**: ${target.name} sube su CA a **${targetAc + 5}** y desvía el ataque de ${attacker.name} (${attackRoll?.total ?? '?'}).`,
+      text: `🛡️ **Escudo (+5 CA${slotNote})**: ${target.name} sube su CA a **${targetAc + 5}** y desvía el ataque de ${attacker.name} (${attackRoll?.total ?? '?'}).`,
       ts: Date.now(),
     });
   };
@@ -282,10 +301,16 @@ export default function WeaponAttackModal({
   }, [parsedWeaponDice, diceExpr, ammoEffect, activeRidersList, isCrit]);
 
   const handleRollAttack = () => {
-    // Spend Action in BG3 Turn Economy (unless triggered as a Reaction like Opportunity Attack)
-    if (attacker?.id && !isReaction) {
+    // Spend Action / Extra Attack strike in BG3 Turn Economy (unless triggered as a Reaction like Opportunity Attack)
+    if (attacker?.id && !isReaction && !attackSpentRef.current) {
+      attackSpentRef.current = true;
       window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
-        detail: { creatureId: attacker.id, kind: 'action' },
+        detail: {
+          creatureId: attacker.id,
+          kind: 'attack_action',
+          maxAttacks: effectiveMaxAttacks,
+          isReaction: false,
+        },
       }));
     }
     // Consume 1 unit of selected ammunition when firing (hit or miss!)
@@ -357,7 +382,7 @@ export default function WeaponAttackModal({
         setRollingKind(null);
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 
@@ -378,7 +403,7 @@ export default function WeaponAttackModal({
         id: `wpn_miss_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'chat',
         name: attacker.name || 'DM',
-        text: `⚔️ ${attacker.name}${moveNote} ataca a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'} vs CA ${targetAc}) → **FALLO**.`,
+        text: `⚔️ ${attacker.name}${moveNote} ataca a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'}${isPlayerView && target?.type !== 'player' ? '' : ` vs CA ${targetAc}`}) → **FALLO**.`,
         ts: Date.now(),
       });
     }
@@ -480,7 +505,7 @@ export default function WeaponAttackModal({
           }));
         } else if (useAbsorbElements) {
           const absDef = defensiveReactions.find(r => r.id === 'absorb_elements');
-          if (absDef?.slot && onUpdateClassResource) {
+          if (absDef?.slot && !absDef.slot.freeNpc && onUpdateClassResource) {
             onUpdateClassResource(target.id, absDef.slot.key, Math.max(0, absDef.slot.current - 1));
           }
           reactionTags.push('Absorber Elementos ½');
@@ -514,7 +539,7 @@ export default function WeaponAttackModal({
             id: `wpn_hit_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             kind: 'chat',
             name: attacker.name || 'DM',
-            text: `⚔️ ${attacker.name}${moveNote} impacta a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'} vs CA ${targetAc})${critTag} → **−${finalTotalDamage} PG** [${breakdownParts.join(' ')}]${reactNote}`,
+            text: `⚔️ ${attacker.name}${moveNote} impacta a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'}${isPlayerView && target?.type !== 'player' ? '' : ` vs CA ${targetAc}`})${critTag} → **−${finalTotalDamage} PG** [${breakdownParts.join(' ')}]${reactNote}`,
             ts: Date.now(),
           });
         }
@@ -523,7 +548,7 @@ export default function WeaponAttackModal({
         onClose?.();
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 
@@ -535,9 +560,18 @@ export default function WeaponAttackModal({
       aria-label={`Ataque con ${weapon.name}`}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-[#181009] border-2 border-[#d4a84b]/75 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6]"
+        className={`relative w-full max-w-lg rounded-2xl vtt-panel-stone border-2 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6] transition-colors ${
+          attackRoll?.outcome === 'crit'
+            ? 'border-[#facc15] vtt-modal-crit-flash'
+            : attackRoll?.outcome === 'hit'
+              ? 'border-[#4ade80]/80 vtt-modal-hit-flash'
+              : attackRoll?.outcome === 'miss'
+                ? 'border-[#f87171]/75 vtt-modal-miss-shake'
+                : 'border-[#d4a84b]/75'
+        }`}
         onClick={e => e.stopPropagation()}
       >
+        <ModalCornerFiligree color={attackRoll?.outcome === 'crit' ? '#facc15' : '#d4a84b'} />
         {/* Header */}
         <div className="px-4 py-2.5 bg-gradient-to-r from-[#3a1515] via-[#26140c] to-[#28190d] border-b border-[#8b6914]/45 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -557,6 +591,14 @@ export default function WeaponAttackModal({
             {diceExpr && (
               <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[#2c1a0e] border border-[#8b6914]/50 text-[#f2d08b]">
                 {diceExpr}{damageType ? ` ${damageType}` : ''}
+              </span>
+            )}
+            {strikeLabel && (
+              <span
+                className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#78350f]/80 border border-[#fbbf24]/60 text-[#fde68a]"
+                title="Esta acción incluye múltiples ataques: puedes moverte o cambiar de objetivo entre golpes"
+              >
+                ⚔ {strikeLabel}
               </span>
             )}
           </div>
@@ -610,12 +652,14 @@ export default function WeaponAttackModal({
                   ))}
                 </div>
                 <div className="flex items-center gap-1.5 text-[10.5px] text-[#c9a96e] flex-wrap">
-                  <span
-                    className={`px-2 py-0.5 rounded-full border font-mono font-black text-[10px] ${pctCls}`}
-                    title={`Probabilidad de impactar contra CA ${targetAc} con bono ${hitBonus >= 0 ? `+${hitBonus}` : hitBonus}`}
-                  >
-                    {hitPct}% impacto
-                  </span>
+                  {(!isPlayerView || target?.type === 'player') && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full border font-mono font-black text-[10px] ${pctCls}`}
+                      title={`Probabilidad de impactar contra CA ${targetAc} con bono ${hitBonus >= 0 ? `+${hitBonus}` : hitBonus}`}
+                    >
+                      {hitPct}% impacto
+                    </span>
+                  )}
                   {movedFt > 0 && (
                     <span className="px-2 py-0.5 rounded-full bg-[#14532d]/60 border border-[#4ade80]/50 text-[#bbf7d0] font-bold text-[9.5px]">
                       Avanzó {movedFt} ft
@@ -765,84 +809,165 @@ export default function WeaponAttackModal({
             </div>
           )}
 
-          <div className="rounded-xl border border-[#d4a84b]/55 bg-[#24160b] px-3 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {target.token ? (
-                <TokenAvatar
-                  token={target.token}
-                  tokenFrame={target.tokenFrame}
-                  tokenMode={target.tokenMode}
-                  creatureType={target.type}
-                  name={target.name}
-                  size="md"
-                  isDead={(target.currentHp ?? 1) <= 0}
-                />
-              ) : (
-                <div className="w-9 h-9 rounded-full bg-[#2c1a0e] border border-[#8b6914]/60 flex items-center justify-center font-cinzel font-bold text-xs text-[#f2d08b]">
-                  {(target.name || '?').slice(0, 2).toUpperCase()}
+          {/* Face-to-Face Combat Matchup Card */}
+          <div className="rounded-xl border border-[#d4a84b]/55 bg-gradient-to-r from-[#2c150c] via-[#191009] to-[#131d2b] overflow-hidden">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 px-3 py-2.5">
+              {/* Left: Attacker */}
+              <div className="flex items-center gap-2 min-w-0">
+                {attacker.token ? (
+                  <TokenAvatar
+                    token={attacker.token}
+                    tokenFrame={attacker.tokenFrame}
+                    tokenMode={attacker.tokenMode}
+                    creatureType={attacker.type}
+                    name={attacker.name}
+                    size="md"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-[#3a1d10] border border-[#d4a84b]/60 flex items-center justify-center font-cinzel font-bold text-xs text-[#fde68a] flex-shrink-0">
+                    {(attacker.name || '?').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="font-cinzel font-bold text-xs sm:text-sm text-[#fde68a] truncate">
+                    {attacker.name}
+                  </div>
+                  <div className="text-[10.5px] font-mono tabular-nums text-[#d8c39e] truncate">
+                    {hitBonusSigned} Atq{diceExpr ? ` · ${diceExpr}` : ''}
+                  </div>
                 </div>
-              )}
-              <div className="min-w-0">
-                <div className="text-sm font-bold text-[#f2e0b6] truncate">{target.name}</div>
-                <div className="flex items-center gap-2 text-[11px] font-mono text-[#c9a96e]">
-                  <span>PG {target.currentHp ?? 0}/{target.maxHp ?? 0}</span>
-                  <span className="px-1.5 py-0.2 rounded bg-[#140d07] border border-[#8b6914]/45 text-[#f5d07a]">
-                    CA {targetAc}
+              </div>
+
+              {/* Center: VS / Outcome Emblem */}
+              <div className="flex flex-col items-center justify-center flex-shrink-0">
+                <div
+                  className={`w-10 h-10 rounded-full border-2 flex items-center justify-center transition-all shadow-lg ${
+                    attackRoll?.outcome === 'crit'
+                      ? 'bg-[#78350f]/95 border-[#facc15] text-[#fef08a] shadow-[0_0_16px_rgba(250,204,21,0.55)]'
+                      : attackRoll?.outcome === 'hit'
+                        ? 'bg-[#14532d]/95 border-[#4ade80] text-[#bbf7d0] shadow-[0_0_12px_rgba(74,222,128,0.4)]'
+                        : attackRoll?.blockedByShield
+                          ? 'bg-[#0c4a6e]/95 border-[#38bdf8] text-[#bae6fd]'
+                          : attackRoll?.outcome === 'miss'
+                            ? 'bg-[#7f1d1d]/90 border-[#f87171] text-[#fecaca]'
+                            : 'bg-[#22150b] border-[#d4a84b]/70 text-[#f5d07a]'
+                  }`}
+                >
+                  <i
+                    className={`ph-bold text-lg ${
+                      attackRoll?.outcome === 'crit'
+                        ? 'ph-star'
+                        : attackRoll?.outcome === 'hit'
+                          ? 'ph-sparkle'
+                          : attackRoll?.blockedByShield
+                            ? 'ph-shield-check'
+                            : attackRoll?.outcome === 'miss'
+                              ? 'ph-x'
+                              : 'ph-sword'
+                    }`}
+                  ></i>
+                </div>
+                {!attackRoll && (
+                  <span className="font-cinzel text-[8.5px] font-black tracking-[0.2em] text-[#b89f7d] mt-0.5">
+                    VS
                   </span>
-                  {weaponRiv && (
-                    <span
-                      className={`text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full border ${
-                        weaponRiv === 'immune'
-                          ? 'bg-[#8b6914]/30 text-[#fde68a] border-[#fde68a]/50'
-                          : weaponRiv === 'resist'
-                            ? 'bg-[#0c4a6e]/50 text-[#bae6fd] border-[#38bdf8]/50'
-                            : 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#f87171]/60'
-                      }`}
-                    >
-                      {weaponRiv === 'immune' ? '∅ Inm.' : weaponRiv === 'resist' ? '½ Res.' : '×2 Vuln.'}
-                    </span>
+                )}
+              </div>
+
+              {/* Right: Target */}
+              <div className="flex items-center justify-end gap-2 min-w-0 text-right">
+                <div className="min-w-0">
+                  <div className="font-cinzel font-bold text-xs sm:text-sm text-[#f2e0b6] truncate">
+                    {target.name}
+                  </div>
+                  {(!isPlayerView || target?.type === 'player') ? (
+                    <div className="flex items-center justify-end gap-1.5 text-[10.5px] font-mono tabular-nums text-[#c9a96e] flex-wrap">
+                      <span>PG {target.currentHp ?? 0}/{target.maxHp ?? 0}</span>
+                      <span className="px-1.5 py-0.2 rounded bg-[#140d07] border border-[#8b6914]/45 text-[#f5d07a]">
+                        CA {targetAc}
+                      </span>
+                      {weaponRiv && (
+                        <span
+                          className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border ${
+                            weaponRiv === 'immune'
+                              ? 'bg-[#8b6914]/30 text-[#fde68a] border-[#fde68a]/50'
+                              : weaponRiv === 'resist'
+                                ? 'bg-[#0c4a6e]/50 text-[#bae6fd] border-[#38bdf8]/50'
+                                : 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#f87171]/60'
+                          }`}
+                        >
+                          {weaponRiv === 'immune' ? '∅ Inm.' : weaponRiv === 'resist' ? '½ Res.' : '×2 Vuln.'}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[10.5px] text-[#b89f7d] font-semibold">Objetivo enemigo</div>
                   )}
                 </div>
+                {target.token ? (
+                  <TokenAvatar
+                    token={target.token}
+                    tokenFrame={target.tokenFrame}
+                    tokenMode={target.tokenMode}
+                    creatureType={target.type}
+                    name={target.name}
+                    size="md"
+                    isDead={(target.currentHp ?? 1) <= 0}
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-[#1b2838] border border-[#8b6914]/60 flex items-center justify-center font-cinzel font-bold text-xs text-[#f2d08b] flex-shrink-0">
+                    {(target.name || '?').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Attack Result Badge */}
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {attackRoll && (
-                <span className="text-xs font-mono text-[#d8c39e]">
-                  {attackRoll.d20}
-                  {attackRoll.d20Alt != null ? <span className="text-[#8a7052]">({attackRoll.d20Alt})</span> : null}
-                  {attackRoll.bonus >= 0 ? `+${attackRoll.bonus}` : attackRoll.bonus}=<strong className="text-white text-sm">{attackRoll.total}</strong>
-                </span>
-              )}
+            {/* Result Footer Strip */}
+            <div className="px-3 py-1.5 bg-[#120b06]/85 border-t border-[#8b6914]/30 flex items-center justify-between gap-2">
+              <div className="text-[11px] font-mono tabular-nums text-[#d8c39e] truncate">
+                {attackRoll ? (
+                  <>
+                    Tirada: {attackRoll.d20}
+                    {attackRoll.d20Alt != null ? <span className="text-[#9e8565]">({attackRoll.d20Alt})</span> : null}
+                    {attackRoll.bonus >= 0 ? `+${attackRoll.bonus}` : attackRoll.bonus}=<strong className="text-white text-xs">{attackRoll.total}</strong>
+                    {(!isPlayerView || target?.type === 'player') ? (
+                      <span className="text-[#b89f7d] ml-1.5">vs CA {targetAc}</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="text-[#b89f7d]">Pendiente de tirada de ataque</span>
+                )}
+              </div>
               <button
                 type="button"
-                disabled={!attackRoll}
-                onClick={cycleOutcome}
-                title={attackRoll ? 'Clic para cambiar Impacto / Crítico / Fallo' : 'Pendiente de tirada'}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-colors ${
+                disabled={!attackRoll || isPlayerView}
+                onClick={() => !isPlayerView && cycleOutcome()}
+                title={attackRoll ? (isPlayerView ? 'Resultado de la tirada' : 'Clic para cambiar Impacto / Crítico / Fallo') : 'Pendiente de tirada'}
+                className={`px-2.5 py-0.5 rounded-lg text-[10.5px] font-extrabold border transition-colors flex-shrink-0 ${
                   attackRoll?.outcome === 'crit'
                     ? 'bg-[#78350f]/90 border-[#facc15]/80 text-[#fef08a]'
                     : attackRoll?.outcome === 'hit'
                       ? 'bg-[#14532d]/85 border-[#4ade80]/70 text-[#bbf7d0]'
                       : attackRoll?.outcome === 'miss'
                         ? 'bg-[#7f1d1d]/80 border-[#f87171]/65 text-[#fecaca]'
-                        : 'bg-[#1a110a] border-[#8b6914]/40 text-[#8a7052]'
+                        : 'bg-[#1a110a] border-[#8b6914]/40 text-[#9e8565]'
                 }`}
               >
                 {attackRoll?.outcome === 'crit'
                   ? 'CRÍTICO'
                   : attackRoll?.outcome === 'hit'
                     ? 'IMPACTO'
-                    : attackRoll?.outcome === 'miss'
-                      ? 'FALLO'
-                      : '—'}
+                    : attackRoll?.blockedByShield
+                      ? 'ESCUDO'
+                      : attackRoll?.outcome === 'miss'
+                        ? 'FALLO'
+                        : '—'}
               </button>
             </div>
           </div>
 
           {/* BG3 Defensive Reactions on Target (Shield +5 AC, Uncanny Dodge, Absorb Elements) */}
-          {isHit && defensiveReactions.length > 0 && (
+          {isHit && defensiveReactions.length > 0 && (!isPlayerView || target?.type === 'player') && (
             <div className="rounded-xl border border-[#c084fc]/55 bg-[#22122d]/85 p-2.5 space-y-1.5">
               <div className="text-[10px] uppercase tracking-wider font-extrabold text-[#e9d5ff] flex items-center gap-1">
                 <i className="ph-fill ph-sparkle text-[#e879f9]"></i>
@@ -860,7 +985,7 @@ export default function WeaponAttackModal({
                         className="px-2.5 py-1 rounded-lg bg-[#0c4a6e] hover:bg-[#0284c7] border border-[#38bdf8]/75 text-[#e0f2fe] text-[10.5px] font-extrabold inline-flex items-center gap-1.5 shadow transition-colors"
                       >
                         <i className="ph-bold ph-shield text-xs text-[#7dd3fc]"></i>
-                        <span>Usar Escudo (+5 CA · {r.slot.label})</span>
+                        <span>Usar Escudo (+5 CA{r.slot?.label ? ` · ${r.slot.label}` : ''})</span>
                       </button>
                     );
                   }

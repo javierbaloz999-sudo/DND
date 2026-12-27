@@ -83,7 +83,19 @@ export function getSpellcastingProfile(creature) {
   }
 
   const explicitAbility = creature.spellcastingAbility || '';
-  const inferredAbility = !explicitAbility ? (CLASS_DEFAULT_SPELL_ABILITY[creature.characterClass] || '') : '';
+  const normClass = String(creature.characterClass || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const matchedClassKey = !explicitAbility && normClass
+    ? Object.keys(CLASS_DEFAULT_SPELL_ABILITY).find(
+        k => k.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === normClass
+      )
+    : null;
+  const inferredAbility = !explicitAbility && matchedClassKey
+    ? CLASS_DEFAULT_SPELL_ABILITY[matchedClassKey]
+    : '';
   const ability = explicitAbility || inferredAbility;
   const inferred = Boolean(!explicitAbility && inferredAbility);
   const abilityLabel = SPELL_ABILITY_LABELS[ability] || '';

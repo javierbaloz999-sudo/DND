@@ -158,6 +158,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
   const combatCreaturesRef = useRef([]);
   combatCreaturesRef.current = combat.creatures;
+  const turnIndexRef = useRef(combat.turnIndex);
+  turnIndexRef.current = combat.turnIndex;
+  const nextTurnRef = useRef(combat.nextTurn);
+  nextTurnRef.current = combat.nextTurn;
   const syncRef = useRef(null);
 
   const sync = useSyncSession(
@@ -166,6 +170,19 @@ export default function DMApp({ isDark, onToggleTheme }) {
     combat.turnIndex,
     {
       onRemoteCreatureUpdate: (id, fields) => combat.updateCreature(id, fields),
+      onRemoteEndTurn: (entry) => {
+        if (!entry?.creatureId) return;
+        const tIdx = turnIndexRef.current;
+        if (tIdx < 0) return;
+        const activeC = combatCreaturesRef.current[tIdx];
+        if (!activeC) return;
+        const actorC = combatCreaturesRef.current.find(c => c.id === entry.creatureId);
+        const matchesTurn = activeC.id === entry.creatureId
+          || (Boolean(activeC.groupId) && actorC?.groupId === activeC.groupId);
+        if (matchesTurn) {
+          nextTurnRef.current?.();
+        }
+      },
       onRemoteMerchantPurchase: (entry) => {
         if (!entry?.merchantId || !entry?.itemId) return;
         const merchant = combatCreaturesRef.current.find(c => c.id === entry.merchantId);
@@ -583,7 +600,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
           combat.toggleDeathSave(id, kind, index);
         }}
         onToggleBossStat={combat.toggleBossStat}
-        onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg })}
+        onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg, isPlayerView: Boolean(cfg?.isPlayerView) })}
         partyTreasury={party.treasury}
         onTransferPartyToPlayer={party.transferPartyToPlayer}
         onTransferPlayerToParty={party.transferPlayerToParty}
@@ -744,7 +761,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
             creatures={aoeModalState.creatures || []}
             initialSelectedIds={aoeModalState.initialSelectedIds || null}
             initialConfig={aoeModalState.initialConfig || null}
+            isPlayerView={Boolean(aoeModalState.isPlayerView)}
             onApplyHpChange={handleApplyHpChange}
+            onToggleCondition={handleToggleCondition}
             onToggleBossStat={combat.toggleBossStat}
             onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
             onSendLogEntry={handleSendLogEntry}
@@ -868,7 +887,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onSyncBoardLayers={sync.syncBoardLayers}
               onSyncBoardPinnedAreas={sync.syncBoardPinnedAreas}
               onSyncBoardWalls={sync.syncBoardWalls}
+              onSyncBoardProps={sync.syncBoardProps}
               onSendBoardPing={sync.sendBoardPing}
+              onSendBoardVfx={sync.sendBoardVfx}
               onSetBoardSettings={sync.setBoardSettings}
               onStopBoard={sync.stopBoard}
               rollLog={rollLog}
@@ -922,7 +943,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               partyTreasury={party.treasury}
               onOpenTreasury={() => setTreasuryOpen(true)}
               onOpenDmScreen={() => setDmScreenOpen(true)}
-              onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg })}
+              onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg, isPlayerView: Boolean(cfg?.isPlayerView) })}
               onGiveItemToPlayer={handleGiveItemToPlayer}
               onAddPartyItem={party.addPartyItem}
               onSpendPartyCoins={party.spendPartyCoins}
@@ -1258,6 +1279,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
               handleCreatureUpdate(toId, { items: nextToItems, merchantItems: [] });
             }}
             onUpdateCreature={handleCreatureUpdate}
+            onApplyHpChange={handleApplyHpChange}
+            onSendLogEntry={handleSendLogEntry}
             onClose={() => setVttInventoryState(null)}
           />
         );

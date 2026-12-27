@@ -17,7 +17,9 @@ import {
   updateTacticalBoardLayers,
   updateTacticalBoardPinnedAreas,
   updateTacticalBoardWalls,
+  updateTacticalBoardProps,
   sendTacticalBoardPing,
+  sendTacticalBoardVfx,
   updateTacticalBoardSettings,
   stopTacticalBoard,
   appendRollEntry,
@@ -49,7 +51,7 @@ function getDmId() {
 // player-originated edits, pushing them back via onRemoteCreatureUpdate.
 // Automatically resumes an active session after a page reload (F5).
 // ─────────────────────────────────────────────────────────────────────────────
-export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUpdate, onRemoteMerchantPurchase } = {}) {
+export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUpdate, onRemoteMerchantPurchase, onRemoteEndTurn } = {}) {
   const dmId = useRef(getDmId());
 
   const [sessionId,   setSessionId]   = useState(() => localStorage.getItem(SESSION_KEY));
@@ -70,13 +72,16 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   const syncedCreatureIdsRef = useRef(new Set());
   // Mirrors `permissions` state so the Firestore listener callback never reads a stale render.
   const permissionsRef = useRef({});
-  // Tracks processed merchant_purchase log ids so F5 reloads do not double-deduct stock.
+  // Tracks processed merchant_purchase & end_turn log ids so F5 reloads do not double-apply.
   const seenPurchaseIdsRef = useRef(null);
+  const seenEndTurnIdsRef = useRef(null);
 
   const onRemoteCreatureUpdateRef = useRef(onRemoteCreatureUpdate);
   onRemoteCreatureUpdateRef.current = onRemoteCreatureUpdate;
   const onRemoteMerchantPurchaseRef = useRef(onRemoteMerchantPurchase);
   onRemoteMerchantPurchaseRef.current = onRemoteMerchantPurchase;
+  const onRemoteEndTurnRef = useRef(onRemoteEndTurn);
+  onRemoteEndTurnRef.current = onRemoteEndTurn;
 
   const combatDebounce    = useRef(null);
   const creaturesDebounce = useRef(null);
@@ -198,9 +203,23 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
             }
           });
         }
+
+        // Detect player end_turn events and advance turn on the DM tracker
+        const endTurnEntries = entries.filter(e => e?.kind === 'end_turn' && e.endTurnId);
+        if (seenEndTurnIdsRef.current === null) {
+          seenEndTurnIdsRef.current = new Set(endTurnEntries.map(e => e.endTurnId));
+        } else {
+          endTurnEntries.forEach(entry => {
+            if (!seenEndTurnIdsRef.current.has(entry.endTurnId)) {
+              seenEndTurnIdsRef.current.add(entry.endTurnId);
+              onRemoteEndTurnRef.current?.(entry);
+            }
+          });
+        }
       } else {
         setRollLog([]);
         if (seenPurchaseIdsRef.current === null) seenPurchaseIdsRef.current = new Set();
+        if (seenEndTurnIdsRef.current === null) seenEndTurnIdsRef.current = new Set();
       }
 
       // Shared DM resources map
@@ -485,6 +504,18 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     catch (e) { console.error('[sync] sendBoardPing error', e); }
   }, [active, sessionId]);
 
+  const syncBoardProps = useCallback(async (props) => {
+    if (!active || !sessionId) return;
+    try { await updateTacticalBoardProps(sessionId, props); }
+    catch (e) { console.error('[sync] syncBoardProps error', e); }
+  }, [active, sessionId]);
+
+  const sendBoardVfx = useCallback(async (vfx) => {
+    if (!active || !sessionId || !vfx) return;
+    try { await sendTacticalBoardVfx(sessionId, vfx); }
+    catch (e) { console.error('[sync] sendBoardVfx error', e); }
+  }, [active, sessionId]);
+
   const setBoardSettings = useCallback(async (fields) => {
     if (!active || !sessionId) return;
     try { await updateTacticalBoardSettings(sessionId, fields); }
@@ -539,7 +570,9 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     syncBoardLayers,
     syncBoardPinnedAreas,
     syncBoardWalls,
+    syncBoardProps,
     sendBoardPing,
+    sendBoardVfx,
     setBoardSettings,
     stopBoard,
     publishMerchantShop,

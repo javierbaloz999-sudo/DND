@@ -1,15 +1,24 @@
-import { CONDITION_ICONS } from '../../constants/index.js';
+import { ConditionIcon } from '../RpgStatusIcons.jsx';
+
+const TIER_STYLES = {
+  'Caído':      { label: 'Caído',      color: '#94a3b8', bg: 'rgba(51,65,85,0.85)' },
+  'Ileso':      { label: 'Ileso',      color: '#4ade80', bg: 'rgba(20,83,45,0.85)' },
+  'Magullado':  { label: 'Magullado',  color: '#86efac', bg: 'rgba(20,83,45,0.75)' },
+  'Herido':     { label: 'Herido',     color: '#fde047', bg: 'rgba(113,63,18,0.85)' },
+  'Malherido':  { label: 'Malherido',  color: '#fb923c', bg: 'rgba(124,45,18,0.85)' },
+  'Agonizando': { label: 'Agonizando', color: '#f87171', bg: 'rgba(127,29,29,0.9)' },
+};
 
 function getNarrativeHealth(cur, max) {
   const m = Math.max(1, Number(max) || 1);
   const c = Number(cur) || 0;
   const pct = c / m;
-  if (c <= 0) return { label: 'Caído', color: '#94a3b8', bg: 'rgba(51,65,85,0.85)' };
-  if (pct >= 1) return { label: 'Ileso', color: '#4ade80', bg: 'rgba(20,83,45,0.85)' };
-  if (pct >= 0.75) return { label: 'Magullado', color: '#86efac', bg: 'rgba(20,83,45,0.75)' };
-  if (pct >= 0.5) return { label: 'Herido', color: '#fde047', bg: 'rgba(113,63,18,0.85)' };
-  if (pct >= 0.25) return { label: 'Malherido', color: '#fb923c', bg: 'rgba(124,45,18,0.85)' };
-  return { label: 'Agonizando', color: '#f87171', bg: 'rgba(127,29,29,0.9)' };
+  if (c <= 0) return TIER_STYLES['Caído'];
+  if (pct >= 1) return TIER_STYLES['Ileso'];
+  if (pct >= 0.75) return TIER_STYLES['Magullado'];
+  if (pct >= 0.5) return TIER_STYLES['Herido'];
+  if (pct >= 0.25) return TIER_STYLES['Malherido'];
+  return TIER_STYLES['Agonizando'];
 }
 
 /**
@@ -27,18 +36,24 @@ export default function VttExamineTooltip({
 }) {
   if (!creature || !pos) return null;
 
+  const hasHpNums = creature.currentHp !== undefined && creature.currentHp !== null;
   const curHp = Number(creature.currentHp ?? 0);
   const maxHp = Math.max(1, Number(creature.maxHp ?? 1));
   const tempHp = Number(creature.tempHp ?? 0);
   const hpPct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
-  const showExact = !isPlayerView || creature.type === 'player';
-  const narrative = getNarrativeHealth(curHp, maxHp);
+  const showExact = (!isPlayerView || creature.type === 'player') && hasHpNums;
+  const narrative = !hasHpNums && creature.healthTier
+    ? (TIER_STYLES[creature.healthTier] || TIER_STYLES['Ileso'])
+    : getNarrativeHealth(curHp, maxHp);
 
   const conds = Array.isArray(creature.conditions) ? creature.conditions.filter(Boolean) : [];
   const res = Array.isArray(creature.resistances) ? creature.resistances.filter(Boolean) : [];
   const imm = Array.isArray(creature.immunities) ? creature.immunities.filter(Boolean) : [];
   const vul = Array.isArray(creature.vulnerabilities) ? creature.vulnerabilities.filter(Boolean) : [];
-  const hasConc = Boolean(creature.concentration || conds.some(c => /concentraci/i.test(c)));
+  const concSpellName = (typeof creature.concentrationSpell === 'string' && creature.concentrationSpell)
+    || (typeof creature.concentration === 'string' && creature.concentration)
+    || '';
+  const hasConc = Boolean(concSpellName || creature.concentration || conds.some(c => /concentraci/i.test(c)));
 
   const baseAc = Number(creature.ac) || 10;
   const effAc = baseAc + (shieldActive ? 5 : 0);
@@ -141,7 +156,7 @@ export default function VttExamineTooltip({
         <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#451a03]/85 border border-[#f59e0b]/55 text-[#fde68a] text-[9.5px] font-bold">
           <i className="ph-bold ph-sparkle text-[10px]"></i>
           <span className="truncate">
-            Concentración{typeof creature.concentration === 'string' && creature.concentration ? `: ${creature.concentration}` : ''}
+            Concentración{concSpellName ? `: ${concSpellName}` : ''}
           </span>
         </div>
       )}
@@ -154,7 +169,7 @@ export default function VttExamineTooltip({
               key={cond}
               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#2c1a0e] border border-[#f59e0b]/40 text-[9px] font-bold text-[#fde68a]"
             >
-              <span>{CONDITION_ICONS?.[cond] || '•'}</span>
+              <ConditionIcon condition={cond} size={11} useThemeColor />
               <span>{cond}</span>
             </span>
           ))}

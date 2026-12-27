@@ -2,9 +2,32 @@ import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
-import { DAMAGE_TYPES, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { DAMAGE_TYPES, DAMAGE_TYPE_STYLES, CONDITIONS } from '../constants/index.js';
+import { ModalCornerFiligree } from './vtt/VttOrnaments.jsx';
 import { rollDice } from '../utils/dice.js';
 import { isAbsorbableElement, findLowestSpellSlot } from '../utils/vttWeaponAttack.js';
+
+const SPELL_CONDITION_RULES = [
+  { re: /enmara[ñn]ar|entangle|telara[ñn]a|web|enredar|ra[ií]ces|agarre/i, cond: 'Apresado' },
+  { re: /inmovilizar|hold person|hold monster/i, cond: 'Paralizado' },
+  { re: /patr[oó]n hipn[oó]tico|hypnotic pattern|hechizar|charm|dominar|dominate/i, cond: 'Hechizado' },
+  { re: /\bmiedo\b|\bfear\b|causar miedo|terror/i, cond: 'Asustado' },
+  { re: /ceguera|blindness|\bcegar\b/i, cond: 'Cegado' },
+  { re: /\bgrasa\b|\bgrease\b|derribar|ola atronadora|thunderwave|temblor|earth tremor|marejada|tidal wave/i, cond: 'Derribado' },
+  { re: /aturdir|\bstun\b/i, cond: 'Aturdido' },
+  { re: /dormir|\bsleep\b|sue[ñn]o/i, cond: 'Inconsciente' },
+  { re: /sordera|deafness|ensordecer/i, cond: 'Ensordecido' },
+  { re: /nube aniquiladora|cloudkill|veneno|enfermedad|contagio/i, cond: 'Envenenado' },
+];
+
+function detectSpellCondition(spellName = '') {
+  const txt = String(spellName || '').trim();
+  if (!txt) return '';
+  for (const rule of SPELL_CONDITION_RULES) {
+    if (rule.re.test(txt) && CONDITIONS.includes(rule.cond)) return rule.cond;
+  }
+  return '';
+}
 
 const ABILITIES = [
   { key: 'str', label: 'FUE' },
@@ -48,7 +71,9 @@ export default function AoeSaveModal({
   creatures = [],
   initialSelectedIds = null,
   initialConfig = null,
+  isPlayerView = false,
   onApplyHpChange,
+  onToggleCondition = null,
   onToggleBossStat = null,
   onUpdateClassResource = null,
   onSendLogEntry = null,
@@ -59,10 +84,16 @@ export default function AoeSaveModal({
   const [title, setTitle] = useState(() => initialConfig?.title || 'Daño en Área');
   const [ability, setAbility] = useState(() => initialConfig?.ability || 'dex');
   const [dc, setDc] = useState(() => Number(initialConfig?.dc) || 14);
-  const [diceExpr, setDiceExpr] = useState(() => initialConfig?.diceExpr || '8d6');
+  const [diceExpr, setDiceExpr] = useState(() => (
+    initialConfig?.diceExpr !== undefined ? initialConfig.diceExpr : '8d6'
+  ));
   const [baseDamage, setBaseDamage] = useState(() => (initialConfig?.baseDamage ? Number(initialConfig.baseDamage) : 0));
-  const [damageType, setDamageType] = useState(() => (initialConfig?.damageType !== undefined ? initialConfig.damageType : 'Fuego'));
+  const [damageType, setDamageType] = useState(() => (
+    initialConfig?.damageType !== undefined ? initialConfig.damageType : 'Fuego'
+  ));
   const [onSuccess, setOnSuccess] = useState('half'); // 'half' | 'none'
+  const [applyCondition, setApplyCondition] = useState(() => detectSpellCondition(initialConfig?.title));
+  const [applyConditionEnabled, setApplyConditionEnabled] = useState(() => Boolean(detectSpellCondition(initialConfig?.title)));
   const [manualPlayers, setManualPlayers] = useState(true); // true = No-PJs (PJs físicos), false = Todos (Full VTT)
   const [showConfig, setShowConfig] = useState(!hasSpellPreset);
   const [rollingKind, setRollingKind] = useState(null); // null | 'damage' | 'saves'
@@ -117,7 +148,7 @@ export default function AoeSaveModal({
         setRollingKind(null);
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 
@@ -172,7 +203,7 @@ export default function AoeSaveModal({
         setRollingKind(null);
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 
@@ -221,7 +252,7 @@ export default function AoeSaveModal({
 
   const handleUseAbsorbElements = (c, slot) => {
     if (!slot) return;
-    if (onUpdateClassResource) {
+    if (onUpdateClassResource && !slot.freeNpc) {
       onUpdateClassResource(c.id, slot.key, Math.max(0, slot.current - 1));
     }
     window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
@@ -236,25 +267,52 @@ export default function AoeSaveModal({
     });
   };
 
+  const isControlNoDamage = baseDamage <= 0 && !String(diceExpr || '').trim();
+
   const handleApplyAllDamage = () => {
-    if (!onApplyHpChange || selectedCreatures.length === 0) return;
+    if (selectedCreatures.length === 0) return;
+    if (!isControlNoDamage && !onApplyHpChange) return;
     emitVttVfx({
       kind: 'aoe_burst',
       targetIds: selectedCreatures.map(c => c.id),
-      damageType,
+      damageType: damageType || (isControlNoDamage ? 'Fuerza' : ''),
     });
     const summaryParts = [];
+    const appliedCondNames = [];
+    const shouldApplyCond = Boolean(
+      applyConditionEnabled && applyCondition && onToggleCondition && ability !== 'none'
+    );
     selectedCreatures.forEach(c => {
       const res = results[c.id];
       const passed = ability === 'none' ? false : Boolean(res?.passed);
+      let condTag = '';
+      if (shouldApplyCond && !passed) {
+        const curConds = Array.isArray(c.conditions) ? c.conditions : [];
+        if (!curConds.includes(applyCondition)) {
+          onToggleCondition(c.id, applyCondition);
+          window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+            detail: { creatureId: c.id, text: applyCondition.toUpperCase(), tone: 'status' },
+          }));
+        }
+        appliedCondNames.push(c.name);
+        condTag = ` → ${applyCondition}`;
+      }
+      if (isControlNoDamage) {
+        summaryParts.push(
+          ability === 'none'
+            ? `${c.name}`
+            : `${c.name} ${passed ? '✓ Superó' : `✗ Falló${condTag}`}`
+        );
+        return;
+      }
       let riv = getRivRelation(c, damageType);
       if (res?.usedAbsorb && !riv) riv = 'resist';
       const finalDmg = computeFinalDamage(baseDamage, passed, onSuccess, riv);
-      if (finalDmg > 0) {
+      if (finalDmg > 0 && onApplyHpChange) {
         onApplyHpChange(c.id, true, finalDmg);
       }
       const tag = ability === 'none' ? '' : (passed ? '✓' : '✗');
-      summaryParts.push(`${c.name} ${tag} −${finalDmg}`);
+      summaryParts.push(`${c.name} ${tag} −${finalDmg}${condTag}`);
     });
 
     if (onSendLogEntry) {
@@ -262,8 +320,10 @@ export default function AoeSaveModal({
       onSendLogEntry({
         id: `aoe_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'chat',
-        name: 'DM · Combate',
-        text: `💥 ${title || 'Daño en Área'}${ability !== 'none' ? ` (CD ${dc} ${abilLabel})` : ''} · Daño ${baseDamage}${damageType ? ` ${damageType}` : ''}: ${summaryParts.join(', ')}`,
+        name: isPlayerView ? (initialConfig?.casterName || 'PJ') : 'DM · Combate',
+        text: isControlNoDamage
+          ? `✨ ${title || 'Efecto en Área'}${ability !== 'none' ? ` (CD ${dc} ${abilLabel})` : ''}: ${summaryParts.join(', ')}`
+          : `💥 ${title || 'Daño en Área'}${ability !== 'none' ? ` (CD ${dc} ${abilLabel})` : ''} · Daño ${baseDamage}${damageType ? ` ${damageType}` : ''}: ${summaryParts.join(', ')}`,
         ts: Date.now(),
       });
     }
@@ -322,9 +382,10 @@ export default function AoeSaveModal({
       aria-label="Daño en Área y Salvaciones"
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] rounded-2xl bg-[#181009] border-2 border-[#d4a84b]/75 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6]"
+        className="relative w-full max-w-2xl max-h-[88vh] rounded-2xl vtt-panel-stone border-2 border-[#d4a84b]/75 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6]"
         onClick={e => e.stopPropagation()}
       >
+        <ModalCornerFiligree color="#d4a84b" />
         {/* Compact Header */}
         <div className="px-4 py-2.5 bg-gradient-to-r from-[#3a1515] via-[#26140c] to-[#28190d] border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -348,18 +409,20 @@ export default function AoeSaveModal({
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowConfig(v => !v)}
-              title="Ajustar CD, dados o tipo de daño"
-              className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition-colors ${
-                showConfig
-                  ? 'bg-[#d4a84b] text-[#1a0e05] border-[#f5d07a]'
-                  : 'bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#c9a96e] border-[#8b6914]/40'
-              }`}
-            >
-              <i className="ph-bold ph-sliders-horizontal"></i>
-            </button>
+            {!isPlayerView && (
+              <button
+                type="button"
+                onClick={() => setShowConfig(v => !v)}
+                title="Ajustar CD, dados o tipo de daño"
+                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold border transition-colors ${
+                  showConfig
+                    ? 'bg-[#d4a84b] text-[#1a0e05] border-[#f5d07a]'
+                    : 'bg-[#2a1d13] hover:bg-[#3d2a1b] text-[#c9a96e] border-[#8b6914]/40'
+                }`}
+              >
+                <i className="ph-bold ph-sliders-horizontal"></i>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -372,7 +435,7 @@ export default function AoeSaveModal({
         </div>
 
         {/* Collapsible Details Editor (hidden by default when launched from a spell) */}
-        {showConfig && (
+        {showConfig && !isPlayerView && (
           <div className="px-4 py-2.5 bg-[#140d07] border-b border-[#8b6914]/30 grid grid-cols-2 sm:grid-cols-4 gap-2 flex-shrink-0">
             <div>
               <label className="block text-[9px] uppercase font-bold text-[#a08060] mb-0.5">Efecto</label>
@@ -483,7 +546,40 @@ export default function AoeSaveModal({
             <span className="text-[11px] text-[#a08060]">Sin tirada de salvación</span>
           )}
 
-          <div className="flex items-center gap-1.5 ml-auto">
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+            {ability !== 'none' && onToggleCondition && !isPlayerView && (
+              <div
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border transition-colors ${
+                  applyConditionEnabled && applyCondition
+                    ? 'bg-[#3b1d5a]/75 border-[#c084fc]/65 text-[#f3e8ff]'
+                    : 'bg-[#120b06] border-[#8b6914]/35 text-[#a08060]'
+                }`}
+                title="Si está activo, aplica automáticamente esta condición a quienes fallen la salvación"
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(applyConditionEnabled && applyCondition)}
+                  disabled={!applyCondition}
+                  onChange={e => setApplyConditionEnabled(e.target.checked)}
+                  className="accent-[#c084fc] cursor-pointer"
+                />
+                <span className="text-[9.5px] font-bold hidden sm:inline">Al fallar:</span>
+                <select
+                  value={applyCondition}
+                  onChange={e => {
+                    const nextCond = e.target.value;
+                    setApplyCondition(nextCond);
+                    setApplyConditionEnabled(Boolean(nextCond));
+                  }}
+                  className="bg-transparent text-[10px] font-bold focus:outline-none cursor-pointer"
+                >
+                  <option value="" className="bg-[#1a1008] text-[#c9a96e]">Sin condición</option>
+                  {CONDITIONS.map(cond => (
+                    <option key={cond} value={cond} className="bg-[#1a1008] text-[#f2e0b6]">{cond}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             {ability !== 'none' && hasAnyRolledSave && (
               <button
                 type="button"
@@ -587,26 +683,30 @@ export default function AoeSaveModal({
                         <span className={`text-xs font-bold text-[#f2e0b6] truncate ${isDead ? 'line-through' : ''}`}>
                           {c.name}
                         </span>
-                        <span className="text-[10px] font-mono text-[#a08060]">
-                          {c.currentHp ?? 0}/{c.maxHp ?? 0}
-                        </span>
-                        {ability !== 'none' && (
-                          <span className="text-[10px] font-mono text-[#c9a96e]">
-                            ({saveBonus >= 0 ? `+${saveBonus}` : saveBonus})
-                          </span>
-                        )}
-                        {riv && (
-                          <span
-                            className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border ${
-                              riv === 'immune'
-                                ? 'bg-[#8b6914]/30 text-[#fde68a] border-[#fde68a]/50'
-                                : riv === 'resist'
-                                  ? 'bg-[#0c4a6e]/50 text-[#bae6fd] border-[#38bdf8]/50'
-                                  : 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#f87171]/60'
-                            }`}
-                          >
-                            {riv === 'immune' ? '∅ Inm.' : riv === 'resist' ? '½ Res.' : '×2 Vuln.'}
-                          </span>
+                        {(!isPlayerView || c.type === 'player') && (
+                          <>
+                            <span className="text-[10px] font-mono text-[#a08060]">
+                              {c.currentHp ?? 0}/{c.maxHp ?? 0}
+                            </span>
+                            {ability !== 'none' && (
+                              <span className="text-[10px] font-mono text-[#c9a96e]">
+                                ({saveBonus >= 0 ? `+${saveBonus}` : saveBonus})
+                              </span>
+                            )}
+                            {riv && (
+                              <span
+                                className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border ${
+                                  riv === 'immune'
+                                    ? 'bg-[#8b6914]/30 text-[#fde68a] border-[#fde68a]/50'
+                                    : riv === 'resist'
+                                      ? 'bg-[#0c4a6e]/50 text-[#bae6fd] border-[#38bdf8]/50'
+                                      : 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#f87171]/60'
+                                }`}
+                              >
+                                {riv === 'immune' ? '∅ Inm.' : riv === 'resist' ? '½ Res.' : '×2 Vuln.'}
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -646,7 +746,7 @@ export default function AoeSaveModal({
                             {res?.usedLr ? 'RL · ✓' : passedState === true ? 'ÉXITO' : passedState === false ? 'FALLO' : '—'}
                           </button>
 
-                          {passedState === false && freeLrCount > 0 && onToggleBossStat && (
+                          {passedState === false && freeLrCount > 0 && onToggleBossStat && !isPlayerView && (
                             <button
                               type="button"
                               onClick={() => handleUseLegendaryResistance(c)}
@@ -676,17 +776,29 @@ export default function AoeSaveModal({
                         </>
                       )}
 
-                      <div
-                        className={`min-w-[52px] text-right font-mono font-extrabold text-xs px-2 py-1 rounded-lg border ${
-                          !canPreviewDamage
-                            ? 'bg-[#1c130b] border-[#8b6914]/35 text-[#8a7052] text-center'
-                            : finalDmg > 0
-                              ? 'bg-[#3a1515] border-[#ef4444]/50 text-[#fca5a5]'
-                              : 'bg-[#14331d] border-[#4ade80]/40 text-[#86efac]'
-                        }`}
-                      >
-                        {canPreviewDamage ? `−${finalDmg} PG` : '—'}
-                      </div>
+                      {!isControlNoDamage ? (
+                        <div
+                          className={`min-w-[52px] text-right font-mono font-extrabold text-xs px-2 py-1 rounded-lg border ${
+                            !canPreviewDamage
+                              ? 'bg-[#1c130b] border-[#8b6914]/35 text-[#8a7052] text-center'
+                              : finalDmg > 0
+                                ? 'bg-[#3a1515] border-[#ef4444]/50 text-[#fca5a5]'
+                                : 'bg-[#14331d] border-[#4ade80]/40 text-[#86efac]'
+                          }`}
+                        >
+                          {canPreviewDamage ? `−${finalDmg} PG` : '—'}
+                        </div>
+                      ) : ability !== 'none' && passedState !== null ? (
+                        <div
+                          className={`min-w-[68px] text-center font-extrabold text-[10px] px-2 py-1 rounded-lg border ${
+                            passedState
+                              ? 'bg-[#14331d] border-[#4ade80]/45 text-[#86efac]'
+                              : 'bg-[#3b1515] border-[#f59e0b]/55 text-[#fde68a]'
+                          }`}
+                        >
+                          {passedState ? 'Resiste' : 'Afectado'}
+                        </div>
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -723,7 +835,7 @@ export default function AoeSaveModal({
               disabled={
                 rollingKind !== null ||
                 selectedCreatures.length === 0 ||
-                (primaryStage === 'apply' && baseDamage <= 0)
+                (primaryStage === 'apply' && !isControlNoDamage && baseDamage <= 0)
               }
               onClick={handlePrimaryAction}
               className={`min-w-[185px] justify-center px-4 py-1.5 rounded-lg disabled:opacity-40 border text-white text-xs font-extrabold transition-all inline-flex items-center gap-1.5 shadow-lg ${
@@ -748,6 +860,11 @@ export default function AoeSaveModal({
                 <>
                   <i className="ph-bold ph-dice-five text-sm"></i>
                   <span>Lanzar daño{diceExpr ? ` (${diceExpr})` : ''}</span>
+                </>
+              ) : isControlNoDamage ? (
+                <>
+                  <i className="ph-bold ph-check text-sm"></i>
+                  <span>Confirmar salvaciones ({selectedCreatures.length})</span>
                 </>
               ) : (
                 <>

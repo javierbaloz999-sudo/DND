@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { ModalCornerFiligree } from './vtt/VttOrnaments.jsx';
 import { rollDice } from '../utils/dice.js';
 
 function getRivRelation(creature, damageType) {
@@ -43,6 +44,7 @@ function parseSimpleDice(expr) {
  */
 export default function SpellTargetModal({
   config,
+  isPlayerView = false,
   // config: {
   //   spellName, casterName, targets: [{ creature, count }],
   //   mode: 'single'|'projectiles'|'multi'|'self',
@@ -181,7 +183,7 @@ export default function SpellTargetModal({
         setRollingKind(null);
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 
@@ -223,7 +225,7 @@ export default function SpellTargetModal({
           setRollingKind(null);
         },
         null,
-        { force: true }
+        { force: true, skipLog: true }
       );
     } else {
       // Fallback for complex dice expression (roll once and apply to active slots)
@@ -240,7 +242,7 @@ export default function SpellTargetModal({
           setRollingKind(null);
         },
         null,
-        { force: true }
+        { force: true, skipLog: true }
       );
     }
   };
@@ -323,7 +325,7 @@ export default function SpellTargetModal({
       onSendLogEntry({
         id: `spell_tgt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'chat',
-        name: 'DM · Combate',
+        name: isPlayerView ? (casterName || 'PJ') : 'DM · Combate',
         text: `${prefix} ${casterTag}${spellName}${scaledNote ? ` (${scaledNote})` : ''}: ${detailText}`,
         ts: Date.now(),
       });
@@ -356,9 +358,10 @@ export default function SpellTargetModal({
       aria-label={`Resolver ${spellName}`}
     >
       <div
-        className="w-full max-w-xl max-h-[86vh] rounded-2xl bg-[#181009] border-2 border-[#d4a84b]/75 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6]"
+        className="relative w-full max-w-xl max-h-[86vh] rounded-2xl vtt-panel-stone border-2 border-[#d4a84b]/75 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6]"
         onClick={e => e.stopPropagation()}
       >
+        <ModalCornerFiligree color="#c084fc" />
         {/* Header */}
         <div
           className={`px-4 py-2.5 border-b border-[#8b6914]/45 flex items-center justify-between gap-2 flex-shrink-0 ${
@@ -437,7 +440,7 @@ export default function SpellTargetModal({
             )}
 
             <div className="flex items-center gap-1.5 ml-auto">
-              {isAttack && Object.keys(attackResults).length > 0 && (
+              {!isPlayerView && isAttack && Object.keys(attackResults).length > 0 && (
                 <button
                   type="button"
                   disabled={rollingKind !== null}
@@ -449,7 +452,7 @@ export default function SpellTargetModal({
                   <span>Atq.</span>
                 </button>
               )}
-              {hasDiceRoll && Object.keys(slotAmounts).length > 0 && (
+              {!isPlayerView && hasDiceRoll && Object.keys(slotAmounts).length > 0 && (
                 <button
                   type="button"
                   disabled={rollingKind !== null || hitCount === 0}
@@ -461,7 +464,7 @@ export default function SpellTargetModal({
                   <span>{perHitDice}</span>
                 </button>
               )}
-              {hasDiceRoll && (
+              {!isPlayerView && hasDiceRoll && (
                 <>
                   <label className="text-[10px] uppercase font-bold text-[#a08060]">
                     {isHealing ? 'Curar' : 'Manual'}
@@ -527,26 +530,30 @@ export default function SpellTargetModal({
                       <span className="text-xs font-bold text-[#f2e0b6] truncate">
                         {c.name}
                       </span>
-                      <span className="text-[10px] font-mono text-[#a08060]">
-                        {c.currentHp ?? 0}/{c.maxHp ?? 0}
-                      </span>
-                      {isAttack && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#140d07] border border-[#8b6914]/35 text-[#c9a96e]">
-                          CA {c.ac ?? 10}
-                        </span>
-                      )}
-                      {riv && (
-                        <span
-                          className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border ${
-                            riv === 'immune'
-                              ? 'bg-[#8b6914]/30 text-[#fde68a] border-[#fde68a]/50'
-                              : riv === 'resist'
-                                ? 'bg-[#0c4a6e]/50 text-[#bae6fd] border-[#38bdf8]/50'
-                                : 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#f87171]/60'
-                          }`}
-                        >
-                          {riv === 'immune' ? '∅ Inm.' : riv === 'resist' ? '½ Res.' : '×2 Vuln.'}
-                        </span>
+                      {(!isPlayerView || c.type === 'player') && (
+                        <>
+                          <span className="text-[10px] font-mono text-[#a08060]">
+                            {c.currentHp ?? 0}/{c.maxHp ?? 0}
+                          </span>
+                          {isAttack && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#140d07] border border-[#8b6914]/35 text-[#c9a96e]">
+                              CA {c.ac ?? 10}
+                            </span>
+                          )}
+                          {riv && (
+                            <span
+                              className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border ${
+                                riv === 'immune'
+                                  ? 'bg-[#8b6914]/30 text-[#fde68a] border-[#fde68a]/50'
+                                  : riv === 'resist'
+                                    ? 'bg-[#0c4a6e]/50 text-[#bae6fd] border-[#38bdf8]/50'
+                                    : 'bg-[#7f1d1d]/55 text-[#fecaca] border-[#f87171]/60'
+                              }`}
+                            >
+                              {riv === 'immune' ? '∅ Inm.' : riv === 'resist' ? '½ Res.' : '×2 Vuln.'}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -565,8 +572,9 @@ export default function SpellTargetModal({
                   {(isAttack || (autoHit && !isHealing && hasDiceRoll)) && (
                     <button
                       type="button"
-                      onClick={() => toggleSlotOutcome(slot.slotKey)}
-                      title={autoHit ? 'Clic si el objetivo usó Escudo (bloquea Proyectil mágico)' : 'Clic para cambiar Impacto / Crítico / Fallo'}
+                      disabled={isPlayerView && !autoHit}
+                      onClick={() => (!isPlayerView || autoHit) && toggleSlotOutcome(slot.slotKey)}
+                      title={autoHit ? 'Clic si el objetivo usó Escudo (bloquea Proyectil mágico)' : (isPlayerView ? 'Resultado de la tirada' : 'Clic para cambiar Impacto / Crítico / Fallo')}
                       className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border transition-colors ${
                         out === 'crit'
                           ? 'bg-[#78350f]/85 border-[#facc15]/75 text-[#fef08a]'

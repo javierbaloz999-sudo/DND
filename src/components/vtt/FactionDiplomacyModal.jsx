@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   PARTY_NODE_ID,
   ENEMIES_NODE_ID,
@@ -74,12 +75,13 @@ export default function FactionDiplomacyModal({
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose?.();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
 
   // Count creatures per diplomacy node (respecting onlyOnMap filter)
@@ -239,9 +241,12 @@ export default function FactionDiplomacyModal({
     [nodes, selectedNodeId]
   );
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Diagrama de Alianzas y Facciones"
       onPointerDown={e => e.stopPropagation()}
     >
       <div className="w-full max-w-4xl max-h-[92vh] rounded-2xl bg-[#140c06] border-2 border-[#d4a84b]/60 shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-[#f2e0b6]">
@@ -693,6 +698,7 @@ export default function FactionDiplomacyModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

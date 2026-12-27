@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import TokenAvatar from './TokenAvatar.jsx';
 import { rollDice } from '../utils/dice.js';
+import { ModalCornerFiligree } from './vtt/VttOrnaments.jsx';
 
 function getAbilityMod(creature, key) {
   const raw = parseInt(creature?.stats?.[key], 10);
@@ -66,7 +67,7 @@ export default function ShoveModal({
         const defD20 = typeof arr[1] === 'number' ? arr[1] : (Math.floor(Math.random() * 20) + 1);
         const atkTotal = atkD20 + atkBonus;
         const defTotal = defD20 + defInfo.bonus;
-        const success = atkTotal >= defTotal;
+        const success = atkTotal > defTotal;
 
         setContest({ atkD20, atkTotal, defD20, defTotal, defSkillLabel: defInfo.label, success });
         setRolling(false);
@@ -95,7 +96,7 @@ export default function ShoveModal({
         }
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 
@@ -107,9 +108,16 @@ export default function ShoveModal({
       aria-label="Empujar objetivo"
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-[#181009] border-2 border-[#d4a84b]/75 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6]"
+        className={`relative w-full max-w-md rounded-2xl vtt-panel-stone border-2 shadow-2xl flex flex-col overflow-hidden text-[#f2e0b6] transition-colors ${
+          contest?.success === true
+            ? 'border-[#4ade80]/80 vtt-modal-hit-flash'
+            : contest?.success === false
+              ? 'border-[#f87171]/75 vtt-modal-miss-shake'
+              : 'border-[#d4a84b]/75'
+        }`}
         onClick={e => e.stopPropagation()}
       >
+        <ModalCornerFiligree color="#fb923c" />
         <div className="px-4 py-2.5 bg-gradient-to-r from-[#2c1a0e] via-[#1f130a] to-[#28190d] border-b border-[#8b6914]/45 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <i className="ph-bold ph-hand-palm text-lg text-[#fb923c]"></i>
@@ -150,44 +158,74 @@ export default function ShoveModal({
             </div>
           )}
 
-          {/* Contested Matchup */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-xl bg-[#22150b] border border-[#d4a84b]/45 p-2.5 flex items-center gap-2">
+          {/* Contested Face-to-Face Matchup */}
+          <div className="rounded-xl border border-[#d4a84b]/50 bg-gradient-to-r from-[#2c150c] via-[#191009] to-[#131d2b] p-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+            {/* Attacker */}
+            <div className="flex items-center gap-2 min-w-0">
               {attacker.token ? (
-                <TokenAvatar token={attacker.token} tokenFrame={attacker.tokenFrame} tokenMode={attacker.tokenMode} creatureType={attacker.type} name={attacker.name} size="sm" />
+                <TokenAvatar token={attacker.token} tokenFrame={attacker.tokenFrame} tokenMode={attacker.tokenMode} creatureType={attacker.type} name={attacker.name} size="md" />
               ) : (
-                <div className="w-7 h-7 rounded-full bg-[#2c1a0e] flex items-center justify-center text-[10px] font-bold text-[#f5d07a]">
+                <div className="w-9 h-9 rounded-full bg-[#3a1d10] border border-[#d4a84b]/60 flex items-center justify-center font-cinzel text-xs font-bold text-[#fde68a] flex-shrink-0">
                   {(attacker.name || '?').slice(0, 2).toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
-                <div className="text-xs font-bold text-[#f2e0b6] truncate">{attacker.name}</div>
-                <div className="text-[10px] font-mono text-[#c9a96e]">Atletismo {fmtSign(atkBonus)}</div>
+                <div className="font-cinzel text-xs font-bold text-[#fde68a] truncate">{attacker.name}</div>
+                <div className="text-[10px] font-mono tabular-nums text-[#d8c39e]">Atletismo {fmtSign(atkBonus)}</div>
                 {contest && (
-                  <div className="text-xs font-mono font-black text-white mt-0.5">
-                    {contest.atkD20}{fmtSign(atkBonus)} = <span className="text-[#f5d07a]">{contest.atkTotal}</span>
+                  <div className="text-xs font-mono tabular-nums font-black text-white mt-0.5">
+                    {contest.atkD20}{fmtSign(atkBonus)} = <span className="text-[#fde68a]">{contest.atkTotal}</span>
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#22150b] border border-[#8b6914]/45 p-2.5 flex items-center gap-2">
-              {target.token ? (
-                <TokenAvatar token={target.token} tokenFrame={target.tokenFrame} tokenMode={target.tokenMode} creatureType={target.type} name={target.name} size="sm" />
-              ) : (
-                <div className="w-7 h-7 rounded-full bg-[#2c1a0e] flex items-center justify-center text-[10px] font-bold text-[#f5d07a]">
-                  {(target.name || '?').slice(0, 2).toUpperCase()}
-                </div>
+            {/* Center Emblem */}
+            <div className="flex flex-col items-center justify-center flex-shrink-0">
+              <div
+                className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all shadow-md ${
+                  contest?.success === true
+                    ? 'bg-[#14532d]/95 border-[#4ade80] text-[#bbf7d0] shadow-[0_0_12px_rgba(74,222,128,0.4)]'
+                    : contest?.success === false
+                      ? 'bg-[#7f1d1d]/90 border-[#f87171] text-[#fecaca]'
+                      : 'bg-[#2b170b] border-[#fb923c]/75 text-[#fb923c]'
+                }`}
+              >
+                <i
+                  className={`ph-bold text-base ${
+                    contest?.success === true
+                      ? 'ph-check'
+                      : contest?.success === false
+                        ? 'ph-shield'
+                        : 'ph-hand-palm'
+                  }`}
+                ></i>
+              </div>
+              {!contest && (
+                <span className="font-cinzel text-[8px] font-black tracking-[0.2em] text-[#b89f7d] mt-0.5">
+                  VS
+                </span>
               )}
+            </div>
+
+            {/* Target */}
+            <div className="flex items-center justify-end gap-2 min-w-0 text-right">
               <div className="min-w-0">
-                <div className="text-xs font-bold text-[#f2e0b6] truncate">{target.name}</div>
-                <div className="text-[10px] font-mono text-[#c9a96e]">{defInfo.label} {fmtSign(defInfo.bonus)}</div>
+                <div className="font-cinzel text-xs font-bold text-[#f2e0b6] truncate">{target.name}</div>
+                <div className="text-[10px] font-mono tabular-nums text-[#c9a96e]">{defInfo.label} {fmtSign(defInfo.bonus)}</div>
                 {contest && (
-                  <div className="text-xs font-mono font-black text-white mt-0.5">
+                  <div className="text-xs font-mono tabular-nums font-black text-white mt-0.5">
                     {contest.defD20}{fmtSign(defInfo.bonus)} = <span className="text-[#bae6fd]">{contest.defTotal}</span>
                   </div>
                 )}
               </div>
+              {target.token ? (
+                <TokenAvatar token={target.token} tokenFrame={target.tokenFrame} tokenMode={target.tokenMode} creatureType={target.type} name={target.name} size="md" />
+              ) : (
+                <div className="w-9 h-9 rounded-full bg-[#1b2838] border border-[#8b6914]/60 flex items-center justify-center font-cinzel text-xs font-bold text-[#f2d08b] flex-shrink-0">
+                  {(target.name || '?').slice(0, 2).toUpperCase()}
+                </div>
+              )}
             </div>
           </div>
 

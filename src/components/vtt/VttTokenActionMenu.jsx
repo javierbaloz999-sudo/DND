@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import Bg3HotbarIcon from './Bg3HotbarIcon.jsx';
+import Bg3HotbarIcon, { resolveSpellIconSpec } from './Bg3HotbarIcon.jsx';
 import { SCHOOL_COLORS, WARLOCK_SLOTS } from '../../constants/index.js';
 import { getAllSpellsMap } from '../../utils/customSpells.js';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../utils/spellMath.js';
 import { rollDice } from '../../utils/dice.js';
 import { computeWeaponRolls } from '../../utils/weaponMath.js';
+import { hasConfiguredSpellSlots } from '../../utils/vttWeaponAttack.js';
 
 const TACTICAL_ACTIONS = [
   { id: 'dash', label: 'Correr (Dash)', icon: 'ph-person-simple-run', note: 'Duplica su velocidad este turno' },
@@ -21,29 +22,34 @@ const TACTICAL_ACTIONS = [
 const LEVEL_SHORT = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
 
 function resolveBestSpellSlot(creature, spellLevel) {
-  if (spellLevel <= 0 || !creature?.classResources) return null;
-  for (let lv = spellLevel; lv <= 9; lv++) {
-    const k = `slot${lv}`;
-    const r = creature.classResources[k];
-    if (r && r.max > 0 && r.current > 0) {
-      return { key: k, slotLevel: lv, current: r.current, max: r.max };
+  if (spellLevel <= 0 || !creature) return null;
+  if (creature.classResources && typeof creature.classResources === 'object') {
+    for (let lv = spellLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0 && r.current > 0) {
+        return { key: k, slotLevel: lv, current: r.current, max: r.max };
+      }
+    }
+    const pact = creature.classResources.pactSlots;
+    if (pact && pact.max > 0 && pact.current > 0) {
+      const charLv = Number(creature.characterLevel) || 1;
+      const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+      if (pactLv >= spellLevel) {
+        return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max };
+      }
+    }
+    // Check if creature has slots of that level at all (even at 0)
+    for (let lv = spellLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0) {
+        return { key: k, slotLevel: lv, current: 0, max: r.max };
+      }
     }
   }
-  const pact = creature.classResources.pactSlots;
-  if (pact && pact.max > 0 && pact.current > 0) {
-    const charLv = Number(creature.characterLevel) || 1;
-    const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
-    if (pactLv >= spellLevel) {
-      return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max };
-    }
-  }
-  // Check if creature has slots of that level at all (even at 0)
-  for (let lv = spellLevel; lv <= 9; lv++) {
-    const k = `slot${lv}`;
-    const r = creature.classResources[k];
-    if (r && r.max > 0) {
-      return { key: k, slotLevel: lv, current: 0, max: r.max };
-    }
+  if (creature.type !== 'player' && !hasConfiguredSpellSlots(creature)) {
+    return { key: '__npc_free__', slotLevel: spellLevel, current: 1, max: 1, freeNpc: true };
   }
   return null;
 }
@@ -150,34 +156,39 @@ export default function VttTokenActionMenu({
         else onClose?.();
       } else if (k === 'f') {
         e.preventDefault();
+        e.stopPropagation();
         setActiveSub(prev => (prev === 'attack' ? null : 'attack'));
       } else if (k === 'e' && hasSpells) {
         e.preventDefault();
+        e.stopPropagation();
         setActiveSub(prev => (prev === 'magic' ? null : 'magic'));
       } else if (k === 'w') {
         e.preventDefault();
+        e.stopPropagation();
         setActiveSub(prev => (prev === 'actions' ? null : 'actions'));
       } else if (k === 'q') {
         e.preventDefault();
+        e.stopPropagation();
         window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', {
           detail: { creatureId: creature?.id, tab: 'bag', isPlayerView: Boolean(isPlayerView) },
         }));
         onClose?.();
       } else if (k === 'c') {
         e.preventDefault();
+        e.stopPropagation();
         onOpenFullSheet?.('combate');
         onClose?.();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeSub, hasSpells, creature?.id, onOpenFullSheet, onClose]);
+  }, [activeSub, hasSpells, creature?.id, isPlayerView, onOpenFullSheet, onClose]);
 
   if (!creature) return null;
 
   const handleCastSpell = (entry) => {
     const { name, data, level, slot } = entry;
-    const canSpend = level === 0 || !slot || slot.current > 0;
+    const canSpend = level === 0 || (Boolean(slot) && slot.current > 0);
     if (!canSpend) return;
 
     const castLevel = slot ? slot.slotLevel : level;
@@ -185,7 +196,7 @@ export default function VttTokenActionMenu({
     const action = targeting.action;
 
     const commitCast = () => {
-      if (slot && slot.current > 0 && onUpdateClassResource) {
+      if (slot && !slot.freeNpc && slot.current > 0 && onUpdateClassResource) {
         onUpdateClassResource(creature.id, slot.key, slot.current - 1);
       }
       if (data.concentration && creature.id) {
@@ -590,7 +601,7 @@ function SubmenuPanel({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                      <Bg3HotbarIcon kind="weapon" subkind={w.name} />
+                      <Bg3HotbarIcon kind="weapon" subkind={w.name} label={w.name} size="sm" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-[#f2e0b6] truncate">{w.name}</div>
@@ -632,25 +643,33 @@ function SubmenuPanel({
           <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
             {spellEntries.map(entry => {
               const sc = SCHOOL_COLORS[entry.data?.school] || { color: '#c084fc', icon: 'ph-sparkle' };
-              const noSlots = entry.level > 0 && entry.slot && entry.slot.current <= 0;
+              const spellSpec = resolveSpellIconSpec(entry.name, entry.data?.damageType || '', entry.data?.school || '', entry.data?.description || '');
+              const noSlots = entry.level > 0 && (!entry.slot || entry.slot.current <= 0);
               return (
                 <button
                   key={entry.name}
                   type="button"
                   disabled={noSlots}
                   onClick={() => onCastSpell(entry)}
+                  style={!noSlots ? { borderColor: spellSpec.accent.border } : undefined}
                   className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
                     noSlots
                       ? 'bg-[#140d07]/60 border-[#8b6914]/20 opacity-45 cursor-not-allowed'
-                      : 'bg-[#1c120a] hover:bg-[#2c1938] border-[#8b6914]/35 hover:border-[#c084fc]/70'
+                      : 'bg-[#1c120a] hover:bg-[#2a1d12] hover:brightness-110'
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                    <div
+                      className="w-7 h-7 rounded-lg bg-[#140d07] border flex items-center justify-center flex-shrink-0 overflow-hidden"
+                      style={{ borderColor: spellSpec.accent.border }}
+                    >
                       <Bg3HotbarIcon
                         kind="spell"
                         damageType={entry.data?.damageType || ''}
                         spellName={entry.name}
+                        school={entry.data?.school || ''}
+                        description={entry.data?.description || ''}
+                        size="sm"
                       />
                     </div>
                     <span className="text-xs font-bold text-[#f2e0b6] truncate">{entry.name}</span>
@@ -662,7 +681,7 @@ function SubmenuPanel({
                     <span className="text-[9.5px] font-mono text-[#c9a96e]">
                       {LEVEL_SHORT[entry.level] || `Nv.${entry.level}`}
                     </span>
-                    {entry.slot && (
+                    {entry.slot && !entry.slot.freeNpc && (
                       <span
                         className={`text-[9px] font-mono font-bold px-1 rounded ${
                           entry.slot.current > 0 ? 'bg-[#14532d]/70 text-[#bbf7d0]' : 'bg-[#7f1d1d]/70 text-[#fecaca]'
@@ -700,7 +719,7 @@ function SubmenuPanel({
                 className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[#2a170a] hover:bg-[#3d210e] border border-[#fb923c]/45 hover:border-[#fbbf24] flex items-center gap-2 transition-colors"
               >
                 <div className="w-7 h-7 rounded-lg bg-[#120b06] border border-[#fb923c]/50 flex items-center justify-center flex-shrink-0">
-                  <Bg3HotbarIcon kind="tactical" subkind="shove" />
+                  <Bg3HotbarIcon kind="tactical" subkind="shove" size="sm" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[#ffedd5]">Empujar (Shove)</div>
@@ -718,7 +737,7 @@ function SubmenuPanel({
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-[#08170f] border border-[#4ade80]/50 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                        <Bg3HotbarIcon kind="potion" item={pot} />
+                        <Bg3HotbarIcon kind="potion" item={pot} size="sm" />
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-[#dcfce7] truncate">Lanzar {pot.name}</div>

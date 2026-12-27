@@ -7,6 +7,7 @@ import {
   CLASS_SKILL_POOL,
 } from '../constants/index.js';
 import { getTypeIcon } from '../utils/index.jsx';
+import { DamageTypeIcon } from './RpgStatusIcons.jsx';
 import { getClassIconUrl } from '../icons/index.js';
 import {
   saveCreatureToCompendium,
@@ -1137,7 +1138,7 @@ export default function CreatureInspector({
                       title={`${prefix}: ${val} (clic para quitar)`}
                     >
                       <span className="opacity-75 text-[9px]">{prefix}</span>
-                      <i className={`ph-bold ${dmg.icon} text-[10px]`}></i>
+                      <DamageTypeIcon type={val} size={11} />
                       {val}
                     </button>
                   );

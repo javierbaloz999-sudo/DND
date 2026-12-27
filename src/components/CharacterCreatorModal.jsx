@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   CHARACTER_CLASSES,
   SUBCLASSES,
@@ -326,6 +326,7 @@ export default function CharacterCreatorModal({
 
   // Step 4: Ability Scores
   const [statMethod, setStatMethod] = useState('pointbuy'); // 'roll' | 'pointbuy' | 'standard' | 'manual'
+  const userEditedStatsRef = useRef(false);
   const [pointBuyStats, setPointBuyStats] = useState({ str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 });
   const [manualStats, setManualStats] = useState({ str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 });
   // Standard array assignment: statKey -> index in STANDARD_ARRAY (or null)
@@ -669,6 +670,18 @@ export default function CharacterCreatorModal({
     const pool = CLASS_SKILL_POOL[newCls] || [];
     const allowedCount = CLASS_SKILL_COUNT[newCls] || 2;
     setClassSkills(prev => prev.filter(s => pool.includes(s)).slice(0, allowedCount));
+    if (!userEditedStatsRef.current) {
+      const prio = CLASS_STAT_PRIORITY[newCls] || STAT_KEYS;
+      const pbVals = [15, 14, 13, 12, 10, 8];
+      const nextPb = {};
+      const nextStd = {};
+      prio.forEach((k, i) => {
+        nextPb[k] = pbVals[i];
+        nextStd[k] = i;
+      });
+      setPointBuyStats(nextPb);
+      setStandardAssign(nextStd);
+    }
   };
 
   // Fixed skills from race + background
@@ -754,6 +767,7 @@ export default function CharacterCreatorModal({
   const pointBuyRemaining = POINT_BUY_BUDGET - pointBuySpent;
 
   const adjustPointBuy = (statKey, delta) => {
+    userEditedStatsRef.current = true;
     setPointBuyStats(prev => {
       const cur = prev[statKey] ?? 8;
       const next = cur + delta;
@@ -808,6 +822,7 @@ export default function CharacterCreatorModal({
   };
 
   const assignPoolSlot = (statKey, slotIdx, isStandard) => {
+    userEditedStatsRef.current = true;
     const setter = isStandard ? setStandardAssign : setRolledAssign;
     setter(prev => {
       const next = { ...prev };
@@ -2612,10 +2627,13 @@ export default function CharacterCreatorModal({
                           min={3}
                           max={20}
                           value={manualStats[k]}
-                          onChange={e => setManualStats(prev => ({
-                            ...prev,
-                            [k]: Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1)),
-                          }))}
+                          onChange={e => {
+                            userEditedStatsRef.current = true;
+                            setManualStats(prev => ({
+                              ...prev,
+                              [k]: Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1)),
+                            }));
+                          }}
                           className="w-16 px-2 py-1 rounded-lg bg-white border border-[#8b6914]/40 text-xs font-black text-center text-[#2c1a0e]"
                         />
                       )}

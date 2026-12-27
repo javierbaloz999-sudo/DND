@@ -3,6 +3,150 @@ import { DAMAGE_TYPES, WARLOCK_SLOTS } from '../constants/index.js';
 const RANGED_NAME_RE = /arco|ballesta|honda|cerbatana|pistola|mosquete|fusil|dardo|jabalina|bow|crossbow|sling|dart|gun|rifle/i;
 const REACH_NAME_RE = /alcance|reach|alabarda|guja|pica|lanza de caballer|l[aá]tigo|glaive|halberd|pike|lance|whip/i;
 
+function normAttackText(val) {
+  return String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Determines how many attacks a creature gets when taking the Attack action:
+ *  - Explicit per-weapon override (`weapon.hits >= 1`) wins when set.
+ *  - PCs (`type === 'player'`): automatic from class/level/subclass (Fighter 5/11/20, martial classes 5, martial subclasses 5-6) or Extra Attack feature.
+ *  - Monsters / NPCs: parsed from Spanish/English "Multiataque" / "Multiattack" text.
+ */
+export function getMaxAttacksPerAction(creature, weapon = null) {
+  const explicitWpn = parseInt(weapon?.hits, 10);
+  if (Number.isFinite(explicitWpn) && explicitWpn >= 1 && explicitWpn <= 6) {
+    return explicitWpn;
+  }
+
+  let best = 1;
+
+  // 1. Check weapon name / description / notes for explicit Multiattack tags like "(Multiataque ×2)" or "2 ataques"
+  if (weapon) {
+    const wTxt = normAttackText(`${weapon.name || ''} ${weapon.description || ''} ${weapon.notes || ''}`);
+    if (wTxt) {
+      const multMatch = wTxt.match(/multiataque\s*[x×*]?\s*([2-6])/)
+        || wTxt.match(/\(\s*[x×*]\s*([2-6])\s*\)/)
+        || wTxt.match(/\b([2-6])\s*(?:ataques|golpes|attacks)\b/);
+      if (multMatch) {
+        best = Math.max(best, parseInt(multMatch[1], 10) || 2);
+      } else if (/multiataque|multiattack/.test(wTxt)) {
+        best = Math.max(best, 2);
+      }
+    }
+  }
+
+  if (!creature) return best;
+
+  // 2. Class / level / subclass Extra Attack (applies to PCs AND classed NPCs like "Paladín / Guerrero Nv. 11")
+  const hasClassInfo = Boolean(
+    creature.type === 'player'
+    || creature.characterClass
+    || (Array.isArray(creature.characterClasses) && creature.characterClasses.length > 0)
+  );
+  if (hasClassInfo) {
+    const classes = Array.isArray(creature.characterClasses) && creature.characterClasses.length > 0
+      ? creature.characterClasses
+      : [{
+          class: creature.characterClass || '',
+          subclass: creature.characterSubclass || '',
+          level: Number(creature.characterLevel) || 1,
+        }];
+
+    for (const entry of classes) {
+      const cls = normAttackText(entry?.class || entry?.name || '');
+      const sub = normAttackText(entry?.subclass || '');
+      const lv = Number(entry?.level) || Number(creature.characterLevel) || 1;
+      if (/guerrero|fighter/.test(cls)) {
+        if (lv >= 20) best = Math.max(best, 4);
+        else if (lv >= 11) best = Math.max(best, 3);
+        else if (lv >= 5) best = Math.max(best, 2);
+      }
+      if (/barbaro|barbarian|paladin|explorador|ranger|monje|monk/.test(cls)) {
+        if (lv >= 5) best = Math.max(best, 2);
+      }
+      if (/bardo|bard/.test(cls) && /valor|espada|sword/.test(sub) && lv >= 6) {
+        best = Math.max(best, 2);
+      }
+      if (/mago|wizard/.test(cls) && /hoja|cantor|bladesing/.test(sub) && lv >= 6) {
+        best = Math.max(best, 2);
+      }
+      if (/artificiero|artificer/.test(cls) && /armero|armorer|herrero de batalla|battle smith/.test(sub) && lv >= 5) {
+        best = Math.max(best, 2);
+      }
+    }
+
+    const featList = Array.isArray(creature.classFeatures)
+      ? creature.classFeatures.map(f => (typeof f === 'string' ? f : f?.name || '')).join(' ')
+      : '';
+    if (/extra attack|ataque extra/.test(normAttackText(`${featList} ${creature.notes || ''}`))) {
+      best = Math.max(best, 2);
+    }
+  }
+
+  // 3. Monsters / NPCs: also infer from Multiattack / Multiataque text in action descriptions
+  if (creature.type !== 'player') {
+    const actionTxt = normAttackText([
+      creature.actionDescription,
+      creature.notes,
+      creature.description,
+      Array.isArray(creature.actions) ? creature.actions.map(a => `${a?.name || ''} ${a?.desc || a?.description || ''}`).join(' ') : '',
+    ].filter(Boolean).join(' '));
+
+    if (/multiataque|multiattack/.test(actionTxt)) {
+      const snippetMatch = actionTxt.match(/(?:multiataque|multiattack)[^.;\n]{0,180}/);
+      const snippet = snippetMatch ? snippetMatch[0] : actionTxt;
+      if (/\b(cuatro|four|4)\b[^.;]{0,28}(ataque|attack|golpe|mordisc|garra|dispar|golpetaz)/.test(snippet)) best = Math.max(best, 4);
+      else if (/\b(tres|three|3)\b[^.;]{0,28}(ataque|attack|golpe|mordisc|garra|dispar|golpetaz)/.test(snippet)) best = Math.max(best, 3);
+      else if (/\b(dos|two|2)\b[^.;]{0,28}(ataque|attack|golpe|mordisc|garra|dispar|golpetaz)/.test(snippet)) best = Math.max(best, 2);
+      else best = Math.max(best, 2);
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Updates a creature's turnEconomy object after making one weapon attack.
+ * Keeps `attacksRemaining` > 0 when Extra Attack / Multiattack still has strikes left.
+ */
+export function spendAttackActionEconomy(curEco, maxAttacks = 1, isReaction = false) {
+  const safeMax = Math.max(1, Math.min(6, Number(maxAttacks) || 1));
+  const cur = curEco || {
+    action: true,
+    bonus: true,
+    reaction: true,
+    moveUsedFt: 0,
+    dashed: false,
+    disengaged: false,
+    shieldAcBonus: 0,
+    attacksRemaining: 0,
+    attacksMax: safeMax,
+  };
+  if (isReaction) {
+    return { ...cur, reaction: false };
+  }
+  const rem = Number(cur.attacksRemaining) || 0;
+  if (rem > 0) {
+    return {
+      ...cur,
+      action: false,
+      attacksRemaining: rem - 1,
+      attacksMax: Math.max(Number(cur.attacksMax) || 1, safeMax),
+    };
+  }
+  return {
+    ...cur,
+    action: false,
+    attacksRemaining: Math.max(0, safeMax - 1),
+    attacksMax: safeMax,
+  };
+}
+
 /**
  * Parses a weapon's reach / range in feet.
  * Returns { normalFt, longFt, isRanged, label }.
@@ -272,22 +416,38 @@ export function isAbsorbableElement(damageType) {
   return ABSORB_ELEMENT_TYPES.has(norm);
 }
 
+export function hasConfiguredSpellSlots(creature) {
+  const res = creature?.classResources;
+  if (!res || typeof res !== 'object') return false;
+  for (let lv = 1; lv <= 9; lv++) {
+    if (Number(res[`slot${lv}`]?.max) > 0) return true;
+  }
+  if (Number(res.pactSlots?.max) > 0) return true;
+  return false;
+}
+
 export function findLowestSpellSlot(creature, minLevel = 1) {
-  if (!creature?.classResources) return null;
-  for (let lv = minLevel; lv <= 9; lv++) {
-    const k = `slot${lv}`;
-    const r = creature.classResources[k];
-    if (r && r.max > 0 && r.current > 0) {
-      return { key: k, slotLevel: lv, current: r.current, max: r.max, label: `Nv.${lv}` };
+  if (!creature) return null;
+  if (creature.classResources && typeof creature.classResources === 'object') {
+    for (let lv = minLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0 && r.current > 0) {
+        return { key: k, slotLevel: lv, current: r.current, max: r.max, label: `Nv.${lv}` };
+      }
+    }
+    const pact = creature.classResources.pactSlots;
+    if (pact && pact.max > 0 && pact.current > 0) {
+      const charLv = Number(creature.characterLevel) || 1;
+      const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+      if (pactLv >= minLevel) {
+        return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max, label: `Pacto Nv.${pactLv}` };
+      }
     }
   }
-  const pact = creature.classResources.pactSlots;
-  if (pact && pact.max > 0 && pact.current > 0) {
-    const charLv = Number(creature.characterLevel) || 1;
-    const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
-    if (pactLv >= minLevel) {
-      return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max, label: `Pacto Nv.${pactLv}` };
-    }
+  // NPC spellcasters without configured classResources slot pools can still cast using their action/reaction
+  if (creature.type !== 'player' && !hasConfiguredSpellSlots(creature)) {
+    return { key: '__npc_free__', slotLevel: minLevel, current: 1, max: 1, label: `Nv.${minLevel}`, freeNpc: true };
   }
   return null;
 }
@@ -388,7 +548,7 @@ export function computeAttackAdvantageFromConditions(
   if (aConds.some(k => k.includes('derribado') || k.includes('prone'))) {
     disadvReasons.push('Derribado');
   }
-  if (aConds.some(k => k.includes('inmovilizado') || k.includes('apresado') || k.includes('restrained'))) {
+  if (aConds.some(k => k.includes('inmovilizado') || k.includes('restrained'))) {
     disadvReasons.push('Inmovilizado');
   }
   if (aConds.some(k => k.includes('invisible'))) {

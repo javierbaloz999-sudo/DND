@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
 import { rollDice } from '../utils/dice.js';
-import { CONDITION_ICONS, DAMAGE_TYPE_STYLES, CONDITIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+import { DAMAGE_TYPE_STYLES, CONDITIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+import { ConditionIcon, DamageTypeIcon } from './RpgStatusIcons.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
 
@@ -49,13 +50,32 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
     if (!canEdit) return;
     const amount = parseInt(hpInput) || 0;
     if (!amount) return;
-    const newHp = isDamage
-      ? Math.max(0, (creature.currentHp || 0) - amount)
-      : Math.min(creature.maxHp || 0, (creature.currentHp || 0) + amount);
+    const prevHp = Number(creature.currentHp) || 0;
+    const curTemp = Number(creature.tempHp) || 0;
+    let nextTemp = curTemp;
+    let newHp = prevHp;
+    if (isDamage) {
+      const absorbed = Math.min(curTemp, amount);
+      nextTemp = curTemp - absorbed;
+      const remDmg = amount - absorbed;
+      newHp = Math.max(0, prevHp - remDmg);
+    } else {
+      newHp = Math.min(creature.maxHp || 0, prevHp + amount);
+    }
+    const curConds = Array.isArray(creature.conditions) ? creature.conditions : [];
+    const patch = { currentHp: newHp, tempHp: nextTemp };
+    if (newHp <= 0) {
+      const nextConds = curConds.filter(c => c !== 'Concentración');
+      if (!nextConds.includes('Inconsciente')) nextConds.push('Inconsciente');
+      patch.conditions = nextConds;
+    } else if (prevHp <= 0 && newHp > 0) {
+      patch.conditions = curConds.filter(c => c !== 'Inconsciente');
+      patch.deathSaves = { successes: 0, failures: 0 };
+    }
     setFlashCls(isDamage ? 'flash-damage' : 'flash-heal');
     setTimeout(() => setFlashCls(''), 700);
     setHpInput('');
-    upd({ currentHp: newHp, tempHp: creature.tempHp || 0 });
+    upd(patch);
   };
 
   const toggleCondition = (cond) => {
@@ -175,7 +195,7 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                 className={`inline-flex items-center gap-1 text-xs bg-[#4a1c6b]/10 text-[#4a1c6b] border border-[#4a1c6b]/30 rounded px-2 py-0.5 transition-opacity ${canEdit ? 'hover:opacity-60' : 'cursor-default'}`}
                 title={canEdit ? (isConcSpell ? `Concentrado en ${creature.concentrationSpell} — clic para quitar` : 'Clic para quitar') : undefined}
               >
-                <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
+                <ConditionIcon condition={cond} size={12} />
                 {isConcSpell ? `Concentración: ${creature.concentrationSpell}` : cond}
               </button>
             );
@@ -343,7 +363,7 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                     return (
                       <span key={val} style={{ color: dmg.color, borderColor: `${dmg.color}50`, backgroundColor: `${dmg.color}18` }}
                         className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded border">
-                        <i className={`ph-bold ${dmg.icon} text-[9px]`}></i>
+                        <DamageTypeIcon type={val} size={10} />
                         {val}
                       </span>
                     );

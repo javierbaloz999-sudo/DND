@@ -230,6 +230,12 @@ export default function VttEffectsOverlay({
                   className="vtt-vfx-slash"
                 />
               )}
+              <polygon
+                points="0,-16 4,-4 16,0 4,4 0,16 -4,4 -16,0 -4,-4"
+                fill={glowCol}
+                opacity="0.92"
+                className="vtt-vfx-spark"
+              />
             </g>
           );
         }
@@ -285,13 +291,28 @@ export default function VttEffectsOverlay({
           const cx = ef.pos.x * refW;
           const cy = ef.pos.y * refH;
           const r = ef.radius || 36;
+          const gradId = `vfx_burst_${ef.id}`;
           return (
             <g key={ef.id} transform={`translate(${cx}, ${cy})`}>
+              <defs>
+                <radialGradient id={gradId} cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor={ef.pal.glow} stopOpacity="0.88" />
+                  <stop offset="52%" stopColor={ef.pal.main} stopOpacity="0.52" />
+                  <stop offset="100%" stopColor={ef.pal.main} stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <circle
+                cx="0"
+                cy="0"
+                r={r * 1.15}
+                fill={`url(#${gradId})`}
+                className="vtt-vfx-shockwave"
+              />
               <circle
                 cx="0"
                 cy="0"
                 r={r}
-                fill={ef.pal.fill}
+                fill="none"
                 stroke={ef.pal.main}
                 strokeWidth="3.5"
                 className="vtt-vfx-shockwave"
@@ -299,13 +320,28 @@ export default function VttEffectsOverlay({
               <circle
                 cx="0"
                 cy="0"
-                r={r * 0.62}
+                r={r * 0.68}
                 fill="none"
                 stroke={ef.pal.glow}
                 strokeWidth="2"
                 strokeDasharray="6 5"
-                className="vtt-vfx-shockwave"
+                className="vtt-aoe-spin"
               />
+              <g className="vtt-vfx-spark">
+                {[0, 45, 90, 135, 180, 225, 270, 315].map(deg => (
+                  <line
+                    key={deg}
+                    x1="0"
+                    y1={-r * 0.35}
+                    x2="0"
+                    y2={-r * 1.05}
+                    stroke={ef.pal.glow}
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    transform={`rotate(${deg})`}
+                  />
+                ))}
+              </g>
             </g>
           );
         }
@@ -330,6 +366,16 @@ export default function VttEffectsOverlay({
                 stroke="#4ade80"
                 strokeWidth="2.5"
                 className="vtt-vfx-shockwave"
+              />
+              <circle
+                cx="0"
+                cy="0"
+                r="19"
+                fill="none"
+                stroke="#fde68a"
+                strokeWidth="1.5"
+                strokeDasharray="5 4"
+                className="vtt-aoe-spin"
               />
               {motes.map((m, idx) => (
                 <circle

@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom';
 import {
   TYPE_STYLES,
   CONDITIONS,
-  CONDITION_ICONS,
   CONDITION_DESCRIPTIONS,
   DAMAGE_TYPE_STYLES,
 } from '../constants/index.js';
+import { ConditionIcon, DamageTypeIcon } from './RpgStatusIcons.jsx';
 import { getTypeIcon } from '../utils/index.jsx';
 import HealthOrb from './HealthOrb.jsx';
 import PlayerGoldBadge from './PlayerGoldBadge.jsx';
@@ -37,7 +37,7 @@ export function ConditionIconBadge({ cond, concSpell = '', onRemove }) {
           : 'w-[22px] h-[22px] flex items-center justify-center rounded bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] hover:text-[#7a1c1c] border border-[#4a1c6b]/40 hover:border-[#7a1c1c]/50 transition-colors'
         }
       >
-        <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs flex-shrink-0`}></i>
+        <ConditionIcon condition={cond} size={12} />
         {isConcWithSpell && (
           <span className="text-[10px] font-bold truncate leading-none">{concSpell}</span>
         )}
@@ -48,7 +48,7 @@ export function ConditionIconBadge({ cond, concSpell = '', onRemove }) {
           style={{ left: tooltipPos.x, top: tooltipPos.y - 8, transform: 'translateY(-100%)' }}
         >
           <div className="font-bold mb-0.5 flex items-center gap-1.5 text-[#f2d08b]">
-            <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-xs`}></i>
+            <ConditionIcon condition={cond} size={12} />
             {isConcWithSpell ? `Concentración: ${concSpell}` : cond}
           </div>
           {CONDITION_DESCRIPTIONS[cond] && (
@@ -89,7 +89,7 @@ export function RivIconBadge({ kind, damageType, onRemove }) {
         aria-label={`${meta.label} a ${damageType}`}
         className={`relative h-[22px] px-1 inline-flex items-center gap-0.5 rounded border hover:opacity-75 transition-opacity ${meta.borderCls}`}
       >
-        <i className={`ph-bold ${dmg.icon} text-xs riv-dmg-icon`} style={{ color: dmg.color }}></i>
+        <DamageTypeIcon type={damageType} size={12} color={dmg.color} className="riv-dmg-icon" />
         <span
           className={`text-[8px] font-black leading-none ${meta.textCls}`}
         >
@@ -102,7 +102,7 @@ export function RivIconBadge({ kind, damageType, onRemove }) {
           style={{ left: tooltipPos.x, top: tooltipPos.y - 8, transform: 'translateY(-100%)' }}
         >
           <div className="font-bold flex items-center gap-1.5">
-            <i className={`ph-bold ${dmg.icon} text-xs`} style={{ color: dmg.color }}></i>
+            <DamageTypeIcon type={damageType} size={12} color={dmg.color} />
             <span>{meta.label} a {damageType}</span>
           </div>
           <div className="text-[9px] text-[#c9a96e] mt-0.5">Clic para quitar</div>

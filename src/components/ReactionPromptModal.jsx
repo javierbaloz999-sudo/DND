@@ -4,25 +4,31 @@ import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { WARLOCK_SLOTS } from '../constants/index.js';
 import { getSpellcastingProfile } from '../utils/spellMath.js';
+import { hasConfiguredSpellSlots } from '../utils/vttWeaponAttack.js';
 import { rollDice } from '../utils/dice.js';
 
 export function getCounterspellSlots(creature) {
-  if (!creature?.classResources) return [];
+  if (!creature) return [];
   const choices = [];
-  for (let lv = 3; lv <= 9; lv++) {
-    const k = `slot${lv}`;
-    const r = creature.classResources[k];
-    if (r && r.max > 0 && r.current > 0) {
-      choices.push({ key: k, slotLevel: lv, current: r.current, max: r.max, label: `Nv.${lv}` });
+  if (creature.classResources && typeof creature.classResources === 'object') {
+    for (let lv = 3; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0 && r.current > 0) {
+        choices.push({ key: k, slotLevel: lv, current: r.current, max: r.max, label: `Nv.${lv}` });
+      }
+    }
+    const pact = creature.classResources.pactSlots;
+    if (pact && pact.max > 0 && pact.current > 0) {
+      const charLv = Number(creature.characterLevel) || 1;
+      const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+      if (pactLv >= 3) {
+        choices.push({ key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max, label: `Pacto Nv.${pactLv}` });
+      }
     }
   }
-  const pact = creature.classResources.pactSlots;
-  if (pact && pact.max > 0 && pact.current > 0) {
-    const charLv = Number(creature.characterLevel) || 1;
-    const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
-    if (pactLv >= 3) {
-      choices.push({ key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max, label: `Pacto Nv.${pactLv}` });
-    }
+  if (choices.length === 0 && creature.type !== 'player' && !hasConfiguredSpellSlots(creature)) {
+    choices.push({ key: '__npc_free__', slotLevel: 3, current: 1, max: 1, label: 'Nv.3', freeNpc: true });
   }
   return choices;
 }
@@ -78,7 +84,9 @@ export default function ReactionPromptModal({
     if (!slot) return;
 
     // Spend Counterspell slot + Reaction
-    onUpdateClassResource?.(cand.creature.id, slot.key, Math.max(0, slot.current - 1));
+    if (!slot.freeNpc) {
+      onUpdateClassResource?.(cand.creature.id, slot.key, Math.max(0, slot.current - 1));
+    }
     onSpendReaction?.(cand.creature.id);
 
     const incomingLv = Math.max(0, Number(prompt.spellLevel) || 0);
@@ -136,7 +144,7 @@ export default function ReactionPromptModal({
         });
       },
       null,
-      { force: true }
+      { force: true, skipLog: true }
     );
   };
 

@@ -1,23 +1,53 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { Fragment, useState, useMemo, useEffect, useCallback } from 'react';
 import TokenAvatar from '../TokenAvatar.jsx';
-import Bg3HotbarIcon from './Bg3HotbarIcon.jsx';
-import spellsData from '../../data/spells.json';
+import Bg3HotbarIcon, { resolveSpellRole, SPELL_ROLE_ACCENTS } from './Bg3HotbarIcon.jsx';
+import { WARLOCK_SLOTS } from '../../constants/index.js';
+import { getAllSpellsMap } from '../../utils/customSpells.js';
 import {
   parseCreatureSpeedFt,
   parseWeaponRangeFt,
+  getMaxAttacksPerAction,
+  hasConfiguredSpellSlots,
 } from '../../utils/vttWeaponAttack.js';
 import {
-  computeSpellAction,
-  parseSpellAreaOfEffect,
   parseSpellRangeFt,
   parseSpellTargeting,
+  normalizeSaveAbilityKey,
 } from '../../utils/spellMath.js';
 
 const HOTBAR_STORAGE_KEY = 'dndTracker_HotbarSlots_v1';
 
-const SPELL_BY_NAME = new Map(
-  (Array.isArray(spellsData) ? spellsData : []).map(s => [String(s.name || '').toLowerCase(), s])
-);
+function resolveBestSpellSlot(creature, spellLevel) {
+  if (spellLevel <= 0 || !creature) return null;
+  if (creature.classResources && typeof creature.classResources === 'object') {
+    for (let lv = spellLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0 && r.current > 0) {
+        return { key: k, slotLevel: lv, current: r.current, max: r.max };
+      }
+    }
+    const pact = creature.classResources.pactSlots;
+    if (pact && pact.max > 0 && pact.current > 0) {
+      const charLv = Number(creature.characterLevel) || 1;
+      const pactLv = WARLOCK_SLOTS[Math.max(0, Math.min(19, charLv - 1))]?.[1] ?? 1;
+      if (pactLv >= spellLevel) {
+        return { key: 'pactSlots', slotLevel: pactLv, current: pact.current, max: pact.max };
+      }
+    }
+    for (let lv = spellLevel; lv <= 9; lv++) {
+      const k = `slot${lv}`;
+      const r = creature.classResources[k];
+      if (r && r.max > 0) {
+        return { key: k, slotLevel: lv, current: 0, max: r.max };
+      }
+    }
+  }
+  if (creature.type !== 'player' && !hasConfiguredSpellSlots(creature)) {
+    return { key: '__npc_free__', slotLevel: spellLevel, current: 1, max: 1, freeNpc: true };
+  }
+  return null;
+}
 
 function loadAllHotbarConfigs() {
   try {
@@ -68,6 +98,7 @@ export default function VttTurnEconomyBar({
   economy,
   isActiveTurn = false,
   combatActive = false,
+  isPlayerView = false,
   onToggleResource,
   onResetEconomy,
   onEndTurn = null,
@@ -76,12 +107,20 @@ export default function VttTurnEconomyBar({
 }) {
   const [hotbarOpen, setHotbarOpen] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
+  const [hoveredSlot, setHoveredSlot] = useState(null);
+  const [dragIdx, setDragIdx] = useState(null);
+  const [dragOverIdx, setDragOverIdx] = useState(null);
   const [customIdsByCreature, setCustomIdsByCreature] = useState(() => loadAllHotbarConfigs());
 
   // Close editor when switching creature
   useEffect(() => {
     setEditOpen(false);
   }, [creature?.id]);
+
+  // Clear floating tooltip when context changes
+  useEffect(() => {
+    setHoveredSlot(null);
+  }, [creature?.id, editOpen, hotbarOpen]);
 
   if (!creature) return null;
 
@@ -94,6 +133,11 @@ export default function VttTurnEconomyBar({
   const hasAction = economy?.action !== false;
   const hasBonus = economy?.bonus !== false;
   const hasReaction = economy?.reaction !== false;
+  const attacksRemaining = Number(economy?.attacksRemaining) || 0;
+  const maxAttacksAuto = useMemo(() => getMaxAttacksPerAction(creature), [creature]);
+  const attacksMax = Math.max(Number(economy?.attacksMax) || 0, maxAttacksAuto);
+  const canAttackWeapon = hasAction || attacksRemaining > 0;
+  const lockedOutOfTurn = Boolean(isPlayerView && combatActive && !isActiveTurn);
   const jumpFt = getJumpDistanceFt(creature);
 
   const allWeapons = useMemo(
@@ -101,17 +145,24 @@ export default function VttTurnEconomyBar({
     [creature.weapons]
   );
 
+  const spellsMap = useMemo(() => getAllSpellsMap(), []);
+
   const allSpells = useMemo(() => {
     const raw = Array.isArray(creature.spells) ? creature.spells : [];
+    const seen = new Set();
     return raw
       .map(entry => {
         const name = typeof entry === 'string' ? entry : entry?.name;
-        if (!name) return null;
-        const db = SPELL_BY_NAME.get(String(name).toLowerCase()) || null;
+        if (!name || seen.has(name)) return null;
+        seen.add(name);
+        const lower = String(name).toLowerCase();
+        const db = spellsMap[name]
+          || Object.values(spellsMap).find(s => String(s?.name || '').toLowerCase() === lower)
+          || null;
         return { name, db };
       })
       .filter(Boolean);
-  }, [creature.spells]);
+  }, [creature.spells, spellsMap]);
 
   const allPotions = useMemo(() => {
     const items = Array.isArray(creature.items) ? creature.items : [];
@@ -127,67 +178,89 @@ export default function VttTurnEconomyBar({
   }, [creature.id]);
 
   const triggerSpell = useCallback((sp) => {
-    const db = sp.db || {};
+    const db = sp.db || { name: sp.name, level: 0 };
     const spellLevel = Number(db.level) || 0;
-    const castingTime = String(db.castingTime || '1 Acción').toLowerCase();
-    const ecoKind = /adicional|bonus|bono/.test(castingTime)
-      ? 'bonus'
-      : /reacci|reaction/.test(castingTime)
-        ? 'reaction'
-        : 'action';
+    const slot = spellLevel > 0 ? resolveBestSpellSlot(creature, spellLevel) : null;
+    if (spellLevel > 0 && (!slot || slot.current <= 0)) {
+      window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+        detail: { creatureId: creature.id, text: 'SIN RANURAS', tone: 'miss' },
+      }));
+      return;
+    }
 
-    const spendSlotAndEco = () => {
-      if (spellLevel > 0 && onUpdateClassResource && Array.isArray(creature.classResources)) {
-        const slot = creature.classResources.find(r => {
-          const k = String(r.key || r.name || '').toLowerCase();
-          return (k.includes(`nv.${spellLevel}`) || k.includes(`nv ${spellLevel}`) || k.includes(`nivel ${spellLevel}`)) && (Number(r.current) || 0) > 0;
-        });
-        if (slot) {
-          onUpdateClassResource(creature.id, slot.key || slot.name, Math.max(0, (Number(slot.current) || 0) - 1));
-        }
+    const castLevel = slot ? slot.slotLevel : spellLevel;
+    const targeting = parseSpellTargeting(sp.name, db, creature, castLevel);
+    const action = targeting.action;
+
+    const commitCast = () => {
+      if (slot && !slot.freeNpc && slot.current > 0 && onUpdateClassResource) {
+        onUpdateClassResource(creature.id, slot.key, Math.max(0, slot.current - 1));
       }
+      if (db.concentration && creature.id) {
+        window.dispatchEvent(new CustomEvent('dnd-set-concentration', {
+          detail: { creatureId: creature.id, spellName: db.name || sp.name },
+        }));
+      }
+      const ct = String(db.castingTime || db.casting_time || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const ecoKind = /adicional|bonus|bono/.test(ct)
+        ? 'bonus'
+        : /reaccion|reaction/.test(ct)
+          ? 'reaction'
+          : 'action';
       window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
         detail: { creatureId: creature.id, kind: ecoKind },
       }));
     };
 
-    const actionInfo = computeSpellAction(sp.name, db, creature, spellLevel || null);
-    const aoe = parseSpellAreaOfEffect(db.area || db.range || '');
-    const rangeFt = parseSpellRangeFt(db.range);
-
-    if (aoe) {
+    if (targeting.parsedArea) {
       const detail = {
         casterId: creature.id,
-        casterName: creature.name,
-        spellName: sp.name,
-        spellLevel,
-        aoe,
-        rangeFt,
-        dc: actionInfo?.saveDc || 13,
-        saveAbility: actionInfo?.saveAbilityKey || 'dex',
-        dice: actionInfo?.damageDice || db.damageDice || '',
-        damageType: actionInfo?.damageType || db.damageType || '',
-        onConfirm: spendSlotAndEco,
+        spellName: db.name || sp.name,
+        spellLevel: castLevel,
+        areaKind: targeting.parsedArea.kind,
+        sizeFt: targeting.parsedArea.sizeFt,
+        areaLabel: action.area,
+        rangeFt: parseSpellRangeFt(db.range),
+        rangeLabel: db.range || '',
+        saveAbility: action.isSave ? normalizeSaveAbilityKey(action.saveStat) : 'none',
+        dc: Number(action.profile?.spellDC) || 14,
+        dice: action.rollNotation || '',
+        damageType: action.damageType || '',
+        onConfirmCast: commitCast,
         handled: false,
       };
       window.dispatchEvent(new CustomEvent('dnd-cast-spell-aoe', { detail }));
       if (detail.handled) return;
     }
 
-    const targeting = parseSpellTargeting(sp.name, db, creature, spellLevel || null);
     window.dispatchEvent(new CustomEvent('dnd-cast-spell-target', {
       detail: {
         casterId: creature.id,
-        casterName: creature.name,
-        spellName: sp.name,
-        spellLevel,
-        rangeFt,
-        attackBonus: actionInfo?.attackBonus ?? 5,
-        dc: actionInfo?.saveDc || 13,
-        perHitDice: actionInfo?.damageDice || db.damageDice || '',
-        damageType: actionInfo?.damageType || db.damageType || (targeting.isHealing ? 'Curación' : ''),
-        ...targeting,
-        onConfirm: spendSlotAndEco,
+        casterName: creature.name || '',
+        spellName: db.name || sp.name,
+        spellLevel: castLevel,
+        mode: targeting.mode,
+        maxTargets: targeting.maxTargets,
+        repeatable: targeting.repeatable,
+        autoHit: targeting.autoHit,
+        ignoreWalls: targeting.ignoreWalls,
+        isHealing: targeting.isHealing,
+        isAttack: targeting.isAttack,
+        isSave: targeting.isSave,
+        isBuff: targeting.isBuff,
+        attackBonus: Number(action.profile?.spellAtk) || 0,
+        saveAbility: action.isSave ? normalizeSaveAbilityKey(action.saveStat) : 'none',
+        dc: Number(action.profile?.spellDC) || 14,
+        perHitDice: targeting.perHitDice || '',
+        damageType: targeting.damageType || '',
+        projectileLabel: targeting.projectileLabel || 'rayo',
+        rangeFt: targeting.rangeFt,
+        rangeLabel: db.range || '',
+        scaledNote: action.scaledNote || '',
+        onConfirmCast: commitCast,
         handled: false,
       },
     }));
@@ -223,18 +296,32 @@ export default function VttTurnEconomyBar({
 
     allWeapons.forEach(w => {
       const rInfo = parseWeaponRangeFt(w);
+      const hitRaw = w.hit != null && String(w.hit).trim() !== '' ? String(w.hit).trim() : '';
+      const hitFmt = hitRaw && !/^[+-]/.test(hitRaw) ? `+${hitRaw}` : hitRaw;
+      const dmgFmt = String(w.dmg || w.damage || '').trim();
+      const wMax = getMaxAttacksPerAction(creature, w);
       const id = `wpn:${w.name}`;
       map.set(id, {
         id,
         group: 'weapons',
+        groupLabel: 'Arma',
         label: w.name,
         short: w.name.length > 9 ? `${w.name.slice(0, 8)}…` : w.name,
         iconKind: 'weapon',
         iconSubkind: rInfo.isRanged ? 'ranged' : w.name,
-        bg: 'from-[#2e1b0c] to-[#170d06]',
+        bg: 'from-[#22170e] to-[#130c07]',
         cost: 'action',
-        spent: !hasAction,
+        spent: !canAttackWeapon,
+        badge: attacksRemaining > 0 ? `×${attacksRemaining}` : (wMax > 1 ? `×${wMax}` : undefined),
         title: `Atacar con ${w.name} (${rInfo.normalFt} ft)`,
+        detail: [
+          hitFmt && `Ataque ${hitFmt}`,
+          dmgFmt,
+          `${rInfo.normalFt} ft · ${rInfo.isRanged ? 'A distancia' : 'Cuerpo a cuerpo'}`,
+        ].filter(Boolean).join(' · '),
+        subdetail: attacksRemaining > 0
+          ? `Ataque extra disponible (${attacksRemaining} ${attacksRemaining === 1 ? 'golpe restante' : 'golpes restantes'} · puedes moverte antes de atacar)`
+          : (wMax > 1 ? `Incluye ${wMax} ataques por Acción (Atacar → Moverse → Atacar)` : ''),
         onRun: () => triggerWeapon(w),
       });
     });
@@ -243,21 +330,27 @@ export default function VttTurnEconomyBar({
       const lv = Number(sp.db?.level) || 0;
       const ct = String(sp.db?.castingTime || '').toLowerCase();
       const cost = /adicional|bonus|bono/.test(ct) ? 'bonus' : /reacci|reaction/.test(ct) ? 'reaction' : 'action';
-      const isHeal = /curar|sanar|heal|restaurar|palabra de curaci/i.test(sp.name);
+      const role = resolveSpellRole(sp.name, sp.db?.damageType || '', sp.db?.school || '', sp.db?.description || '');
       const id = `sp:${sp.name}`;
       map.set(id, {
         id,
         group: 'spells',
+        groupLabel: 'Conjuro',
         label: sp.name,
         short: sp.name.length > 9 ? `${sp.name.slice(0, 8)}…` : sp.name,
         iconKind: 'spell',
         damageType: sp.db?.damageType || '',
+        school: sp.db?.school || '',
+        description: sp.db?.description || '',
         spellName: sp.name,
+        spellRole: role,
         badge: lv === 0 ? 'T' : `N${lv}`,
-        bg: isHeal ? 'from-[#0f2b1c] to-[#08170f]' : 'from-[#261238] to-[#13081e]',
+        bg: 'from-[#20150d] to-[#120b06]',
         cost,
         spent: cost === 'bonus' ? !hasBonus : cost === 'reaction' ? !hasReaction : !hasAction,
         title: `Castear ${sp.name} (${lv === 0 ? 'Truco' : `Nv.${lv}`})`,
+        detail: [lv === 0 ? 'Truco' : `Nivel ${lv}`, sp.db?.range && `Alcance ${sp.db.range}`, sp.db?.damageType && `Tipo: ${sp.db.damageType}`].filter(Boolean).join(' · '),
+        subdetail: sp.db?.castingTime ? `Tiempo: ${sp.db.castingTime}` : '',
         onRun: () => triggerSpell(sp),
       });
     });
@@ -267,6 +360,7 @@ export default function VttTurnEconomyBar({
       map.set(id, {
         id,
         group: 'items',
+        groupLabel: 'Objeto',
         label: it.name,
         short: it.name.length > 9 ? `${it.name.slice(0, 8)}…` : it.name,
         iconKind: 'potion',
@@ -276,6 +370,7 @@ export default function VttTurnEconomyBar({
         cost: 'action',
         spent: !hasAction,
         title: `Lanzar ${it.name} (${parsePotionHealDice(it)})`,
+        detail: `Curación ${parsePotionHealDice(it)} · Quedan ${it.quantity} · Arrojar en el mapa`,
         onRun: () => triggerPhysical('throw_potion', {
           potionItem: it,
           diceExpr: parsePotionHealDice(it),
@@ -293,6 +388,7 @@ export default function VttTurnEconomyBar({
         cost: 'action',
         spent: !hasAction,
         title: 'Empujar / Derribar (5 ft · Atletismo enfrentado)',
+        detail: '5 ft · Atletismo enfrentado para derribar o empujar 5 ft.',
         onRun: () => triggerPhysical('shove'),
       },
       {
@@ -305,6 +401,7 @@ export default function VttTurnEconomyBar({
         cost: 'bonus',
         spent: !hasBonus,
         title: `Saltar hasta ${jumpFt} ft (Acción Adicional · ignora terreno difícil)`,
+        detail: `Hasta ${jumpFt} ft · Ignora terreno difícil (consume movimiento).`,
         onRun: () => triggerPhysical('jump', { rangeFt: jumpFt }),
       },
       {
@@ -316,6 +413,7 @@ export default function VttTurnEconomyBar({
         cost: 'action',
         spent: !hasAction,
         title: 'Ayudar (5 ft · Reanima aliado a 0 PV o da Ventaja)',
+        detail: '5 ft · Reanima a un aliado en 0 PV o concede Ventaja al próximo ataque.',
         onRun: () => triggerPhysical('help', { rangeFt: 5 }),
       },
       {
@@ -331,6 +429,7 @@ export default function VttTurnEconomyBar({
           : economy?.dashed
             ? 'Ya usaste Correr este turno'
             : 'Correr (gasta Acción y duplica tu movimiento este turno)',
+        detail: 'Duplica tu velocidad disponible durante este turno.',
         onRun: () => triggerTactical('dash'),
       },
       {
@@ -342,6 +441,7 @@ export default function VttTurnEconomyBar({
         cost: (/picaro|rogue/i.test(String(creature.characterClass || '')) && (Number(creature.characterLevel) || 1) >= 2) ? 'bonus' : 'action',
         spent: (/picaro|rogue/i.test(String(creature.characterClass || '')) && (Number(creature.characterLevel) || 1) >= 2) ? !hasBonus : !hasAction,
         title: 'Esconderse (tira Sigilo vs Percepción Pasiva; mantén Shift para ver zonas rojas enemigas)',
+        detail: 'Sigilo vs Percepción Pasiva · Mantén Shift para ver conos de visión.',
         onRun: () => triggerPhysical('hide'),
       },
       {
@@ -353,14 +453,15 @@ export default function VttTurnEconomyBar({
         cost: 'action',
         spent: !hasAction,
         title: 'Destrabarse (no provocas Ataques de Oportunidad este turno)',
+        detail: 'Tu movimiento no provoca Ataques de Oportunidad este turno.',
         onRun: () => triggerTactical('disengage'),
       },
     ];
 
-    tacticals.forEach(t => map.set(t.id, { ...t, group: 'tactical', iconKind: 'tactical' }));
+    tacticals.forEach(t => map.set(t.id, { ...t, group: 'tactical', groupLabel: 'Táctica', iconKind: 'tactical' }));
     return map;
   }, [
-    allWeapons, allSpells, allPotions, hasAction, hasBonus, hasReaction, jumpFt,
+    allWeapons, allSpells, allPotions, hasAction, hasBonus, hasReaction, canAttackWeapon, attacksRemaining, creature, jumpFt,
     triggerWeapon, triggerSpell, triggerPhysical, triggerTactical,
   ]);
 
@@ -418,9 +519,47 @@ export default function VttTurnEconomyBar({
     updateCustomOrder(next);
   };
 
+  const reorderSlot = (fromIdx, toIdx) => {
+    if (fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+    if (fromIdx < 0 || fromIdx >= activeSlotIds.length || toIdx < 0 || toIdx >= activeSlotIds.length) return;
+    const next = [...activeSlotIds];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    updateCustomOrder(next);
+  };
+
+  const handleSlotDragStart = (e, idx) => {
+    setDragIdx(idx);
+    setDragOverIdx(idx);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', String(idx)); } catch { /* noop */ }
+    }
+  };
+
+  const handleSlotDragOver = (e, idx) => {
+    if (dragIdx === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (dragOverIdx !== idx) setDragOverIdx(idx);
+  };
+
+  const handleSlotDrop = (e, toIdx) => {
+    e.preventDefault();
+    const fromIdx = dragIdx !== null ? dragIdx : parseInt(e.dataTransfer?.getData('text/plain'), 10);
+    if (Number.isFinite(fromIdx)) reorderSlot(fromIdx, toIdx);
+    setDragIdx(null);
+    setDragOverIdx(null);
+  };
+
+  const handleSlotDragEnd = () => {
+    setDragIdx(null);
+    setDragOverIdx(null);
+  };
+
   // Keyboard shortcuts 1..9 for BG3 hotbar slots
   useEffect(() => {
-    if (!hotbarOpen || editOpen) return undefined;
+    if (!hotbarOpen || editOpen || lockedOutOfTurn) return undefined;
     const onKeyDown = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target?.tagName || '').toLowerCase();
@@ -437,7 +576,7 @@ export default function VttTurnEconomyBar({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hotbarOpen, editOpen, slots]);
+  }, [hotbarOpen, editOpen, lockedOutOfTurn, slots]);
 
   return (
     <>
@@ -478,33 +617,45 @@ export default function VttTurnEconomyBar({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => onToggleResource?.(creature.id, 'action')}
-            title={`Acción: ${hasAction ? 'Disponible' : 'Gastada'} (clic para alternar)`}
+            disabled={isPlayerView}
+            onClick={() => !isPlayerView && onToggleResource?.(creature.id, 'action')}
+            title={
+              attacksRemaining > 0
+                ? `Ataque Extra activo: quedan ${attacksRemaining}/${attacksMax} golpes (puedes moverte, usar Bonus o atacar otra vez)`
+                : `Acción: ${hasAction ? 'Disponible' : 'Gastada'}${isPlayerView ? '' : ' (clic para alternar)'}`
+            }
             className={`flex items-center gap-1 px-2 py-1 rounded-full border text-[9.5px] font-extrabold transition-all ${
               hasAction
                 ? 'bg-[#14532d]/85 border-[#4ade80]/80 text-[#dcfce7] shadow-[0_0_8px_rgba(74,222,128,0.3)]'
-                : 'bg-[#0c0805]/90 border-[#57534e]/35 text-[#78716c] opacity-40 line-through'
-            }`}
+                : attacksRemaining > 0
+                  ? 'bg-[#78350f]/85 border-[#fbbf24]/80 text-[#fef3c7] shadow-[0_0_8px_rgba(251,191,36,0.35)]'
+                  : 'bg-[#0c0805]/90 border-[#57534e]/35 text-[#78716c] opacity-40 line-through'
+            } ${isPlayerView ? 'cursor-default' : ''}`}
           >
             <span
               className={`w-2 h-2 rounded-full flex-shrink-0 transition-all ${
                 hasAction
                   ? 'bg-[#4ade80] shadow-[0_0_6px_#4ade80]'
-                  : 'bg-transparent border border-[#78716c]'
+                  : attacksRemaining > 0
+                    ? 'bg-[#fbbf24] shadow-[0_0_6px_#fbbf24]'
+                    : 'bg-transparent border border-[#78716c]'
               }`}
             />
-            <span className="hidden lg:inline">Acción</span>
+            <span className="hidden lg:inline">
+              {attacksRemaining > 0 ? `⚔ ${attacksRemaining}/${attacksMax}` : 'Acción'}
+            </span>
           </button>
 
           <button
             type="button"
-            onClick={() => onToggleResource?.(creature.id, 'bonus')}
-            title={`Acción Adicional: ${hasBonus ? 'Disponible' : 'Gastada'} (clic para alternar)`}
+            disabled={isPlayerView}
+            onClick={() => !isPlayerView && onToggleResource?.(creature.id, 'bonus')}
+            title={`Acción Adicional: ${hasBonus ? 'Disponible' : 'Gastada'}${isPlayerView ? '' : ' (clic para alternar)'}`}
             className={`flex items-center gap-1 px-2 py-1 rounded-full border text-[9.5px] font-extrabold transition-all ${
               hasBonus
                 ? 'bg-[#78350f]/85 border-[#fb923c]/80 text-[#ffedd5] shadow-[0_0_8px_rgba(251,146,60,0.3)]'
                 : 'bg-[#0c0805]/90 border-[#57534e]/35 text-[#78716c] opacity-40 line-through'
-            }`}
+            } ${isPlayerView ? 'cursor-default' : ''}`}
           >
             <span
               className={`w-2 h-2 rotate-45 rounded-[2px] flex-shrink-0 transition-all ${
@@ -518,13 +669,14 @@ export default function VttTurnEconomyBar({
 
           <button
             type="button"
-            onClick={() => onToggleResource?.(creature.id, 'reaction')}
-            title={`Reacción: ${hasReaction ? 'Disponible' : 'Gastada'} (clic para alternar)`}
+            disabled={isPlayerView}
+            onClick={() => !isPlayerView && onToggleResource?.(creature.id, 'reaction')}
+            title={`Reacción: ${hasReaction ? 'Disponible' : 'Gastada'}${isPlayerView ? '' : ' (clic para alternar)'}`}
             className={`flex items-center gap-1 px-2 py-1 rounded-full border text-[9.5px] font-extrabold transition-all ${
               hasReaction
                 ? 'bg-[#4c1d95]/85 border-[#c084fc]/80 text-[#f3e8ff] shadow-[0_0_8px_rgba(192,132,252,0.3)]'
                 : 'bg-[#0c0805]/90 border-[#57534e]/35 text-[#78716c] opacity-40 line-through'
-            }`}
+            } ${isPlayerView ? 'cursor-default' : ''}`}
           >
             <i className={`ph-fill ph-sparkle text-[9.5px] ${hasReaction ? 'text-[#e879f9]' : 'text-[#57534e]'}`}></i>
             <span className="hidden lg:inline">Reacc.</span>
@@ -534,12 +686,12 @@ export default function VttTurnEconomyBar({
         {/* Movement Gauge */}
         <div className="flex items-center gap-1.5 pl-1.5 border-l border-[#8b6914]/35">
           <i className="ph-bold ph-footprints text-xs text-[#7dd3fc]"></i>
-          <div className="flex flex-col gap-0.5 w-16">
-            <div className="flex items-center justify-between text-[8.5px] font-mono font-bold leading-none">
+          <div className="flex flex-col gap-1 w-16">
+            <div className="flex items-center justify-between text-[8.5px] font-mono font-bold tabular-nums leading-none whitespace-nowrap">
               <span className={remainingMove > 0 ? 'text-[#bae6fd]' : 'text-[#f87171]'}>
                 {remainingMove} ft
               </span>
-              <span className="text-[#8a7052]">/{maxMove}</span>
+              <span className="text-[#b89f7d]">/{maxMove}</span>
             </div>
             <div className="h-1.5 rounded-full bg-black/80 border border-[#38bdf8]/30 overflow-hidden">
               <div
@@ -551,27 +703,36 @@ export default function VttTurnEconomyBar({
               />
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onResetEconomy?.(creature.id)}
-            title="Recargar recursos y movimiento de este turno"
-            className="w-5 h-5 rounded-full bg-[#1d140c] hover:bg-[#332214] border border-[#8b6914]/45 text-[#c9a96e] hover:text-[#f5d07a] flex items-center justify-center transition-colors"
-          >
-            <i className="ph-bold ph-arrow-counter-clockwise text-[9.5px]"></i>
-          </button>
+          {!isPlayerView && (
+            <button
+              type="button"
+              onClick={() => onResetEconomy?.(creature.id)}
+              title="Recargar recursos y movimiento de este turno"
+              className="w-5 h-5 rounded-full bg-[#1d140c] hover:bg-[#332214] border border-[#8b6914]/45 text-[#c9a96e] hover:text-[#f5d07a] flex items-center justify-center transition-colors"
+            >
+              <i className="ph-bold ph-arrow-counter-clockwise text-[9.5px]"></i>
+            </button>
+          )}
         </div>
 
         {/* BG3 End Turn Button */}
         {combatActive && onEndTurn && (
-          <button
-            type="button"
-            onClick={onEndTurn}
-            title="Finalizar turno y pasar al siguiente en iniciativa"
-            className="px-2.5 py-1 rounded-full bg-gradient-to-r from-[#9a1c1c] to-[#b91c1c] hover:brightness-110 border border-[#f5d07a]/75 text-[#fef3c7] text-[10px] font-cinzel font-extrabold tracking-wide inline-flex items-center gap-1 shadow-[0_0_12px_rgba(185,28,28,0.45)] transition-all flex-shrink-0"
-          >
-            <span>Finalizar turno</span>
-            <i className="ph-bold ph-caret-right text-xs text-[#f5d07a]"></i>
-          </button>
+          isPlayerView && !isActiveTurn ? (
+            <span className="px-2.5 py-1 rounded-full bg-[#1c130b]/90 border border-[#8b6914]/40 text-[#c9a96e] text-[10px] font-cinzel font-bold tracking-wide inline-flex items-center gap-1 flex-shrink-0">
+              <i className="ph-bold ph-hourglass-medium text-xs text-[#d4a84b]"></i>
+              <span>Esperando turno</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onEndTurn}
+              title="Finalizar turno y pasar al siguiente en iniciativa"
+              className="px-2.5 py-1 rounded-full bg-gradient-to-r from-[#9a1c1c] to-[#b91c1c] hover:brightness-110 border border-[#f5d07a]/75 text-[#fef3c7] text-[10px] font-cinzel font-extrabold tracking-wide inline-flex items-center gap-1 shadow-[0_0_12px_rgba(185,28,28,0.45)] transition-all flex-shrink-0"
+            >
+              <span>Finalizar turno</span>
+              <i className="ph-bold ph-caret-right text-xs text-[#f5d07a]"></i>
+            </button>
+          )
         )}
       </div>
 
@@ -579,7 +740,7 @@ export default function VttTurnEconomyBar({
       <div
         onPointerDown={e => e.stopPropagation()}
         onWheel={e => e.stopPropagation()}
-        className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-[43] flex flex-col items-center gap-1.5 select-none max-w-[94%]"
+        className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-[43] flex flex-col items-center gap-1.5 select-none max-w-[calc(100%-176px)]"
       >
         {/* Customizable Hotbar Editor Popover (works in DM mode & Vista PJ) */}
         {editOpen && (
@@ -614,45 +775,62 @@ export default function VttTurnEconomyBar({
 
             <div className="p-3 overflow-y-auto space-y-3 custom-scrollbar">
               <div>
-                <div className="text-[9.5px] uppercase tracking-wider font-bold text-[#a08060] mb-1.5">
-                  Orden actual (teclas 1–9)
+                <div className="text-[9.5px] uppercase tracking-wider font-bold text-[#a08060] mb-1.5 flex items-center justify-between gap-2">
+                  <span>Orden actual (teclas 1–9)</span>
+                  <span className="text-[8.5px] font-semibold normal-case text-[#c9a96e]/85">Arrastra para reordenar</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {slots.map((s, idx) => (
-                    <div
-                      key={s.id}
-                      className="inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 rounded-lg bg-[#24160b] border border-[#d4a84b]/45 text-[10px] font-bold"
-                    >
-                      <span className="font-mono text-[9px] text-[#f5d07a]">{idx + 1}.</span>
-                      <span className="truncate max-w-[88px]">{s.label}</span>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveSlot(idx, -1)}
-                        className="px-0.5 text-[#c9a96e] hover:text-white disabled:opacity-25"
-                        title="Mover a la izquierda"
+                  {slots.map((s, idx) => {
+                    const isDragging = dragIdx === idx;
+                    const isDropTarget = dragOverIdx === idx && dragIdx !== null && dragIdx !== idx;
+                    return (
+                      <div
+                        key={s.id}
+                        draggable
+                        onDragStart={e => handleSlotDragStart(e, idx)}
+                        onDragOver={e => handleSlotDragOver(e, idx)}
+                        onDrop={e => handleSlotDrop(e, idx)}
+                        onDragEnd={handleSlotDragEnd}
+                        className={`inline-flex items-center gap-1 pl-1 pr-1 py-0.5 rounded-lg border text-[10px] font-bold cursor-grab active:cursor-grabbing transition-all ${
+                          isDragging
+                            ? 'opacity-40 scale-95 bg-[#1b1109] border-[#8b6914]/50'
+                            : isDropTarget
+                              ? 'bg-[#3d2512] border-[#facc15] ring-2 ring-[#facc15]/60 scale-[1.03]'
+                              : 'bg-[#24160b] border-[#d4a84b]/45 hover:border-[#f5d07a]'
+                        }`}
                       >
-                        ‹
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === slots.length - 1}
-                        onClick={() => moveSlot(idx, 1)}
-                        className="px-0.5 text-[#c9a96e] hover:text-white disabled:opacity-25"
-                        title="Mover a la derecha"
-                      >
-                        ›
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleSlotInBar(s.id)}
-                        className="px-0.5 text-[#f87171] hover:text-[#fecaca]"
-                        title="Quitar de la barra"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
+                        <i className="ph-bold ph-dots-six-vertical text-[10px] text-[#8b6914] flex-shrink-0" aria-hidden="true"></i>
+                        <span className="font-mono text-[9px] text-[#f5d07a]">{idx + 1}.</span>
+                        <span className="truncate max-w-[84px]">{s.label}</span>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveSlot(idx, -1)}
+                          className="px-0.5 text-[#c9a96e] hover:text-white disabled:opacity-25"
+                          title="Mover a la izquierda"
+                        >
+                          ‹
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === slots.length - 1}
+                          onClick={() => moveSlot(idx, 1)}
+                          className="px-0.5 text-[#c9a96e] hover:text-white disabled:opacity-25"
+                          title="Mover a la derecha"
+                        >
+                          ›
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleSlotInBar(s.id)}
+                          className="px-0.5 text-[#f87171] hover:text-[#fecaca]"
+                          title="Quitar de la barra"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -697,6 +875,66 @@ export default function VttTurnEconomyBar({
           </div>
         )}
 
+        {/* BG3 Rich Floating Hover Tooltip (outside overflow-x-auto so it never clips) */}
+        {hotbarOpen && !editOpen && hoveredSlot?.slot && (
+          <div
+            role="tooltip"
+            className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none z-50 w-max max-w-[300px] min-w-[210px] rounded-xl bg-[#140c06]/96 border border-[#d4a84b]/70 shadow-[0_14px_34px_rgba(0,0,0,0.88)] backdrop-blur-md px-3 py-2 text-left space-y-1"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-cinzel font-bold text-xs text-[#fde68a] leading-tight">
+                {hoveredSlot.slot.label}
+              </div>
+              <div className="flex items-center gap-1 flex-shrink-0">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border leading-none ${
+                    hoveredSlot.slot.cost === 'bonus'
+                      ? 'bg-[#78350f]/80 border-[#fb923c]/70 text-[#ffedd5]'
+                      : hoveredSlot.slot.cost === 'reaction'
+                      ? 'bg-[#4c1d95]/80 border-[#c084fc]/70 text-[#f3e8ff]'
+                      : 'bg-[#14532d]/80 border-[#4ade80]/70 text-[#dcfce7]'
+                  }`}
+                >
+                  {hoveredSlot.slot.cost === 'bonus'
+                    ? 'Adicional'
+                    : hoveredSlot.slot.cost === 'reaction'
+                    ? 'Reacción'
+                    : 'Acción'}
+                </span>
+                {hoveredSlot.hotkey && (
+                  <kbd className="px-1 py-0.5 rounded bg-[#2c1a0e] border border-[#d4a84b]/50 text-[8.5px] font-mono font-bold text-[#f2d08b] leading-none">
+                    [{hoveredSlot.hotkey}]
+                  </kbd>
+                )}
+              </div>
+            </div>
+            <div className="text-[9.5px] uppercase tracking-wider text-[#b59a74] font-bold">
+              {hoveredSlot.slot.groupLabel || 'Acción'}
+              {hoveredSlot.slot.badge ? ` · ${hoveredSlot.slot.badge}` : ''}
+            </div>
+            {(hoveredSlot.slot.detail || hoveredSlot.slot.title) && (
+              <div className="text-[11px] text-[#f2e0b6] leading-snug">
+                {hoveredSlot.slot.detail || hoveredSlot.slot.title}
+              </div>
+            )}
+            {hoveredSlot.slot.subdetail && (
+              <div className="text-[10px] text-[#c2a882] leading-snug">
+                {hoveredSlot.slot.subdetail}
+              </div>
+            )}
+            {hoveredSlot.slot.spent && !lockedOutOfTurn && (
+              <div className="text-[10px] font-bold text-[#f87171] pt-0.5 border-t border-[#8b6914]/25">
+                Recurso agotado en este turno
+              </div>
+            )}
+            {lockedOutOfTurn && (
+              <div className="text-[10px] font-bold text-[#fbbf24] pt-0.5 border-t border-[#8b6914]/25">
+                Esperando tu turno en iniciativa
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Slim Bottom Hotbar or Compact Collapsed Pill */}
         {hotbarOpen ? (
           <div className="vtt-pop-in flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-[#110a05]/90 border border-[#d4a84b]/50 shadow-[0_10px_28px_rgba(0,0,0,0.8)] backdrop-blur-md overflow-x-auto max-w-full custom-scrollbar">
@@ -712,41 +950,88 @@ export default function VttTurnEconomyBar({
             {slots.map((slot, idx) => {
               const hotkey = idx < 9 ? idx + 1 : null;
               const costDot = slot.cost === 'bonus' ? '#fb923c' : slot.cost === 'reaction' ? '#c084fc' : '#4ade80';
+              const showDivider = idx > 0 && slots[idx - 1].group !== slot.group;
+              const spellAccent = slot.spellRole ? SPELL_ROLE_ACCENTS[slot.spellRole] : null;
+              const slotStyle = !slot.spent && spellAccent
+                ? { borderColor: spellAccent.border, boxShadow: spellAccent.shadow }
+                : undefined;
               return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  onClick={slot.onRun}
-                  title={`${slot.title}${hotkey ? ` [Tecla ${hotkey}]` : ''}`}
-                  className={`group relative w-[52px] h-[52px] rounded-xl bg-gradient-to-b ${slot.bg} border-2 flex flex-col items-center justify-center gap-0.5 px-1 transition-all flex-shrink-0 hover:-translate-y-0.5 hover:brightness-115 active:scale-95 shadow-inner ${
-                    slot.spent ? 'opacity-45 grayscale-[45%] border-[#57534e]/40' : 'border-[#8b6914]/70 hover:border-[#f5d07a]'
-                  }`}
-                >
-                  {hotkey && (
-                    <span className="absolute top-0.5 left-1 text-[8px] font-mono font-bold text-[#a08060] group-hover:text-[#f5d07a]">
-                      {hotkey}
-                    </span>
+                <Fragment key={slot.id}>
+                  {showDivider && (
+                    <div
+                      aria-hidden="true"
+                      className="w-px h-8 mx-1 flex-shrink-0 bg-gradient-to-b from-transparent via-[#d4a84b]/60 to-transparent"
+                    />
                   )}
-                  <span
-                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: costDot }}
-                  />
-                  <Bg3HotbarIcon
-                    kind={slot.iconKind}
-                    subkind={slot.iconSubkind}
-                    item={slot.item}
-                    damageType={slot.damageType}
-                    spellName={slot.spellName}
-                  />
-                  <span className="text-[8px] font-bold text-[#f2e0b6] leading-none truncate w-full text-center">
-                    {slot.short}
-                  </span>
-                  {slot.badge && (
-                    <span className="absolute -top-1.5 right-1 px-1 rounded-full bg-[#1a0f08] border border-[#d4a84b]/70 text-[7.5px] font-mono font-black text-[#fde68a]">
-                      {slot.badge}
+                  <button
+                    type="button"
+                    draggable={editOpen}
+                    onDragStart={editOpen ? (e => handleSlotDragStart(e, idx)) : undefined}
+                    onDragOver={editOpen ? (e => handleSlotDragOver(e, idx)) : undefined}
+                    onDrop={editOpen ? (e => handleSlotDrop(e, idx)) : undefined}
+                    onDragEnd={editOpen ? handleSlotDragEnd : undefined}
+                    onClick={
+                      editOpen
+                        ? undefined
+                        : lockedOutOfTurn
+                          ? () => {
+                              window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+                                detail: { creatureId: creature.id, text: 'ESPERA TU TURNO', tone: 'miss' },
+                              }));
+                            }
+                          : slot.onRun
+                    }
+                    aria-label={`${slot.title}${hotkey ? ` [Tecla ${hotkey}]` : ''}`}
+                    onMouseEnter={() => setHoveredSlot({ slot, hotkey })}
+                    onMouseLeave={() => setHoveredSlot(prev => (prev?.slot?.id === slot.id ? null : prev))}
+                    onFocus={() => setHoveredSlot({ slot, hotkey })}
+                    onBlur={() => setHoveredSlot(prev => (prev?.slot?.id === slot.id ? null : prev))}
+                    style={!lockedOutOfTurn ? slotStyle : undefined}
+                    className={`group relative w-[52px] h-[52px] rounded-xl bg-gradient-to-b ${slot.bg} border flex flex-col items-center justify-center gap-0.5 px-1 transition-all flex-shrink-0 shadow-inner ${
+                      editOpen
+                        ? dragIdx === idx
+                          ? 'opacity-40 scale-95 cursor-grabbing border-[#d4a84b]/60'
+                          : dragOverIdx === idx && dragIdx !== null
+                            ? 'cursor-grab border-[#facc15] ring-2 ring-[#facc15]/75 scale-105'
+                            : 'cursor-grab active:cursor-grabbing border-[#d4a84b]/80 border-dashed hover:border-[#f5d07a]'
+                        : lockedOutOfTurn
+                          ? 'opacity-45 grayscale-[40%] cursor-not-allowed border-[#57534e]/45'
+                          : slot.spent
+                            ? 'opacity-45 grayscale-[45%] border-[#57534e]/40 hover:-translate-y-0.5 hover:brightness-115 active:scale-95'
+                            : spellAccent
+                              ? 'hover:-translate-y-0.5 hover:brightness-125 active:scale-95'
+                              : 'border-[#8b6914]/65 hover:border-[#f5d07a] hover:-translate-y-0.5 hover:brightness-115 active:scale-95'
+                    }`}
+                  >
+                    {hotkey && (
+                      <span className="absolute top-0.5 left-1 text-[8px] font-mono font-bold text-[#a08060] group-hover:text-[#f5d07a]">
+                        {hotkey}
+                      </span>
+                    )}
+                    <span
+                      className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: costDot }}
+                    />
+                    <Bg3HotbarIcon
+                      kind={slot.iconKind}
+                      subkind={slot.iconSubkind}
+                      label={slot.label}
+                      item={slot.item}
+                      damageType={slot.damageType}
+                      spellName={slot.spellName}
+                      school={slot.school}
+                      description={slot.description}
+                    />
+                    <span className="text-[8px] font-bold text-[#f2e0b6] leading-none truncate w-full text-center">
+                      {slot.short}
                     </span>
-                  )}
-                </button>
+                    {slot.badge && (
+                      <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1 rounded-full bg-[#1a0f08] border border-[#d4a84b]/65 text-[7px] font-mono font-black text-[#fde68a] leading-[11px] whitespace-nowrap">
+                        {slot.badge}
+                      </span>
+                    )}
+                  </button>
+                </Fragment>
               );
             })}
 

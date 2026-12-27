@@ -906,17 +906,17 @@ body::after {
 
 .dp-float {
   position: fixed;
-  bottom: 3.75rem;
-  left: 1rem;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: .5rem;
+  pointer-events: none;
 }
 
 /* Collapsed trigger button */
 .dp-trigger {
   position: relative;
+  pointer-events: auto;
   width: 3.2rem;
   height: 3.2rem;
   border-radius: 50%;
@@ -956,6 +956,7 @@ body::after {
 
 /* Expanded panel */
 .dp-panel {
+  pointer-events: auto;
   width: 17rem;
   max-width: calc(100vw - 3rem);
   background: linear-gradient(160deg, #1e1208 0%, #150d06 100%);
@@ -2071,4 +2072,180 @@ html[data-theme="dark"] body::after {
 .vtt-token-jump {
   animation: vtt-token-jump-hop 460ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* ── Mejora Gráfica A: Peanas 3D, Anillo Rúnico, Braseros y Viñeta ────────── */
+@keyframes vtt-rune-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes vtt-rune-spin-rev {
+  from { transform: rotate(360deg); }
+  to   { transform: rotate(0deg); }
+}
+.vtt-rune-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vtt-rune-spin 14s linear infinite;
+}
+.vtt-rune-spin-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vtt-rune-spin-rev 22s linear infinite;
+}
+
+@keyframes vtt-torch-flicker {
+  0%, 100% { opacity: 0.86; transform: translate(-50%, -50%) scale(0.97); }
+  35%      { opacity: 1;    transform: translate(-50%, -50%) scale(1.04); }
+  68%      { opacity: 0.78; transform: translate(-50%, -50%) scale(0.94); }
+}
+.vtt-torch-glow {
+  background: radial-gradient(circle, rgba(251,146,60,0.42) 0%, rgba(234,88,12,0.18) 42%, rgba(0,0,0,0) 72%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: vtt-torch-flicker 2.8s ease-in-out infinite;
+}
+
+.vtt-token-3d {
+  box-shadow:
+    inset 0 2px 3px rgba(255, 245, 215, 0.36),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.75),
+    0 4px 10px rgba(0, 0, 0, 0.72);
+}
+.vtt-token-3d-lifted {
+  box-shadow:
+    inset 0 2px 4px rgba(255, 248, 225, 0.45),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.7),
+    0 14px 22px rgba(0, 0, 0, 0.78);
+}
+
+.vtt-token-ground-shadow {
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0.28) 55%, rgba(0,0,0,0) 76%);
+}
+
+.vtt-token-label {
+  background: linear-gradient(180deg, rgba(14,9,5,0.82) 0%, rgba(9,6,3,0.92) 100%);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.95);
+  border: 1px solid rgba(212,168,75,0.24);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.65);
+}
+
+.vtt-map-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 28;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(8,5,3,0.28) 84%, rgba(5,3,2,0.58) 100%);
+}
+
+/* ── Mejora Gráfica C: Transición de escena y modales Cara a Cara ─────────── */
+@keyframes vtt-scene-veil-out {
+  0%   { opacity: 0.76; }
+  100% { opacity: 0; }
+}
+.vtt-scene-veil {
+  animation: vtt-scene-veil-out 540ms ease-out forwards;
+}
+
+@keyframes vtt-scene-banner-anim {
+  0%   { opacity: 0; transform: translateY(10px) scale(0.96); }
+  16%  { opacity: 1; transform: translateY(0) scale(1); }
+  76%  { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-6px) scale(1.015); }
+}
+.vtt-scene-banner {
+  animation: vtt-scene-banner-anim 2300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes vtt-modal-crit-glow {
+  0%   { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.0), 0 24px 60px rgba(0, 0, 0, 0.85); }
+  25%  { box-shadow: 0 0 34px 4px rgba(250, 204, 21, 0.55), inset 0 0 18px rgba(250, 204, 21, 0.16), 0 24px 60px rgba(0, 0, 0, 0.85); }
+  65%  { box-shadow: 0 0 20px 2px rgba(250, 204, 21, 0.32), 0 24px 60px rgba(0, 0, 0, 0.85); }
+  100% { box-shadow: 0 0 12px 1px rgba(250, 204, 21, 0.22), 0 24px 60px rgba(0, 0, 0, 0.85); }
+}
+.vtt-modal-crit-flash {
+  animation: vtt-modal-crit-glow 950ms ease-out forwards;
+}
+
+@keyframes vtt-modal-hit-glow {
+  0%   { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.0), 0 24px 60px rgba(0, 0, 0, 0.85); }
+  30%  { box-shadow: 0 0 24px 2px rgba(74, 222, 128, 0.38), 0 24px 60px rgba(0, 0, 0, 0.85); }
+  100% { box-shadow: 0 0 10px 0 rgba(74, 222, 128, 0.16), 0 24px 60px rgba(0, 0, 0, 0.85); }
+}
+.vtt-modal-hit-flash {
+  animation: vtt-modal-hit-glow 650ms ease-out forwards;
+}
+
+@keyframes vtt-modal-miss-shake {
+  0%, 100% { transform: translateX(0); }
+  20%      { transform: translateX(-6px); }
+  40%      { transform: translateX(5px); }
+  60%      { transform: translateX(-4px); }
+  80%      { transform: translateX(3px); }
+}
+.vtt-modal-miss-shake {
+  animation: vtt-modal-miss-shake 360ms ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vtt-scene-veil,
+  .vtt-scene-banner,
+  .vtt-modal-crit-flash,
+  .vtt-modal-hit-flash,
+  .vtt-modal-miss-shake,
+  .vtt-aoe-spin,
+  .vtt-aoe-pulse,
+  .vtt-vfx-spark {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* ── Pack 2: Texturas de mesa/piedra y animaciones AoE elementales ────────── */
+.vtt-table-surface {
+  background-color: #0b0704;
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgba(92, 56, 24, 0.22) 0%, rgba(11, 7, 4, 0.85) 72%, rgba(5, 3, 2, 0.98) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='t'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23t)' opacity='0.06'/%3E%3C/svg%3E");
+  background-repeat: no-repeat, repeat;
+  background-size: 100% 100%, 180px 180px;
+}
+
+.vtt-panel-stone {
+  background-color: #181009;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(212, 168, 75, 0.10) 0%, rgba(24, 16, 9, 0) 62%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23s)' opacity='0.055'/%3E%3C/svg%3E");
+  background-repeat: no-repeat, repeat;
+  background-size: 100% 100%, 160px 160px;
+}
+
+@keyframes vtt-aoe-spin-anim {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+.vtt-aoe-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vtt-aoe-spin-anim 18s linear infinite;
+}
+
+@keyframes vtt-aoe-pulse-anim {
+  0%, 100% { opacity: 0.78; }
+  50%      { opacity: 1; }
+}
+.vtt-aoe-pulse {
+  animation: vtt-aoe-pulse-anim 2.6s ease-in-out infinite;
+}
+
+@keyframes vtt-vfx-spark-out {
+  0%   { opacity: 1; transform: scale(0.35); }
+  55%  { opacity: 0.95; transform: scale(1.08); }
+  100% { opacity: 0; transform: scale(1.38); }
+}
+.vtt-vfx-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vtt-vfx-spark-out 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 

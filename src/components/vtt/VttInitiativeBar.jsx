@@ -73,7 +73,8 @@ export default function VttInitiativeBar({
   const ordered = useMemo(() => {
     const list = creatures.filter(c => {
       if (!c) return false;
-      if (hideDead && (c.currentHp ?? 1) <= 0 && c.type !== 'player') return false;
+      const isDeadNonPlayer = ((c.currentHp !== undefined && c.currentHp !== null && Number(c.currentHp) <= 0) || Boolean(c.isDead) || Boolean(c.isDefeated)) && c.type !== 'player';
+      if (hideDead && isDeadNonPlayer) return false;
       return true;
     });
     return [...list].sort((a, b) => {
@@ -165,10 +166,11 @@ export default function VttInitiativeBar({
             );
             const isDrawer = c.id === combatDrawerId;
             const isSelected = c.id === selectedCreatureId;
-            const curHp = Number(c.currentHp ?? 0);
+            const hasHp = c.currentHp !== undefined && c.currentHp !== null;
+            const curHp = hasHp ? Number(c.currentHp) : 1;
             const maxHp = Math.max(1, Number(c.maxHp ?? 1));
             const hpPct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
-            const isDead = curHp <= 0 || Boolean(c.isDead);
+            const isDead = (hasHp && curHp <= 0) || Boolean(c.isDead) || Boolean(c.isDefeated);
             const showHp = !isPlayerView || c.type === 'player' || Boolean(c.isParty);
             const faction = !isPlayerView && c.factionId ? factionMap.get(c.factionId) || null : null;
             const accent = TYPE_ACCENT[c.type] || TYPE_ACCENT.enemy;
@@ -287,12 +289,14 @@ export default function VttInitiativeBar({
           })}
 
           {extraCount > 0 && (
-            <div
-              className="w-8 h-8 rounded-full bg-[#1a110a]/85 border border-[#d4a84b]/45 text-[#f5d07a] font-mono font-extrabold text-[10px] flex items-center justify-center flex-shrink-0 shadow"
-              title={`Pasa el cursor para ver los ${ordered.length} participantes`}
+            <button
+              type="button"
+              onClick={() => setExpanded(v => !v)}
+              className="w-8 h-8 rounded-full bg-[#1a110a]/85 hover:bg-[#2c1a0e] border border-[#d4a84b]/45 text-[#f5d07a] font-mono font-extrabold text-[10px] flex items-center justify-center flex-shrink-0 shadow transition-colors"
+              title={`Pulsa o pasa el cursor para ver los ${ordered.length} participantes`}
             >
               +{extraCount}
-            </div>
+            </button>
           )}
         </div>
 

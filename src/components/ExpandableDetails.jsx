@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
-import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, SUBCLASS_UNLOCK_LEVEL, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, SUBCLASS_UNLOCK_LEVEL, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES, FULL_CASTER_SLOTS } from '../constants/index.js';
 import { CLASS_FEATURES } from '../data/classFeatures.js';
 import { SUBCLASS_FEATURES } from '../data/subclassFeatures.js';
 import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
@@ -1261,6 +1261,38 @@ export default function ExpandableDetails({
                                       />
                                       <span>Usa munición / arrojadiza</span>
                                     </label>
+
+                                    {/* Per-weapon strikes per Attack action (Auto = class/level or Multiataque text) */}
+                                    <div className="flex items-center justify-between gap-2 bg-[#faf4e8]/80 border border-[#8b6914]/25 rounded-lg px-2 py-1.5">
+                                      <span className="text-[10.5px] font-bold text-[#5c3317]">Golpes / Acción</span>
+                                      <div className="inline-flex items-center gap-0.5">
+                                        {[
+                                          { v: 0, label: 'Auto' },
+                                          { v: 1, label: '1' },
+                                          { v: 2, label: '2' },
+                                          { v: 3, label: '3' },
+                                          { v: 4, label: '4' },
+                                        ].map(opt => {
+                                          const curHits = Number(weapon.hits) || 0;
+                                          const active = curHits === opt.v;
+                                          return (
+                                            <button
+                                              key={opt.v}
+                                              type="button"
+                                              onClick={() => onUpdateWeapon(creature.id, idx, 'hits', opt.v === 0 ? '' : opt.v)}
+                                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                                                active
+                                                  ? 'bg-[#8b6914] text-[#f2e0b6] border-[#8b6914]'
+                                                  : 'bg-white text-[#6b4c2a] border-[#8b6914]/30 hover:border-[#8b6914]'
+                                              }`}
+                                              title={opt.v === 0 ? 'Automático (por clase/nivel en PJ o texto de Multiataque)' : `Esta arma realiza ${opt.v} ${opt.v === 1 ? 'golpe' : 'golpes'} por acción`}
+                                            >
+                                              {opt.label}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
 
                                     {/* Optional independent Extra Atk / Extra Dmg (feats, spells, Rage, etc.) */}
                                     <div className="grid grid-cols-2 gap-1.5 pt-0.5">
@@ -2665,10 +2697,69 @@ export default function ExpandableDetails({
             );
           })()}
 
-          {/* Interactive Spell Slots table (by class & level) */}
+          {/* Interactive Spell Slots table (by class & level, with 1-click initializer for NPC casters) */}
           {(() => {
             const limits = getClassSpellLimits(creature);
-            if (limits.slots.length === 0) return null;
+            if (limits.slots.length === 0) {
+              const hasSpells = (creature.spells || []).length > 0;
+              if (isPlayerView || creature.type === 'player' || !hasSpells || !onUpdate) return null;
+              const crNum = (() => {
+                const raw = String(creature.cr || '').trim();
+                if (!raw) return 0;
+                if (raw.includes('/')) return 1;
+                const n = parseFloat(raw);
+                return Number.isFinite(n) ? Math.round(n) : 0;
+              })();
+              const inferredLv = Math.max(1, Math.min(20, Number(creature.characterLevel) || crNum || 3));
+              const handleInitNpcSlots = (lvVal) => {
+                const safeLv = Math.max(1, Math.min(20, parseInt(lvVal, 10) || inferredLv));
+                const row = FULL_CASTER_SLOTS[safeLv - 1] || FULL_CASTER_SLOTS[0];
+                const nextRes = { ...(creature.classResources || {}) };
+                row.forEach((maxSlots, i) => {
+                  const key = `slot${i + 1}`;
+                  if (maxSlots > 0) {
+                    nextRes[key] = { label: `Espacios Nv.${i + 1}`, current: maxSlots, max: maxSlots, restType: 'long' };
+                  } else {
+                    delete nextRes[key];
+                  }
+                });
+                onUpdate(creature.id, { classResources: nextRes });
+              };
+              return (
+                <div className="spell-slots-panel p-2 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <i className="ph-bold ph-sparkle text-xs text-[#4a1c6b]"></i>
+                    <span className="text-[10px] font-bold text-[#4a1c6b]">
+                      Ranuras libres (sin pool configurado)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[9.5px] font-bold text-[#6b4c2a]">Nv.</label>
+                    <select
+                      id={`npc-slot-lv-${creature.id}`}
+                      defaultValue={inferredLv}
+                      className="bg-[#faf4e8] border border-[#8b6914]/40 rounded px-1.5 py-0.5 text-[10.5px] font-mono font-bold text-[#2c1a0e] focus:outline-none"
+                    >
+                      {Array.from({ length: 20 }, (_, i) => i + 1).map(lv => (
+                        <option key={lv} value={lv}>{lv}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sel = document.getElementById(`npc-slot-lv-${creature.id}`);
+                        handleInitNpcSlots(sel ? sel.value : inferredLv);
+                      }}
+                      title="Inicializar espacios de conjuro de lanzador completo según nivel/CR"
+                      className="px-2 py-0.5 rounded-lg bg-[#4a1c6b] hover:bg-[#5f268a] text-[#f2e0b6] text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+                    >
+                      <i className="ph-bold ph-lightning text-[10px]"></i>
+                      <span>Inicializar ranuras</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            }
             const totalAvail = limits.slots.reduce((s, r) => s + r.current, 0);
             const totalMax = limits.slots.reduce((s, r) => s + r.max, 0);
             return (
@@ -4098,6 +4189,7 @@ export default function ExpandableDetails({
                     items={getUnifiedCreatureItems(creature)}
                     narrow={narrow}
                     isPlayerView={isPlayerView}
+                    readOnly={readOnly}
                     showPrice={Boolean(creature.isMerchant)}
                     canToggleForSale={!isPlayerView && creature.type !== 'player'}
                     emptyLabel="Sin objetos"

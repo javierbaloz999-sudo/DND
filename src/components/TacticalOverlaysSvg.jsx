@@ -92,18 +92,21 @@ export function TacticalCellLayersSvg({
 
       {mode === 'fog' && (
         <defs>
+          <filter id={isPlayerView ? 'fogSoftEdgePlayer' : 'fogSoftEdgeDm'} x="-8%" y="-8%" width="116%" height="116%">
+            <feGaussianBlur stdDeviation="4.2" />
+          </filter>
           <radialGradient id="fogPuffLight" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#64748b" stopOpacity="0.42" />
+            <stop offset="0%" stopColor="#64748b" stopOpacity="0.44" />
             <stop offset="55%" stopColor="#334155" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#1e293b" stopOpacity="0" />
+            <stop offset="100%" stopColor="#0d111a" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="fogPuffSoft" cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.30" />
             <stop offset="60%" stopColor="#475569" stopOpacity="0.14" />
-            <stop offset="100%" stopColor="#1e293b" stopOpacity="0" />
+            <stop offset="100%" stopColor="#0d111a" stopOpacity="0" />
           </radialGradient>
           <pattern id={isPlayerView ? 'fogMistPlayer' : 'fogMistDm'} width="140" height="140" patternUnits="userSpaceOnUse">
-            <rect width="140" height="140" fill={isPlayerView ? '#141923' : '#161c28'} />
+            <rect width="140" height="140" fill={isPlayerView ? '#0d111a' : '#111622'} />
             <circle cx="28" cy="30" r="46" fill="url(#fogPuffLight)" />
             <circle cx="102" cy="44" r="52" fill="url(#fogPuffSoft)" />
             <circle cx="64" cy="96" r="56" fill="url(#fogPuffLight)" />
@@ -184,41 +187,41 @@ export function TacticalCellLayersSvg({
       {mode === 'fog' && dynamicFogActive ? (
         <>
           {/* Explored memory penumbra (architecture visible, creatures hidden) */}
-          <g>
+          <g filter={`url(#${isPlayerView ? 'fogSoftEdgePlayer' : 'fogSoftEdgeDm'})`}>
             {entries.map(({ key, poly, kind }) => kind === 'dim' ? (
               <polygon
                 key={`dim-${key}`}
                 points={poly.points}
-                fill="rgba(10, 14, 22, 0.68)"
-                stroke="rgba(10, 14, 22, 0.32)"
-                strokeWidth={0.8}
+                fill="rgba(8, 12, 20, 0.68)"
+                stroke="rgba(8, 12, 20, 0.45)"
+                strokeWidth={2.2}
                 strokeLinejoin="round"
               />
             ) : null)}
           </g>
           {/* Unexplored opaque fog */}
-          <g opacity={1}>
+          <g opacity={1} filter={`url(#${isPlayerView ? 'fogSoftEdgePlayer' : 'fogSoftEdgeDm'})`}>
             {entries.map(({ key, poly, kind }) => kind === 'opaque' ? (
               <polygon
                 key={`fog-${key}`}
                 points={poly.points}
                 fill="url(#fogMistPlayer)"
-                stroke="#1a2130"
-                strokeWidth={2.2}
+                stroke="#0d111a"
+                strokeWidth={3.5}
                 strokeLinejoin="round"
               />
             ) : null)}
           </g>
         </>
       ) : mode === 'fog' && (
-        <g opacity={isPlayerView ? 1 : 0.68}>
+        <g opacity={isPlayerView ? 1 : 0.66} filter={isPlayerView ? 'url(#fogSoftEdgePlayer)' : 'url(#fogSoftEdgeDm)'}>
           {entries.map(({ key, poly }) => (
             <polygon
               key={key}
               points={poly.points}
               fill={`url(#${isPlayerView ? 'fogMistPlayer' : 'fogMistDm'})`}
-              stroke={isPlayerView ? '#1a2130' : 'rgba(148, 163, 184, 0.35)'}
-              strokeWidth={isPlayerView ? 2.2 : 1}
+              stroke={isPlayerView ? '#0d111a' : 'rgba(148, 163, 184, 0.35)'}
+              strokeWidth={isPlayerView ? 3.5 : 1.4}
               strokeLinejoin="round"
             />
           ))}
@@ -304,6 +307,30 @@ export function TacticalTerrainLegend({
   );
 }
 
+function inferAreaElement(label = '', color = '', kind = '') {
+  const norm = String(label || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (/fuego|llama|bola de fuego|inmol|fire|ardient|muro de fuego|esfera flam/.test(norm)) return 'fire';
+  if (/frio|hielo|escarcha|ventisca|granizo|cold|ice|frost/.test(norm)) return 'frost';
+  if (/veneno|apestos|mortal|acido|niebla|nube|poison|acid|fog/.test(norm)) return 'poison';
+  if (/relampago|rayo|trueno|electric|tormenta|lightning|thunder/.test(norm)) return 'lightning';
+  if (/luz|solar|radiant|sagrada|sanct|espiritu|guardian/.test(norm)) return 'radiant';
+  if (/oscur|hambre|arcano|fuerza|hadar|silencio|muro de fuerza|cube|cubo/.test(norm)) return 'arcane';
+  const c = String(color || '').toLowerCase();
+  if (c === '#f97316' || c === '#fb923c' || c === '#ef4444' || kind === 'cone') return 'fire';
+  if (c === '#38bdf8' || c === '#60a5fa') return 'frost';
+  if (c === '#22c55e' || c === '#34d399' || c === '#84cc16') return 'poison';
+  if (c === '#eab308' || c === '#facc15' || kind === 'ray') return 'radiant';
+  if (c === '#a855f7' || c === '#c084fc' || kind === 'cube') return 'arcane';
+  return 'default';
+}
+
+function safeSvgId(raw = '') {
+  return String(raw || 'x').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
 /**
  * Renders interactive Spell AoE & Measurement Templates (Regla, Esfera, Cono 53°, Cubo, Línea 5ft).
  */
@@ -349,6 +376,8 @@ export function SpellAreaOverlaySvg({
   else if (kind === 'ray') labelText = `Línea ${measure.scaled} ${unitShort}`;
 
   const labelW = Math.max(122, labelText.length * 7.2 + 20);
+  const gradId = `aoe_tpl_grad_${kind}`;
+  const patId = `aoe_tpl_pat_${kind}`;
 
   return (
     <svg
@@ -356,6 +385,18 @@ export function SpellAreaOverlaySvg({
       preserveAspectRatio="xMidYMid meet"
       className="absolute inset-0 w-full h-full pointer-events-none z-[25]"
     >
+      <defs>
+        <radialGradient id={gradId} cx="50%" cy="50%" r="55%">
+          <stop offset="0%" stopColor={stroke} stopOpacity="0.40" />
+          <stop offset="65%" stopColor={stroke} stopOpacity="0.18" />
+          <stop offset="100%" stopColor={stroke} stopOpacity="0.06" />
+        </radialGradient>
+        <pattern id={patId} width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+          <line x1="0" y1="0" x2="0" y2="18" stroke={stroke} strokeWidth="1" strokeOpacity="0.22" />
+          <circle cx="9" cy="9" r="1.2" fill="#fef9c3" fillOpacity="0.28" />
+        </pattern>
+      </defs>
+
       {kind === 'ruler' && (
         <g>
           <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={stroke} strokeWidth="3" strokeDasharray="7 4" />
@@ -366,9 +407,21 @@ export function SpellAreaOverlaySvg({
 
       {kind === 'circle' && (
         <g>
-          <circle cx={x1} cy={y1} r={shapeDistPx} fill="rgba(249, 115, 22, 0.22)" stroke={stroke} strokeWidth="2.5" strokeDasharray="8 4" />
+          <circle cx={x1} cy={y1} r={shapeDistPx} fill={`url(#${gradId})`} />
+          <circle cx={x1} cy={y1} r={shapeDistPx} fill={`url(#${patId})`} stroke={stroke} strokeWidth="2.8" />
+          <circle
+            cx={x1}
+            cy={y1}
+            r={Math.max(8, shapeDistPx * 0.92)}
+            fill="none"
+            stroke="#fef3c7"
+            strokeWidth="1.2"
+            strokeDasharray="10 7 3 7"
+            opacity="0.72"
+            className="vtt-aoe-spin"
+          />
           <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={stroke} strokeWidth="2" strokeDasharray="4 4" opacity="0.85" />
-          <circle cx={x1} cy={y1} r="4.5" fill={stroke} />
+          <circle cx={x1} cy={y1} r="4.5" fill="#fef9c3" stroke={stroke} strokeWidth="1.8" />
         </g>
       )}
 
@@ -383,9 +436,10 @@ export function SpellAreaOverlaySvg({
         const ry = y1 + Math.sin(angle + halfAngle) * sideLen;
         const pathD = `M${x1.toFixed(1)} ${y1.toFixed(1)} L${lx.toFixed(1)} ${ly.toFixed(1)} A${sideLen.toFixed(1)} ${sideLen.toFixed(1)} 0 0 1 ${rx.toFixed(1)} ${ry.toFixed(1)} Z`;
         return (
-          <g>
-            <path d={pathD} fill="rgba(239, 68, 68, 0.24)" stroke={stroke} strokeWidth="2.5" />
-            <circle cx={x1} cy={y1} r="4.5" fill={stroke} />
+          <g className="vtt-aoe-pulse">
+            <path d={pathD} fill={`url(#${gradId})`} stroke={stroke} strokeWidth="4" strokeOpacity="0.35" />
+            <path d={pathD} fill={`url(#${patId})`} stroke={stroke} strokeWidth="2.4" />
+            <circle cx={x1} cy={y1} r="4.5" fill="#fef9c3" stroke={stroke} strokeWidth="1.8" />
           </g>
         );
       })()}
@@ -395,18 +449,28 @@ export function SpellAreaOverlaySvg({
         const side = shapeDistPx;
         const deg = (angle * 180) / Math.PI;
         return (
-          <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`}>
+          <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`} className="vtt-aoe-pulse">
             <rect
               x="0"
               y={(-side / 2).toFixed(1)}
               width={side.toFixed(1)}
               height={side.toFixed(1)}
-              fill="rgba(168, 85, 247, 0.22)"
+              fill={`url(#${gradId})`}
               stroke={stroke}
-              strokeWidth="2.5"
+              strokeWidth="4"
+              strokeOpacity="0.35"
+            />
+            <rect
+              x="0"
+              y={(-side / 2).toFixed(1)}
+              width={side.toFixed(1)}
+              height={side.toFixed(1)}
+              fill={`url(#${patId})`}
+              stroke={stroke}
+              strokeWidth="2.3"
               strokeDasharray="6 3"
             />
-            <circle cx="0" cy="0" r="4.5" fill={stroke} />
+            <circle cx="0" cy="0" r="4.5" fill="#fef9c3" stroke={stroke} strokeWidth="1.8" />
           </g>
         );
       })()}
@@ -416,18 +480,29 @@ export function SpellAreaOverlaySvg({
         const deg = (angle * 180) / Math.PI;
         const bandH = Math.max(14, cellPx);
         return (
-          <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`}>
+          <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`} className="vtt-aoe-pulse">
             <rect
               x="0"
               y={(-bandH / 2).toFixed(1)}
               width={shapeDistPx.toFixed(1)}
               height={bandH.toFixed(1)}
               rx="4"
-              fill="rgba(234, 179, 8, 0.24)"
+              fill={`url(#${gradId})`}
               stroke={stroke}
-              strokeWidth="2.5"
+              strokeWidth="4.5"
+              strokeOpacity="0.35"
             />
-            <circle cx="0" cy="0" r="4.5" fill={stroke} />
+            <rect
+              x="0"
+              y={(-bandH / 2).toFixed(1)}
+              width={shapeDistPx.toFixed(1)}
+              height={bandH.toFixed(1)}
+              rx="4"
+              fill={`url(#${patId})`}
+              stroke="#fef9c3"
+              strokeWidth="1.8"
+            />
+            <circle cx="0" cy="0" r="4.5" fill="#fef9c3" stroke={stroke} strokeWidth="1.8" />
           </g>
         );
       })()}
@@ -503,7 +578,21 @@ export function TokenAurasOverlaySvg({
       preserveAspectRatio="xMidYMid meet"
       className="absolute inset-0 w-full h-full pointer-events-none z-[12]"
     >
+      <defs>
+        {active.map(it => {
+          const sid = safeSvgId(it.id);
+          const color = it.aura.color || '#facc15';
+          return (
+            <radialGradient key={`ag-${sid}`} id={`aura_grad_${sid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={color} stopOpacity="0.06" />
+              <stop offset="68%" stopColor={color} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={color} stopOpacity="0.28" />
+            </radialGradient>
+          );
+        })}
+      </defs>
       {active.map(it => {
+        const sid = safeSvgId(it.id);
         const cx = it.x * vw;
         const cy = it.y * vh;
         const tokenRadius = ((Number(it.size) || 1) * cellPx) / 2;
@@ -518,12 +607,23 @@ export function TokenAurasOverlaySvg({
               cx={cx}
               cy={cy}
               r={r}
-              fill={color}
-              fillOpacity="0.13"
+              fill={`url(#aura_grad_${sid})`}
               stroke={color}
-              strokeOpacity="0.78"
+              strokeOpacity="0.82"
               strokeWidth="2"
               strokeDasharray="7 5"
+              className="vtt-aoe-pulse"
+            />
+            <circle
+              cx={cx}
+              cy={cy}
+              r={Math.max(10, r * 0.88)}
+              fill="none"
+              stroke={color}
+              strokeOpacity="0.38"
+              strokeWidth="1.2"
+              strokeDasharray="12 10 2 10"
+              className="vtt-aoe-spin"
             />
             <rect
               x={cx - lblW / 2}
@@ -575,8 +675,51 @@ export function PinnedAreasOverlaySvg({
       preserveAspectRatio="xMidYMid meet"
       className="absolute inset-0 w-full h-full pointer-events-none z-[13]"
     >
+      <defs>
+        {areas.map(area => {
+          if (!area?.p1 || !area?.p2) return null;
+          const sid = safeSvgId(area.id);
+          const kind = area.kind || 'circle';
+          const meta = AREA_TOOLS.find(t => t.id === kind) || AREA_TOOLS[1];
+          const color = area.color || meta.color;
+          const el = inferAreaElement(area.label, color, kind);
+          return (
+            <g key={`pdef-${sid}`}>
+              <radialGradient id={`pin_grad_${sid}`} cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stopColor={color} stopOpacity={el === 'fire' ? '0.42' : el === 'arcane' ? '0.36' : '0.28'} />
+                <stop offset="68%" stopColor={color} stopOpacity="0.20" />
+                <stop offset="100%" stopColor={color} stopOpacity="0.08" />
+              </radialGradient>
+              <pattern id={`pin_pat_${sid}`} width="22" height="22" patternUnits="userSpaceOnUse">
+                {el === 'fire' && (
+                  <>
+                    <circle cx="6" cy="7" r="2" fill="#fef08a" fillOpacity="0.32" />
+                    <circle cx="16" cy="15" r="1.4" fill="#fb923c" fillOpacity="0.38" />
+                  </>
+                )}
+                {el === 'frost' && (
+                  <path d="M11 3v16M3 11h16M5.5 5.5l11 11M16.5 5.5l-11 11" stroke="#e0f2fe" strokeWidth="0.7" strokeOpacity="0.28" />
+                )}
+                {el === 'poison' && (
+                  <>
+                    <circle cx="7" cy="8" r="4" fill={color} fillOpacity="0.18" />
+                    <circle cx="16" cy="16" r="3" fill="#bef264" fillOpacity="0.18" />
+                  </>
+                )}
+                {(el === 'lightning' || el === 'arcane' || el === 'radiant' || el === 'default') && (
+                  <>
+                    <line x1="0" y1="22" x2="22" y2="0" stroke={color} strokeWidth="0.9" strokeOpacity="0.22" />
+                    <circle cx="11" cy="11" r="1.2" fill="#fef9c3" fillOpacity="0.3" />
+                  </>
+                )}
+              </pattern>
+            </g>
+          );
+        })}
+      </defs>
       {areas.map(area => {
         if (!area?.p1 || !area?.p2) return null;
+        const sid = safeSvgId(area.id);
         const x1 = area.p1.x * vw;
         const y1 = area.p1.y * vh;
         const x2 = area.p2.x * vw;
@@ -603,7 +746,11 @@ export function PinnedAreasOverlaySvg({
         return (
           <g key={area.id}>
             {kind === 'circle' && (
-              <circle cx={x1} cy={y1} r={shapeDistPx} fill={color} fillOpacity="0.22" stroke={color} strokeWidth="2.2" />
+              <>
+                <circle cx={x1} cy={y1} r={shapeDistPx} fill={`url(#pin_grad_${sid})`} />
+                <circle cx={x1} cy={y1} r={shapeDistPx} fill={`url(#pin_pat_${sid})`} stroke={color} strokeWidth="2.4" className="vtt-aoe-pulse" />
+                <circle cx={x1} cy={y1} r={Math.max(8, shapeDistPx * 0.88)} fill="none" stroke={color} strokeOpacity="0.45" strokeWidth="1.2" strokeDasharray="10 8" className="vtt-aoe-spin" />
+              </>
             )}
             {kind === 'cone' && (() => {
               const angle = Math.atan2(dy, dx);
@@ -614,13 +761,19 @@ export function PinnedAreasOverlaySvg({
               const pxR = x1 + Math.cos(angle + halfAngle) * sideLen;
               const pyR = y1 + Math.sin(angle + halfAngle) * sideLen;
               const d = `M${x1.toFixed(1)} ${y1.toFixed(1)} L${pxL.toFixed(1)} ${pyL.toFixed(1)} A${sideLen.toFixed(1)} ${sideLen.toFixed(1)} 0 0 1 ${pxR.toFixed(1)} ${pyR.toFixed(1)} Z`;
-              return <path d={d} fill={color} fillOpacity="0.24" stroke={color} strokeWidth="2.2" />;
+              return (
+                <g className="vtt-aoe-pulse">
+                  <path d={d} fill={`url(#pin_grad_${sid})`} stroke={color} strokeWidth="3.5" strokeOpacity="0.35" />
+                  <path d={d} fill={`url(#pin_pat_${sid})`} stroke={color} strokeWidth="2.2" />
+                </g>
+              );
             })()}
             {kind === 'cube' && (() => {
               const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
               return (
-                <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`}>
-                  <rect x="0" y={(-shapeDistPx / 2).toFixed(1)} width={shapeDistPx.toFixed(1)} height={shapeDistPx.toFixed(1)} fill={color} fillOpacity="0.22" stroke={color} strokeWidth="2.2" />
+                <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`} className="vtt-aoe-pulse">
+                  <rect x="0" y={(-shapeDistPx / 2).toFixed(1)} width={shapeDistPx.toFixed(1)} height={shapeDistPx.toFixed(1)} fill={`url(#pin_grad_${sid})`} stroke={color} strokeWidth="3.5" strokeOpacity="0.35" />
+                  <rect x="0" y={(-shapeDistPx / 2).toFixed(1)} width={shapeDistPx.toFixed(1)} height={shapeDistPx.toFixed(1)} fill={`url(#pin_pat_${sid})`} stroke={color} strokeWidth="2.2" />
                 </g>
               );
             })()}
@@ -628,8 +781,9 @@ export function PinnedAreasOverlaySvg({
               const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
               const bandH = Math.max(14, cellPx);
               return (
-                <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`}>
-                  <rect x="0" y={(-bandH / 2).toFixed(1)} width={shapeDistPx.toFixed(1)} height={bandH.toFixed(1)} rx="4" fill={color} fillOpacity="0.24" stroke={color} strokeWidth="2.2" />
+                <g transform={`translate(${x1.toFixed(1)} ${y1.toFixed(1)}) rotate(${deg.toFixed(1)})`} className="vtt-aoe-pulse">
+                  <rect x="0" y={(-bandH / 2).toFixed(1)} width={shapeDistPx.toFixed(1)} height={bandH.toFixed(1)} rx="4" fill={`url(#pin_grad_${sid})`} stroke={color} strokeWidth="3.5" strokeOpacity="0.35" />
+                  <rect x="0" y={(-bandH / 2).toFixed(1)} width={shapeDistPx.toFixed(1)} height={bandH.toFixed(1)} rx="4" fill={`url(#pin_pat_${sid})`} stroke={color} strokeWidth="2.2" />
                 </g>
               );
             })()}

@@ -1,7 +1,9 @@
-import { useState, lazy, Suspense } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import TokenAvatar from '../TokenAvatar.jsx';
 import ItemSlotGrid from '../ItemSlotGrid.jsx';
 import { generateId } from '../../utils/index.jsx';
+import { rollDice } from '../../utils/dice.js';
+import { emitVttVfx } from './VttEffectsOverlay.jsx';
 import { formatCoinsSummary } from '../../hooks/usePartyTreasury.js';
 import { NPC_BACKPACK_PRESETS } from '../../data/npcBackpackPresets.js';
 import {
@@ -10,6 +12,17 @@ import {
   isItemEquippedAsWeapon,
   buildToggleWeaponEquipPatch,
 } from '../../utils/merchantInventory.js';
+
+function parsePotionHealDice(item) {
+  const txt = `${item?.name || ''} ${item?.description || ''}`;
+  const m = txt.match(/(\d+d\d+(?:\s*[+-]\s*\d+)?)/i);
+  if (m) return m[1].replace(/\s+/g, '');
+  const low = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (/suprem/.test(low)) return '10d4+20';
+  if (/superior/.test(low)) return '8d4+8';
+  if (/mayor|greater/.test(low)) return '4d4+4';
+  return '2d4+2';
+}
 
 const Open5eItemPickerModal = lazy(() => import('../Open5eItemPickerModal.jsx'));
 
@@ -29,6 +42,8 @@ export default function VttInventoryModal({
   isPlayerView = false,
   transferTargets = [],
   onTransferItem = null,
+  onApplyHpChange = null,
+  onSendLogEntry = null,
   onUpdateCreature,
   onClose,
 }) {
@@ -50,6 +65,17 @@ export default function VttInventoryModal({
   const [deltaAmount, setDeltaAmount] = useState('');
   const [deltaCoin, setDeltaCoin] = useState('gold');
 
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   if (!creature) return null;
 
   const unifiedItems = getUnifiedCreatureItems(creature);
@@ -69,6 +95,62 @@ export default function VttInventoryModal({
   const handleRemoveItem = (itemId) => {
     const nextItems = unifiedItems.filter(it => it.id !== itemId);
     onUpdateCreature(creature.id, { items: nextItems, merchantItems: [] });
+  };
+
+  const handleConsumeItem = (item) => {
+    if (!item) return;
+    const curQty = Math.max(1, Number(item.quantity ?? item.qty ?? 1) || 1);
+    const nextItems = curQty <= 1
+      ? unifiedItems.filter(it => it.id !== item.id)
+      : unifiedItems.map(it => (it.id !== item.id ? it : { ...it, quantity: curQty - 1 }));
+    onUpdateCreature(creature.id, { items: nextItems, merchantItems: [] });
+
+    const isHealingPotion = /poci[oó]n.*cur|healing\s*potion|elixir.*cur|b[aá]lsamo.*cur/i.test(`${item.name || ''} ${item.description || ''}`);
+    if (isHealingPotion) {
+      const diceExpr = parsePotionHealDice(item);
+      rollDice(
+        diceExpr,
+        `Beber ${item.name} — ${creature.name}`,
+        (total) => {
+          const healAmt = Math.max(1, Number(total) || 1);
+          if (typeof onApplyHpChange === 'function') {
+            onApplyHpChange(creature.id, false, healAmt);
+          } else {
+            const nextHp = Math.min(creature.maxHp || 0, (creature.currentHp || 0) + healAmt);
+            onUpdateCreature(creature.id, { currentHp: nextHp });
+          }
+          window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+            detail: { creatureId: creature.id, kind: 'bonus' },
+          }));
+          emitVttVfx({ kind: 'heal', targetId: creature.id });
+          window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+            detail: { creatureId: creature.id, text: `+${healAmt} PG`, tone: 'heal' },
+          }));
+          onSendLogEntry?.({
+            id: `pot_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'chat',
+            name: creature.name || 'PJ',
+            text: `🧪 ${creature.name} bebe **${item.name}** (${diceExpr}) → **+${healAmt} PG** (Acción Adicional).`,
+            ts: Date.now(),
+          });
+          setTransferToast(`${creature.name} bebe ${item.name} (+${healAmt} PG)`);
+          setTimeout(() => setTransferToast(''), 3000);
+        },
+        null,
+        { force: true, skipLog: true }
+      );
+      return;
+    }
+
+    onSendLogEntry?.({
+      id: `use_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'chat',
+      name: creature.name || 'PJ',
+      text: `🎒 ${creature.name} usa **${item.name}**.`,
+      ts: Date.now(),
+    });
+    setTransferToast(`Consumido: ${item.name}`);
+    setTimeout(() => setTransferToast(''), 2500);
   };
 
   const handleAddItem = (e) => {
@@ -161,6 +243,9 @@ export default function VttInventoryModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Mochila de ${creature.name}`}
       className="fixed inset-0 z-[74] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
     >
       <div
@@ -588,13 +673,14 @@ export default function VttInventoryModal({
                   const patch = buildToggleWeaponEquipPatch(creature, item);
                   if (patch) onUpdateCreature(creature.id, patch);
                 }}
-                transferTargets={!isPlayerView ? transferTargets : []}
-                onTransferItem={!isPlayerView && onTransferItem ? ((item, toId, qty) => {
+                transferTargets={transferTargets}
+                onTransferItem={onTransferItem ? ((item, toId, qty) => {
                   onTransferItem(creature.id, toId, item, qty);
                   const dest = transferTargets.find(t => t.id === toId);
                   setTransferToast(`Entregado: ${item.name}${qty > 1 ? ` ×${qty}` : ''} → ${dest?.name || 'PJ'}`);
                   setTimeout(() => setTransferToast(''), 2600);
                 }) : null}
+                onConsumeItem={handleConsumeItem}
                 onUpdateItem={handleUpdateItem}
                 onRemoveItem={handleRemoveItem}
               />

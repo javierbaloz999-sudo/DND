@@ -21,6 +21,24 @@ import {
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import VttViewBoundsOverlay, { clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
 import VttInitiativeBar from './vtt/VttInitiativeBar.jsx';
+import VttEffectsOverlay, { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
+import { VttTurnRuneRing, VttTokenFrame, VttTokenHpArc, VttTokenGroundShadow } from './vtt/VttTokenVisuals.jsx';
+import VttWeatherCanvas from './vtt/VttWeatherCanvas.jsx';
+import VttSceneTransition from './vtt/VttSceneTransition.jsx';
+import VttExamineTooltip from './vtt/VttExamineTooltip.jsx';
+import VttTurnEconomyBar from './vtt/VttTurnEconomyBar.jsx';
+import VttTokenActionMenu from './vtt/VttTokenActionMenu.jsx';
+import { VTT_PROP_MAP, VTT_PROP_TYPES } from '../utils/vttProps.js';
+import { isVttSfxMuted, setVttSfxMuted, playVttSfx } from '../utils/vttAudio.js';
+import { rollDice } from '../utils/dice.js';
+import {
+  parseWeaponRangeFt,
+  parseWeaponHitBonus,
+  parseWeaponDamage,
+  computeLineOfSightAndCover,
+  getMaxAttacksPerAction,
+  spendAttackActionEconomy,
+} from '../utils/vttWeaponAttack.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import {
   AREA_TOOLS,
@@ -32,7 +50,7 @@ import {
   PinnedAreasOverlaySvg,
   MapPingOverlaySvg,
 } from './TacticalOverlaysSvg.jsx';
-import { CONDITION_ICONS } from '../constants/index.js';
+import { ConditionIcon, PinRpgIcon } from './RpgStatusIcons.jsx';
 import { VttCheckZonesOverlaySvg } from './vtt/VttCheckZonesOverlay.jsx';
 import { PIN_KIND_MAP } from './vtt/VttPinEditorModal.jsx';
 
@@ -87,6 +105,12 @@ export default function PlayerTacticalMapPanel({
   onMoveMyToken = null,
   onSendPing = null,
   onUsePortal = null,
+  myCreature = null,
+  canEdit = false,
+  onUpdateMyCreature = null,
+  onSendLogEntry = null,
+  onEndMyTurn = null,
+  onOpenBackpack = null,
   fullViewportMode = false,
   extraHeaderLeft = null,
   extraHeaderRight = null,
@@ -115,6 +139,20 @@ export default function PlayerTacticalMapPanel({
   const [remoteTrails, setRemoteTrails] = useState([]); // [{ id, fromX, fromY, toX, toY, color }]
   const [activePing, setActivePing] = useState(null);
   const [contextMenu, setContextMenu] = useState(null); // { x, y, normX, normY, tokenId }
+  const [sfxMuted, setSfxMuted] = useState(() => isVttSfxMuted());
+  const [floatingTexts, setFloatingTexts] = useState([]);
+  const [hoveredExamineId, setHoveredExamineId] = useState(null);
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [playerEco, setPlayerEco] = useState({ action: true, bonus: true, reaction: true, disengaged: false });
+  const [pendingWeaponAttack, setPendingWeaponAttack] = useState(null);
+  const [pendingSpellAoe, setPendingSpellAoe] = useState(null);
+  const [pendingSpellTarget, setPendingSpellTarget] = useState(null); // { ..., selections: {} }
+  const [pendingPhysicalAction, setPendingPhysicalAction] = useState(null);
+  const [actionToast, setActionToast] = useState('');
+  const lastVfxIdRef = useRef(null);
+  const tokensPosRef = useRef({});
+  const activePointersRef = useRef(new Map());
+  const pinchStateRef = useRef(null);
   const pingTimerRef = useRef(null);
   const lastRemotePingIdRef = useRef(null);
   const prevRemoteTokensRef = useRef({});
@@ -495,6 +533,236 @@ export default function PlayerTacticalMapPanel({
       .filter(Boolean);
   }, [tacticalBoard?.tokens, entityLookup, myCreatureId, cfg.grid, refW, refH, cellLayers, myLiveVisibleCells]);
 
+  // Mirror live token positions for VttEffectsOverlay
+  const visibleTokensRef = useRef([]);
+  visibleTokensRef.current = visibleTokens;
+  useEffect(() => {
+    const posMap = {};
+    visibleTokens.forEach(v => { posMap[v.id] = v.pos; });
+    tokensPosRef.current = posMap;
+  }, [visibleTokens]);
+
+  // Reset player action economy on turn/round transitions
+  useEffect(() => {
+    setPlayerEco({ action: true, bonus: true, reaction: true, disengaged: false });
+  }, [round, turnIndex]);
+
+  // Helper toast for online player targeting feedback
+  const showActionToast = useCallback((msg, ms = 2200) => {
+    setActionToast(msg);
+    setTimeout(() => setActionToast(prev => (prev === msg ? '' : prev)), ms);
+  }, []);
+
+  // Replicate incoming DM VFX & Floating Combat Text (strict Fog-of-War)
+  useEffect(() => {
+    if (!isMyPresenceOnBoard) return;
+    const vfx = tacticalBoard?.lastVfx;
+    if (!vfx || !vfx.id) return;
+    if (lastVfxIdRef.current === vfx.id) return;
+    lastVfxIdRef.current = vfx.id;
+    if (Date.now() - (vfx.ts || 0) > 8000) return;
+
+    if (vfx.kind === 'float_text') {
+      if (vfx.creatureId && !visibleTokensRef.current.some(v => v.id === vfx.creatureId)) return;
+      const ftId = vfx.id || `ft_${Date.now()}`;
+      setFloatingTexts(prev => [...prev.slice(-12), {
+        id: ftId,
+        x: vfx.x ?? 0.5,
+        y: vfx.y ?? 0.5,
+        text: vfx.text,
+        tone: vfx.tone || 'status',
+      }]);
+      setTimeout(() => setFloatingTexts(prev => prev.filter(f => f.id !== ftId)), 1650);
+      return;
+    }
+
+    emitVttVfx({ ...vfx, _fromRemote: true });
+  }, [tacticalBoard?.lastVfx, isMyPresenceOnBoard]);
+
+  // Listen to Hotbar / Expedition 33 action events in online player view
+  const myCreatureRef = useRef(myCreature);
+  myCreatureRef.current = myCreature;
+  useEffect(() => {
+    const onSpendEco = (e) => {
+      const { creatureId, kind, dash, disengage } = e?.detail || {};
+      if (!creatureId || creatureId !== myCreatureId) return;
+      if (kind === 'attack_action') {
+        const maxAtk = Number(e?.detail?.maxAttacks) || getMaxAttacksPerAction(myCreatureRef.current);
+        setPlayerEco(prev => spendAttackActionEconomy(prev, maxAtk, Boolean(e?.detail?.isReaction)));
+        return;
+      }
+      if (dash) {
+        setPlayerEco(prev => {
+          if (prev.action === false) return prev;
+          setDashedByToken(d => ({ ...d, [myCreatureId]: true }));
+          return { ...prev, action: false, attacksRemaining: 0 };
+        });
+        return;
+      }
+      setPlayerEco(prev => ({
+        ...prev,
+        [kind]: false,
+        ...(kind === 'action' ? { attacksRemaining: 0 } : {}),
+        ...(disengage ? { action: false, attacksRemaining: 0, disengaged: true } : {}),
+      }));
+    };
+
+    const onAttackWeapon = (e) => {
+      const detail = e?.detail;
+      if (!detail?.weapon || !myCreatureRef.current) return;
+      const myPos = tokensPosRef.current[myCreatureId];
+      if (!myPos) return;
+      detail.handled = true;
+      setActionMenuOpen(false);
+      setPendingSpellAoe(null);
+      setPendingSpellTarget(null);
+      setPendingPhysicalAction(null);
+      setPendingWeaponAttack({
+        weapon: detail.weapon,
+        rangeInfo: parseWeaponRangeFt(detail.weapon),
+        attackerPos: myPos,
+      });
+    };
+
+    const onCastSpellAoe = (e) => {
+      const detail = e?.detail;
+      if (!detail?.areaKind || !detail?.sizeFt) return;
+      const myPos = tokensPosRef.current[myCreatureId];
+      if (!myPos) return;
+      detail.handled = true;
+      setActionMenuOpen(false);
+      setPendingWeaponAttack(null);
+      setPendingSpellTarget(null);
+      setPendingPhysicalAction(null);
+      setPendingSpellAoe({ ...detail, casterPos: myPos });
+      setTool(detail.areaKind);
+      setRuler(null);
+    };
+
+    const onCastSpellTarget = (e) => {
+      const detail = e?.detail;
+      if (!detail?.spellName || !myCreatureRef.current) return;
+      const myPos = tokensPosRef.current[myCreatureId];
+      if (!myPos) return;
+      detail.handled = true;
+      setActionMenuOpen(false);
+      setPendingWeaponAttack(null);
+      setPendingSpellAoe(null);
+      setPendingPhysicalAction(null);
+      if (detail.mode === 'self') {
+        detail.onConfirmCast?.();
+        const me = myCreatureRef.current;
+        if (detail.perHitDice) {
+          rollDice(detail.perHitDice, `${detail.spellName} — ${me.name}`, (tot) => {
+            const amt = Math.max(0, Number(tot) || 0);
+            if (detail.isHealing && canEdit && onUpdateMyCreature) {
+              const nextHp = Math.min(me.maxHp || 0, (me.currentHp || 0) + amt);
+              onUpdateMyCreature({ currentHp: nextHp });
+              emitVttVfx({ kind: 'heal', targetId: myCreatureId });
+            } else {
+              emitVttVfx({ kind: 'shield', targetId: myCreatureId });
+            }
+            onSendLogEntry?.({
+              id: `pspell_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'player_combat_action',
+              name: me.name,
+              text: `${detail.isHealing ? '💚' : '✨'} **${me.name}** lanza **${detail.spellName}** sobre sí mismo → **${amt}**${detail.isHealing ? ' PG curados' : ''}.`,
+              ts: Date.now(),
+            });
+          }, null, { force: true, skipLog: true });
+        } else {
+          emitVttVfx({ kind: 'shield', targetId: myCreatureId });
+          onSendLogEntry?.({
+            id: `pspell_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'player_combat_action',
+            name: me.name,
+            text: `✨ **${me.name}** lanza **${detail.spellName}** sobre sí mismo.`,
+            ts: Date.now(),
+          });
+        }
+        return;
+      }
+      setPendingSpellTarget({ ...detail, casterPos: myPos, selections: {} });
+      setTool('move');
+    };
+
+    const onPhysical = (e) => {
+      const detail = e?.detail;
+      const me = myCreatureRef.current;
+      if (!detail?.kind || !me) return;
+      const myPos = tokensPosRef.current[myCreatureId];
+      if (!myPos) return;
+      setActionMenuOpen(false);
+      if (detail.kind === 'hide') {
+        const isCunningRogue = /p[ií]caro|rogue/i.test(String(me.characterClass || '')) && (Number(me.characterLevel) || 1) >= 2;
+        const ecoKind = isCunningRogue ? 'bonus' : 'action';
+        setPlayerEco(prev => ({ ...prev, [ecoKind]: false }));
+        const dexScore = Number(me.stats?.dex) || 10;
+        const dexMod = Math.floor((dexScore - 10) / 2);
+        const pb = Number(me.profBonus) || (Math.floor(((Number(me.characterLevel) || 1) - 1) / 4) + 2);
+        const sp = me.skillProfs;
+        const stealthProfVal = Array.isArray(sp)
+          ? sp.some(s => /sigilo|stealth/i.test(String(s)))
+          : (sp?.stealth || sp?.sigilo || false);
+        const mod = dexMod + (stealthProfVal === 'expertise' ? pb * 2 : (stealthProfVal ? pb : 0));
+        const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
+        rollDice(`1d20${modStr}`, `Sigilo — ${me.name}`, (tot) => {
+          playVttSfx('stealth');
+          onSendLogEntry?.({
+            id: `phide_${Date.now()}`,
+            kind: 'player_combat_action',
+            name: me.name,
+            text: `🥷 **${me.name}** intenta **Esconderse** → Tirada de Sigilo **${tot}**.`,
+            ts: Date.now(),
+          });
+        }, null, { force: true, skipLog: true });
+        return;
+      }
+      setPendingPhysicalAction({
+        ...detail,
+        actorPos: myPos,
+        rangeFt: Number(detail.rangeFt) || (detail.kind === 'jump' ? 15 : 5),
+      });
+      setPendingWeaponAttack(null);
+      setPendingSpellAoe(null);
+      setPendingSpellTarget(null);
+      setTool('move');
+    };
+
+    window.addEventListener('dnd-spend-turn-economy', onSpendEco);
+    window.addEventListener('dnd-attack-weapon-target', onAttackWeapon);
+    window.addEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
+    window.addEventListener('dnd-cast-spell-target', onCastSpellTarget);
+    window.addEventListener('dnd-physical-action', onPhysical);
+    return () => {
+      window.removeEventListener('dnd-spend-turn-economy', onSpendEco);
+      window.removeEventListener('dnd-attack-weapon-target', onAttackWeapon);
+      window.removeEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
+      window.removeEventListener('dnd-cast-spell-target', onCastSpellTarget);
+      window.removeEventListener('dnd-physical-action', onPhysical);
+    };
+  }, [myCreatureId, canEdit, onUpdateMyCreature, onSendLogEntry]);
+
+  // Visible Barrelmancy props (strict Fog-of-War & dynamic vision)
+  const visibleProps = useMemo(() => {
+    if (!isMyPresenceOnBoard) return [];
+    const raw = Array.isArray(tacticalBoard?.props) ? tacticalBoard.props : [];
+    return raw.filter(p => {
+      if (!p || !p.id) return false;
+      if (isNormPointFogged(p.x ?? 0.5, p.y ?? 0.5)) return false;
+      if (myLiveVisibleCells && cfg.grid.type !== 'none') {
+        const occ = getOccupiedCellKeys(p.x ?? 0.5, p.y ?? 0.5, 1, cfg.grid, refW, refH);
+        if (occ.length > 0 && !occ.some(k => myLiveVisibleCells.has(k))) return false;
+      }
+      return true;
+    });
+  }, [isMyPresenceOnBoard, tacticalBoard?.props, isNormPointFogged, myLiveVisibleCells, cfg.grid, refW, refH]);
+
+  const isMyTurn = inCombat && (
+    activeCreatureId === myCreatureId
+    || (Boolean(activeGroupId) && myCreature?.groupId === activeGroupId)
+  );
+
   // Per-token speed & turn authorization helper (supports own PC + assigned summons/NPCs/groups)
   const getTokenMoveInfo = useCallback((tokenId, pos, entity) => {
     const isSelf = tokenId === myCreatureId;
@@ -696,6 +964,18 @@ export default function PlayerTacticalMapPanel({
 
   const handleViewportPointerDown = (e) => {
     if (contextMenu) setContextMenu(null);
+    if (actionMenuOpen) setActionMenuOpen(false);
+    // Multi-touch pinch-to-zoom tracking
+    if (e.pointerType === 'touch') {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointersRef.current.size === 2) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        pinchStateRef.current = { startDist: dist, startZoom: zoomPanRef.current.zoom, origPan: { ...zoomPanRef.current.pan } };
+        panDragRef.current = null;
+        return;
+      }
+    }
     // Alt + left-click sends a shared Ping visible to DM & party
     if (e.button === 0 && e.altKey) {
       e.preventDefault();
@@ -709,6 +989,53 @@ export default function PlayerTacticalMapPanel({
       onSendPing?.(p);
       return;
     }
+    // Jump targeting: click map to jump within STR distance
+    if (pendingPhysicalAction?.kind === 'jump' && e.button === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rawPt = clientToNorm(e.clientX, e.clientY);
+      if (!rawPt || !myCreature) return;
+      if (playerEco.bonus === false) {
+        showActionToast('Sin Acción Adicional disponible para saltar');
+        return;
+      }
+      const actorPos = pendingPhysicalAction.actorPos || tokensPosRef.current[myCreatureId];
+      if (!actorPos) return;
+      const dest = (snapEnabled && cfg.grid.type !== 'none')
+        ? snapPointToGrid(rawPt.x, rawPt.y, cfg.grid, refW, refH, 1)
+        : rawPt;
+      const scaleFt = cfg.grid?.scaleUnit === 'm'
+        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+        : (Number(cfg.grid?.scaleValue) || 5);
+      const jumpDistFt = Math.round(measureMapDistance(actorPos, dest, cfg.grid, refW, refH).cells * scaleFt);
+      if (jumpDistFt > pendingPhysicalAction.rangeFt + 0.8) {
+        showActionToast(`Salto demasiado largo (máx. ${pendingPhysicalAction.rangeFt} ft)`);
+        return;
+      }
+      if (boardWalls.length > 0 && checkPathAgainstWalls([actorPos, dest], boardWalls).blocked) {
+        showActionToast('Hay un muro bloqueando el salto');
+        return;
+      }
+      if (jumpDistFt > activeRemainingFt + 0.8 && inCombat) {
+        showActionToast(`Movimiento insuficiente (quedan ${activeRemainingFt} ft)`);
+        return;
+      }
+      setOptimisticPositions(prev => ({ ...prev, [myCreatureId]: dest }));
+      localMovedIdsRef.current.add(myCreatureId);
+      onMoveMyToken?.(dest, myCreatureId);
+      setMovedByToken(prev => ({ ...prev, [myCreatureId]: (prev[myCreatureId] || 0) + jumpDistFt }));
+      setPlayerEco(prev => ({ ...prev, bonus: false }));
+      emitVttVfx({ kind: 'jump_arc', fromPos: actorPos, toPos: dest });
+      onSendLogEntry?.({
+        id: `pjump_${Date.now()}`,
+        kind: 'player_combat_action',
+        name: myCreature.name,
+        text: `🦘 **${myCreature.name}** salta **${jumpDistFt} ft** (Acción Adicional).`,
+        ts: Date.now(),
+      });
+      setPendingPhysicalAction(null);
+      return;
+    }
     // Right-click while dragging drops a Waypoint corner
     if (e.button === 2 && draggingSelf) {
       e.preventDefault();
@@ -720,6 +1047,18 @@ export default function PlayerTacticalMapPanel({
         if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.004) return prev;
         return { ...prev, waypoints: [...wps, pt] };
       });
+      return;
+    }
+    // Right-click cancels targeting or measurement
+    if (e.button === 2 && (pendingWeaponAttack || pendingSpellAoe || pendingSpellTarget || pendingPhysicalAction)) {
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingWeaponAttack(null);
+      setPendingSpellAoe(null);
+      setPendingSpellTarget(null);
+      setPendingPhysicalAction(null);
+      setTool('move');
+      setRuler(null);
       return;
     }
     // Right-click with any active measurement tool cancels back to Move mode
@@ -743,13 +1082,26 @@ export default function PlayerTacticalMapPanel({
       e.currentTarget.setPointerCapture?.(e.pointerId);
       setRuler({ kind: tool, p1: p, p2: p });
       panDragRef.current = { kind: 'area' };
-    } else if (!mapLocked) {
+    } else if (!mapLocked || e.pointerType === 'touch') {
       e.currentTarget.setPointerCapture?.(e.pointerId);
       panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
     }
   };
 
   const handleViewportPointerMove = (e) => {
+    if (e.pointerType === 'touch' && activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointersRef.current.size === 2 && pinchStateRef.current) {
+        const pts = [...activePointersRef.current.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+        const bc = boundsCameraRef.current;
+        const minZ = bc ? bc.minZoom : 0.6;
+        const nextZoom = Math.max(minZ, Math.min(4.5, +(pinchStateRef.current.startZoom * (dist / pinchStateRef.current.startDist)).toFixed(3)));
+        setZoom(nextZoom);
+        setPan(bc ? bc.clampPan(pinchStateRef.current.origPan, nextZoom) : clampLockedPan(pinchStateRef.current.origPan, nextZoom));
+        return;
+      }
+    }
     if (draggingSelf) {
       const p = clientToNorm(e.clientX, e.clientY);
       if (!p) return;
@@ -858,13 +1210,53 @@ export default function PlayerTacticalMapPanel({
   const dragBlocked = dragExceedsSpeed || dragWallCheck.blocked;
 
   const handleViewportPointerUp = (e) => {
+    if (e?.pointerType === 'touch') {
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) pinchStateRef.current = null;
+    }
+    // Finish online AoE spell placement
+    if (pendingSpellAoe && panDragRef.current?.kind === 'area' && ruler) {
+      const sp = pendingSpellAoe;
+      const finalRuler = { ...ruler };
+      panDragRef.current = null;
+      setPendingSpellAoe(null);
+      setTool('move');
+      sp.onConfirmCast?.();
+      const hits = visibleTokens.filter(({ pos }) => isPointInSpellArea({ x: pos.x, y: pos.y }, finalRuler, cfg.grid, refW, refH));
+      const names = hits.map(h => h.entity.name);
+      emitVttVfx({ kind: 'aoe', pos: finalRuler.p1, damageType: sp.damageType || '', radiusPx: 72 });
+      if (sp.dice) {
+        rollDice(sp.dice, `Daño · ${sp.spellName}`, (tot) => {
+          onSendLogEntry?.({
+            id: `paoe_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'player_combat_action',
+            name: myCreature?.name || 'Jugador',
+            text: `💥 **${myCreature?.name || 'Jugador'}** lanza **${sp.spellName}** (${sp.areaLabel || sp.areaKind}${sp.saveAbility && sp.saveAbility !== 'none' ? ` · CD ${sp.dc} ${sp.saveAbility.toUpperCase()}` : ''}) → Daño **${tot}**${sp.damageType ? ` ${sp.damageType}` : ''}${names.length > 0 ? ` · Alcanza a: **${names.join(', ')}**` : ' · Sin objetivos visibles en el área'}.`,
+            ts: Date.now(),
+          });
+        }, null, { force: true, skipLog: true });
+      } else {
+        onSendLogEntry?.({
+          id: `paoe_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'player_combat_action',
+          name: myCreature?.name || 'Jugador',
+          text: `✨ **${myCreature?.name || 'Jugador'}** coloca **${sp.spellName}** (${sp.areaLabel || sp.areaKind})${names.length > 0 ? ` · Alcanza a: **${names.join(', ')}**` : ''}.`,
+          ts: Date.now(),
+        });
+      }
+      return;
+    }
     if (draggingSelf) {
       const movedPx = Math.hypot(
         (e?.clientX ?? draggingSelf.downClientX) - draggingSelf.downClientX,
         (e?.clientY ?? draggingSelf.downClientY) - draggingSelf.downClientY
       );
-      if (movedPx < 5 && onClickMyToken) {
-        onClickMyToken(draggingSelf.tokenId);
+      if (movedPx < 5) {
+        if (draggingSelf.tokenId === myCreatureId && myCreature) {
+          setActionMenuOpen(v => !v);
+        } else if (onClickMyToken) {
+          onClickMyToken(draggingSelf.tokenId);
+        }
       } else if (!dragBlocked && movedPx >= 5) {
         const dest = { x: draggingSelf.curX, y: draggingSelf.curY };
         const tid = draggingSelf.tokenId;
@@ -916,9 +1308,24 @@ export default function PlayerTacticalMapPanel({
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && contextMenu) {
-        setContextMenu(null);
-        return;
+      if (e.key === 'Escape') {
+        if (pendingWeaponAttack || pendingSpellAoe || pendingSpellTarget || pendingPhysicalAction) {
+          setPendingWeaponAttack(null);
+          setPendingSpellAoe(null);
+          setPendingSpellTarget(null);
+          setPendingPhysicalAction(null);
+          setTool('move');
+          setRuler(null);
+          return;
+        }
+        if (actionMenuOpen) {
+          setActionMenuOpen(false);
+          return;
+        }
+        if (contextMenu) {
+          setContextMenu(null);
+          return;
+        }
       }
       if (isTypingTarget(e.target)) return;
       if (e.code === 'Space') {
@@ -954,7 +1361,7 @@ export default function PlayerTacticalMapPanel({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [activeControlledToken?.id, moveHistoryByToken, handleUndoMove, draggingSelf, contextMenu]);
+  }, [activeControlledToken?.id, moveHistoryByToken, handleUndoMove, draggingSelf, contextMenu, pendingWeaponAttack, pendingSpellAoe, pendingSpellTarget, pendingPhysicalAction, actionMenuOpen]);
 
   const handleResetMoveToOrigin = (tokenId) => {
     if (!tokenId || !onMoveMyToken) return;
@@ -970,12 +1377,167 @@ export default function PlayerTacticalMapPanel({
   };
 
   const handleControlledTokenPointerDown = (e, tokenId, pos, entity) => {
+    // Handle online targeting (weapon / spell / shove / help) before drag
+    if (pendingWeaponAttack && e.button === 0) {
+      e.stopPropagation();
+      e.preventDefault();
+      if (tokenId === myCreatureId || !myCreature) return;
+      const myPos = tokensPosRef.current[myCreatureId];
+      const scaleFt = cfg.grid?.scaleUnit === 'm'
+        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+        : (Number(cfg.grid?.scaleValue) || 5);
+      const distFt = myPos ? Math.round(measureMapDistance(myPos, pos, cfg.grid, refW, refH).cells * scaleFt) : 5;
+      const maxRange = pendingWeaponAttack.rangeInfo?.longFt || pendingWeaponAttack.rangeInfo?.normalFt || 5;
+      if (distFt > maxRange + 0.8) {
+        showActionToast(`Fuera de alcance (${distFt} ft > máx. ${maxRange} ft)`);
+        return;
+      }
+      const cover = myPos ? computeLineOfSightAndCover(myPos, pos, boardWalls) : { blocked: false, label: '' };
+      if (cover.blocked && pendingWeaponAttack.rangeInfo?.isRanged) {
+        showActionToast('Sin línea de visión (bloqueado por un muro)');
+        return;
+      }
+      const wpn = pendingWeaponAttack.weapon;
+      const hitBonus = parseWeaponHitBonus(wpn, myCreature);
+      const dmgMeta = parseWeaponDamage(wpn, myCreature);
+      const hitStr = hitBonus >= 0 ? `+${hitBonus}` : `${hitBonus}`;
+      const isRanged = Boolean(pendingWeaponAttack.rangeInfo?.isRanged);
+      const maxAtk = getMaxAttacksPerAction(myCreature, wpn);
+      setPlayerEco(prev => spendAttackActionEconomy(prev, maxAtk, false));
+      setPendingWeaponAttack(null);
+      rollDice('1d20', `Ataque · ${myCreature.name} — ${wpn.name}`, (tot, rolls) => {
+        const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number' ? rolls[0] : (Number(tot) || 10);
+        const atkTotal = d20 + hitBonus;
+        emitVttVfx(isRanged
+          ? { kind: 'projectile', fromId: myCreatureId, toId: tokenId, damageType: dmgMeta.damageType || '' }
+          : { kind: 'slash', targetId: tokenId, crit: d20 === 20, damageType: dmgMeta.damageType || '' }
+        );
+        const coverNote = cover.label ? ` · ${cover.label}` : '';
+        const critNote = d20 === 20 ? ' 💥 **¡CRÍTICO!**' : d20 === 1 ? ' (**1 Nat**)' : '';
+        const dmgStr = dmgMeta.diceExpr || dmgMeta.formula || '';
+        onSendLogEntry?.({
+          id: `pwatk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'player_combat_action',
+          actionKind: 'weapon',
+          attackerId: myCreatureId,
+          targetId: tokenId,
+          name: myCreature.name,
+          text: `⚔️ **${myCreature.name}** ataca a **${entity.name}** con **${wpn.name}** → Ataque **${atkTotal}** (${d20}${hitStr})${critNote}${dmgStr ? ` · Daño \`${dmgStr}\`` : ''}${coverNote}`,
+          ts: Date.now(),
+        });
+      }, null, { force: true, skipLog: true });
+      return;
+    }
+
+    if (pendingSpellTarget && e.button === 0) {
+      e.stopPropagation();
+      e.preventDefault();
+      if (!myCreature) return;
+      const sp = pendingSpellTarget;
+      const nextSel = { ...(sp.selections || {}) };
+      const curTotal = sp.repeatable
+        ? Object.values(nextSel).reduce((a, b) => a + b, 0)
+        : Object.keys(nextSel).length;
+      const maxT = Math.max(1, Number(sp.maxTargets) || 1);
+      if (sp.repeatable) nextSel[tokenId] = (nextSel[tokenId] || 0) + 1;
+      else nextSel[tokenId] = 1;
+      const nextTotal = curTotal + 1;
+      if (nextTotal < maxT) {
+        setPendingSpellTarget(prev => (prev ? { ...prev, selections: nextSel } : null));
+        return;
+      }
+      setPendingSpellTarget(null);
+      sp.onConfirmCast?.();
+      const targetNames = Object.entries(nextSel).map(([tid, cnt]) => {
+        const found = visibleTokens.find(v => v.id === tid);
+        const nm = found?.entity?.name || 'Objetivo';
+        return cnt > 1 ? `${nm} ×${cnt}` : nm;
+      });
+      const firstId = Object.keys(nextSel)[0];
+      emitVttVfx(sp.isHealing
+        ? { kind: 'heal', targetId: firstId }
+        : { kind: 'projectile', fromId: myCreatureId, toId: firstId, damageType: sp.damageType || '' }
+      );
+      const diceToRoll = sp.isAttack ? '1d20' : (sp.perHitDice || '');
+      if (diceToRoll) {
+        rollDice(diceToRoll, `${sp.spellName} — ${myCreature.name}`, (tot, rolls) => {
+          const val = Number(tot) || 0;
+          if (sp.isAttack) {
+            const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number' ? rolls[0] : val;
+            const bonus = Number(sp.attackBonus) || 0;
+            const totalAtk = d20 + bonus;
+            onSendLogEntry?.({
+              id: `pspt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'player_combat_action',
+              name: myCreature.name,
+              text: `✨ **${myCreature.name}** lanza **${sp.spellName}** → **${targetNames.join(', ')}** · Ataque **${totalAtk}** (${d20}${bonus >= 0 ? `+${bonus}` : bonus})${sp.perHitDice ? ` · Daño \`${sp.perHitDice}\`` : ''}.`,
+              ts: Date.now(),
+            });
+          } else {
+            if (sp.isHealing && firstId === myCreatureId && canEdit && onUpdateMyCreature) {
+              const nextHp = Math.min(myCreature.maxHp || 0, (myCreature.currentHp || 0) + val);
+              onUpdateMyCreature({ currentHp: nextHp });
+            }
+            onSendLogEntry?.({
+              id: `pspt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              kind: 'player_combat_action',
+              name: myCreature.name,
+              text: `${sp.isHealing ? '💚' : '✨'} **${myCreature.name}** lanza **${sp.spellName}** → **${targetNames.join(', ')}** · **${val}**${sp.isHealing ? ' PG curados' : (sp.damageType ? ` ${sp.damageType}` : '')}.`,
+              ts: Date.now(),
+            });
+          }
+        }, null, { force: true, skipLog: true });
+      } else {
+        onSendLogEntry?.({
+          id: `pspt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'player_combat_action',
+          name: myCreature.name,
+          text: `✨ **${myCreature.name}** lanza **${sp.spellName}** → **${targetNames.join(', ')}**.`,
+          ts: Date.now(),
+        });
+      }
+      return;
+    }
+
+    if ((pendingPhysicalAction?.kind === 'shove' || pendingPhysicalAction?.kind === 'help') && e.button === 0) {
+      e.stopPropagation();
+      e.preventDefault();
+      if (!myCreature || tokenId === myCreatureId) return;
+      const act = pendingPhysicalAction;
+      setPendingPhysicalAction(null);
+      if (act.kind === 'help') {
+        setPlayerEco(prev => ({ ...prev, action: false, attacksRemaining: 0 }));
+        emitVttVfx({ kind: 'shield', targetId: tokenId, color: '#facc15' });
+        onSendLogEntry?.({
+          id: `phelp_${Date.now()}`,
+          kind: 'player_combat_action',
+          name: myCreature.name,
+          text: `🤝 **${myCreature.name}** usa **Ayudar** sobre **${entity.name}**.`,
+          ts: Date.now(),
+        });
+      } else {
+        setPlayerEco(prev => (prev.bonus !== false ? { ...prev, bonus: false } : { ...prev, action: false }));
+        onSendLogEntry?.({
+          id: `pshove_${Date.now()}`,
+          kind: 'player_combat_action',
+          name: myCreature.name,
+          text: `💪 **${myCreature.name}** intenta **Empujar** a **${entity.name}**.`,
+          ts: Date.now(),
+        });
+      }
+      return;
+    }
+
     const info = getTokenMoveInfo(tokenId, pos, entity);
     if (isAreaTool) return;
     if (!info.canMove) {
-      if (info.isControlled && onClickMyToken) {
+      if (info.isControlled) {
         e.stopPropagation();
-        onClickMyToken(tokenId);
+        if (tokenId === myCreatureId && myCreature) {
+          setActionMenuOpen(v => !v);
+        } else if (onClickMyToken) {
+          onClickMyToken(tokenId);
+        }
       }
       return;
     }
@@ -1375,6 +1937,24 @@ export default function PlayerTacticalMapPanel({
 
           <button
             type="button"
+            onClick={() => {
+              const next = !sfxMuted;
+              setVttSfxMuted(next);
+              setSfxMuted(next);
+              if (!next) playVttSfx('turn');
+            }}
+            title={sfxMuted ? 'Activar sonidos táctiles (SFX)' : 'Silenciar sonidos táctiles (SFX)'}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-bold transition-colors ${
+              sfxMuted
+                ? 'border-[#8b6914]/35 bg-[#1c120a] text-[#78716c]'
+                : 'border-[#4ade80]/45 bg-[#14532d]/45 text-[#bbf7d0]'
+            }`}
+          >
+            <i className={`ph-bold ${sfxMuted ? 'ph-speaker-slash' : 'ph-speaker-high'} text-xs`}></i>
+          </button>
+
+          <button
+            type="button"
             onClick={handleCenterOnActive}
             title="Centrar cámara en el turno activo (o en tu peana)"
             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#8b6914]/40 bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f2d08b] text-[10.5px] font-bold transition-colors"
@@ -1412,13 +1992,25 @@ export default function PlayerTacticalMapPanel({
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
           className={`relative flex-1 min-w-0 h-full overflow-hidden flex items-center justify-center ${
-            activeViewBounds ? 'bg-[#050403]' : 'bg-[#090604]'
+            activeViewBounds ? 'bg-[#050403]' : 'vtt-table-surface'
           } ${
             spacePressed ? 'cursor-grab active:cursor-grabbing' : isAreaTool ? 'cursor-crosshair' : mapLocked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
           style={{ touchAction: 'none' }}
         >
         {/* BG3-style Top Initiative Portrait Bar (strict Fog-of-War: only visible tokens) */}
+        {/* Ambient Weather + Vignette + Scene Transition */}
+        <VttWeatherCanvas
+          weather={tacticalBoard?.weather || 'none'}
+          active={Boolean(tacticalBoard?.active)}
+        />
+        <div className="vtt-map-vignette" aria-hidden="true" />
+        <VttSceneTransition
+          sceneKey={tacticalBoard?.mapId || tacticalBoard?.imageUrl || null}
+          title={tacticalBoard?.mapName || ''}
+          subtitle={turnIndex >= 0 ? `Ronda ${round}` : ''}
+          active={Boolean(tacticalBoard?.active)}
+        />
         {turnIndex >= 0 && visibleTokens.length > 0 && (
           <VttInitiativeBar
             creatures={visibleTokens.map(v => ({
@@ -1447,6 +2039,109 @@ export default function PlayerTacticalMapPanel({
           showTerrainLayers={showTerrainLayers}
           onToggleTerrainLayers={() => setShowTerrainLayers(v => !v)}
         />
+
+        {/* Online Targeting Banner (Weapon / Spell / Shove / Jump / Help) */}
+        {(pendingWeaponAttack || pendingSpellAoe || pendingSpellTarget || pendingPhysicalAction) && (
+          <div
+            onPointerDown={e => e.stopPropagation()}
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-[48] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f59e0b] text-[#fef3c7] shadow-2xl text-xs font-bold backdrop-blur-md"
+          >
+            <i className="ph-bold ph-crosshair text-sm text-[#fbbf24] animate-pulse"></i>
+            <span>
+              {pendingWeaponAttack
+                ? `${pendingWeaponAttack.weapon.name} — Haz clic en un objetivo`
+                : pendingSpellAoe
+                  ? `${pendingSpellAoe.spellName} — Arrastra en el mapa para lanzar`
+                  : pendingSpellTarget
+                    ? `${pendingSpellTarget.spellName} — Elige objetivo(s)`
+                    : pendingPhysicalAction?.kind === 'jump'
+                      ? `Saltar (máx. ${pendingPhysicalAction.rangeFt} ft) — Haz clic en una casilla`
+                      : pendingPhysicalAction?.kind === 'shove'
+                        ? 'Empujar — Haz clic en un objetivo adyacente'
+                        : 'Ayudar — Haz clic en un aliado adyacente'}
+            </span>
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                setPendingWeaponAttack(null);
+                setPendingSpellAoe(null);
+                setPendingSpellTarget(null);
+                setPendingPhysicalAction(null);
+                setTool('move');
+                setRuler(null);
+              }}
+              className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#fde68a] text-[10px] font-bold"
+            >
+              Cancelar (Esc)
+            </button>
+          </div>
+        )}
+
+        {/* Online Action Toast */}
+        {actionToast && (
+          <div className="absolute bottom-[5.25rem] left-1/2 -translate-x-1/2 z-[62] px-3.5 py-1.5 rounded-xl bg-[#7c2d12]/95 border border-[#fb923c]/70 text-[#ffedd5] text-xs font-bold shadow-2xl pointer-events-none">
+            {actionToast}
+          </div>
+        )}
+
+        {/* BG3 Turn Economy + Slim Customizable Hotbar for online player */}
+        {myCreature && visibleTokens.some(v => v.id === myCreatureId) && (
+          <VttTurnEconomyBar
+            creature={myCreature}
+            economy={{
+              ...playerEco,
+              moveUsedFt: movedByToken[myCreatureId] || 0,
+              dashed: Boolean(dashedByToken[myCreatureId]),
+            }}
+            isActiveTurn={isMyTurn}
+            combatActive={inCombat}
+            isPlayerView={true}
+            onEndTurn={isMyTurn ? onEndMyTurn : null}
+            onUpdateClassResource={canEdit && onUpdateMyCreature ? (_cid, key, val) => {
+              const cur = myCreature.classResources || {};
+              onUpdateMyCreature({ classResources: { ...cur, [key]: { ...(cur[key] || {}), current: val } } });
+            } : null}
+            onOpenActionMenu={() => setActionMenuOpen(v => !v)}
+          />
+        )}
+
+        {/* Expedition 33-style Floating Token Action Menu beside player's own token */}
+        {actionMenuOpen && myCreature && (() => {
+          const myVis = visibleTokens.find(v => v.id === myCreatureId);
+          const vpRect = viewportRef.current?.getBoundingClientRect();
+          const boxRect = mapBoxRef.current?.getBoundingClientRect();
+          if (!myVis || !vpRect || !boxRect) return null;
+          const tokenX = (boxRect.left - vpRect.left) + myVis.pos.x * boxRect.width;
+          const tokenY = (boxRect.top - vpRect.top) + myVis.pos.y * boxRect.height;
+          const flipLeft = tokenX > vpRect.width * 0.48;
+          const anchorX = Math.max(16, Math.min(vpRect.width - 16, flipLeft ? tokenX - 28 : tokenX + 28));
+          const anchorY = Math.max(110, Math.min(vpRect.height - 130, tokenY));
+          return (
+            <VttTokenActionMenu
+              creature={myCreature}
+              economy={{
+                ...playerEco,
+                moveUsedFt: movedByToken[myCreatureId] || 0,
+                dashed: Boolean(dashedByToken[myCreatureId]),
+              }}
+              isPlayerView={true}
+              anchorX={anchorX}
+              anchorY={anchorY}
+              flipLeft={flipLeft}
+              onOpenFullSheet={() => {
+                setActionMenuOpen(false);
+                onClickMyToken?.(myCreatureId);
+              }}
+              onUpdateClassResource={canEdit && onUpdateMyCreature ? (_cid, key, val) => {
+                const cur = myCreature.classResources || {};
+                onUpdateMyCreature({ classResources: { ...cur, [key]: { ...(cur[key] || {}), current: val } } });
+              } : null}
+              onSendLogEntry={onSendLogEntry}
+              onClose={() => setActionMenuOpen(false)}
+            />
+          );
+        })()}
         {contextMenu && (() => {
           const targetVis = contextMenu.tokenId ? visibleTokens.find(v => v.id === contextMenu.tokenId) : null;
           const targetInfo = targetVis ? getTokenMoveInfo(targetVis.id, targetVis.pos, targetVis.entity) : null;
@@ -1501,7 +2196,9 @@ export default function PlayerTacticalMapPanel({
                     onClick={() => {
                       const tx = (0.5 - targetVis.pos.x) * fittedBox.width * zoom;
                       const ty = (0.5 - targetVis.pos.y) * fittedBox.height * zoom;
-                      setPan({ x: Math.round(tx), y: Math.round(ty) });
+                      const rawPan = { x: Math.round(tx), y: Math.round(ty) };
+                      const bc = boundsCameraRef.current;
+                      setPan(bc ? bc.clampPan(rawPan, zoom) : (mapLocked ? clampLockedPan(rawPan, zoom) : rawPan));
                       setContextMenu(null);
                     }}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] font-bold text-left"
@@ -1789,7 +2486,7 @@ export default function PlayerTacticalMapPanel({
                   title={pin.label || meta.label}
                   className="group/ppin w-7 h-7 rounded-full border-2 shadow-lg flex items-center justify-center transition-transform hover:scale-110 cursor-pointer"
                 >
-                  <i className={`ph-bold ${pin.icon || meta.icon} text-sm`} style={{ color: meta.color }}></i>
+                  <PinRpgIcon icon={pin.icon || meta.icon} size={15} style={{ color: meta.color }} />
                   <span className="pointer-events-none opacity-0 group-hover/ppin:opacity-100 transition-opacity absolute bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-[#140d07]/95 border border-[#8b6914]/65 text-[10px] font-cinzel font-bold text-[#f2e0b6] whitespace-nowrap shadow-xl z-30">
                     {pin.label || meta.label}
                   </span>
@@ -1961,6 +2658,60 @@ export default function PlayerTacticalMapPanel({
               );
             })}
 
+            {/* Visible Barrelmancy props (read-only for players) */}
+            {visibleProps.map(prop => {
+              const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+              return (
+                <div
+                  key={`pprop-${prop.id}`}
+                  title={meta.name}
+                  className="absolute pointer-events-none select-none"
+                  style={{
+                    left: `${prop.x * 100}%`,
+                    top: `${prop.y * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                    zIndex: 14,
+                  }}
+                >
+                  <div
+                    className="relative w-7 h-7 rounded-lg border-2 flex items-center justify-center shadow-[0_3px_10px_rgba(0,0,0,0.85)]"
+                    style={{ backgroundColor: meta.bg, borderColor: meta.color }}
+                  >
+                    {prop.kind === 'brazier' && (
+                      <div
+                        className="vtt-torch-glow absolute left-1/2 top-1/2 w-24 h-24 rounded-full -z-10"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="text-sm leading-none">{meta.emoji}</span>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Mirrored VFX & Floating Combat Text Layer */}
+            <VttEffectsOverlay
+              refW={refW}
+              refH={refH}
+              placementsRef={tokensPosRef}
+            />
+            {floatingTexts.map(ft => (
+              <div
+                key={ft.id}
+                className={`vtt-float-text pointer-events-none select-none ${
+                  ft.tone === 'damage' ? 'vtt-ft-damage'
+                    : ft.tone === 'heal' ? 'vtt-ft-heal'
+                    : ft.tone === 'crit' ? 'vtt-ft-crit'
+                    : ft.tone === 'miss' ? 'vtt-ft-miss'
+                    : ft.tone === 'reaction' ? 'vtt-ft-reaction'
+                    : 'vtt-ft-status'
+                }`}
+                style={{ left: `${ft.x * 100}%`, top: `${ft.y * 100}%`, zIndex: 66 }}
+              >
+                {ft.text}
+              </div>
+            ))}
+
             {/* Visible tokens */}
             {visibleTokens.map(({ id, pos, entity }) => {
               const info = getTokenMoveInfo(id, pos, entity);
@@ -1976,11 +2727,14 @@ export default function PlayerTacticalMapPanel({
               const hpPct = (entity.isParty || entity.isControlledSheet)
                 ? Math.max(0, Math.min(100, ((entity.currentHp || 0) / Math.max(entity.maxHp || 1, 1)) * 100))
                 : null;
+              const isTargeting = Boolean(pendingWeaponAttack || pendingSpellTarget || pendingPhysicalAction?.kind === 'shove' || pendingPhysicalAction?.kind === 'help');
 
               return (
                 <div
                   key={id}
-                  onPointerDown={(info.canMove || (info.isControlled && onClickMyToken)) ? (e => handleControlledTokenPointerDown(e, id, pos, entity)) : undefined}
+                  onPointerDown={e => handleControlledTokenPointerDown(e, id, pos, entity)}
+                  onMouseEnter={() => setHoveredExamineId(id)}
+                  onMouseLeave={() => setHoveredExamineId(prev => (prev === id ? null : prev))}
                   onContextMenu={info.isControlled ? (e => handleViewportContextMenu(e, id)) : undefined}
                   style={{
                     position: 'absolute',
@@ -1998,20 +2752,19 @@ export default function PlayerTacticalMapPanel({
                     filter: isDragging ? 'drop-shadow(0 12px 14px rgba(0,0,0,0.65))' : undefined,
                   }}
                   title={info.canMove
-                    ? `${entity.name} (arrastra para mover · ${formatDistances(`${info.remFt} ft`, distanceUnit)}${info.isControlled && onClickMyToken ? ' · clic para ver ficha' : ''})`
-                    : (info.isControlled && onClickMyToken ? `${entity.name} (clic para ver ficha)` : entity.name)}
-                  className={info.canMove ? 'cursor-grab active:cursor-grabbing' : (info.isControlled && onClickMyToken ? 'cursor-pointer' : 'pointer-events-none')}
+                    ? `${entity.name} (arrastra para mover · ${formatDistances(`${info.remFt} ft`, distanceUnit)} · clic para acciones)`
+                    : entity.name}
+                  className={isTargeting ? 'cursor-crosshair' : info.canMove ? 'cursor-grab active:cursor-grabbing' : (info.isControlled ? 'cursor-pointer' : 'cursor-help')}
                 >
+                  <VttTokenGroundShadow lifted={isDragging} />
                   {isActiveTurn && (
-                    <div
-                      className="absolute -inset-1.5 rounded-full animate-pulse pointer-events-none"
-                      style={{ boxShadow: '0 0 0 3px #facc15, 0 0 18px 4px rgba(250,204,21,0.75)' }}
-                    />
+                    <VttTurnRuneRing color={entity.isParty || isSelf ? '#facc15' : '#f87171'} />
                   )}
                   <div
-                    className="w-full h-full rounded-full overflow-hidden flex items-center justify-center relative shadow-lg"
+                    className={`w-full h-full rounded-full overflow-hidden flex items-center justify-center relative ${isDragging ? 'vtt-token-3d-lifted' : 'vtt-token-3d'}`}
                     style={{
-                      border: `${isSelf ? 3 : 2.5}px solid ${isSelf ? '#38bdf8' : style.border}`,
+                      border: '1px solid rgba(0,0,0,0.65)',
+                      boxShadow: isSelf ? '0 0 12px rgba(56,189,248,0.55), 0 4px 10px rgba(0,0,0,0.72)' : undefined,
                       backgroundColor: style.bg,
                       filter: entity.isDead ? 'grayscale(0.95) brightness(0.65)' : undefined,
                     }}
@@ -2026,16 +2779,28 @@ export default function PlayerTacticalMapPanel({
                         {getInitials(entity.name)}
                       </span>
                     )}
+                    <div
+                      className="absolute inset-0 rounded-full pointer-events-none"
+                      style={{
+                        background: 'linear-gradient(155deg, rgba(255,250,235,0.22) 0%, rgba(255,255,255,0) 42%, rgba(0,0,0,0.34) 100%)',
+                      }}
+                      aria-hidden="true"
+                    />
                     {entity.isDead && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/45">
                         <i className="ph-fill ph-skull text-white/90" style={{ fontSize: `${Math.max(12, Math.round(diameter * 0.48))}px` }}></i>
                       </div>
                     )}
                   </div>
+                  <VttTokenFrame
+                    type={entity.type || (entity.isParty ? 'player' : 'enemy')}
+                    factionColor={isSelf ? '#38bdf8' : ''}
+                    isSelected={isSelf}
+                    isDead={Boolean(entity.isDead)}
+                  />
                   {(entity.conditions || []).length > 0 && (
                     <div className="absolute -top-1.5 -left-1.5 flex items-center gap-0.5 pointer-events-none">
                       {(entity.conditions || []).slice(0, 3).map(cond => {
-                        const iconCls = CONDITION_ICONS[cond] || 'ph-warning-circle';
                         const isConc = cond === 'Concentración';
                         return (
                           <span
@@ -2047,28 +2812,19 @@ export default function PlayerTacticalMapPanel({
                                 : 'bg-[#3b1515] border-[#f59e0b] text-[#fde68a]'
                             }`}
                           >
-                            <i className={`ph-bold ${iconCls} text-[9px]`}></i>
+                            <ConditionIcon condition={cond} size={10} />
                           </span>
                         );
                       })}
                     </div>
                   )}
 
-                  {/* HP bar ONLY for party members (strict Fog-of-War on enemies) */}
-                  {hpPct !== null && (
-                    <div className="absolute left-1/2 -translate-x-1/2 -bottom-1.5 w-[88%] h-1.5 rounded-full bg-black/80 border border-black/90 overflow-hidden pointer-events-none">
-                      <div
-                        className={`h-full transition-all ${
-                          hpPct > 60 ? 'bg-emerald-400' : hpPct > 30 ? 'bg-amber-400' : 'bg-red-500'
-                        }`}
-                        style={{ width: `${hpPct}%` }}
-                      />
-                    </div>
-                  )}
+                  {/* Curved HP arc ONLY for party members (strict Fog-of-War on enemies) */}
+                  {hpPct !== null && <VttTokenHpArc hpPct={hpPct} />}
 
                   {showLabels && (
                     <div
-                      className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-1.5 py-px rounded bg-black/80 text-[#f2e0b6] font-bold whitespace-nowrap pointer-events-none border border-[#8b6914]/40"
+                      className="vtt-token-label absolute left-1/2 -translate-x-1/2 top-full mt-2 px-1.5 py-px rounded-md text-[#f5e6c8] font-bold whitespace-nowrap pointer-events-none"
                       style={{ fontSize: '9.5px', lineHeight: 1.25 }}
                     >
                       {entity.name}
@@ -2077,6 +2833,20 @@ export default function PlayerTacticalMapPanel({
                 </div>
               );
             })}
+            {/* BG3 Quick "Examinar" Hover Card (strict narrative healthTier for enemies) */}
+            {hoveredExamineId && !draggingSelf && !actionMenuOpen && (() => {
+              const found = visibleTokens.find(v => v.id === hoveredExamineId);
+              if (!found) return null;
+              const d = Math.max(22, getTokenDiameterPx(cfg.grid, fittedBox.width, found.pos.size || 1));
+              return (
+                <VttExamineTooltip
+                  creature={found.entity}
+                  pos={found.pos}
+                  tokenDiameter={d}
+                  isPlayerView={true}
+                />
+              );
+            })()}
             {/* Seamless infinite-void mask outside DM's progressive exploration viewBounds */}
             {activeViewBounds && (
               <VttViewBoundsOverlay bounds={activeViewBounds} playerView={true} />

@@ -205,7 +205,10 @@ export default function VttOnMapTab({
     return (
       <div
         key={c.id}
-        onClick={() => onOpenCombatDrawer?.(c.id)}
+        onClick={() => {
+          onCenterToken?.(c.id);
+          onOpenCombatDrawer?.(c.id);
+        }}
         className={`group rounded-xl border p-2 cursor-pointer transition-all ${
           isActive
             ? 'bg-[#2a1d0f] border-[#4ade80]/80 shadow-[0_0_12px_rgba(74,222,128,0.18)]'
@@ -298,24 +301,6 @@ export default function VttOnMapTab({
 
           {/* Action icons */}
           <div className="flex items-center gap-0.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => onCenterToken?.(c.id)}
-              title="Centrar cámara en esta peana"
-              className="p-1 rounded text-xs text-[#a08060] hover:text-[#f2d08b] hover:bg-[#3d2512] transition-colors"
-            >
-              <i className="ph-bold ph-crosshair"></i>
-            </button>
-            {c.type === 'player' && (
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: c.id, tab: 'purse' } }))}
-                title={`Monedero de ${c.name} (${formatCoinsSummary(c)})`}
-                className="p-1 rounded text-xs text-[#f5d07a] hover:bg-[#3d2512] transition-colors"
-              >
-                <i className="ph-fill ph-coins"></i>
-              </button>
-            )}
             {(c.type === 'player' || c.isMerchant || itemCount > 0) && (
               <button
                 type="button"
@@ -329,7 +314,7 @@ export default function VttOnMapTab({
                 title={
                   isNpc
                     ? `Ver mochila / comprar de ${c.name} (${itemCount})`
-                    : `Mochila de ${c.name} (${itemCount})`
+                    : `Mochila y monedero de ${c.name} (${itemCount} · ${formatCoinsSummary(c)})`
                 }
                 className="relative p-1 rounded text-xs text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-[#3d2512] transition-colors"
               >

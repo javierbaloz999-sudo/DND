@@ -39,6 +39,7 @@ export default function ItemSlotGrid({
   onToggleEquipWeapon,
   onUpdateItem,
   onRemoveItem,
+  onConsumeItem = null,
   onOpenCard,
   onSlotAction,
   slotActionLabel,
@@ -493,10 +494,16 @@ export default function ItemSlotGrid({
               </button>
             )}
 
-            {isPlayerView && typeof isConsumable === 'function' && isConsumable(item.name) && (
+            {!readOnly && (isPlayerView || typeof onConsumeItem === 'function') && typeof isConsumable === 'function' && isConsumable(item.name) && (
               <button
                 type="button"
                 onClick={() => {
+                  if (typeof onConsumeItem === 'function') {
+                    onConsumeItem(item);
+                    const q = Number(item.quantity) || 1;
+                    if (q <= 1) setSelectedId(null);
+                    return;
+                  }
                   const q = Number(item.quantity) || 1;
                   if (q <= 1) {
                     onRemoveItem?.(item.id);
@@ -507,7 +514,7 @@ export default function ItemSlotGrid({
                 }}
                 className="px-2 py-1 rounded bg-[#7a1c1c] hover:bg-[#992424] text-white font-bold text-[10px] transition-colors"
               >
-                Usar uno
+                {typeof onConsumeItem === 'function' && /poci[oó]n.*cur|healing\s*potion|elixir.*cur|b[aá]lsamo.*cur/i.test(`${item.name || ''} ${item.description || ''}`) ? 'Beber' : 'Usar uno'}
               </button>
             )}
 

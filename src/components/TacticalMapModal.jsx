@@ -35,6 +35,9 @@ import VttTokenActionMenu from './vtt/VttTokenActionMenu.jsx';
 import VttTurnEconomyBar from './vtt/VttTurnEconomyBar.jsx';
 import VttExamineTooltip from './vtt/VttExamineTooltip.jsx';
 import VttEffectsOverlay, { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
+import { VttTurnRuneRing, VttTokenFrame, VttTokenHpArc, VttTokenGroundShadow } from './vtt/VttTokenVisuals.jsx';
+import VttWeatherCanvas, { WEATHER_PRESETS } from './vtt/VttWeatherCanvas.jsx';
+import VttSceneTransition from './vtt/VttSceneTransition.jsx';
 import { playVttSfx, isVttSfxMuted, setVttSfxMuted } from '../utils/vttAudio.js';
 import { VTT_PROP_TYPES, VTT_PROP_MAP, loadVttPropsStore, saveVttPropsStore } from '../utils/vttProps.js';
 import ShoveModal from './ShoveModal.jsx';
@@ -48,6 +51,8 @@ import {
   parseCreatureSpeedFt,
   parseWeaponHitBonus,
   computeAttackAdvantageFromConditions,
+  getMaxAttacksPerAction,
+  spendAttackActionEconomy,
   computeHitProbabilityPct,
   computeLineOfSightAndCover,
 } from '../utils/vttWeaponAttack.js';
@@ -70,7 +75,8 @@ import {
   PinnedAreasOverlaySvg,
   MapPingOverlaySvg,
 } from './TacticalOverlaysSvg.jsx';
-import { CONDITIONS, CONDITION_ICONS, PROF_BONUS } from '../constants/index.js';
+import { CONDITIONS, PROF_BONUS } from '../constants/index.js';
+import { ConditionIcon, PinRpgIcon } from './RpgStatusIcons.jsx';
 import { rollDice } from '../utils/dice.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
@@ -385,6 +391,12 @@ function mergeVisibleTo(current = [], toAdd = []) {
   return Array.from(new Set([...cur, ...add].filter(Boolean)));
 }
 
+function buildPublicProps(list = []) {
+  return (Array.isArray(list) ? list : [])
+    .filter(p => p && p.id)
+    .map(p => ({ id: p.id, kind: p.kind, name: p.name || '', x: p.x, y: p.y }));
+}
+
 function buildPublicTokens(placementsMap, creaturesList = []) {
   const byId = new Map((creaturesList || []).map(c => [c.id, c]));
   const out = {};
@@ -392,6 +404,7 @@ function buildPublicTokens(placementsMap, creaturesList = []) {
     if (!entry || entry.hidden) return;
     const c = byId.get(id);
     if (!c) return; // Never publish orphaned tokens for deleted creatures
+    if (c.type !== 'player' && !c.controlledBy && (c.conditions || []).some(cd => /^invisible$/i.test(String(cd).trim()))) return;
     out[id] = {
       x: entry.x,
       y: entry.y,
@@ -458,7 +471,9 @@ export default function TacticalMapModal({
   onSyncBoardLayers = null,
   onSyncBoardPinnedAreas = null,
   onSyncBoardWalls = null,
+  onSyncBoardProps = null,
   onSendBoardPing = null,
+  onSendBoardVfx = null,
   onSetBoardSettings = null,
   onStopBoard = null,
   rollLog = [],
@@ -485,6 +500,7 @@ export default function TacticalMapModal({
   const [gridEditorOpen, setGridEditorOpen] = useState(false);
   const [renamingMap, setRenamingMap] = useState(false);
   const [renameMapDraft, setRenameMapDraft] = useState('');
+  const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
 
   const allMaps = useMemo(() => {
     const list = loadAllModuleMaps();
@@ -578,7 +594,60 @@ export default function TacticalMapModal({
   const [vttMode, setVttMode] = useState('play'); // 'play' | 'design' | 'structure'
   const [playerPreview, setPlayerPreview] = useState(false);
   const [previewPlayerId, setPreviewPlayerId] = useState('');
-  const [fullscreenVtt, setFullscreenVtt] = useState(false);
+  const previewLiveVisibleCellsRef = useRef(null);
+  const [fullscreenVtt, setFullscreenVtt] = useState(() => {
+    try {
+      return localStorage.getItem('dndTracker_VttImmersive') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const [weatherStore, setWeatherStore] = useState(() => {
+    try {
+      const raw = localStorage.getItem('dndTracker_VttWeather');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const activeWeather = activeMap?.id ? (weatherStore[activeMap.id] || 'none') : 'none';
+  const handleSetMapWeather = useCallback((weatherId) => {
+    if (!activeMap?.id) return;
+    setWeatherStore(prev => {
+      const next = { ...prev, [activeMap.id]: weatherId };
+      try {
+        localStorage.setItem('dndTracker_VttWeather', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [activeMap?.id]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dndTracker_VttImmersive', fullscreenVtt ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [fullscreenVtt]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!isVisible) return;
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== 'I' && e.key !== 'i') return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setFullscreenVtt(v => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVisible]);
   const [mapPinsStore, setMapPinsStore] = useState(() => loadMapPinsStore());
   const [checkZonesStore, setCheckZonesStore] = useState(() => loadCheckZonesStore());
   const [drawingCheckZone, setDrawingCheckZone] = useState(null); // { check, shape: 'circle'|'rect'|'freehand', existingZoneId? }
@@ -649,11 +718,13 @@ export default function TacticalMapModal({
     }
     const currentSimId = previewPlayerId || playerCreatures[0]?.id || '';
     const currentSimLoc = currentSimId ? playerLocations.get(currentSimId) : null;
+    let nextSimId = currentSimId;
     if (currentSimLoc?.mapId && currentSimLoc.mapId === activeMap?.id) {
       setPreviewPlayerId(currentSimId);
     } else {
       const pjOnActiveMap = playerCreatures.find(p => playerLocations.get(p.id)?.mapId === activeMap?.id);
       if (pjOnActiveMap) {
+        nextSimId = pjOnActiveMap.id;
         setPreviewPlayerId(pjOnActiveMap.id);
       } else if (currentSimId) {
         setPreviewPlayerId(currentSimId);
@@ -662,6 +733,14 @@ export default function TacticalMapModal({
         }
       }
     }
+    // Reset DM tools/selections so Vista PJ starts cleanly as the player
+    setTool('move');
+    setOpenFlyout(null);
+    setOpenMenu(null);
+    setContextMenu(null);
+    setActionMenuCreatureId(null);
+    setActivePropId(null);
+    if (nextSimId) setSelectedCreatureId(nextSimId);
     setPlayerPreview(true);
   }, [playerPreview, previewPlayerId, playerCreatures, playerLocations, activeMap?.id]);
 
@@ -1310,6 +1389,7 @@ export default function TacticalMapModal({
         walls,
         publicPins: buildPublicPins(mapPins, allMaps),
         publicZones: buildPublicZones(checkZones),
+        props: buildPublicProps(vttPropsStore[activeMap.id] || []),
         showWallsToPlayers,
         showMapToAbsentPlayers: effectiveShowToAbsent,
         viewBounds: explorationCfg.enabled ? activeViewBounds : null,
@@ -1377,6 +1457,7 @@ export default function TacticalMapModal({
         walls: targetWalls,
         publicPins: buildPublicPins(mapPinsStore[targetMap.id] || [], allMaps),
         publicZones: buildPublicZones(checkZonesStore[targetMap.id] || []),
+        props: buildPublicProps(vttPropsStore[targetMap.id] || []),
         showWallsToPlayers,
         showMapToAbsentPlayers: localShowToAbsent,
         viewBounds: targetViewBounds,
@@ -1544,6 +1625,7 @@ export default function TacticalMapModal({
             walls: targetWalls,
             publicPins: buildPublicPins(mapPinsStore[targetMap.id] || [], allMaps),
             publicZones: buildPublicZones(checkZonesStore[targetMap.id] || []),
+            props: buildPublicProps(vttPropsStore[targetMap.id] || []),
             showWallsToPlayers,
             showMapToAbsentPlayers: localShowToAbsent,
             viewBounds: targetViewBounds,
@@ -1647,6 +1729,8 @@ export default function TacticalMapModal({
   const [pendingWeaponAttack, setPendingWeaponAttack] = useState(null); // { attackerId, weapon, rangeInfo, speedFt, attackerPos, hoveredTargetId, proposedApproach }
   const [weaponAttackModalState, setWeaponAttackModalState] = useState(null);
   const [turnEconomy, setTurnEconomy] = useState({}); // { [creatureId]: { action, bonus, reaction, moveUsedFt, dashed } }
+  const turnEconomyRef = useRef({});
+  turnEconomyRef.current = turnEconomy;
   const [pendingPhysicalAction, setPendingPhysicalAction] = useState(null); // { kind: 'shove'|'throw_potion'|'jump'|'help', actorId, actorPos, rangeFt, potionItem?, diceExpr?, hoverPt? }
   const [shoveModalState, setShoveModalState] = useState(null); // { attacker, target }
   const [reactionPrompt, setReactionPrompt] = useState(null); // { kind: 'opportunity_attack' | 'counterspell', ... }
@@ -1676,6 +1760,39 @@ export default function TacticalMapModal({
     setTimeout(() => {
       setFloatingTexts(prev => prev.filter(f => f.id !== id));
     }, 1650);
+    if (isThisMapLive && onSendBoardVfx) {
+      onSendBoardVfx({ id, kind: 'float_text', creatureId, x: pos.x, y: pos.y, text, tone });
+    }
+  }, [isThisMapLive, onSendBoardVfx]);
+
+  // Mirror local VFX events (slash, projectile, AoE, heal, shield, jump, move_trail) to live online players
+  const vfxLiveRef = useRef({ live: false, send: null });
+  vfxLiveRef.current = { live: Boolean(isThisMapLive), send: onSendBoardVfx };
+  useEffect(() => {
+    const onVfx = (ev) => {
+      const { live, send } = vfxLiveRef.current;
+      if (!live || typeof send !== 'function') return;
+      const d = ev?.detail;
+      if (!d || !d.kind || d._fromRemote) return;
+      send({
+        id: d.id || `vfx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: d.kind,
+        fromId: d.fromId || null,
+        toId: d.toId || null,
+        targetId: d.targetId || null,
+        fromPos: d.fromPos || null,
+        toPos: d.toPos || null,
+        pos: d.pos || null,
+        damageType: d.damageType || '',
+        crit: Boolean(d.crit),
+        miss: Boolean(d.miss),
+        color: d.color || '',
+        radiusPx: d.radiusPx || null,
+        points: Array.isArray(d.points) ? d.points.slice(0, 8) : null,
+      });
+    };
+    window.addEventListener('dnd-vtt-vfx', onVfx);
+    return () => window.removeEventListener('dnd-vtt-vfx', onVfx);
   }, []);
 
   const triggerTokenPulse = useCallback((creatureId, kind) => {
@@ -2433,6 +2550,14 @@ export default function TacticalMapModal({
     setDmUndoCount(dmUndoStackRef.current.length);
   }, []);
 
+  const cloneTurnEconomy = useCallback((eco) => {
+    const out = {};
+    Object.entries(eco || {}).forEach(([k, v]) => {
+      if (v && typeof v === 'object') out[k] = { ...v };
+    });
+    return out;
+  }, []);
+
   const handleDmUndo = useCallback(() => {
     const stack = dmUndoStackRef.current;
     if (!stack || stack.length === 0) return;
@@ -2443,10 +2568,16 @@ export default function TacticalMapModal({
       updateCellLayers(last.prevLayers || {}, { syncNow: true });
     } else if (last.kind === 'placements') {
       updatePlacements(last.prevPlacements || {}, { touchedIds: last.touchedIds || null });
+      if (last.prevTurnEconomy) {
+        const restored = cloneTurnEconomy(last.prevTurnEconomy);
+        turnEconomyRef.current = restored;
+        setTurnEconomy(restored);
+        setReactionPrompt(null);
+      }
     } else if (last.kind === 'walls') {
       updateWalls(last.prevWalls || [], { syncNow: true });
     }
-  }, [updateCellLayers, updatePlacements, updateWalls]);
+  }, [updateCellLayers, updatePlacements, updateWalls, cloneTurnEconomy]);
 
   // Clear DM undo stack when switching maps
   useEffect(() => {
@@ -2505,6 +2636,9 @@ export default function TacticalMapModal({
         }
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const k = e.key.toLowerCase();
+        if (playerPreview && ['f', 't', 'b', 'p', 'g', 'c', 'o', 'm', 'arrowleft', 'arrowright'].includes(k)) {
+          return;
+        }
 
         // Number keys 1..5 select an option directly when a flyout is open
         if (openFlyout && /^[1-5]$/.test(k)) {
@@ -2643,7 +2777,7 @@ export default function TacticalMapModal({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [isVisible, vttMode, tool, openFlyout, brushSize, brushShape, selectTool, handleDmUndo, draggingToken, lastAreaTool, lastTerrainTool, lastWallTool, cfg.grid.type, onNextTurn, onPrevTurn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isVisible, vttMode, playerPreview, tool, openFlyout, brushSize, brushShape, selectTool, handleDmUndo, draggingToken, lastAreaTool, lastTerrainTool, lastWallTool, cfg.grid.type, onNextTurn, onPrevTurn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Non-passive wheel zoom centered on cursor position (clamped to map bounds when locked)
   const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 }, mapLocked: true, clampLockedPan: null });
@@ -2676,6 +2810,10 @@ export default function TacticalMapModal({
   combatDrawerIdRef.current = combatDrawerId;
   const isVisibleRef = useRef(isVisible);
   isVisibleRef.current = isVisible;
+  const playerPreviewRef = useRef(playerPreview);
+  playerPreviewRef.current = playerPreview;
+  const cfgGridRef = useRef(null);
+  const refHRef = useRef(562.5);
   const creaturesRef = useRef(creatures);
   creaturesRef.current = creatures;
   const activeMapIdRef = useRef(activeMap?.id || null);
@@ -2761,6 +2899,15 @@ export default function TacticalMapModal({
         if (kind === 'shield') {
           return { ...prev, [creatureId]: { ...cur, reaction: false, shieldAcBonus: 5 } };
         }
+        if (kind === 'attack_action') {
+          const actorObj = (creaturesRef.current || []).find(c => c.id === creatureId);
+          const maxAtk = Number(e?.detail?.maxAttacks) || getMaxAttacksPerAction(actorObj);
+          const nextEco = spendAttackActionEconomy(cur, maxAtk, Boolean(e?.detail?.isReaction));
+          if (nextEco.attacksRemaining > 0) {
+            pushFloatingText(creatureId, `ATAQUE EXTRA (${nextEco.attacksRemaining} rest.)`, 'status');
+          }
+          return { ...prev, [creatureId]: nextEco };
+        }
         if (dash && (cur.action === false || cur.dashed)) {
           return prev;
         }
@@ -2774,8 +2921,9 @@ export default function TacticalMapModal({
           [creatureId]: {
             ...cur,
             [kind]: false,
-            ...(dash ? { action: false, dashed: true } : {}),
-            ...(disengage ? { action: false, disengaged: true } : {}),
+            ...(kind === 'action' ? { attacksRemaining: 0 } : {}),
+            ...(dash ? { action: false, attacksRemaining: 0, dashed: true } : {}),
+            ...(disengage ? { action: false, attacksRemaining: 0, disengaged: true } : {}),
           },
         };
       });
@@ -2797,18 +2945,40 @@ export default function TacticalMapModal({
         const dexScore = Number(actorObj.stats?.dex) || 10;
         const dexMod = Math.floor((dexScore - 10) / 2);
         const pb = Number(actorObj.profBonus) || (Math.floor(((Number(actorObj.characterLevel) || 1) - 1) / 4) + 2);
-        const hasStealthProf = Array.isArray(actorObj.skillProfs) && actorObj.skillProfs.some(s => /sigilo|stealth/i.test(String(s)));
-        const stealthMod = dexMod + (hasStealthProf ? pb : 0);
-        // Compute highest Passive Perception among nearby hostile creatures
+        const sp = actorObj.skillProfs;
+        const stealthProfVal = Array.isArray(sp)
+          ? sp.some(s => /sigilo|stealth/i.test(String(s)))
+          : (sp?.stealth || sp?.sigilo || false);
+        const stealthBonus = stealthProfVal === 'expertise' ? pb * 2 : (stealthProfVal ? pb : 0);
+        const stealthMod = dexMod + stealthBonus;
+        // Compute highest Passive Perception among nearby visible hostile creatures (<= 120 ft, LoS clear)
+        const curWalls = wallsRef.current || [];
+        const curGrid = cfgGridRef.current;
+        const scaleFtHide = curGrid?.scaleUnit === 'm'
+          ? (Number(curGrid.scaleValue) || 1.5) * 3.28084
+          : (Number(curGrid?.scaleValue) || 5);
         let highestPP = 10;
         (creaturesRef.current || []).forEach(other => {
-          if (!other || other.id === actorObj.id || !placementsRef.current?.[other.id]) return;
+          if (!other || other.id === actorObj.id) return;
+          const oPos = placementsRef.current?.[other.id];
+          if (!oPos || oPos.hidden) return;
           if (!areCreaturesHostile(actorObj, other) || isCreatureIncapacitated(other)) return;
+          if (curGrid) {
+            const dFt = measureMapDistance(actorEntry, oPos, curGrid, 1000, refHRef.current || 562.5).cells * scaleFtHide;
+            if (dFt > 120.5) return;
+          }
+          if (curWalls.length > 0 && checkPathAgainstWalls([actorEntry, oPos], curWalls).blocked) return;
           const wisMod = Math.floor(((Number(other.stats?.wis) || 10) - 10) / 2);
-          const pp = 10 + wisMod;
+          const oPb = Number(other.profBonus) || (Math.floor(((Number(other.characterLevel) || 1) - 1) / 4) + 2);
+          const osp = other.skillProfs;
+          const percProf = Array.isArray(osp)
+            ? osp.some(s => /percep/i.test(String(s)))
+            : (osp?.perception || osp?.percepcion || false);
+          const pp = 10 + wisMod + (percProf === 'expertise' ? oPb * 2 : (percProf ? oPb : 0));
           if (pp > highestPP) highestPP = pp;
         });
         const modStr = stealthMod >= 0 ? `+${stealthMod}` : `${stealthMod}`;
+        const hidePv = Boolean(playerPreviewRef.current);
         rollDice(`1d20${modStr}`, `Sigilo — ${actorObj.name}`, (tot) => {
           const total = Number(tot) || 10;
           const success = total >= highestPP;
@@ -2823,7 +2993,7 @@ export default function TacticalMapModal({
               id: `hide_${Date.now()}`,
               kind: 'chat',
               name: actorObj.name,
-              text: `🥷 **Sigilo (${total} vs PP ${highestPP})**: ${actorObj.name} se oculta (**Ventaja** en su próximo ataque).`,
+              text: `🥷 **Sigilo (${total}${hidePv ? '' : ` vs PP ${highestPP}`})**: ${actorObj.name} se oculta (**Ventaja** en su próximo ataque).`,
               ts: Date.now(),
             });
           } else {
@@ -2832,11 +3002,11 @@ export default function TacticalMapModal({
               id: `hide_${Date.now()}`,
               kind: 'chat',
               name: actorObj.name,
-              text: `👁️ **Sigilo (${total} vs PP ${highestPP})**: ${actorObj.name} no logra ocultarse.`,
+              text: `👁️ **Sigilo (${total}${hidePv ? '' : ` vs PP ${highestPP}`})**: ${actorObj.name} no logra ocultarse.`,
               ts: Date.now(),
             });
           }
-        }, null, { force: true });
+        }, null, { force: true, skipLog: true });
         return;
       }
       setPendingPhysicalAction({
@@ -2879,6 +3049,18 @@ export default function TacticalMapModal({
     if (!isVisible) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (
+          weaponAttackModalState
+          || spellTargetModalConfig
+          || reactionPrompt
+          || shoveModalState
+          || diplomacyOpen
+          || gridEditorOpen
+          || previewInspectedPin
+          || document.querySelector('[role="dialog"]')
+        ) {
+          return;
+        }
         if (pendingPhysicalAction) {
           setPendingPhysicalAction(null);
         } else if (pendingWeaponAttack) {
@@ -2914,7 +3096,7 @@ export default function TacticalMapModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVisible, onClose, pendingPhysicalAction, pendingWeaponAttack, pendingSpellTarget, pendingSpellAoe, placingCreatureId, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
+  }, [isVisible, onClose, weaponAttackModalState, spellTargetModalConfig, reactionPrompt, shoveModalState, diplomacyOpen, gridEditorOpen, previewInspectedPin, pendingPhysicalAction, pendingWeaponAttack, pendingSpellTarget, pendingSpellAoe, placingCreatureId, contextMenu, draftWall, openFlyout, openMenu, tool, combatDrawerId, linkSelectedIds.length, linkMode]);
 
   const metrics = useMemo(
     () => computeCroppedStageMetrics(natSize.w, natSize.h, cfg),
@@ -2926,6 +3108,8 @@ export default function TacticalMapModal({
     const h = refW / (metrics.aspect || 1);
     return Number.isFinite(h) && h > 10 ? h : 562.5;
   }, [metrics.aspect]);
+  cfgGridRef.current = cfg.grid;
+  refHRef.current = refH;
 
   const fittedBox = useMemo(() => {
     const maxW = Math.max(240, (availSize.w || 900) - 24);
@@ -3001,18 +3185,36 @@ export default function TacticalMapModal({
     if (activeCreatureId) {
       const curC = (creaturesRef.current || []).find(c => c.id === activeCreatureId);
       if (curC) {
+        const pos = placementsRef.current?.[curC.id];
+        const isEnemyTurn = curC.type !== 'player';
+        const isHiddenInPreview = playerPreview && isEnemyTurn && (() => {
+          if (!pos || pos.hidden) return true;
+          const liveVis = previewLiveVisibleCellsRef.current;
+          if (liveVis && cfg.grid.type !== 'none') {
+            const occ = getOccupiedCellKeys(pos.x, pos.y, pos.size || 1, cfg.grid, refW, refH);
+            if (occ.length > 0 && !occ.some(k => liveVis.has(k))) return true;
+          }
+          return false;
+        })();
         // Cinematic non-blocking Turn Banner (1.45s) + subtle tabletop turn drum SFX
         playVttSfx('turn');
         if (turnBannerTimerRef.current) clearTimeout(turnBannerTimerRef.current);
         const bId = `tb_${Date.now()}`;
-        setTurnBanner({ id: bId, name: curC.name, round, type: curC.type });
+        setTurnBanner({
+          id: bId,
+          name: isHiddenInPreview ? 'Enemigo' : curC.name,
+          round,
+          type: curC.type,
+        });
         turnBannerTimerRef.current = setTimeout(() => {
           setTurnBanner(prev => (prev?.id === bId ? null : prev));
         }, 1500);
-        const isDying = curC.type === 'player' && Number(curC.currentHp ?? 1) <= 0;
-        const pos = placementsRef.current?.[curC.id];
+        const isDying = curC.type === 'player'
+          && Number(curC.currentHp ?? 1) <= 0
+          && (curC.deathSaves?.successes || 0) < 3
+          && (curC.deathSaves?.failures || 0) < 3;
         const insideHazards = [];
-        if (pos && Array.isArray(checkZones)) {
+        if (pos && Array.isArray(checkZones) && (!playerPreview || curC.type === 'player')) {
           checkZones.forEach(z => {
             if (!z) return;
             const inCircle = z.shape === 'circle' && Math.hypot(pos.x - z.cx, pos.y - z.cy) <= (z.r || 0.04);
@@ -3021,14 +3223,17 @@ export default function TacticalMapModal({
           });
         }
         const conds = Array.isArray(curC.conditions) ? curC.conditions : [];
-        const hasConc = curC.concentration || conds.some(cd => /concentraci/i.test(cd));
-        if (isDying || insideHazards.length > 0 || hasConc) {
+        const hasConc = curC.concentrationSpell || curC.concentration || conds.some(cd => /concentraci/i.test(cd));
+        const showNotice = (!playerPreview || curC.type === 'player') && (isDying || insideHazards.length > 0 || hasConc);
+        if (showNotice) {
           setTurnStartNotice({
             creatureId: curC.id,
             name: curC.name,
             isDying,
             hazards: insideHazards,
-            concentration: typeof curC.concentration === 'string' && curC.concentration ? curC.concentration : hasConc,
+            concentration: typeof curC.concentrationSpell === 'string' && curC.concentrationSpell
+              ? curC.concentrationSpell
+              : (typeof curC.concentration === 'string' && curC.concentration ? curC.concentration : hasConc),
           });
         } else {
           setTurnStartNotice(null);
@@ -3078,9 +3283,12 @@ export default function TacticalMapModal({
       const nextList = typeof updater === 'function' ? updater(curList) : updater;
       const nextStore = { ...prev, [mid]: nextList };
       saveVttPropsStore(nextStore);
+      if (isThisMapLive && onSyncBoardProps) {
+        onSyncBoardProps(buildPublicProps(nextList));
+      }
       return nextStore;
     });
-  }, []);
+  }, [isThisMapLive, onSyncBoardProps]);
 
   const getHighGroundBonus = useCallback((fromPos, toPos, isRanged) => {
     if (!isRanged || !fromPos || !toPos || cfg.grid.type === 'none') return 0;
@@ -4349,6 +4557,18 @@ export default function TacticalMapModal({
     vis.forEach(k => memSet.add(k));
     return { previewLiveVisibleCells: vis, previewExploredCells: new Set(memSet) };
   }, [playerPreview, explorationCfg, cfg.grid, previewSimPlayerId, creatures, placements, refW, refH, walls, activeMap?.id]);
+  previewLiveVisibleCellsRef.current = previewLiveVisibleCells;
+
+  const isPreviewControllable = useCallback((cid) => {
+    if (!playerPreview) return true;
+    if (!cid) return false;
+    const cObj = creatureMap.get(cid);
+    if (!cObj) return false;
+    if (cObj.type === 'player') return true;
+    const simId = previewSimPlayerId || previewPlayerId || playerCreatures[0]?.id || null;
+    if (simId && placements[cid]?.controlledBy === simId) return true;
+    return false;
+  }, [playerPreview, creatureMap, previewSimPlayerId, previewPlayerId, playerCreatures, placements]);
 
   const handleCenterOnToken = useCallback((creatureId) => {
     const entry = placementsRef.current?.[creatureId];
@@ -4432,6 +4652,7 @@ export default function TacticalMapModal({
       }
       return;
     }
+    if (playerPreview) return;
     const p = clientToNorm(e.clientX, e.clientY);
     const snap = (p && cfg.grid.type !== 'none')
       ? snapPointToGrid(p.x, p.y, cfg.grid, refW, refH, 1)
@@ -4579,27 +4800,39 @@ export default function TacticalMapModal({
             const hitCreatures = placedCreatures.filter(c => {
               const pos = placementsRef.current?.[c.id];
               if (!pos) return false;
+              if (playerPreview && pos.hidden) return false;
+              if (playerPreview && cfg.grid.type !== 'none') {
+                const occ = getOccupiedCellKeys(pos.x, pos.y, pos.size || 1, cfg.grid, refW, refH);
+                if (previewLiveVisibleCells && occ.length > 0 && !occ.some(k => previewLiveVisibleCells.has(k))) return false;
+                if (!previewLiveVisibleCells && occ.length > 0 && occ.every(k => Boolean(cellLayers[k]?.fog))) return false;
+              }
               if (!isPointInSpellArea({ x: pos.x, y: pos.y }, finalRuler, cfg.grid, refW, refH)) return false;
               // D&D 5e Total Cover: a solid wall / closed door between the spell's origin (p1) and target blocks the effect
               if (checkPathAgainstWalls([finalRuler.p1, { x: pos.x, y: pos.y }], walls).blocked) return false;
               return true;
             });
             if (hitCreatures.length > 0) {
+              const casterObjForLog = (creaturesRef.current || []).find(c => c.id === pendingSpellAoe.casterId) || null;
               onOpenAoeModal(hitCreatures, {
                 title: pendingSpellAoe.spellName,
                 ability: pendingSpellAoe.saveAbility || 'dex',
                 dc: pendingSpellAoe.dc || 14,
                 diceExpr: pendingSpellAoe.dice || '',
                 damageType: pendingSpellAoe.damageType || '',
+                casterName: casterObjForLog?.name || '',
+                isPlayerView: playerPreview,
               });
             }
           }
         };
 
         // Check if any hostile caster within 60 ft can react with Counterspell!
-        const csCands = (vttMode === 'play' || playerPreview)
+        const rawCsCands = (vttMode === 'play' || playerPreview)
           ? findCounterspellCandidates(pendingSpellAoe.casterId, pendingSpellAoe.casterPos)
           : [];
+        const csCands = playerPreview
+          ? rawCsCands.filter(cand => isPreviewControllable(cand.creature?.id))
+          : rawCsCands;
         if (csCands.length > 0) {
           const casterObj = (creaturesRef.current || []).find(c => c.id === pendingSpellAoe.casterId) || null;
           setReactionPrompt({
@@ -4682,6 +4915,28 @@ export default function TacticalMapModal({
           return;
         }
         const actorObj = creatureMap.get(aid);
+        if (vttMode === 'play' || playerPreview) {
+          const curEco = turnEconomy[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+          if (curEco.bonus === false) {
+            setPortalToast('Sin Acción Adicional disponible para saltar');
+            setTimeout(() => setPortalToast(''), 2000);
+            return;
+          }
+          const baseSp = parseCreatureSpeedFt(actorObj);
+          const maxM = curEco.dashed ? baseSp * 2 : baseSp;
+          const remM = Math.max(0, maxM - (curEco.moveUsedFt || 0));
+          if (jumpDistFt > remM + 0.8) {
+            setPortalToast(`Movimiento insuficiente para saltar (quedan ${remM} ft)`);
+            setTimeout(() => setPortalToast(''), 2200);
+            return;
+          }
+        }
+        pushDmUndo({
+          kind: 'placements',
+          prevPlacements: { ...(placementsRef.current || {}) },
+          prevTurnEconomy: cloneTurnEconomy(turnEconomyRef.current),
+          touchedIds: [aid],
+        });
         updatePlacements(cur => {
           const curEntry = cur[aid];
           if (!curEntry) return cur;
@@ -4704,6 +4959,9 @@ export default function TacticalMapModal({
           text: `🦘 **Saltar**: ${actorObj?.name || 'Criatura'} salta **${jumpDistFt} ft** (Acción Adicional, ignora terreno difícil).`,
           ts: Date.now(),
         });
+        if ((vttMode === 'play' || playerPreview) && actorObj) {
+          checkOpportunityAttacksOnPath(actorObj, [actorPos, dest], scaleFt);
+        }
         setPendingPhysicalAction(null);
       }
       return;
@@ -5034,13 +5292,116 @@ export default function TacticalMapModal({
     }
   };
 
+  const areCreaturesHostile = useCallback((a, b) => {
+    if (!a || !b || a.id === b.id) return false;
+    const nodeA = getCreatureDiplomacyNode(a, placementsRef.current);
+    const nodeB = getCreatureDiplomacyNode(b, placementsRef.current);
+    return getFactionRelation(factionRelations, nodeA, nodeB) === 'hostile';
+  }, [factionRelations]);
+
+  const isCreatureIncapacitated = useCallback((c) => {
+    if (!c || (c.currentHp ?? 1) <= 0) return true;
+    const conds = Array.isArray(c.conditions) ? c.conditions : [];
+    return conds.some(k => ['Inconsciente', 'Paralizado', 'Aturdido', 'Petrificado'].includes(k));
+  }, []);
+
+  const getBestMeleeWeapon = useCallback((c) => {
+    const list = Array.isArray(c?.weapons) ? c.weapons.filter(w => w && w.name) : [];
+    const melee = list.find(w => {
+      const r = parseWeaponRangeFt(w);
+      return !r.isRanged && (r.normalFt || 5) <= 10;
+    });
+    if (melee) return melee;
+    const rawStr = Number(c?.stats?.str);
+    const strMod = Number.isFinite(rawStr) ? Math.floor((rawStr - 10) / 2) : 0;
+    const prof = Number(c?.profBonus) || PROF_BONUS[Math.max(1, Math.min(20, Number(c?.characterLevel) || 1))] || 2;
+    const hitBonus = strMod + prof;
+    const dmgVal = Math.max(1, 1 + strMod);
+    return {
+      name: 'Ataque desarmado',
+      hit: hitBonus >= 0 ? `+${hitBonus}` : `${hitBonus}`,
+      dmg: `${dmgVal} Contundente`,
+      range: '5 ft',
+    };
+  }, []);
+
+  const checkOpportunityAttacksOnPath = useCallback((moverObj, pathPts, scaleFt) => {
+    if (!moverObj || !Array.isArray(pathPts) || pathPts.length < 2) return;
+    const liveEco = turnEconomyRef.current || turnEconomy;
+    if (liveEco[moverObj.id]?.disengaged) return;
+    const oaCandidates = [];
+    for (const w of (creaturesRef.current || [])) {
+      if (!w || w.id === moverObj.id) continue;
+      const wPos = placementsRef.current?.[w.id];
+      if (!wPos || wPos.hidden) continue;
+      if (!areCreaturesHostile(moverObj, w)) continue;
+      if (isCreatureIncapacitated(w)) continue;
+      if (liveEco[w.id]?.reaction === false) continue;
+      const meleeWeapon = getBestMeleeWeapon(w);
+      const reachFt = Math.min(10, Math.max(5, parseWeaponRangeFt(meleeWeapon).normalFt || 5));
+      let leftReach = false;
+      for (let i = 0; i < pathPts.length - 1; i++) {
+        const dFromFt = measureMapDistance(pathPts[i], wPos, cfg.grid, refW, refH).cells * scaleFt;
+        const dToFt = measureMapDistance(pathPts[i + 1], wPos, cfg.grid, refW, refH).cells * scaleFt;
+        if (dFromFt <= reachFt + 0.8 && dToFt > reachFt + 0.8) {
+          leftReach = true;
+          break;
+        }
+      }
+      if (leftReach) {
+        oaCandidates.push({ creature: w, weapon: meleeWeapon });
+      }
+    }
+    const oaFiltered = playerPreview
+      ? oaCandidates.filter(cand => isPreviewControllable(cand.creature?.id))
+      : oaCandidates;
+    if (oaFiltered.length > 0) {
+      setReactionPrompt({
+        kind: 'opportunity_attack',
+        mover: moverObj,
+        candidates: oaFiltered,
+      });
+    }
+  }, [turnEconomy, cfg.grid, refW, refH, playerPreview, isPreviewControllable, areCreaturesHostile]);
+
   const handleViewportPointerUp = () => {
     if (draggingToken) {
       const { creatureId, curX, curY, moved } = draggingToken;
       if (moved) {
+        const rawPts = [
+          { x: draggingToken.startX, y: draggingToken.startY },
+          ...(draggingToken.waypoints || []),
+          { x: curX, y: curY },
+        ];
+        let effectivePts = rawPts;
+        if ((vttMode === 'play' || playerPreview) && walls.length > 0) {
+          const directCheck = checkPathAgainstWalls(rawPts, walls);
+          if (directCheck.blocked) {
+            const detour = (cfg.grid.type !== 'none' && (!draggingToken.waypoints || draggingToken.waypoints.length === 0))
+              ? findPathAroundWalls(
+                  rawPts[0],
+                  rawPts[rawPts.length - 1],
+                  cfg.grid,
+                  refW,
+                  refH,
+                  cellLayers,
+                  walls,
+                  draggingToken.size || 1
+                )
+              : null;
+            if (!detour || !detour.found || !Array.isArray(detour.path) || detour.path.length < 2) {
+              setPortalToast('Movimiento bloqueado por un muro');
+              setTimeout(() => setPortalToast(''), 2000);
+              setDraggingToken(null);
+              return;
+            }
+            effectivePts = detour.path;
+          }
+        }
         pushDmUndo({
           kind: 'placements',
           prevPlacements: { ...(placementsRef.current || {}) },
+          prevTurnEconomy: cloneTurnEconomy(turnEconomyRef.current),
           touchedIds: [creatureId],
         });
         updatePlacements(cur => {
@@ -5053,13 +5414,8 @@ export default function TacticalMapModal({
           const scaleFt = cfg.grid?.scaleUnit === 'm'
             ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
             : (Number(cfg.grid?.scaleValue) || 5);
-          const pts = [
-            { x: draggingToken.startX, y: draggingToken.startY },
-            ...(draggingToken.waypoints || []),
-            { x: curX, y: curY },
-          ];
-          emitVttVfx({ kind: 'move_trail', points: pts, color: '#facc15' });
-          const mRes = measureWaypointPathWithTerrain(pts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
+          emitVttVfx({ kind: 'move_trail', points: effectivePts, color: '#facc15' });
+          const mRes = measureWaypointPathWithTerrain(effectivePts, cfg.grid, refW, refH, cellLayers, draggingToken.size || 1);
           const movedFeet = Math.round((mRes?.effectiveCells ?? mRes?.cells ?? 0) * scaleFt);
           if (movedFeet > 0) {
             setTurnEconomy(prev => {
@@ -5068,57 +5424,22 @@ export default function TacticalMapModal({
             });
           }
 
-          // BG3 Opportunity Attack Reaction check (leaving melee reach of hostile creature without Disengage)
+          // BG3 Opportunity Attack Reaction check (leaving melee reach of visible hostile creature without Disengage)
           const moverObj = (creaturesRef.current || []).find(c => c.id === creatureId);
-          const moverDisengaged = Boolean(turnEconomy[creatureId]?.disengaged);
-          if (moverObj && !moverDisengaged && movedFeet > 0) {
-            const oaCandidates = [];
-            for (const w of (creaturesRef.current || [])) {
-              if (!w || w.id === creatureId) continue;
-              const wPos = placementsRef.current?.[w.id];
-              if (!wPos) continue;
-              if (!areCreaturesHostile(moverObj, w)) continue;
-              if (isCreatureIncapacitated(w)) continue;
-              if (turnEconomy[w.id]?.reaction === false) continue;
-              const meleeWeapon = getBestMeleeWeapon(w);
-              const reachFt = parseWeaponRangeFt(meleeWeapon).normalFt || 5;
-              // Check if mover was inside reach at start or any intermediate waypoint and exited reach
-              let leftReach = false;
-              for (let i = 0; i < pts.length - 1; i++) {
-                const dFromFt = measureMapDistance(pts[i], wPos, cfg.grid, refW, refH).cells * scaleFt;
-                const dToFt = measureMapDistance(pts[i + 1], wPos, cfg.grid, refW, refH).cells * scaleFt;
-                if (dFromFt <= reachFt + 0.8 && dToFt > reachFt + 0.8) {
-                  leftReach = true;
-                  break;
-                }
-              }
-              if (leftReach) {
-                oaCandidates.push({ creature: w, weapon: meleeWeapon });
-              }
-            }
-            if (oaCandidates.length > 0) {
-              setReactionPrompt({
-                kind: 'opportunity_attack',
-                mover: moverObj,
-                candidates: oaCandidates,
-              });
-            }
+          if (moverObj && movedFeet > 0) {
+            checkOpportunityAttacksOnPath(moverObj, effectivePts, scaleFt);
           }
         }
       } else {
         // Clean single-click (no drag): toggle Expedition 33 floating action menu beside token
         // In Vista PJ simulation, allow opening action menu for the active turn creature, the simulated PJ, or their controlled summons
-        if (playerPreview) {
-          const simId = previewSimPlayerId || previewPlayerId || playerCreatures[0]?.id || null;
-          const isOwn = creatureId === simId
-            || placements[creatureId]?.controlledBy === simId
-            || (turnIndex >= 0 && creatureId === activeCreatureId);
-          if (isOwn) {
-            setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
-          }
-        } else {
+      if (playerPreview) {
+        if (isPreviewControllable(creatureId)) {
           setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
         }
+      } else {
+        setActionMenuCreatureId(prev => (prev === creatureId ? null : creatureId));
+      }
       }
       setDraggingToken(null);
     }
@@ -5156,25 +5477,6 @@ export default function TacticalMapModal({
     }
     return { valid: true };
   }, [placements, cfg.grid, refW, refH, walls]);
-
-  const areCreaturesHostile = useCallback((a, b) => {
-    if (!a || !b || a.id === b.id) return false;
-    const nodeA = getCreatureDiplomacyNode(a, placementsRef.current);
-    const nodeB = getCreatureDiplomacyNode(b, placementsRef.current);
-    return getFactionRelation(factionRelations, nodeA, nodeB) === 'hostile';
-  }, [factionRelations]);
-
-  const isCreatureIncapacitated = useCallback((c) => {
-    if (!c || (c.currentHp ?? 1) <= 0) return true;
-    const conds = Array.isArray(c.conditions) ? c.conditions : [];
-    return conds.some(k => ['Inconsciente', 'Paralizado', 'Aturdido', 'Petrificado'].includes(k));
-  }, []);
-
-  const getBestMeleeWeapon = useCallback((c) => {
-    const list = Array.isArray(c?.weapons) ? c.weapons.filter(w => w && w.name) : [];
-    const melee = list.find(w => !parseWeaponRangeFt(w).isRanged);
-    return melee || list[0] || { name: 'Ataque cuerpo a cuerpo', hit: '+4', dmg: '1d6+2 Contundente' };
-  }, []);
 
   const findCounterspellCandidates = useCallback((casterId, casterPos) => {
     if (!casterId || !casterPos) return [];
@@ -5225,6 +5527,8 @@ export default function TacticalMapModal({
           dc: targetState.dc || 14,
           diceExpr: targetState.perHitDice || '',
           damageType: targetState.damageType || '',
+          casterName: targetState.casterName || '',
+          isPlayerView: playerPreview,
         });
         return;
       }
@@ -5234,9 +5538,12 @@ export default function TacticalMapModal({
       });
     };
 
-    const csCands = (vttMode === 'play' || playerPreview)
+    const rawCsCands = (vttMode === 'play' || playerPreview)
       ? findCounterspellCandidates(targetState.casterId, targetState.casterPos)
       : [];
+    const csCands = playerPreview
+      ? rawCsCands.filter(cand => isPreviewControllable(cand.creature?.id))
+      : rawCsCands;
     if (csCands.length > 0) {
       const casterObj = list.find(c => c.id === targetState.casterId) || null;
       setReactionPrompt({
@@ -5351,8 +5658,12 @@ export default function TacticalMapModal({
       const scaleFt = cfg.grid?.scaleUnit === 'm'
         ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
         : (Number(cfg.grid?.scaleValue) || 5);
-      const distFt = measureMapDistance(actorPos, targetPos, cfg.grid, refW, refH).cells * scaleFt;
-      if (distFt > pendingPhysicalAction.rangeFt + 0.8) {
+      const actorSize = Math.max(1, Number(actorPos.size) || 1);
+      const targetSize = Math.max(1, Number(targetPos.size) || 1);
+      const rawCells = measureMapDistance(actorPos, targetPos, cfg.grid, refW, refH).cells;
+      const footprintPadCells = ((actorSize - 1) + (targetSize - 1)) * 0.5;
+      const distFt = Math.max(0, rawCells - footprintPadCells) * scaleFt;
+      if (distFt > pendingPhysicalAction.rangeFt + 0.85) {
         setPortalToast(`Fuera de alcance (máx. ${pendingPhysicalAction.rangeFt} ft)`);
         setTimeout(() => setPortalToast(''), 2000);
         return;
@@ -5446,12 +5757,32 @@ export default function TacticalMapModal({
       const targetObj = (creaturesRef.current || []).find(c => c.id === creatureId);
       if (!attackerObj || !targetObj) return;
 
-      // If out of reach, execute the proposed BG3 approach move first & track movement economy!
+      // If out of reach, validate remaining movement, execute BG3 approach move, track economy & AoO!
+      const scaleFtNow = cfg.grid?.scaleUnit === 'm'
+        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+        : (Number(cfg.grid?.scaleValue) || 5);
       if (plan.needsMove && plan.dest) {
         const aid = pendingWeaponAttack.attackerId;
+        if (vttMode === 'play' || playerPreview) {
+          const curEco = turnEconomy[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
+          const baseSp = parseCreatureSpeedFt(attackerObj);
+          const maxMoveFt = curEco.dashed ? baseSp * 2 : baseSp;
+          const remMoveFt = Math.max(0, maxMoveFt - (curEco.moveUsedFt || 0));
+          if (plan.moveFt > remMoveFt + 0.8) {
+            setPortalToast(`Movimiento insuficiente: necesitas ${plan.moveFt} ft (quedan ${remMoveFt} ft)`);
+            setTimeout(() => setPortalToast(''), 2400);
+            return;
+          }
+        }
         if (Array.isArray(plan.path) && plan.path.length >= 2) {
           emitVttVfx({ kind: 'move_trail', points: plan.path, color: '#4ade80' });
         }
+        pushDmUndo({
+          kind: 'placements',
+          prevPlacements: { ...(placementsRef.current || {}) },
+          prevTurnEconomy: cloneTurnEconomy(turnEconomyRef.current),
+          touchedIds: [aid],
+        });
         updatePlacements(cur => {
           const curEntry = cur[aid];
           if (!curEntry) return cur;
@@ -5462,12 +5793,11 @@ export default function TacticalMapModal({
             const cur = prev[aid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
             return { ...prev, [aid]: { ...cur, moveUsedFt: (cur.moveUsedFt || 0) + plan.moveFt } };
           });
+          if (Array.isArray(plan.path) && plan.path.length >= 2) {
+            checkOpportunityAttacksOnPath(attackerObj, plan.path, scaleFtNow);
+          }
         }
       }
-
-      const scaleFtNow = cfg.grid?.scaleUnit === 'm'
-        ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
-        : (Number(cfg.grid?.scaleValue) || 5);
       const finalAttackerPos = plan.needsMove && plan.dest ? plan.dest : pendingWeaponAttack.attackerPos;
       const targetPosNow = placements[creatureId];
       const distFtNow = targetPosNow && finalAttackerPos
@@ -5562,6 +5892,7 @@ export default function TacticalMapModal({
     if (isAreaTool || isBrushTool || isWallTool || isPingTool) return;
     if (spacePressed || e.altKey || (vttMode === 'design' && tool === 'pin') || Boolean(pickingSpawnForPin)) return;
     if (e.button !== 0) return;
+    if (playerPreview && !isPreviewControllable(creatureId)) return;
     e.stopPropagation();
     const entry = placements[creatureId];
     if (!entry) return;
@@ -5643,7 +5974,6 @@ export default function TacticalMapModal({
   }, [draggingToken, dragAutoDetour, dragPathPoints, cfg.grid, refW, refH, cellLayers]);
 
   // Split creatures into placed vs unplaced
-  const creatureMap = useMemo(() => new Map(creatures.map(c => [c.id, c])), [creatures]);
   const placedCreatures = useMemo(
     () => creatures.filter(c => Boolean(placements[c.id])),
     [creatures, placements]
@@ -5796,7 +6126,7 @@ export default function TacticalMapModal({
       fullscreenVtt ? 'top-0 z-[55]' : 'top-14 z-30'
     }`}>
       {/* ── Top Command Bar ── */}
-      <div className={`px-3 py-2 flex items-center justify-between gap-2 flex-wrap transition-colors ${
+      <div className={`${fullscreenVtt ? 'px-2.5 py-1' : 'px-3 py-2'} flex items-center justify-between gap-2 flex-wrap transition-colors ${
         vttMode === 'design'
           ? 'bg-[#261608] border-b-2 border-[#f59e0b]'
           : vttMode === 'structure'
@@ -6372,6 +6702,12 @@ export default function TacticalMapModal({
             >
               <i className="ph-bold ph-sliders-horizontal text-xs"></i>
               <span className="hidden md:inline">Vista</span>
+              {activeWeather !== 'none' && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-[#7dd3fc] shadow-[0_0_6px_rgba(125,211,252,0.85)]"
+                  title="Clima activo en esta escena"
+                />
+              )}
               <i className="ph-bold ph-caret-down text-[10px] opacity-75"></i>
             </button>
             {openMenu === 'view' && (
@@ -6472,6 +6808,35 @@ export default function TacticalMapModal({
                   }`}>{showWallsDm ? 'SÍ' : 'NO'}</span>
                 </button>
 
+                {activeMap && (
+                  <>
+                    <div className="my-1 border-t border-[#8b6914]/30" />
+                    <div className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                      Clima de escena
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 px-1 pb-1">
+                      {WEATHER_PRESETS.map(wp => {
+                        const isSel = activeWeather === wp.id;
+                        return (
+                          <button
+                            key={wp.id}
+                            type="button"
+                            onClick={() => handleSetMapWeather(wp.id)}
+                            className={`px-1.5 py-1.5 rounded-lg border text-[10px] font-bold flex flex-col items-center gap-0.5 transition-colors ${
+                              isSel
+                                ? 'bg-[#3d2512] border-[#f5d07a] text-[#fde68a]'
+                                : 'bg-[#140d07] border-[#8b6914]/35 text-[#c9a96e] hover:border-[#d4a84b]/65 hover:text-[#f2e0b6]'
+                            }`}
+                          >
+                            <i className={`ph-bold ${wp.icon} text-xs`} style={{ color: isSel ? '#fde68a' : wp.color }}></i>
+                            <span className="leading-none truncate w-full text-center">{wp.id === 'none' ? 'Ninguno' : wp.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
                 <div className="my-1 border-t border-[#8b6914]/30" />
                 <div className="flex items-center justify-between gap-2 px-2 py-1">
                   <span className="font-bold text-[#c9a96e] text-[11px]">Zoom</span>
@@ -6530,14 +6895,17 @@ export default function TacticalMapModal({
           <button
             type="button"
             onClick={() => setFullscreenVtt(v => !v)}
-            title={fullscreenVtt ? 'Salir de pantalla completa (mostrar barra superior)' : 'Pantalla completa del VTT (oculta la barra superior para ganar espacio)'}
-            className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+            title={fullscreenVtt
+              ? 'Salir de Mesa Inmersiva (Shift+I) — mostrar barra superior de módulos'
+              : 'Modo Mesa Inmersiva (Shift+I) — oculta la barra superior para maximizar el mapa'}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-all ${
               fullscreenVtt
-                ? 'bg-[#d4a84b] border-[#f2d08b] text-[#1a0e05]'
+                ? 'bg-gradient-to-r from-[#b8862b] to-[#d4a84b] border-[#fde68a] text-[#1a0e05] shadow-[0_0_12px_rgba(212,168,75,0.4)]'
                 : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/40 text-[#c9a96e] hover:text-[#f2d08b]'
             }`}
           >
             <i className={`ph-bold ${fullscreenVtt ? 'ph-arrows-in' : 'ph-arrows-out'} text-xs`}></i>
+            <span className="hidden 2xl:inline">{fullscreenVtt ? 'Salir Inmersivo' : 'Inmersivo'}</span>
           </button>
 
           <button
@@ -6763,7 +7131,7 @@ export default function TacticalMapModal({
                       key={cond}
                       className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a3c10]/12 text-[#7a3c10] border border-[#7a3c10]/35"
                     >
-                      <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[10px]`}></i>
+                      <ConditionIcon condition={cond} size={11} />
                       <span>{cond}</span>
                       {isExh && (
                         <button
@@ -6978,7 +7346,7 @@ export default function TacticalMapModal({
           onPointerMove={handleViewportPointerMove}
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
-          className={`${vttMode === 'structure' ? 'hidden' : 'flex-1 min-w-0 relative overflow-hidden flex items-center justify-center bg-[#090604] transition-shadow'} ${
+          className={`${vttMode === 'structure' ? 'hidden' : 'flex-1 min-w-0 relative overflow-hidden flex items-center justify-center vtt-table-surface transition-shadow'} ${
             playerPreview
               ? 'ring-[3px] ring-inset ring-[#38bdf8]/90 shadow-[inset_0_0_28px_rgba(56,189,248,0.22)]'
               : vttMode === 'design'
@@ -7171,8 +7539,8 @@ export default function TacticalMapModal({
                   )}
                 </div>
 
-                {/* 3. Fog of War group (F) */}
-                {hasGrid && (
+                {/* 3. Fog of War group (F) — DM only */}
+                {!playerPreview && hasGrid && (
                   <div className="relative">
                     <button
                       type="button"
@@ -7419,7 +7787,7 @@ export default function TacticalMapModal({
                 )}
 
                 {/* 4. Tactical Terrain group (T): Design mode only */}
-                {vttMode === 'design' && hasGrid && (
+                {!playerPreview && vttMode === 'design' && hasGrid && (
                   <div className="relative">
                     <button
                       type="button"
@@ -7639,7 +8007,7 @@ export default function TacticalMapModal({
                 })()}
 
                 {/* 5.5. Interactive Pins / Portals / Objects (P): Design mode only */}
-                {vttMode === 'design' && (
+                {!playerPreview && vttMode === 'design' && (
                   <button
                     type="button"
                     onClick={() => selectTool(tool === 'pin' ? 'move' : 'pin')}
@@ -7709,7 +8077,7 @@ export default function TacticalMapModal({
                   <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>L</span>
                 </button>
 
-                {hasGrid && (
+                {!playerPreview && hasGrid && (
                   <button
                     type="button"
                     onClick={() => setShowTerrainLayers(v => !v)}
@@ -7725,7 +8093,7 @@ export default function TacticalMapModal({
                   </button>
                 )}
 
-                {walls.length > 0 && (
+                {!playerPreview && walls.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowWallsDm(v => !v)}
@@ -7741,6 +8109,7 @@ export default function TacticalMapModal({
                   </button>
                 )}
 
+                {!playerPreview && (
                 <button
                   type="button"
                   disabled={dmUndoCount === 0}
@@ -7764,11 +8133,24 @@ export default function TacticalMapModal({
                     </span>
                   )}
                 </button>
+                )}
               </div>
             );
           })()}
 
           {/* Compact floating zoom pill (bottom-left of viewport) */}
+          {/* Ambient Weather + Vignette + Scene Transition */}
+          <VttWeatherCanvas
+            weather={activeWeather}
+            active={Boolean(isVisible && activeMap && vttMode !== 'structure')}
+          />
+          {activeMap && <div className="vtt-map-vignette" aria-hidden="true" />}
+          <VttSceneTransition
+            sceneKey={activeMap?.id || null}
+            title={activeMap?.title || ''}
+            subtitle={turnIndex >= 0 ? `Ronda ${round}` : ''}
+            active={Boolean(isVisible && activeMap && vttMode !== 'structure')}
+          />
           {activeMap && (
             <div
               onPointerDown={e => e.stopPropagation()}
@@ -7841,6 +8223,10 @@ export default function TacticalMapModal({
                 isPlayerView={playerPreview}
                 offsetTop={Boolean(playerPreview || placingCreatureId || pendingSpellAoe || pendingSpellTarget || pendingWeaponAttack)}
                 onSelectCreature={(id) => {
+                  if (playerPreview && !isPreviewControllable(id)) {
+                    if (placements[id]) handleCenterOnToken(id);
+                    return;
+                  }
                   setSelectedCreatureId(id);
                   if (placements[id]) {
                     setActionMenuCreatureId(prev => (prev === id ? null : id));
@@ -7858,9 +8244,14 @@ export default function TacticalMapModal({
 
           {/* BG3 Turn Economy (Top-Right of map) + Slim Customizable Hotbar (Bottom-Center of map) */}
           {activeMap && vttMode !== 'structure' && (() => {
-            const ecoId = selectedCreatureId
-              || (turnIndex >= 0 ? activeCreatureId : null)
-              || (playerPreview ? (previewSimPlayerId || previewPlayerId || playerCreatures[0]?.id || null) : null);
+            const simFallbackId = previewSimPlayerId || previewPlayerId || playerCreatures[0]?.id || null;
+            const ecoId = playerPreview
+              ? (isPreviewControllable(selectedCreatureId)
+                  ? selectedCreatureId
+                  : (turnIndex >= 0 && isPreviewControllable(activeCreatureId))
+                    ? activeCreatureId
+                    : simFallbackId)
+              : (selectedCreatureId || (turnIndex >= 0 ? activeCreatureId : null));
             const ecoCreature = ecoId ? creatureMap.get(ecoId) : null;
             if (!ecoCreature || !placements[ecoId]) return null;
             return (
@@ -7869,30 +8260,39 @@ export default function TacticalMapModal({
                 economy={turnEconomy[ecoId] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false }}
                 isActiveTurn={turnIndex >= 0 && ecoId === activeCreatureId}
                 combatActive={turnIndex >= 0}
+                isPlayerView={playerPreview}
                 onEndTurn={onNextTurn}
                 onUpdateClassResource={combatActions?.onUpdateClassResource}
                 onOpenActionMenu={(cid) => setActionMenuCreatureId(prev => (prev === cid ? null : cid))}
                 onToggleResource={(cid, kind) => {
                   setTurnEconomy(prev => {
                     const cur = prev[cid] || { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false };
-                    return { ...prev, [cid]: { ...cur, [kind]: cur[kind] === false ? true : false } };
+                    const nextVal = cur[kind] === false ? true : false;
+                    return {
+                      ...prev,
+                      [cid]: {
+                        ...cur,
+                        [kind]: nextVal,
+                        ...(kind === 'action' ? { attacksRemaining: 0 } : {}),
+                      },
+                    };
                   });
                 }}
                 onResetEconomy={(cid) => {
                   setTurnEconomy(prev => ({
                     ...prev,
-                    [cid]: { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false, disengaged: false, shieldAcBonus: 0 },
+                    [cid]: { action: true, bonus: true, reaction: true, moveUsedFt: 0, dashed: false, disengaged: false, shieldAcBonus: 0, attacksRemaining: 0 },
                   }));
                 }}
               />
             );
           })()}
 
-          {/* Pending Physical Action Banner (BG3 Shove / Throw Potion) */}
+          {/* Pending Physical Action Banner (BG3 Shove / Jump / Help / Throw Potion) */}
           {pendingPhysicalAction && (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className={`absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border-2 shadow-2xl text-xs font-bold backdrop-blur-md ${
+              className={`absolute top-[56px] left-1/2 -translate-x-1/2 z-[48] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border-2 shadow-2xl text-xs font-bold backdrop-blur-md ${
                 pendingPhysicalAction.kind === 'shove'
                   ? 'bg-[#3a1f0a]/95 border-[#fb923c] text-[#ffedd5]'
                   : pendingPhysicalAction.kind === 'jump'
@@ -7920,7 +8320,8 @@ export default function TacticalMapModal({
               </span>
               <button
                 type="button"
-                onClick={() => setPendingPhysicalAction(null)}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); setPendingPhysicalAction(null); }}
                 className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#f2e0b6] text-[10px] font-bold transition-colors"
               >
                 Cancelar (Esc)
@@ -7937,7 +8338,7 @@ export default function TacticalMapModal({
             return (
               <div
                 onPointerDown={e => e.stopPropagation()}
-                className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f59e0b] text-[#fef3c7] shadow-2xl text-xs font-bold backdrop-blur-md"
+                className="absolute top-[56px] left-1/2 -translate-x-1/2 z-[48] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f59e0b] text-[#fef3c7] shadow-2xl text-xs font-bold backdrop-blur-md"
               >
                 <i className="ph-bold ph-sword text-sm text-[#fbbf24] animate-pulse"></i>
                 <span>
@@ -7954,7 +8355,8 @@ export default function TacticalMapModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setPendingWeaponAttack(null)}
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); setPendingWeaponAttack(null); }}
                   className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#fde68a] text-[10px] font-bold transition-colors"
                 >
                   Cancelar (Esc)
@@ -7974,7 +8376,7 @@ export default function TacticalMapModal({
             return (
               <div
                 onPointerDown={e => e.stopPropagation()}
-                className={`absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border-2 shadow-2xl text-xs font-bold backdrop-blur-md ${
+                className={`absolute top-[56px] left-1/2 -translate-x-1/2 z-[48] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full border-2 shadow-2xl text-xs font-bold backdrop-blur-md ${
                   isHeal
                     ? 'bg-[#0f3322]/95 border-[#4ade80] text-[#dcfce7]'
                     : 'bg-[#2a153a]/95 border-[#c084fc] text-[#f3e8ff]'
@@ -7998,7 +8400,8 @@ export default function TacticalMapModal({
                 )}
                 <button
                   type="button"
-                  onClick={() => setPendingSpellTarget(null)}
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); setPendingSpellTarget(null); }}
                   className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#f2e0b6] text-[10px] font-bold transition-colors"
                 >
                   Cancelar (Esc)
@@ -8017,7 +8420,7 @@ export default function TacticalMapModal({
             if (!vpRect || !boxRect) return null;
             const tokenX = (boxRect.left - vpRect.left) + pos.x * boxRect.width;
             const tokenY = (boxRect.top - vpRect.top) + pos.y * boxRect.height;
-            const flipLeft = tokenX > vpRect.width * 0.6;
+            const flipLeft = tokenX > vpRect.width * 0.48;
             const anchorX = Math.max(16, Math.min(vpRect.width - 16, flipLeft ? tokenX - 28 : tokenX + 28));
             const anchorY = Math.max(110, Math.min(vpRect.height - 130, tokenY));
             return (
@@ -8043,7 +8446,7 @@ export default function TacticalMapModal({
           {pendingSpellAoe && (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f97316] text-[#fed7aa] shadow-2xl text-xs font-bold backdrop-blur-md"
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-[48] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#3a1515]/95 border-2 border-[#f97316] text-[#fed7aa] shadow-2xl text-xs font-bold backdrop-blur-md"
             >
               <i className="ph-bold ph-sparkle text-sm text-[#fb923c] animate-pulse"></i>
               <span>
@@ -8051,7 +8454,8 @@ export default function TacticalMapModal({
               </span>
               <button
                 type="button"
-                onClick={() => { setPendingSpellAoe(null); setTool('move'); }}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); setPendingSpellAoe(null); setTool('move'); }}
                 className="px-2 py-0.5 rounded-full bg-[#1c120a] hover:bg-[#2c1a0e] text-[#fed7aa] text-[10px] font-bold transition-colors"
               >
                 Cancelar (Esc)
@@ -8066,7 +8470,7 @@ export default function TacticalMapModal({
             return (
               <div
                 onPointerDown={e => e.stopPropagation()}
-                className="absolute top-3 left-1/2 -translate-x-1/2 z-[46] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#2c1a0e]/95 border-2 border-[#d4a84b] text-[#f2e0b6] shadow-2xl text-xs font-bold backdrop-blur-md"
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-[48] flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#2c1a0e]/95 border-2 border-[#d4a84b] text-[#f2e0b6] shadow-2xl text-xs font-bold backdrop-blur-md"
               >
                 <i className="ph-bold ph-map-pin text-sm text-[#f5d07a] animate-bounce"></i>
                 <span>
@@ -8074,7 +8478,8 @@ export default function TacticalMapModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setPlacingCreatureId(null)}
+                  onPointerDown={e => e.stopPropagation()}
+                  onClick={e => { e.stopPropagation(); setPlacingCreatureId(null); }}
                   className="px-2 py-0.5 rounded-full bg-[#7a1c1c] hover:bg-[#991b1b] text-white text-[10px] font-bold transition-colors"
                 >
                   Cancelar (Esc)
@@ -8128,7 +8533,7 @@ export default function TacticalMapModal({
           {playerPreview && vttMode !== 'structure' && (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-[45] flex items-center gap-2 px-3 py-1 rounded-full bg-[#0c4a6e]/95 border border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-[11px] font-bold backdrop-blur-md flex-wrap justify-center"
+              className="absolute top-[4.5rem] left-3 z-[45] flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0c4a6e]/95 border border-[#38bdf8] text-[#e0f2fe] shadow-2xl text-[10.5px] font-bold backdrop-blur-md flex-wrap"
             >
               <i className="ph-bold ph-eye text-sm text-[#7dd3fc]"></i>
               <span>Vista PJ</span>
@@ -8211,7 +8616,7 @@ export default function TacticalMapModal({
             return (
               <div
                 onPointerDown={e => e.stopPropagation()}
-                className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 flex-wrap justify-center max-w-[85%] px-2.5 py-1.5 rounded-full bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-[11px] backdrop-blur-sm"
+                className="absolute top-[56px] left-1/2 -translate-x-1/2 z-[44] flex items-center gap-1.5 flex-wrap justify-center max-w-[85%] px-2.5 py-1.5 rounded-full bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-[11px] backdrop-blur-sm"
               >
                 {activeArea && (
                   <span className="inline-flex items-center gap-1.5 font-bold text-[#e0f2fe]">
@@ -8434,7 +8839,7 @@ export default function TacticalMapModal({
           {ruler && ruler.kind !== 'ruler' && aoeAffectedCreatures.length > 0 && (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className="absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 flex-wrap justify-center max-w-[90%] px-3 py-1.5 rounded-xl bg-[#1c120a]/95 border border-[#f97316]/65 shadow-2xl text-[10.5px] backdrop-blur-sm"
+              className="absolute top-[94px] left-1/2 -translate-x-1/2 z-[44] flex items-center gap-1.5 flex-wrap justify-center max-w-[90%] px-3 py-1.5 rounded-xl bg-[#1c120a]/95 border border-[#f97316]/65 shadow-2xl text-[10.5px] backdrop-blur-sm"
             >
               <span className="font-bold text-[#fed7aa] inline-flex items-center gap-1">
                 <i className="ph-bold ph-crosshair text-xs text-[#fb923c]"></i>
@@ -8796,6 +9201,93 @@ export default function TacticalMapModal({
                   );
                 })()}
 
+                {/* BG3 Shove (Empujar) Ghost Destination Arrow Preview */}
+                {(() => {
+                  const shoveAttackerId = shoveModalState?.attacker?.id || (pendingPhysicalAction?.kind === 'shove' ? pendingPhysicalAction.actorId : null);
+                  const shoveTargetId = shoveModalState?.target?.id || (pendingPhysicalAction?.kind === 'shove' ? pendingPhysicalAction.hoveredTargetId : null);
+                  if (!shoveAttackerId || !shoveTargetId || shoveAttackerId === shoveTargetId) return null;
+                  const aPos = placements[shoveAttackerId];
+                  const tPos = placements[shoveTargetId];
+                  if (!aPos || !tPos) return null;
+                  const scaleFt = cfg.grid?.scaleUnit === 'm'
+                    ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                    : (Number(cfg.grid?.scaleValue) || 5);
+                  const dx = (tPos.x - aPos.x) * refW;
+                  const dy = (tPos.y - aPos.y) * refH;
+                  const len = Math.hypot(dx, dy) || 1;
+                  const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
+                  const cellPx = refW / cols;
+                  const pushPx = (5 / scaleFt) * cellPx;
+                  const rawDest = {
+                    x: Math.max(0.02, Math.min(0.98, tPos.x + ((dx / len) * pushPx) / refW)),
+                    y: Math.max(0.02, Math.min(0.98, tPos.y + ((dy / len) * pushPx) / refH)),
+                  };
+                  const wallClamp = clampPointToFirstWall(tPos, rawDest, walls);
+                  const blockedByWall = Boolean(wallClamp.hitWall || wallClamp.clamped);
+                  const finalRaw = blockedByWall ? wallClamp.point : rawDest;
+                  const snapped = cfg.grid.type !== 'none'
+                    ? snapPointToGrid(finalRaw.x, finalRaw.y, cfg.grid, refW, refH, tPos.size || 1)
+                    : finalRaw;
+                  const sx = tPos.x * refW;
+                  const sy = tPos.y * refH;
+                  const ex = snapped.x * refW;
+                  const ey = snapped.y * refH;
+                  const ang = Math.atan2(ey - sy, ex - sx);
+                  const ax1 = ex - Math.cos(ang - 0.5) * 10;
+                  const ay1 = ey - Math.sin(ang - 0.5) * 10;
+                  const ax2 = ex - Math.cos(ang + 0.5) * 10;
+                  const ay2 = ey - Math.sin(ang + 0.5) * 10;
+                  const arrowCol = blockedByWall ? '#ef4444' : '#fb923c';
+                  const lbl = blockedByWall ? 'Choca con muro' : 'Empujar 5 ft';
+                  const bw = Math.max(92, lbl.length * 6.5 + 14);
+                  return (
+                    <svg
+                      viewBox={`0 0 ${refW} ${refH}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="absolute inset-0 w-full h-full pointer-events-none z-[29]"
+                    >
+                      <line
+                        x1={sx}
+                        y1={sy}
+                        x2={ex}
+                        y2={ey}
+                        stroke="rgba(0,0,0,0.6)"
+                        strokeWidth={6}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={sx}
+                        y1={sy}
+                        x2={ex}
+                        y2={ey}
+                        stroke={arrowCol}
+                        strokeWidth={3}
+                        strokeDasharray="6 4"
+                        strokeLinecap="round"
+                      />
+                      <polygon
+                        points={`${ex.toFixed(1)},${ey.toFixed(1)} ${ax1.toFixed(1)},${ay1.toFixed(1)} ${ax2.toFixed(1)},${ay2.toFixed(1)}`}
+                        fill={arrowCol}
+                      />
+                      <circle
+                        cx={ex}
+                        cy={ey}
+                        r={Math.max(12, cellPx * 0.36)}
+                        fill={blockedByWall ? 'rgba(239,68,68,0.2)' : 'rgba(251,146,60,0.22)'}
+                        stroke={arrowCol}
+                        strokeWidth={2}
+                        strokeDasharray="4 3"
+                      />
+                      <g transform={`translate(${ex}, ${ey - Math.max(20, cellPx * 0.52)})`}>
+                        <rect x={-bw / 2} y={-10} width={bw} height={18} rx={9} fill="rgba(18,11,6,0.92)" stroke={arrowCol} strokeWidth={1.3} />
+                        <text x={0} y={2.5} textAnchor="middle" fill={blockedByWall ? '#fecaca' : '#ffedd5'} fontSize={9.5} fontWeight="800">
+                          {lbl}
+                        </text>
+                      </g>
+                    </svg>
+                  );
+                })()}
+
                 {/* BG3 Approach Path Preview SVG while hovering an out-of-range Weapon Target */}
                 {pendingWeaponAttack?.proposedApproach && !pendingWeaponAttack.proposedApproach.unreachable && pendingWeaponAttack.proposedApproach.needsMove && (() => {
                   const plan = pendingWeaponAttack.proposedApproach;
@@ -8912,24 +9404,34 @@ export default function TacticalMapModal({
                             ? 'dash'
                             : 'over';
 
-                      // Live AoO check before releasing token
+                      // Live AoO check before releasing token (accurate grid-aware reach)
                       const threatenedHostiles = [];
                       const provokedNames = [];
+                      const exitPoints = [];
                       if (isPlayDrag && moverObj && !moverEco.disengaged && dragMoveFt > 0) {
                         for (const w of placedCreatures) {
                           if (!w || w.id === moverObj.id) continue;
                           const wPos = placements[w.id];
-                          if (!wPos) continue;
+                          if (!wPos || (playerPreview && wPos.hidden)) continue;
                           if (!areCreaturesHostile(moverObj, w) || isCreatureIncapacitated(w)) continue;
                           if (turnEconomy[w.id]?.reaction === false) continue;
-                          const reachFt = parseWeaponRangeFt(getBestMeleeWeapon(w)).normalFt || 5;
+                          const reachFt = Math.min(10, Math.max(5, parseWeaponRangeFt(getBestMeleeWeapon(w)).normalFt || 5));
                           let nearOrIn = false;
                           let provokes = false;
                           for (let i = 0; i < effectiveDragPath.length - 1; i++) {
                             const dFrom = measureMapDistance(effectiveDragPath[i], wPos, cfg.grid, refW, refH).cells * scaleFt;
                             const dTo = measureMapDistance(effectiveDragPath[i + 1], wPos, cfg.grid, refW, refH).cells * scaleFt;
                             if (dFrom <= reachFt + 5.5 || dTo <= reachFt + 5.5) nearOrIn = true;
-                            if (dFrom <= reachFt + 0.8 && dTo > reachFt + 0.8) provokes = true;
+                            if (dFrom <= reachFt + 0.8 && dTo > reachFt + 0.8) {
+                              if (!provokes) {
+                                exitPoints.push({
+                                  x: effectiveDragPath[i].x * refW,
+                                  y: effectiveDragPath[i].y * refH,
+                                  id: w.id,
+                                });
+                              }
+                              provokes = true;
+                            }
                           }
                           if (nearOrIn || provokes) {
                             threatenedHostiles.push({ w, wPos, reachFt, provokes });
@@ -8973,27 +9475,41 @@ export default function TacticalMapModal({
                         ? `⚔ Provoca AoO (${provokedNames.slice(0, 2).join(', ')})`
                         : '';
                       const aooBoxW = aooText ? Math.max(140, aooText.length * 6.8 + 18) : 0;
-                      const stepPx = (cfg.grid?.sizePx || 50);
+                      const cols = Math.max(4, Math.min(80, Number(cfg.grid?.columns) || 20));
+                      const threatStepX = refW / cols;
+                      const threatStepY = cfg.grid?.type === 'hex-flat'
+                        ? (threatStepX / 1.5) * Math.sqrt(3)
+                        : cfg.grid?.type === 'hex-pointy'
+                          ? (threatStepX / Math.sqrt(3)) * 1.5
+                          : threatStepX;
 
                       return (
                         <g>
-                          {/* Hostile melee reach threat rings while dragging */}
+                          {/* Hostile melee reach threat rings while dragging (exact hex/square geometry) */}
                           {threatenedHostiles.map(({ w, wPos, reachFt, provokes }) => {
-                            const rCells = Math.max(1, reachFt / scaleFt) + 0.5;
-                            const rPx = rCells * stepPx;
+                            const rCells = Math.max(1, reachFt / scaleFt) + 0.45;
+                            const rx = rCells * threatStepX;
+                            const ry = rCells * threatStepY;
                             return (
-                              <circle
+                              <ellipse
                                 key={`threat-${w.id}`}
                                 cx={wPos.x * refW}
                                 cy={wPos.y * refH}
-                                r={rPx}
-                                fill={provokes ? 'rgba(239,68,68,0.14)' : 'rgba(239,68,68,0.06)'}
-                                stroke={provokes ? '#ef4444' : 'rgba(248,113,113,0.55)'}
-                                strokeWidth={provokes ? '2.4' : '1.4'}
+                                rx={rx}
+                                ry={ry}
+                                fill={provokes ? 'rgba(239,68,68,0.16)' : 'rgba(239,68,68,0.06)'}
+                                stroke={provokes ? '#ef4444' : 'rgba(248,113,113,0.6)'}
+                                strokeWidth={provokes ? '2.4' : '1.5'}
                                 strokeDasharray={provokes ? '6 4' : '4 5'}
                               />
                             );
                           })}
+                          {exitPoints.map(ep => (
+                            <g key={`aoo-exit-${ep.id}`} transform={`translate(${ep.x}, ${ep.y})`}>
+                              <circle r="9" fill="#7f1d1d" stroke="#fca5a5" strokeWidth="1.6" />
+                              <text y="3.5" textAnchor="middle" fill="#fef2f2" fontSize="10" fontWeight="900">⚔</text>
+                            </g>
+                          ))}
                           <polyline
                             points={polyStr}
                             fill="none"
@@ -9157,7 +9673,7 @@ export default function TacticalMapModal({
                             color: '#f2e0b6',
                           }}
                         >
-                          <i className={`ph-bold ${pin.icon || meta.icon} text-sm flex-shrink-0`} style={{ color: meta.color }}></i>
+                          <PinRpgIcon icon={pin.icon || meta.icon} size={15} style={{ color: meta.color }} />
                           {Array.isArray(pin.visibleTo) && pin.visibleTo.length > 0 && (
                             <span
                               className="absolute -bottom-1 -left-1 w-3.5 h-3.5 rounded-full bg-[#14532d] border border-[#4ade80] flex items-center justify-center"
@@ -9262,7 +9778,7 @@ export default function TacticalMapModal({
                             title={`${pin.label || meta.label} (visible a PJ)`}
                             className="group/ppin w-7 h-7 rounded-full border-2 shadow-lg flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
                           >
-                            <i className={`ph-bold ${pin.icon || meta.icon} text-sm`} style={{ color: meta.color }}></i>
+                            <PinRpgIcon icon={pin.icon || meta.icon} size={15} style={{ color: meta.color }} />
                             <span className="pointer-events-none opacity-0 group-hover/ppin:opacity-100 transition-opacity absolute bottom-full mb-1.5 px-2 py-0.5 rounded-md bg-[#140d07]/95 border border-[#8b6914]/65 text-[10px] font-cinzel font-bold text-[#f2e0b6] whitespace-nowrap shadow-xl z-30">
                               {pin.label || meta.label}
                             </span>
@@ -9376,6 +9892,11 @@ export default function TacticalMapModal({
                     if (!w || w.id === refActor.id) continue;
                     const wPos = placements[w.id];
                     if (!wPos || wPos.hidden) continue;
+                    if (playerPreview && cfg.grid.type !== 'none') {
+                      const occ = getOccupiedCellKeys(wPos.x, wPos.y, wPos.size || 1, cfg.grid, refW, refH);
+                      if (previewLiveVisibleCells && occ.length > 0 && !occ.some(k => previewLiveVisibleCells.has(k))) continue;
+                      if (!previewLiveVisibleCells && occ.length > 0 && occ.every(k => Boolean(cellLayers[k]?.fog))) continue;
+                    }
                     if (!areCreaturesHostile(refActor, w) || isCreatureIncapacitated(w)) continue;
                     const rad = Math.min(12, computeCreatureVisionCells(w, explorationCfg, cfg.grid) || 12);
                     const vis = computeVisibleCellKeys(wPos, rad, cfg.grid, refW, refH, walls);
@@ -9409,7 +9930,13 @@ export default function TacticalMapModal({
                 })()}
 
                 {/* Barrelmancy Interactive Props Layer (Powder/Oil/Water Barrels & Braziers) */}
-                {mapProps.map(prop => {
+                {mapProps.filter(prop => {
+                  if (!playerPreview || cfg.grid.type === 'none') return true;
+                  const pk = getOccupiedCellKeys(prop.x, prop.y, 1, cfg.grid, refW, refH);
+                  if (previewLiveVisibleCells && pk.length > 0) return pk.some(k => previewLiveVisibleCells.has(k));
+                  if (pk.length > 0) return !pk.every(k => Boolean(cellLayers[k]?.fog));
+                  return true;
+                }).map(prop => {
                   const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
                   const propOpen = activePropId === prop.id;
                   return (
@@ -9419,7 +9946,7 @@ export default function TacticalMapModal({
                         e.stopPropagation();
                         setActivePropId(prev => (prev === prop.id ? null : prop.id));
                       }}
-                      title={`${meta.name} (${prop.hp}/${prop.maxHp} PV) · Clic para detonar o eliminar`}
+                      title={playerPreview ? `${meta.name} · Clic para interactuar` : `${meta.name} (${prop.hp}/${prop.maxHp} PV) · Clic para detonar o eliminar`}
                       className="absolute cursor-pointer select-none group"
                       style={{
                         left: `${prop.x * 100}%`,
@@ -9429,9 +9956,15 @@ export default function TacticalMapModal({
                       }}
                     >
                       <div
-                        className="w-8 h-8 rounded-lg border-2 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.85)] transition-transform group-hover:scale-110"
+                        className="relative w-8 h-8 rounded-lg border-2 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.85)] transition-transform group-hover:scale-110"
                         style={{ backgroundColor: meta.bg, borderColor: meta.color }}
                       >
+                        {prop.kind === 'brazier' && (
+                          <div
+                            className="vtt-torch-glow absolute left-1/2 top-1/2 w-28 h-28 rounded-full -z-10"
+                            aria-hidden="true"
+                          />
+                        )}
                         <span className="text-base leading-none">{meta.emoji}</span>
                       </div>
                       {propOpen && (
@@ -9447,14 +9980,16 @@ export default function TacticalMapModal({
                             <span>💥</span>
                             <span>{meta.diceExpr ? `Detonar (${meta.diceExpr})` : 'Romper'}</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => { updateMapProps(cur => cur.filter(p => p.id !== prop.id)); setActivePropId(null); }}
-                            className="px-1.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f87171] text-[10px] font-bold"
-                            title="Quitar del mapa"
-                          >
-                            <i className="ph-bold ph-trash"></i>
-                          </button>
+                          {!playerPreview && (
+                            <button
+                              type="button"
+                              onClick={() => { updateMapProps(cur => cur.filter(p => p.id !== prop.id)); setActivePropId(null); }}
+                              className="px-1.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f87171] text-[10px] font-bold"
+                              title="Quitar del mapa"
+                            >
+                              <i className="ph-bold ph-trash"></i>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -9651,6 +10186,10 @@ export default function TacticalMapModal({
                       onPointerDown={e => handleTokenPointerDown(e, c.id)}
                       onContextMenu={e => handleViewportContextMenu(e, c.id)}
                       onMouseEnter={e => {
+                        if (pendingPhysicalAction?.kind === 'shove' && c.id !== pendingPhysicalAction.actorId) {
+                          setPendingPhysicalAction(prev => (prev && prev.kind === 'shove' ? { ...prev, hoveredTargetId: c.id } : prev));
+                          return;
+                        }
                         if (pendingWeaponAttack && c.id !== pendingWeaponAttack.attackerId) {
                           const plan = computeWeaponApproachPlan(c.id, pendingWeaponAttack);
                           setPendingWeaponAttack(prev => (prev ? { ...prev, hoveredTargetId: c.id, proposedApproach: plan } : null));
@@ -9669,11 +10208,20 @@ export default function TacticalMapModal({
                           examineTimerRef.current = null;
                         }
                         setHoveredExamineId(prev => (prev === c.id ? null : prev));
+                        if (pendingPhysicalAction?.kind === 'shove' && pendingPhysicalAction.hoveredTargetId === c.id) {
+                          setPendingPhysicalAction(prev => (prev && prev.kind === 'shove' ? { ...prev, hoveredTargetId: null } : prev));
+                        }
                         if (pendingWeaponAttack?.hoveredTargetId === c.id) {
                           setPendingWeaponAttack(prev => (prev ? { ...prev, hoveredTargetId: null, proposedApproach: null } : null));
                         }
                       }}
-                      onDoubleClick={e => { if (pendingSpellTarget || pendingWeaponAttack) return; e.stopPropagation(); setActionMenuCreatureId(null); openCombatDrawer(c.id, 'combate'); }}
+                      onDoubleClick={e => {
+                        if (pendingSpellTarget || pendingWeaponAttack) return;
+                        if (playerPreview && !isPreviewControllable(c.id)) return;
+                        e.stopPropagation();
+                        setActionMenuCreatureId(null);
+                        openCombatDrawer(c.id, 'combate');
+                      }}
                       style={{
                         position: 'absolute',
                         left: `${posX * 100}%`,
@@ -9726,22 +10274,20 @@ export default function TacticalMapModal({
                           {pendingSpellTarget?.repeatable ? `×${spellTargetCount}` : '✓'}
                         </div>
                       )}
-                      {/* Active turn pulsing halo */}
+                      {/* Ground contact shadow */}
+                      <VttTokenGroundShadow lifted={isDragging} />
+
+                      {/* Rotating arcane rune ring on active turn */}
                       {isActiveTurn && (
-                        <div
-                          className="absolute -inset-1.5 rounded-full animate-pulse pointer-events-none"
-                          style={{
-                            boxShadow: '0 0 0 3px #facc15, 0 0 18px 4px rgba(250,204,21,0.75)',
-                          }}
-                        />
+                        <VttTurnRuneRing color={c.type === 'enemy' || c.type === 'boss' ? '#f87171' : '#facc15'} />
                       )}
 
-                      {/* Circular token body */}
+                      {/* Circular 3D token body */}
                       <div
-                        className="w-full h-full rounded-full overflow-hidden flex items-center justify-center relative shadow-lg"
+                        className={`w-full h-full rounded-full overflow-hidden flex items-center justify-center relative ${isDragging ? 'vtt-token-3d-lifted' : 'vtt-token-3d'}`}
                         style={{
-                          border: `${isSelected ? 3 : faction ? 3 : 2.5}px ${entry.hidden ? 'dashed' : 'solid'} ${borderColor}`,
-                          boxShadow: faction && !isSelected ? `0 0 0 2px ${faction.color}66, 0 3px 10px rgba(0,0,0,0.55)` : undefined,
+                          border: '1px solid rgba(0,0,0,0.65)',
+                          boxShadow: isSelected ? '0 0 12px rgba(250,204,21,0.55), 0 4px 10px rgba(0,0,0,0.72)' : undefined,
                           backgroundColor: style.bg,
                           filter: isDead ? 'grayscale(0.95) brightness(0.65)' : undefined,
                         }}
@@ -9765,6 +10311,15 @@ export default function TacticalMapModal({
                           </span>
                         )}
 
+                        {/* Subtle upper specular sheen for physical miniature feel */}
+                        <div
+                          className="absolute inset-0 rounded-full pointer-events-none"
+                          style={{
+                            background: 'linear-gradient(155deg, rgba(255,250,235,0.22) 0%, rgba(255,255,255,0) 42%, rgba(0,0,0,0.34) 100%)',
+                          }}
+                          aria-hidden="true"
+                        />
+
                         {isDead && (
                           <div className="absolute inset-0 flex items-center justify-center bg-black/45">
                             <i
@@ -9775,11 +10330,19 @@ export default function TacticalMapModal({
                         )}
                       </div>
 
+                      {/* Metallic ornamental token frame */}
+                      <VttTokenFrame
+                        type={c.type}
+                        factionColor={faction?.color || ''}
+                        isSelected={isSelected}
+                        isHidden={Boolean(entry.hidden)}
+                        isDead={isDead}
+                      />
+
                       {/* Condition / Concentration micro-badges around token */}
                       {(c.conditions || []).length > 0 && (
                         <div className="absolute -top-1.5 -left-1.5 flex items-center gap-0.5 pointer-events-none">
                           {(c.conditions || []).slice(0, 3).map(cond => {
-                            const iconCls = CONDITION_ICONS[cond] || 'ph-warning-circle';
                             const isConc = cond === 'Concentración';
                             return (
                               <span
@@ -9791,7 +10354,7 @@ export default function TacticalMapModal({
                                     : 'bg-[#3b1515] border-[#f59e0b] text-[#fde68a]'
                                 }`}
                               >
-                                <i className={`ph-bold ${iconCls} text-[9px]`}></i>
+                                <ConditionIcon condition={cond} size={10} />
                               </span>
                             );
                           })}
@@ -9805,20 +10368,15 @@ export default function TacticalMapModal({
                         </span>
                       )}
 
-                      {/* Compact HP bar below token */}
-                      <div className="absolute left-1/2 -translate-x-1/2 -bottom-1.5 w-[88%] h-1.5 rounded-full bg-black/80 border border-black/90 overflow-hidden pointer-events-none">
-                        <div
-                          className={`h-full transition-all ${
-                            hpPct > 60 ? 'bg-emerald-400' : hpPct > 30 ? 'bg-amber-400' : 'bg-red-500'
-                          }`}
-                          style={{ width: `${hpPct}%` }}
-                        />
-                      </div>
+                      {/* Curved HP arc hugging token rim (hidden for enemies in Vista PJ) */}
+                      {(!playerPreview || isPreviewControllable(c.id)) && (
+                        <VttTokenHpArc hpPct={hpPct} />
+                      )}
 
-                      {/* Name pill */}
+                      {/* Clean readable nameplate */}
                       {showLabels && (
                         <div
-                          className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-1.5 py-px rounded bg-black/80 text-[#f2e0b6] font-bold whitespace-nowrap pointer-events-none border border-[#8b6914]/40"
+                          className="vtt-token-label absolute left-1/2 -translate-x-1/2 top-full mt-2 px-1.5 py-px rounded-md text-[#f5e6c8] font-bold whitespace-nowrap pointer-events-none"
                           style={{ fontSize: '9.5px', lineHeight: 1.25 }}
                         >
                           {c.name}
@@ -10137,7 +10695,7 @@ export default function TacticalMapModal({
                                     : 'bg-[#7c2d12] border-[#f59e0b]/70 text-[#fef3c7]'
                                 }`}
                               >
-                                <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[9px]`}></i>
+                                <ConditionIcon condition={cond} size={10} />
                                 <span>{cond}</span>
                                 <i className="ph-bold ph-x text-[8px] opacity-80"></i>
                               </button>
@@ -10164,7 +10722,7 @@ export default function TacticalMapModal({
                                         : 'bg-[#2c1a0e]/85 border-[#8b6914]/35 text-[#d4b895] hover:bg-[#3d2512] hover:text-[#f2e0b6]'
                                     }`}
                                   >
-                                    <i className={`ph-bold ${CONDITION_ICONS[cond] || 'ph-circle'} text-[11px] flex-shrink-0`}></i>
+                                    <ConditionIcon condition={cond} size={12} />
                                     <span className="truncate">{cond}</span>
                                   </button>
                                 );
@@ -10585,8 +11143,8 @@ export default function TacticalMapModal({
             );
           })()}
 
-          {/* Selected Token Floating Inspector Bar */}
-          {selectedCreature && selectedPlacement && (() => {
+          {/* Selected Token Floating Inspector Bar (DM only, positioned above BG3 Hotbar) */}
+          {!playerPreview && selectedCreature && selectedPlacement && (() => {
             const curCell = cfg.grid.type !== 'none'
               ? (() => {
                   const occKeys = getOccupiedCellKeys(
@@ -10614,7 +11172,7 @@ export default function TacticalMapModal({
             return (
             <div
               onPointerDown={e => e.stopPropagation()}
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 flex-wrap px-3 py-2 rounded-xl bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-xs max-w-[94%]"
+              className="absolute bottom-[5.25rem] left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 flex-wrap px-3 py-2 rounded-xl bg-[#1c120a]/95 border border-[#d4a84b]/60 shadow-2xl text-xs max-w-[94%]"
             >
               <span className="font-cinzel font-bold text-[#f2e0b6]">{selectedCreature.name}</span>
               <span className="text-[11px] font-mono text-[#c9a96e]">
@@ -11580,7 +12138,7 @@ export default function TacticalMapModal({
       )}
 
       {portalToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0c4a6e]/95 border border-[#38bdf8]/75 text-[#e0f2fe] shadow-2xl text-xs font-bold">
+        <div className="fixed bottom-[5.25rem] left-1/2 -translate-x-1/2 z-[65] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0c4a6e]/95 border border-[#38bdf8]/75 text-[#e0f2fe] shadow-2xl text-xs font-bold">
           <i className="ph-bold ph-door-open text-base text-[#38bdf8]"></i>
           <span>{portalToast}</span>
         </div>
@@ -11645,10 +12203,11 @@ export default function TacticalMapModal({
               previewInspectedPin.kind === 'portal' ? 'bg-[#10263a] border-[#38bdf8]/40' : 'bg-[#2a1c10] border-[#8b6914]/40'
             }`}>
               <div className="flex items-center gap-2 min-w-0">
-                <i
-                  className={`ph-bold ${previewInspectedPin.icon || (PIN_KIND_MAP[previewInspectedPin.kind]?.icon || 'ph-map-pin')} text-base`}
+                <PinRpgIcon
+                  icon={previewInspectedPin.icon || (PIN_KIND_MAP[previewInspectedPin.kind]?.icon || 'ph-map-pin')}
+                  size={17}
                   style={{ color: PIN_KIND_MAP[previewInspectedPin.kind]?.color || '#f2d08b' }}
-                ></i>
+                />
                 <h3 className="font-cinzel font-bold text-sm truncate">
                   {previewInspectedPin.label || PIN_KIND_MAP[previewInspectedPin.kind]?.label}
                 </h3>
@@ -11677,7 +12236,7 @@ export default function TacticalMapModal({
                       }}
                       className="w-full py-2 px-3 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5"
                     >
-                      <i className={`ph-bold ${previewInspectedPin.icon || 'ph-door-open'} text-sm`}></i>
+                      <PinRpgIcon icon={previewInspectedPin.icon || 'ph-door-open'} size={15} />
                       <span>Entrar a {previewInspectedPin.targetMapTitle || 'esta escena'}</span>
                     </button>
                   ) : (
@@ -12221,6 +12780,7 @@ export default function TacticalMapModal({
       {spellTargetModalConfig && (
         <SpellTargetModal
           config={spellTargetModalConfig}
+          isPlayerView={playerPreview}
           onApplyHpChange={combatActions?.onApplyHpChange}
           onSendLogEntry={onSendLogEntry}
           onClose={() => setSpellTargetModalConfig(null)}
@@ -12309,7 +12869,7 @@ export default function TacticalMapModal({
                       });
                     }
                     setTurnStartNotice(null);
-                  }, null, { force: true });
+                  }, null, { force: true, skipLog: true });
                 }}
                 className="px-2.5 py-1 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] text-white font-bold text-[11px] inline-flex items-center gap-1 transition-colors"
               >
@@ -12457,6 +13017,9 @@ export default function TacticalMapModal({
           highGroundBonus={weaponAttackModalState.highGroundBonus || 0}
           isReaction={Boolean(weaponAttackModalState.isReaction)}
           targetHasReaction={turnEconomy[weaponAttackModalState.target?.id]?.reaction !== false}
+          attacksRemaining={turnEconomy[weaponAttackModalState.attacker?.id]?.attacksRemaining || 0}
+          maxAttacks={getMaxAttacksPerAction(weaponAttackModalState.attacker, weaponAttackModalState.weapon)}
+          isPlayerView={playerPreview}
           onApplyHpChange={combatActions?.onApplyHpChange}
           onUpdateClassResource={combatActions?.onUpdateClassResource}
           onUpdateItem={combatActions?.onUpdateItem}

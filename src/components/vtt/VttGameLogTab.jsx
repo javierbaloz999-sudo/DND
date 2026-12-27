@@ -29,6 +29,212 @@ function formatTime(ts) {
   }
 }
 
+function scrubPlayerSecrets(raw, isPlayer) {
+  const s = String(raw ?? '');
+  if (!isPlayer || !s) return s;
+  return s.replace(/\s+vs\s+(?:CA|PP)\s+\d+/gi, '');
+}
+
+function renderFormattedText(raw, strongClass, isPlayer = false) {
+  const s = scrubPlayerSecrets(raw, isPlayer);
+  if (!s.includes('**')) return s;
+  const parts = s.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={i} className={strongClass}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return part;
+  });
+}
+
+function getDieCritState(entry) {
+  const isD20 = Number(entry?.dieSides) === 20
+    || /\bd20\b/i.test(String(entry?.formula || entry?.label || ''));
+  if (!isD20) return { isD20: false, isNat20: false, isNat1: false };
+
+  let natVal = null;
+  if (typeof entry?.keptRoll === 'number') {
+    natVal = entry.keptRoll;
+  } else if (Array.isArray(entry?.rolls) && entry.rolls.length === 1) {
+    natVal = Number(entry.rolls[0]);
+  } else if (Array.isArray(entry?.rolls) && entry.rolls.length === 2) {
+    const a = Number(entry.rolls[0]);
+    const b = Number(entry.rolls[1]);
+    if (a === 20 && b === 20) natVal = 20;
+    else if (a === 1 && b === 1) natVal = 1;
+  }
+
+  return {
+    isD20: true,
+    isNat20: natVal === 20,
+    isNat1: natVal === 1,
+  };
+}
+
+function getLogEventAccent(entry, { isPlayer, isPrivate, isAnyWhisper, isNat20, isNat1 }) {
+  if (isPrivate) {
+    return {
+      borderLeftClass: 'border-l-[#ef4444]',
+      tintClass: 'bg-gradient-to-r from-[#dc2626]/12 via-transparent to-transparent',
+      tagText: '',
+      tagClass: '',
+    };
+  }
+  if (isAnyWhisper) {
+    return {
+      borderLeftClass: 'border-l-[#a855f7]',
+      tintClass: 'bg-gradient-to-r from-[#a855f7]/12 via-transparent to-transparent',
+      tagText: '',
+      tagClass: '',
+    };
+  }
+
+  const hay = `${entry?.label || ''} ${entry?.text || ''}`;
+
+  if (isNat20 || /cr[ií]tico|nat\s*20/i.test(hay)) {
+    return {
+      borderLeftClass: 'border-l-[#f5d07a]',
+      tintClass: isPlayer
+        ? 'bg-gradient-to-r from-[#d4a84b]/18 via-transparent to-transparent'
+        : 'bg-gradient-to-r from-[#f5d07a]/14 via-transparent to-transparent',
+      tagText: isNat20 ? 'NAT 20' : '',
+      tagClass: 'text-[#fde68a]',
+    };
+  }
+  if (isNat1 || /pifia|nat\s*1/i.test(hay)) {
+    return {
+      borderLeftClass: 'border-l-[#ef4444]',
+      tintClass: 'bg-gradient-to-r from-[#dc2626]/14 via-transparent to-transparent',
+      tagText: isNat1 ? 'NAT 1' : '',
+      tagClass: 'text-[#fca5a5]',
+    };
+  }
+  if (/cur[ao]|san[ao]|poci[oó]n|ayud|reanim|estabiliz|\+\d+\s*p[vg]|💚|🧪/i.test(hay)) {
+    return {
+      borderLeftClass: 'border-l-[#22c55e]',
+      tintClass: 'bg-gradient-to-r from-[#22c55e]/10 via-transparent to-transparent',
+      tagText: '',
+      tagClass: '',
+    };
+  }
+  if (/conjuro|hechizo|caste|contrahechizo|reacci[oó]n|concentraci[oó]n|escudo|absorber|rayo|proyectil|bola de fuego|bendici|✨|🛡/i.test(hay)) {
+    return {
+      borderLeftClass: 'border-l-[#a855f7]',
+      tintClass: 'bg-gradient-to-r from-[#a855f7]/10 via-transparent to-transparent',
+      tagText: '',
+      tagClass: '',
+    };
+  }
+  if (/atac|impact|da[ñn]o|espada|arco|hacha|daga|golpe|fall[oa]|empuj|derrib|oportunidad|-\d+\s*p[vg]|⚔|💥|🗡/i.test(hay)) {
+    return {
+      borderLeftClass: 'border-l-[#dc2626]',
+      tintClass: 'bg-gradient-to-r from-[#dc2626]/10 via-transparent to-transparent',
+      tagText: '',
+      tagClass: '',
+    };
+  }
+  if (/sigilo|escond|salt[oa]|turno|ronda|portal|correr|destrab|iniciativa|👁|🥾/i.test(hay)) {
+    return {
+      borderLeftClass: 'border-l-[#38bdf8]',
+      tintClass: 'bg-gradient-to-r from-[#38bdf8]/10 via-transparent to-transparent',
+      tagText: '',
+      tagClass: '',
+    };
+  }
+  return {
+    borderLeftClass: 'border-l-[#b8862b]/70',
+    tintClass: '',
+    tagText: '',
+    tagClass: '',
+  };
+}
+
+function D20ResultSeal({ total, isPlayer, isD20, isNat20, isNat1 }) {
+  const display = (typeof total === 'number' || typeof total === 'string') ? String(total) : '';
+  const fontSize = display.length >= 3 ? 13 : display.length === 2 ? 16 : 18;
+
+  const stroke = isNat20
+    ? '#f5d07a'
+    : isNat1
+    ? '#ef4444'
+    : isPlayer
+    ? '#8b6914'
+    : '#d4a84b';
+
+  const fill = isNat20
+    ? (isPlayer ? '#fef3c7' : '#2a1d06')
+    : isNat1
+    ? (isPlayer ? '#fee2e2' : '#2a0a0a')
+    : isPlayer
+    ? '#f0e6cc'
+    : '#140d07';
+
+  const textColor = isNat20
+    ? (isPlayer ? '#78350f' : '#fef08a')
+    : isNat1
+    ? (isPlayer ? '#991b1b' : '#fecaca')
+    : isPlayer
+    ? '#2c1a0e'
+    : '#f2d08b';
+
+  const filter = isNat20
+    ? 'drop-shadow(0 0 6px rgba(245,208,122,0.65))'
+    : isNat1
+    ? 'drop-shadow(0 0 6px rgba(239,68,68,0.55))'
+    : 'drop-shadow(0 1px 2px rgba(0,0,0,0.45))';
+
+  const facetOpacity = isD20 ? 0.32 : 0.16;
+
+  return (
+    <div className="flex flex-col items-center flex-shrink-0">
+      <div className="relative w-11 h-11 flex items-center justify-center" style={{ filter }}>
+        <svg viewBox="0 0 44 44" className="w-11 h-11" aria-hidden="true">
+          <polygon
+            points="22,2 40,12 40,32 22,42 4,32 4,12"
+            fill={fill}
+            stroke={stroke}
+            strokeWidth={isNat20 || isNat1 ? 2.2 : 1.6}
+            strokeLinejoin="round"
+          />
+          <polygon
+            points="22,7 35,14.5 35,29.5 22,37 9,29.5 9,14.5"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="0.9"
+            strokeOpacity={facetOpacity}
+          />
+          <line x1="22" y1="2" x2="22" y2="7" stroke={stroke} strokeWidth="0.9" strokeOpacity={facetOpacity} />
+          <line x1="40" y1="12" x2="35" y2="14.5" stroke={stroke} strokeWidth="0.9" strokeOpacity={facetOpacity} />
+          <line x1="40" y1="32" x2="35" y2="29.5" stroke={stroke} strokeWidth="0.9" strokeOpacity={facetOpacity} />
+          <line x1="22" y1="42" x2="22" y2="37" stroke={stroke} strokeWidth="0.9" strokeOpacity={facetOpacity} />
+          <line x1="4" y1="32" x2="9" y2="29.5" stroke={stroke} strokeWidth="0.9" strokeOpacity={facetOpacity} />
+          <line x1="4" y1="12" x2="9" y2="14.5" stroke={stroke} strokeWidth="0.9" strokeOpacity={facetOpacity} />
+        </svg>
+        <span
+          className="absolute inset-0 flex items-center justify-center font-cinzel font-black tabular-nums leading-none select-none"
+          style={{ color: textColor, fontSize }}
+        >
+          {display}
+        </span>
+      </div>
+      {isNat20 && (
+        <span className="text-[8px] font-black tracking-wider leading-none mt-0.5 text-[#fde68a]">
+          NAT 20
+        </span>
+      )}
+      {isNat1 && (
+        <span className="text-[8px] font-black tracking-wider leading-none mt-0.5 text-[#fca5a5]">
+          NAT 1
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function VttGameLogTab({
   entries = [],
   senderName = 'DM',
@@ -161,7 +367,7 @@ export default function VttGameLogTab({
         const d20 = Math.floor(Math.random() * 20) + 1;
         finishRoll(d20 + mod, [d20]);
       }
-    }, 450);
+    }, 6000);
   };
 
   const handlePlayerCheckRoll = (entry) => {
@@ -239,7 +445,7 @@ export default function VttGameLogTab({
         const d20 = Math.floor(Math.random() * 20) + 1;
         finishRoll(d20 + mod, [d20]);
       }
-    }, 450);
+    }, 6000);
   };
 
   useEffect(() => {
@@ -289,7 +495,7 @@ export default function VttGameLogTab({
         const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * sides) + 1);
         finish(rolls.reduce((s, v) => s + v, 0) + mod, rolls);
       }
-    }, 450);
+    }, 6000);
 
     return true;
   };
@@ -689,7 +895,7 @@ export default function VttGameLogTab({
                         {entry.playerName || entry.name} · Regateo
                       </span>
                     </div>
-                    <span className={`font-cinzel font-black text-sm px-2 py-0.5 rounded border ${
+                    <span className={`font-cinzel font-black tabular-nums text-sm px-2 py-0.5 rounded border ${
                       hasDiscount
                         ? 'bg-[#2e6b3e] text-white border-[#4ade80]/40'
                         : 'bg-[#7a1c1c] text-white border-[#fca5a5]/40'
@@ -697,7 +903,7 @@ export default function VttGameLogTab({
                       {entry.total}
                     </span>
                   </div>
-                  <div className="text-[10.5px] opacity-90 pl-6 space-y-0.5">
+                  <div className="text-[10.5px] tabular-nums opacity-90 pl-6 space-y-0.5">
                     <div>
                       d20 (<strong>{entry.d20}</strong>) {formatMod(entry.totalMod || 0)} = <strong>{entry.total}</strong>
                       {hasDiscount ? ` · -${entry.discountPct}%` : ' · Sin rebaja'}
@@ -718,11 +924,19 @@ export default function VttGameLogTab({
             const isWhisperToPlayers = Array.isArray(entry.targetCreatureIds) && entry.targetCreatureIds.length > 0;
             const isWhisperToDm = Boolean(entry.toDmOnly);
             const isAnyWhisper = isWhisperToPlayers || isWhisperToDm;
+            const critState = getDieCritState(entry);
+            const accent = getLogEventAccent(entry, {
+              isPlayer,
+              isPrivate,
+              isAnyWhisper,
+              isNat20: critState.isNat20,
+              isNat1: critState.isNat1,
+            });
 
             return (
               <div
                 key={`${entry.ts || idx}_${idx}`}
-                className={`rounded-xl border p-2.5 text-xs ${
+                className={`rounded-xl border border-l-[3px] ${accent.borderLeftClass} ${accent.tintClass} p-2.5 text-xs ${
                   isPrivate
                     ? 'bg-[#2a1212]/90 border-[#7a1c1c]/60'
                     : isAnyWhisper
@@ -764,14 +978,18 @@ export default function VttGameLogTab({
                       </span>
                     )}
                   </div>
-                  <span className="text-[9px] text-[#a08060] flex-shrink-0">
+                  <span className={`text-[9.5px] tabular-nums flex-shrink-0 ${isPlayer && !isPrivate ? 'text-[#6e5233]' : 'text-[#c2a882]'}`}>
                     {formatTime(entry.ts)}
                   </span>
                 </div>
 
                 {isChat ? (
                   <p className={`text-xs leading-relaxed whitespace-pre-wrap pl-6 ${isPlayer && !isPrivate ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]/95'}`}>
-                    {entry.text}
+                    {renderFormattedText(
+                      entry.text,
+                      isPlayer && !isPrivate ? 'font-bold text-[#1c120a]' : 'font-bold text-[#f5d07a]',
+                      isPlayer && !isPrivate
+                    )}
                   </p>
                 ) : (
                   <div className="flex items-center justify-between gap-2 pl-6">
@@ -779,7 +997,7 @@ export default function VttGameLogTab({
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#d4a84b] truncate">
                         {String(entry.label || 'Tirada')}
                       </div>
-                      <div className="text-[10px] text-[#a08060] flex flex-wrap gap-x-2 gap-y-0.5">
+                      <div className={`text-[10.5px] tabular-nums flex flex-wrap gap-x-2 gap-y-0.5 ${isPlayer && !isPrivate ? 'text-[#5c4328]' : 'text-[#c2a882]'}`}>
                         {Array.isArray(entry.breakdown) && entry.breakdown.length > 0 ? (
                           entry.breakdown.map((b, bi) => (
                             <span key={`${b?.type || bi}_${bi}`}>
@@ -797,15 +1015,13 @@ export default function VttGameLogTab({
                         ) : null}
                       </div>
                     </div>
-                    <div
-                      className={`text-lg font-cinzel font-black px-2.5 py-0.5 rounded-lg border flex-shrink-0 ${
-                        isPlayer
-                          ? 'bg-[#f0e6cc] border-[#8b6914]/40 text-[#2c1a0e]'
-                          : 'bg-[#140d07] border-[#d4a84b]/45 text-[#f2d08b]'
-                      }`}
-                    >
-                      {typeof entry.total === 'number' || typeof entry.total === 'string' ? entry.total : ''}
-                    </div>
+                    <D20ResultSeal
+                      total={entry.total}
+                      isPlayer={isPlayer && !isPrivate}
+                      isD20={critState.isD20}
+                      isNat20={critState.isNat20}
+                      isNat1={critState.isNat1}
+                    />
                   </div>
                 )}
               </div>

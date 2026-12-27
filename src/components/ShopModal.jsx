@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { SHOP_ITEMS, SERVICES } from '../data/shopItems.js';
 import { generateId } from '../utils/index.jsx';
+import { ItemRpgIcon } from '../utils/itemIcons.jsx';
 import {
   cpToCoins,
   deductFromPurse,
@@ -754,7 +755,9 @@ export default function ShopModal({
                       className="px-4 py-2 hover:bg-[#e8d4a8]/50 transition-colors flex items-center gap-3 cursor-pointer"
                       onClick={() => toggleExpandItem(item.name)}
                     >
-                      <i className="ph-bold ph-tag text-[#7a3c10] text-sm flex-shrink-0"></i>
+                      <div className="w-7 h-7 rounded-md bg-[#1a1109] border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0">
+                        <ItemRpgIcon item={item} size={18} />
+                      </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-semibold text-[#2c1a0e]">{item.name}</span>
