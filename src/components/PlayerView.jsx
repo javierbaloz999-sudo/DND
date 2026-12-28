@@ -12,6 +12,7 @@ import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
 import VttInventoryModal from './vtt/VttInventoryModal.jsx';
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
+import { rollDice } from '../utils/dice.js';
 
 const PLAYER_VIEW_MODE_KEY = 'dndTracker_PlayerViewMode';
 
@@ -111,6 +112,9 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [requestToast, setRequestToast] = useState(null); // { tone, text }
   const [turnBanner, setTurnBanner] = useState(null); // { name, isSelf }
   const [dmChangeToast, setDmChangeToast] = useState(null); // { tone, icon, text }
+  const [concPrompt, setConcPrompt] = useState(null); // { spellName, dc, damage }
+  const [slotUndo, setSlotUndo] = useState(null); // { key, label, prevCurrent }
+  const slotUndoTimerRef = useRef(null);
   const [merchantShopOpen, setMerchantShopOpen] = useState(false);
   const [bagModalOpen, setBagModalOpen] = useState(false);
   const lastMerchantOpenedAtRef = useRef(0);
@@ -471,6 +475,18 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
         showToast('heal', 'ph-heart', `+${hpDelta} PG (${curHp}/${myCreature.maxHp ?? 0})`);
       } else if (hpDelta < 0) {
         showToast('dmg', 'ph-drop', `${hpDelta} PG (${curHp}/${myCreature.maxHp ?? 0})`);
+        const isConc = curConds.includes('Concentración') || Boolean(myCreature.concentrationSpell);
+        if (isConc && curHp > 0) {
+          const dmg = Math.abs(hpDelta);
+          const dc = Math.max(10, Math.floor(dmg / 2));
+          setConcPrompt({
+            spellName: myCreature.concentrationSpell || 'Concentración',
+            dc,
+            damage: dmg,
+          });
+        } else if (curHp <= 0) {
+          setConcPrompt(null);
+        }
       }
     }
 
@@ -478,7 +494,10 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myCreature?.currentHp, myCreature?.conditions, myCreature?.items]);
 
-  useEffect(() => () => clearTimeout(dmChangeToastTimerRef.current), []);
+  useEffect(() => () => {
+    clearTimeout(dmChangeToastTimerRef.current);
+    clearTimeout(slotUndoTimerRef.current);
+  }, []);
 
   // Trigger a prominent "¡Es tu turno!" banner whenever the active turn switches to the player or a controlled creature
   const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
@@ -610,9 +629,21 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
         onRemoveSpell={allowEditTarget ? ((id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })) : (() => {})}
         onSetCharacterClass={() => {}}
         onSetCreatureLevel={() => {}}
-        onUpdateClassResource={allowEditTarget ? ((id, name, current) =>
-          upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
-        ) : (() => {})}
+        onUpdateClassResource={allowEditTarget ? ((id, name, current) => {
+          const prevRes = myCreature.classResources?.[name];
+          const prevCur = prevRes?.current;
+          if (typeof prevCur === 'number' && prevCur !== current) {
+            clearTimeout(slotUndoTimerRef.current);
+            const niceLabel = /^slot(\d+)$/.test(name)
+              ? `Ranura Nv.${name.slice(4)}`
+              : name === 'pactSlots'
+                ? 'Ranura de Pacto'
+                : (prevRes?.label || name);
+            setSlotUndo({ key: name, label: niceLabel, prevCurrent: prevCur });
+            slotUndoTimerRef.current = setTimeout(() => setSlotUndo(null), 6500);
+          }
+          upd({ classResources: { ...myCreature.classResources, [name]: { ...prevRes, current } } });
+        }) : (() => {})}
         onUpdateClassResourceMax={() => {}}
         onApplyRest={() => {}}
         onAddNote={allowEditTarget ? (() => {
@@ -675,6 +706,91 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           >
             ×
           </button>
+        </div>
+      )}
+
+      {/* Quick Undo toast after spending/changing a spell slot or class resource */}
+      {slotUndo && canEdit && (
+        <div className="fixed bottom-4 left-4 z-[56] flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#24160b]/95 border border-[#d4a84b]/60 text-[#fde68a] shadow-xl backdrop-blur-md text-[11px] font-bold">
+          <i className="ph-bold ph-clock-counter-clockwise text-[#f5d07a]"></i>
+          <span className="max-w-[160px] truncate">{slotUndo.label} ajustado</span>
+          <button
+            type="button"
+            onClick={() => {
+              const cur = myCreature.classResources?.[slotUndo.key] || {};
+              upd({ classResources: { ...myCreature.classResources, [slotUndo.key]: { ...cur, current: slotUndo.prevCurrent } } });
+              clearTimeout(slotUndoTimerRef.current);
+              setSlotUndo(null);
+            }}
+            className="px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#f5d07a] text-[#1a0e05] font-extrabold text-[10px] transition-colors"
+          >
+            Deshacer
+          </button>
+          <button
+            type="button"
+            onClick={() => { clearTimeout(slotUndoTimerRef.current); setSlotUndo(null); }}
+            className="opacity-70 hover:opacity-100 leading-none px-0.5"
+            title="Cerrar"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Quick Concentration Save prompt when taking damage while concentrating */}
+      {concPrompt && (
+        <div className="fixed bottom-16 right-4 z-[58] w-[280px] max-w-[90vw] rounded-2xl bg-[#2b1806]/95 border-2 border-[#f59e0b]/85 text-[#fef3c7] shadow-2xl backdrop-blur-md p-3">
+          <div className="flex items-start justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <i className="ph-fill ph-sparkle text-[#fbbf24] animate-pulse flex-shrink-0"></i>
+              <span className="font-cinzel font-bold text-xs truncate">Salvación de Concentración</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConcPrompt(null)}
+              className="text-[#fde68a]/70 hover:text-white leading-none px-1"
+              title="Cerrar aviso"
+            >
+              ×
+            </button>
+          </div>
+          <p className="text-[11px] text-[#fde68a]/90 leading-snug mb-2">
+            Recibiste <strong>{concPrompt.damage}</strong> de daño con <strong>{concPrompt.spellName}</strong>.
+            {' '}CD: <strong className="text-[#fbbf24]">{concPrompt.dc}</strong>
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const conScore = parseInt(myCreature.stats?.con);
+                const conMod = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
+                const pb = myCreature.profBonus || 2;
+                const saveMod = myCreature.savingThrowProfs?.con ? conMod + pb : conMod;
+                const notation = saveMod === 0 ? '1d20' : `1d20${saveMod > 0 ? '+' : ''}${saveMod}`;
+                rollDice(notation, `Concentración · ${concPrompt.spellName} (CD ${concPrompt.dc})`);
+                setConcPrompt(null);
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#d97706] hover:bg-[#f59e0b] text-white font-bold text-[11px] transition-colors"
+            >
+              <i className="ph-bold ph-dice-twenty"></i>
+              Tirar CON
+            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  upd({
+                    conditions: (myCreature.conditions || []).filter(c => c !== 'Concentración'),
+                    concentrationSpell: '',
+                  });
+                  setConcPrompt(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-[#7a1c1c]/80 hover:bg-[#991b1b] text-[#fee2e2] font-bold text-[11px] transition-colors"
+              >
+                Soltar
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -999,6 +1115,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   canEdit={isViewingSelf && canEdit}
                   onUpdate={isViewingSelf ? updateMyCreature : undefined}
                   onOpenSpecial={() => setDrawerTab('especial')}
+                  onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
                 />
 
                 {/* Compact Sheet Tabs inside Drawer */}
@@ -1268,6 +1385,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             canEdit={canEdit}
             onUpdate={updateMyCreature}
             onOpenSpecial={() => setActiveTab('especial')}
+            onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
           />
           <PlayerCombatPanel
             combatInfo={visibleCombatInfo}

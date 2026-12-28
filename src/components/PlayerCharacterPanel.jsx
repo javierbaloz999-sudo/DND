@@ -26,12 +26,14 @@ function HpTrack({ currentHp, maxHp }) {
   );
 }
 
-export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOpenSpecial = null }) {
+export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOpenSpecial = null, onRequestDM = null }) {
   // onUpdate(fields) — writes any creature fields to Firestore
   const upd = (fields) => onUpdate?.(fields);
   const [hpInput,       setHpInput]       = useState('');
   const [flashCls,      setFlashCls]      = useState('');
   const [statsExpanded, setStatsExpanded] = useState(false);
+  const [lastHpUndo,    setLastHpUndo]    = useState(null);
+  const [restMenuOpen,  setRestMenuOpen]  = useState(false);
 
   if (!creature) return null;
 
@@ -63,6 +65,12 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
       newHp = Math.min(creature.maxHp || 0, prevHp + amount);
     }
     const curConds = Array.isArray(creature.conditions) ? creature.conditions : [];
+    setLastHpUndo({
+      currentHp: prevHp,
+      tempHp: curTemp,
+      conditions: curConds,
+      deathSaves: creature.deathSaves ? { ...creature.deathSaves } : { successes: 0, failures: 0 },
+    });
     const patch = { currentHp: newHp, tempHp: nextTemp };
     if (newHp <= 0) {
       const nextConds = curConds.filter(c => c !== 'Concentración');
@@ -219,15 +227,44 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
             </select>
           )}
           {onRequestDM && (
-            <button
-              type="button"
-              onClick={() => onRequestDM('rest', { suggested: 'short' })}
-              title="Solicitar Descanso Corto o Largo al DM"
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold bg-[#1a3a6b]/10 hover:bg-[#1a3a6b]/20 text-[#1a3a6b] border border-[#1a3a6b]/30 rounded px-2 py-0.5 transition-colors"
-            >
-              <i className="ph-bold ph-moon-stars text-[11px]"></i>
-              <span>Descanso</span>
-            </button>
+            <div className="relative ml-auto">
+              <button
+                type="button"
+                onClick={() => setRestMenuOpen(v => !v)}
+                title="Solicitar Descanso Corto o Largo al DM"
+                className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#1a3a6b]/10 hover:bg-[#1a3a6b]/20 text-[#1a3a6b] border border-[#1a3a6b]/30 rounded px-2 py-0.5 transition-colors"
+              >
+                <i className="ph-bold ph-moon-stars text-[11px]"></i>
+                <span>Descanso</span>
+                <i className="ph-bold ph-caret-down text-[9px] opacity-70"></i>
+              </button>
+              {restMenuOpen && (
+                <div className="absolute right-0 top-full mt-1 z-30 w-36 rounded-lg bg-[#faf4e8] border border-[#8b6914]/50 shadow-xl py-1 flex flex-col">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRestMenuOpen(false);
+                      onRequestDM('rest', { suggested: 'short' });
+                    }}
+                    className="px-2.5 py-1.5 text-left text-[11px] font-bold text-[#2c1a0e] hover:bg-[#e8d4a8] flex items-center gap-1.5"
+                  >
+                    <i className="ph-bold ph-coffee text-[#8b5a14]"></i>
+                    Descanso corto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRestMenuOpen(false);
+                      onRequestDM('rest', { suggested: 'long' });
+                    }}
+                    className="px-2.5 py-1.5 text-left text-[11px] font-bold text-[#2c1a0e] hover:bg-[#e8d4a8] flex items-center gap-1.5"
+                  >
+                    <i className="ph-bold ph-moon-stars text-[#1a3a6b]"></i>
+                    Descanso largo
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
@@ -426,6 +463,19 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
               <button onClick={() => applyHp(true)} className="hp-btn-dmg w-10 py-1" title="Dañar">
                 <i className="ph-bold ph-sword text-sm"></i>
               </button>
+              {lastHpUndo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    upd(lastHpUndo);
+                    setLastHpUndo(null);
+                  }}
+                  title={`Deshacer último cambio (volver a ${lastHpUndo.currentHp} PG)`}
+                  className="px-2 py-1 rounded border border-[#8b6914]/45 bg-[#e8d4a8] hover:bg-[#dec389] text-[#5c3317] text-[10px] font-bold flex items-center justify-center flex-shrink-0 transition-colors"
+                >
+                  <i className="ph-bold ph-arrow-u-up-left text-xs"></i>
+                </button>
+              )}
             </div>
           )}
 

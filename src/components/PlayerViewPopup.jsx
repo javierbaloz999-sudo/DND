@@ -53,6 +53,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
   const [flashCls,       setFlashCls]       = useState('');
   const [coinToast,      setCoinToast]      = useState(null);
   const [requestModal,   setRequestModal]   = useState(null);
+  const [restMenuOpen,   setRestMenuOpen]   = useState(false);
   const prevCoinsRef  = useRef(null);
   const toastTimerRef = useRef(null);
 
@@ -497,15 +498,44 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
                   ))}
                 </select>
               )}
-              <button
-                type="button"
-                onClick={() => setRequestModal({ kind: 'rest', data: { suggested: 'short' } })}
-                className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-[#6b4c2a] bg-[#f5e7cb] hover:bg-[#ebd4a6] border border-[#8b6914]/35 rounded px-2 py-0.5 transition-colors"
-                title="Solicitar descanso corto o largo al DM"
-              >
-                <i className="ph-bold ph-campfire text-[11px] text-[#8b5a14]" />
-                Descanso
-              </button>
+              <div className="relative ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setRestMenuOpen(v => !v)}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold text-[#6b4c2a] bg-[#f5e7cb] hover:bg-[#ebd4a6] border border-[#8b6914]/35 rounded px-2 py-0.5 transition-colors"
+                  title="Solicitar descanso corto o largo al DM"
+                >
+                  <i className="ph-bold ph-campfire text-[11px] text-[#8b5a14]" />
+                  Descanso
+                  <i className="ph-bold ph-caret-down text-[9px] opacity-70" />
+                </button>
+                {restMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1 z-30 w-36 rounded-lg bg-[#faf4e8] border border-[#8b6914]/50 shadow-xl py-1 flex flex-col">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRestMenuOpen(false);
+                        setRequestModal({ kind: 'rest', data: { suggested: 'short' } });
+                      }}
+                      className="px-2.5 py-1.5 text-left text-[11px] font-bold text-[#2c1a0e] hover:bg-[#e8d4a8] flex items-center gap-1.5"
+                    >
+                      <i className="ph-bold ph-coffee text-[#8b5a14]"></i>
+                      Descanso corto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRestMenuOpen(false);
+                        setRequestModal({ kind: 'rest', data: { suggested: 'long' } });
+                      }}
+                      className="px-2.5 py-1.5 text-left text-[11px] font-bold text-[#2c1a0e] hover:bg-[#e8d4a8] flex items-center gap-1.5"
+                    >
+                      <i className="ph-bold ph-moon-stars text-[#1a3a6b]"></i>
+                      Descanso largo
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
