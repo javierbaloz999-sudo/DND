@@ -936,6 +936,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 onUpdateGroupInitiative: combat.updateGroupInitiative,
                 onSortInitiative: combat.sortInitiative,
                 onStartCombatFromMap: combat.startCombatFromMap,
+                onResumeCombat: combat.resumeCombat,
                 onExitCombat: combat.exitCombat,
               }}
               onNavigateView={setActiveView}

@@ -1746,6 +1746,7 @@ export default function TacticalMapModal({
   const [activePropId, setActivePropId] = useState(null);
   const [propsMenuOpen, setPropsMenuOpen] = useState(false);
   const turnBannerTimerRef = useRef(null);
+  const pausedCombatRef = useRef(null);
   const examineTimerRef = useRef(null);
   const prevHpByIdRef = useRef(new Map());
   const prevCondsByIdRef = useRef(new Map());
@@ -6299,16 +6300,21 @@ export default function TacticalMapModal({
                 type="button"
                 onClick={() => {
                   if (turnIndex >= 0) {
+                    pausedCombatRef.current = {
+                      round: round || 1,
+                      turnIndex,
+                      turnEconomy: cloneTurnEconomy(turnEconomyRef.current),
+                    };
                     combatActions?.onExitCombat?.();
                     setTurnEconomy({});
                     setReactionPrompt(null);
                     setTurnStartNotice(null);
                     setTurnBanner(null);
-                    setInitRollToast('🧭 Modo Exploración (Libre) — PV, estados y ranuras conservados');
+                    setInitRollToast('🧭 Modo Exploración (Libre) — combate en pausa (PV, estados y ronda guardados)');
                     window.setTimeout(() => setInitRollToast(''), 3000);
                   }
                 }}
-                title="Modo Exploración (sin turnos): movimiento libre, sin economía de acción ni reacciones (conserva PV, estados y ranuras)"
+                title="Modo Exploración (sin turnos): movimiento libre, sin economía de acción ni reacciones (conserva PV, estados, ranuras y ronda)"
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-all ${
                   turnIndex < 0
                     ? 'bg-[#0284c7] text-white shadow'
@@ -6321,9 +6327,22 @@ export default function TacticalMapModal({
               <button
                 type="button"
                 onClick={() => {
-                  if (turnIndex < 0) handleRollNonPlayerInitiatives();
+                  if (turnIndex < 0) {
+                    const saved = pausedCombatRef.current;
+                    if (saved && combatActions?.onResumeCombat) {
+                      pausedCombatRef.current = null;
+                      const restoredEco = cloneTurnEconomy(saved.turnEconomy);
+                      turnEconomyRef.current = restoredEco;
+                      setTurnEconomy(restoredEco);
+                      combatActions.onResumeCombat(saved.round, saved.turnIndex);
+                      setInitRollToast(`⚔️ Combate reanudado — Ronda ${saved.round}`);
+                      window.setTimeout(() => setInitRollToast(''), 2800);
+                    } else {
+                      handleRollNonPlayerInitiatives();
+                    }
+                  }
                 }}
-                title="Modo Combate (por turnos): tira iniciativas, activa economía de turno, reacciones y rangos de amenaza"
+                title="Modo Combate (por turnos): reanuda la ronda pausada o tira iniciativas si no hay combate previo"
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-all ${
                   turnIndex >= 0
                     ? 'bg-[#991b1b] text-white shadow'
@@ -12841,7 +12860,7 @@ export default function TacticalMapModal({
       {activeMap && vttMode !== 'structure' && turnBanner && turnIndex >= 0 && (
         <div
           key={turnBanner.id}
-          className="vtt-turn-banner pointer-events-none select-none fixed top-[64px] left-1/2 z-[65] px-5 py-1.5 rounded-full bg-gradient-to-r from-[#1a0f08]/90 via-[#2c1a0e]/95 to-[#1a0f08]/90 border border-[#f5d07a]/70 shadow-[0_10px_28px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center gap-2.5"
+          className="vtt-turn-banner pointer-events-none select-none fixed top-[106px] left-1/2 z-[65] px-5 py-1.5 rounded-full bg-gradient-to-r from-[#1a0f08]/90 via-[#2c1a0e]/95 to-[#1a0f08]/90 border border-[#f5d07a]/70 shadow-[0_10px_28px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center gap-2.5"
         >
           <i className="ph-bold ph-swords text-sm text-[#f5d07a]"></i>
           <span className="font-cinzel font-black text-xs sm:text-sm text-[#f5e6c8] tracking-wider uppercase">

@@ -749,7 +749,7 @@ export default function VttTurnEconomyBar({
       <div
         onPointerDown={e => e.stopPropagation()}
         onWheel={e => e.stopPropagation()}
-        className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-[43] flex flex-col items-center gap-1.5 select-none max-w-[calc(100%-176px)]"
+        className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-[43] flex flex-col items-center gap-1.5 select-none max-w-[calc(100%-240px)]"
       >
         {/* Customizable Hotbar Editor Popover (works in DM mode & Vista PJ) */}
         {editOpen && (
@@ -946,7 +946,7 @@ export default function VttTurnEconomyBar({
 
         {/* Slim Bottom Hotbar or Compact Collapsed Pill */}
         {hotbarOpen ? (
-          <div className="vtt-pop-in flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-[#110a05]/90 border border-[#d4a84b]/50 shadow-[0_10px_28px_rgba(0,0,0,0.8)] backdrop-blur-md overflow-x-auto max-w-full custom-scrollbar">
+          <div className="vtt-pop-in flex items-center gap-1 px-2 pt-2.5 pb-1.5 rounded-2xl bg-[#110a05]/90 border border-[#d4a84b]/50 shadow-[0_10px_28px_rgba(0,0,0,0.8)] backdrop-blur-md overflow-x-auto max-w-full custom-scrollbar">
             <button
               type="button"
               onClick={() => { setHotbarOpen(false); setEditOpen(false); }}
@@ -1031,7 +1031,7 @@ export default function VttTurnEconomyBar({
                       {slot.short}
                     </span>
                     {slot.badge && (
-                      <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1 rounded-full bg-[#1a0f08] border border-[#d4a84b]/65 text-[7px] font-mono font-black text-[#fde68a] leading-[11px] whitespace-nowrap">
+                      <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 px-1.5 py-px rounded-full bg-[#1a0f08] border border-[#d4a84b]/65 text-[7px] font-mono font-black text-[#fde68a] leading-[11px] whitespace-nowrap">
                         {slot.badge}
                       </span>
                     )}
