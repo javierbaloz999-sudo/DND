@@ -978,6 +978,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
         onOpenRequests={() => setRequestsOpen(true)}
         isDark={isDark}
         onToggleTheme={onToggleTheme}
+        musicOpen={musicOpen}
+        onToggleMusic={() => setMusicOpen(v => !v)}
         canUndo={combat.canUndo}
         canRedo={combat.canRedo}
         undoLabel={combat.undoLabel}

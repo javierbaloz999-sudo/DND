@@ -4,6 +4,7 @@ const AUTH_STORAGE_KEY = 'dndTracker_SpotifyAuth';
 const CLIENT_ID_KEY = 'dndTracker_SpotifyClientId';
 const VERIFIER_KEY = 'dndTracker_SpotifyPkceVerifier';
 const MOODS_STORAGE_KEY = 'dndTracker_MusicMoods';
+const MOODS_SEED_KEY = 'dndTracker_MusicMoods_UserSeed_v3';
 
 const SPOTIFY_SCOPES = [
   'user-read-playback-state',
@@ -19,63 +20,163 @@ const SPOTIFY_SCOPES = [
 export const DEFAULT_MUSIC_MOODS = [
   {
     id: 'tavern',
-    label: 'Taberna',
+    label: 'Taverna',
     icon: 'ph-beer-stein',
     color: '#d97706',
-    searchQuery: 'Brian Davis Atmosphere The Tavern D&D',
-    spotifyUrl: '',
-    playlistName: '',
+    searchQuery: 'Taverna D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/5n1XPTvi9RSzTdOfnScSYK?si=c7f3d22521c64047',
+    playlistName: 'Taverna',
     autoTrigger: null,
   },
   {
-    id: 'tavern-combat',
-    label: 'Taberna Combate',
-    icon: 'ph-fist',
-    color: '#ea580c',
-    searchQuery: 'D&D Tavern Brawl Combat Music',
-    spotifyUrl: '',
-    playlistName: '',
+    id: 'explore-fantasy',
+    label: 'Fantasía',
+    icon: 'ph-sparkle',
+    color: '#7c3aed',
+    searchQuery: 'Fantasía D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/30oPtJyrY1VYO4jHTeyc7s?si=fd8884ac53514fc2',
+    playlistName: 'Fantasía',
+    autoTrigger: null,
+  },
+  {
+    id: 'chase',
+    label: 'Persecución',
+    icon: 'ph-person-simple-run',
+    color: '#ef4444',
+    searchQuery: 'Persecución D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/5bw8sRaBXXt4rSZAwSHO3s?si=ef0dae4d9fad4497',
+    playlistName: 'Persecución',
     autoTrigger: null,
   },
   {
     id: 'explore-calm',
-    label: 'Exploración (Tranquilo)',
-    icon: 'ph-tree',
+    label: 'Fantasía exploración',
+    icon: 'ph-compass',
     color: '#16a34a',
-    searchQuery: 'D&D Peaceful Exploration Travel Fantasy',
-    spotifyUrl: '',
-    playlistName: '',
+    searchQuery: 'Fantasía exploración D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/3Tx0CncKftPNPPqOZYFhcI?si=146b0208b96c4a0a',
+    playlistName: 'Fantasía exploración',
     autoTrigger: 'explore',
   },
   {
-    id: 'explore-fantasy',
-    label: 'Exploración (Fantástico)',
-    icon: 'ph-sparkle',
-    color: '#7c3aed',
-    searchQuery: 'D&D Magical Wonder Fantasy Exploration',
-    spotifyUrl: '',
-    playlistName: '',
+    id: 'tavern-combat',
+    label: 'Taberna combate',
+    icon: 'ph-fist',
+    color: '#ea580c',
+    searchQuery: 'Taberna combate D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/5UnFHYEiXRID5UarGnymjp?si=05ed70eed2204b37',
+    playlistName: 'Taberna combate',
+    autoTrigger: null,
+  },
+  {
+    id: 'bardcore-techno',
+    label: 'Bardcore Techno 🏰 Medieval Tavern',
+    icon: 'ph-music-notes-simple',
+    color: '#f97316',
+    searchQuery: 'Bardcore Techno Medieval Tavern',
+    spotifyUrl: 'https://open.spotify.com/playlist/5SfbYay3Gz4dwm80NmFbiC?si=08bc80cb7fd3410a',
+    playlistName: 'Bardcore Techno Medieval Tavern',
+    autoTrigger: null,
+  },
+  {
+    id: 'mystery',
+    label: 'Misterio',
+    icon: 'ph-moon-stars',
+    color: '#6366f1',
+    searchQuery: 'Misterio D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/0EMvzAlCJzUl7DZz35Ki2A?si=7f2edd73855843ed',
+    playlistName: 'Misterio',
+    autoTrigger: null,
+  },
+  {
+    id: 'temple',
+    label: 'Catedral',
+    icon: 'ph-sun',
+    color: '#eab308',
+    searchQuery: 'Catedral D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/25v24L0lB7nsPAerZY9PMw?si=e37254a3ce48478a',
+    playlistName: 'Catedral',
     autoTrigger: null,
   },
   {
     id: 'combat-normal',
-    label: 'Lucha (Normal)',
+    label: 'Combate',
     icon: 'ph-swords',
     color: '#dc2626',
-    searchQuery: 'Brian Davis Combat Standard D&D',
-    spotifyUrl: '',
-    playlistName: '',
+    searchQuery: 'Combate D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/0KhgzHPwQ5sZLwlzjNp1Pu?si=cbebcc60dc67460e',
+    playlistName: 'Combate',
     autoTrigger: 'combat',
   },
   {
+    id: 'strategy',
+    label: 'Estrategia',
+    icon: 'ph-chess-knight',
+    color: '#0ea5e9',
+    searchQuery: 'Estrategia D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/3nH2yLaGRlIMLMrbAzT8QP?si=cbfe796f0de746a3',
+    playlistName: 'Estrategia',
+    autoTrigger: null,
+  },
+  {
     id: 'combat-boss',
-    label: 'Lucha (Boss Épico)',
+    label: 'Boss',
     icon: 'ph-skull',
     color: '#9333ea',
-    searchQuery: 'Brian Davis Combat Boss Epic D&D',
-    spotifyUrl: '',
-    playlistName: '',
+    searchQuery: 'Boss D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/1PQUjv1ywWAVnEJcjZZDA5?si=8ab63d7b46344fd6',
+    playlistName: 'Boss',
     autoTrigger: 'boss',
+  },
+  {
+    id: 'swamp',
+    label: 'Swamp',
+    icon: 'ph-drop',
+    color: '#0d9488',
+    searchQuery: 'Swamp D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/2GByHsR9Pu9oAX5PaZTpUH?si=993fc4daf2344b45',
+    playlistName: 'Swamp',
+    autoTrigger: null,
+  },
+  {
+    id: 'dungeon',
+    label: 'Dungeon',
+    icon: 'ph-fire',
+    color: '#ea580c',
+    searchQuery: 'Dungeon D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/77ecbm3Y64qKG19uWCNMYy?si=cabab7004cbb4033',
+    playlistName: 'Dungeon',
+    autoTrigger: null,
+  },
+  {
+    id: 'village',
+    label: 'Pueblo',
+    icon: 'ph-house-line',
+    color: '#84cc16',
+    searchQuery: 'Pueblo D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/30bjgH2NDGFoLaZrqzgSSO?si=a12053d4ac5f4461',
+    playlistName: 'Pueblo',
+    autoTrigger: null,
+  },
+  {
+    id: 'desert',
+    label: 'Desierto',
+    icon: 'ph-sun-horizon',
+    color: '#f59e0b',
+    searchQuery: 'Desierto D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/6euvgnlilWYrdbGov4blpM?si=647bd73e4c214c8e',
+    playlistName: 'Desierto',
+    autoTrigger: null,
+  },
+  {
+    id: 'forest',
+    label: 'Bosque',
+    icon: 'ph-tree',
+    color: '#15803d',
+    searchQuery: 'Bosque D&D',
+    spotifyUrl: 'https://open.spotify.com/playlist/72bdjELVZQSvlG8dGbEwUc?si=1c7bcee67cf34cf1',
+    playlistName: 'Bosque',
+    autoTrigger: null,
   },
 ];
 
@@ -104,17 +205,17 @@ export const RECOMMENDED_MOOD_PRESETS = [
 
 export function loadMusicMoods() {
   try {
+    const seeded = localStorage.getItem(MOODS_SEED_KEY);
+    if (!seeded) {
+      localStorage.setItem(MOODS_SEED_KEY, '1');
+      localStorage.setItem(MOODS_STORAGE_KEY, JSON.stringify(DEFAULT_MUSIC_MOODS));
+      return DEFAULT_MUSIC_MOODS;
+    }
     const raw = localStorage.getItem(MOODS_STORAGE_KEY);
     if (!raw) return DEFAULT_MUSIC_MOODS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_MUSIC_MOODS;
-    const presetQueryById = Object.fromEntries(RECOMMENDED_MOOD_PRESETS.map(p => [p.id, p.searchQuery]));
-    return parsed.map(m => {
-      if ((m?.id === 'victory' || m?.id === 'astral') && presetQueryById[m.id]) {
-        return { ...m, searchQuery: presetQueryById[m.id] };
-      }
-      return m;
-    });
+    return parsed;
   } catch {
     return DEFAULT_MUSIC_MOODS;
   }

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import EditablePlaylistSection from './EditablePlaylistSection.jsx';
+import KenkuRemoteSection from './KenkuRemoteSection.jsx';
 import {
   DEFAULT_MUSIC_MOODS,
   RECOMMENDED_MOOD_PRESETS,
@@ -58,7 +59,8 @@ export default function MusicPlayerPanel({
   combatCreatures = [],
 }) {
   const [moods, setMoods] = useState(() => loadMusicMoods());
-  const [panelTab, setPanelTab] = useState('playlists'); // 'playlists' | 'spotify'
+  const [panelTab, setPanelTab] = useState('spotify'); // 'spotify' | 'kenku' | 'playlists'
+  const [spotifySubTab, setSpotifySubTab] = useState('moods'); // 'moods' | 'songs'
   const [activeMoodId, setActiveMoodId] = useState(null);
   const [activeThemeLabel, setActiveThemeLabel] = useState(null);
   const [editingMoodId, setEditingMoodId] = useState(null);
@@ -617,12 +619,14 @@ export default function MusicPlayerPanel({
           <i className="ph-bold ph-music-notes text-base text-[#1db954] flex-shrink-0"></i>
           <div className="min-w-0">
             <div className="font-cinzel font-black text-xs text-[#f2d08b] truncate">
-              DJ del DM · {panelTab === 'playlists' ? 'Playlists' : 'Spotify'}
+              DJ del DM · {panelTab === 'playlists' ? 'Playlists' : panelTab === 'kenku' ? 'Kenku FM' : 'Spotify'}
             </div>
             <div className="text-[10px] text-[#cbb187] truncate">
               {panelTab === 'playlists'
                 ? 'YouTube · Spotify · MP3 + Discord'
-                : (isConnected ? 'Premium conectado (1 clic)' : 'Modo Embed · Conecta Premium para autoplay')}
+                : panelTab === 'kenku'
+                  ? 'Control directo del bot de Discord'
+                  : (isConnected ? 'Premium conectado (1 clic)' : 'Modo Embed · Conecta Premium para autoplay')}
             </div>
           </div>
         </div>
@@ -633,14 +637,14 @@ export default function MusicPlayerPanel({
               type="button"
               onClick={() => setShowConnectSetup(v => !v)}
               title={isConnected ? 'Ajustes de conexión Spotify' : 'Conectar cuenta Spotify Premium'}
-              className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${
+              className={`rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${
                 isConnected
-                  ? 'bg-[#1db954]/20 border-[#1db954]/55 text-[#86efac]'
-                  : 'bg-[#1db954] hover:bg-[#1ed760] border-[#1db954] text-[#0b1f12]'
+                  ? 'p-1.5 bg-[#1db954]/15 hover:bg-[#1db954]/25 border-[#1db954]/45 text-[#86efac]'
+                  : 'px-2 py-1 bg-[#1db954] hover:bg-[#1ed760] border-[#1db954] text-[#0b1f12]'
               }`}
             >
-              <i className="ph-bold ph-spotify-logo text-xs"></i>
-              <span>{isConnected ? 'Conectado' : 'Conectar'}</span>
+              <i className={`ph-bold ${isConnected ? 'ph-gear-six' : 'ph-spotify-logo'} text-xs`}></i>
+              {!isConnected && <span>Conectar</span>}
             </button>
           )}
           <button
@@ -654,24 +658,12 @@ export default function MusicPlayerPanel({
         </div>
       </div>
 
-      {/* Mode Switcher: Playlists Editables (Discord) | Spotify Connect */}
+      {/* Mode Switcher: Spotify Connect | Kenku Remote | Enlaces (YouTube / MP3 / Discord) */}
       <div className="px-3 py-1.5 bg-[#160e08] border-b border-[#8b6914]/30 flex items-center gap-1">
         <button
           type="button"
-          onClick={() => setPanelTab('playlists')}
-          className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
-            panelTab === 'playlists'
-              ? 'bg-[#d4a84b] text-[#1a0e05]'
-              : 'text-[#cbb187] hover:bg-white/5 hover:text-[#f2e0b6]'
-          }`}
-        >
-          <i className="ph-bold ph-playlist text-xs"></i>
-          <span>Playlists y Discord</span>
-        </button>
-        <button
-          type="button"
           onClick={() => setPanelTab('spotify')}
-          className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
             panelTab === 'spotify'
               ? 'bg-[#1db954] text-[#0b1f12]'
               : 'text-[#cbb187] hover:bg-white/5 hover:text-[#f2e0b6]'
@@ -680,10 +672,38 @@ export default function MusicPlayerPanel({
           <i className="ph-bold ph-spotify-logo text-xs"></i>
           <span>Spotify</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setPanelTab('kenku')}
+          className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
+            panelTab === 'kenku'
+              ? 'bg-[#7c3aed] text-white'
+              : 'text-[#cbb187] hover:bg-white/5 hover:text-[#f2e0b6]'
+          }`}
+        >
+          <i className="ph-bold ph-plugs-connected text-xs"></i>
+          <span>Kenku FM</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelTab('playlists')}
+          className={`flex-1 py-1 px-1.5 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
+            panelTab === 'playlists'
+              ? 'bg-[#d4a84b] text-[#1a0e05]'
+              : 'text-[#cbb187] hover:bg-white/5 hover:text-[#f2e0b6]'
+          }`}
+        >
+          <i className="ph-bold ph-playlist text-xs"></i>
+          <span>Enlaces</span>
+        </button>
       </div>
 
       {/* ── Body ── */}
       <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-3">
+
+        {panelTab === 'kenku' && (
+          <KenkuRemoteSection />
+        )}
 
         {panelTab === 'playlists' && (
           <EditablePlaylistSection
@@ -748,7 +768,7 @@ export default function MusicPlayerPanel({
             {statusMsg}
           </div>
         )}
-        {errorMsg && (
+        {errorMsg && !/restriction violated/i.test(errorMsg) && (
           <div className="text-[11px] font-semibold text-[#fca5a5] bg-[#7a1c1c]/35 border border-[#f87171]/45 rounded-lg px-2.5 py-2 flex items-start justify-between gap-2">
             <div className="space-y-1.5">
               <div>{errorMsg}</div>
@@ -882,7 +902,104 @@ export default function MusicPlayerPanel({
           </div>
         )}
 
+        {/* ── Sub-tab switcher: Moods | Canciones ── */}
+        {isConnected && (
+          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#120c07] border border-[#8b6914]/35">
+            <button
+              type="button"
+              onClick={() => setSpotifySubTab('moods')}
+              className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                spotifySubTab === 'moods'
+                  ? 'bg-[#2c1c0f] border border-[#d4a84b]/50 text-[#f2d08b]'
+                  : 'text-[#a08060] hover:text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-squares-four text-xs"></i>
+              <span>Moods ({moods.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSpotifySubTab('songs');
+                if (activeParsed?.type === 'playlist' && !loadingTracks) {
+                  setLoadingTracks(true);
+                  getPlaylistTracks(activeParsed.id)
+                    .then(list => setActiveTracks(list))
+                    .catch(err => setErrorMsg(err?.message || 'No se pudieron cargar las canciones de esta playlist.'))
+                    .finally(() => setLoadingTracks(false));
+                }
+              }}
+              className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                spotifySubTab === 'songs'
+                  ? 'bg-[#2c1c0f] border border-[#1db954]/55 text-[#86efac]'
+                  : 'text-[#a08060] hover:text-[#f2e0b6]'
+              }`}
+            >
+              <i className="ph-bold ph-list-bullets text-xs"></i>
+              <span>Canciones{activeMood ? ` · ${activeMood.label}` : ''}</span>
+            </button>
+          </div>
+        )}
+
+        {/* ── Songs view (quick track picker for active mood) ── */}
+        {isConnected && spotifySubTab === 'songs' && (
+          <div className="rounded-xl border border-[#8b6914]/40 bg-[#1a120b] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b] truncate">
+                {activeMood ? `Canciones · ${activeMood.label}` : 'Elige un Mood primero'}
+              </span>
+              {activeTracks.length > 0 && (
+                <span className="text-[10px] font-mono text-[#a08060] flex-shrink-0">
+                  {activeTracks.length} pistas
+                </span>
+              )}
+            </div>
+            {!activeParsed || activeParsed.type !== 'playlist' ? (
+              <p className="text-[11px] text-[#cbb187] text-center py-4 italic">
+                Ve a la pestaña <strong>Moods</strong> y activa una playlist para elegir canciones aquí.
+              </p>
+            ) : loadingTracks ? (
+              <div className="text-[11px] text-[#cbb187] text-center py-5">
+                <i className="ph-bold ph-circle-notch animate-spin mr-1.5"></i>
+                Cargando canciones…
+              </div>
+            ) : activeTracks.length === 0 ? (
+              <p className="text-[11px] text-[#a08060] text-center py-4 italic">
+                Sin canciones disponibles en esta playlist.
+              </p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto custom-scrollbar space-y-0.5 pr-0.5">
+                {activeTracks.map((tr, ti) => {
+                  const isCurrent = playback?.trackUri === tr.uri;
+                  return (
+                    <button
+                      key={`${tr.id}-${ti}`}
+                      type="button"
+                      onClick={() => handlePlaySpecificTrack(tr.uri)}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left text-[11px] transition-colors ${
+                        isCurrent
+                          ? 'bg-[#1db954]/20 border border-[#1db954]/50 text-[#86efac] font-bold'
+                          : 'hover:bg-[#2a1d12] border border-transparent text-[#ead8b8]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 truncate">
+                        <span className="text-[#8a6d50] mr-1.5 font-mono text-[10px]">{ti + 1}.</span>
+                        <span>{tr.name}</span>
+                        {tr.artist && <span className="text-[10px] text-[#a08060]"> · {tr.artist}</span>}
+                      </div>
+                      <span className="text-[9.5px] font-mono text-[#8a6d50] flex-shrink-0">
+                        {formatMs(tr.durationMs)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ── Moods Grid ── */}
+        {spotifySubTab === 'moods' && (
         <div>
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <span className="text-[10px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b]">
@@ -1083,6 +1200,7 @@ export default function MusicPlayerPanel({
             </button>
           )}
         </div>
+        )}
 
         {/* ── Edit / Assign Playlist Drawer for selected mood ── */}
         {editingMood && (
@@ -1385,18 +1503,28 @@ export default function MusicPlayerPanel({
                 onTouchEnd={e => setSpotifyVolume(parseInt(e.target.value, 10), selectedDeviceId).catch(() => {})}
                 className="flex-1 accent-[#1db954] h-1"
               />
-              {devices.length > 0 && (
-                <select
-                  value={selectedDeviceId}
-                  onChange={e => setSelectedDeviceId(e.target.value)}
-                  className="max-w-[120px] px-1.5 py-0.5 rounded bg-[#241910] border border-[#8b6914]/40 text-[10px] text-[#f2e0b6]"
-                  title="Dispositivo de Spotify"
-                >
-                  {devices.map(d => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
-                </select>
-              )}
+              {devices.length > 0 && (() => {
+                const activeDev = devices.find(d => d.id === selectedDeviceId);
+                const isWebPlayer = /web player/i.test(activeDev?.name || '');
+                return (
+                  <select
+                    value={selectedDeviceId}
+                    onChange={e => setSelectedDeviceId(e.target.value)}
+                    className={`max-w-[130px] px-1.5 py-0.5 rounded border text-[10px] font-bold transition-colors ${
+                      isWebPlayer
+                        ? 'bg-[#0f2e1a] border-[#22c55e]/60 text-[#86efac]'
+                        : 'bg-[#2e1f0e] border-[#f59e0b]/60 text-[#fde68a]'
+                    }`}
+                    title={isWebPlayer
+                      ? 'Salida en Web Player (ideal para Kenku FM / Discord)'
+                      : 'Salida local (cambia a Web Player para enviar por Kenku FM / Discord)'}
+                  >
+                    {devices.map(d => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                );
+              })()}
             </div>
           </div>
         )}

@@ -31,6 +31,8 @@ export default function Header({
   onOpenCommandPalette = null,
   onOpenTreasury = null,
   onOpenDmScreen = null,
+  musicOpen = false,
+  onToggleMusic = null,
 }) {
   const [confirmEndSession, setConfirmEndSession] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -59,7 +61,7 @@ export default function Header({
             <h1 className="title-cinzel text-lg leading-none hidden xl:block whitespace-nowrap">Tablero de DM</h1>
           </div>
 
-          <nav aria-label="Navegación principal" className="flex-shrink-0">
+          <nav aria-label="Navegación principal" className="flex-shrink-0 flex items-center gap-1.5">
             {onViewChange && (
               <div className="flex items-center gap-0.5 sm:gap-1 bg-[#1c1109]/75 border border-[#d4a84b]/35 rounded-xl p-1 shadow-inner">
                 {[
@@ -94,6 +96,21 @@ export default function Header({
                   );
                 })}
               </div>
+            )}
+            {onToggleMusic && (
+              <button
+                type="button"
+                onClick={onToggleMusic}
+                title={musicOpen ? 'Ocultar panel de música' : 'Abrir panel de música (Spotify / Kenku FM / Enlaces)'}
+                className={`flex items-center gap-1.5 text-xs font-bold px-2.5 sm:px-3 py-2 rounded-xl border transition-all whitespace-nowrap ${
+                  musicOpen
+                    ? 'bg-[#1db954] border-[#4ade80]/70 text-[#0b1f12] shadow-sm'
+                    : 'bg-[#1c1109]/75 border-[#d4a84b]/35 text-[#c9a96e] hover:text-[#86efac] hover:border-[#1db954]/55'
+                }`}
+              >
+                <i className="ph-bold ph-music-notes text-sm"></i>
+                <span className="hidden lg:inline">Música</span>
+              </button>
             )}
           </nav>
         </div>
