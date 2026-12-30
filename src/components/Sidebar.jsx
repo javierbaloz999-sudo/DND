@@ -109,6 +109,7 @@ export default function Sidebar({
   onOpenShop,
   onOpenMusic,
   onOpenTokenPrint,
+  onOpenSheetExport,
   onOpenNpcs,
   onOpenEncounterGenerator,
   onOpenTabletopCombat = null,
@@ -817,6 +818,19 @@ export default function Sidebar({
                         <span className="text-[10px] opacity-75">Carta / A4</span>
                       </button>
                     )}
+                    {onOpenSheetExport && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenSheetExport()}
+                        className="util-btn util-btn-export w-full justify-between"
+                      >
+                        <span className="flex items-center gap-2">
+                          <i className="ph-bold ph-file-pdf text-base text-[#d4a84b]"></i>
+                          <span>Exportar Hojas de Personaje (PDF)</span>
+                        </span>
+                        <span className="text-[10px] opacity-75">A4 · Conjuros</span>
+                      </button>
+                    )}
                     <p className="text-[11px] text-[#6b4c2a]">
                       Crea y gestiona PNJs con generador de nombres o genera planillas listas para imprimir y recortar tus peanas a tamaño real.
                     </p>
@@ -972,6 +986,12 @@ export default function Sidebar({
                     <button onClick={() => onOpenTokenPrint()} className="util-btn util-btn-sort">
                       <i className="ph-bold ph-printer text-base text-[#1a5c2a]"></i>
                       Imprimir Peanas (1:1)
+                    </button>
+                  )}
+                  {onOpenSheetExport && (
+                    <button onClick={() => onOpenSheetExport()} className="util-btn util-btn-sort">
+                      <i className="ph-bold ph-file-pdf text-base text-[#8b6914]"></i>
+                      Exportar Hoja (PDF)
                     </button>
                   )}
                 </div>

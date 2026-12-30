@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { normalizeMapConfig, getOccupiedCellKeys } from '../utils/mapGrid.js';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import PlayerHeader from './PlayerHeader.jsx';
@@ -14,18 +14,20 @@ import VttInventoryModal from './vtt/VttInventoryModal.jsx';
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
 import { rollDice } from '../utils/dice.js';
 
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
+
 const PLAYER_VIEW_MODE_KEY = 'dndTracker_PlayerViewMode';
 
 const DETAIL_TABS = [
-  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'            },
-  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'       },
-  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'   },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'             },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'          },
-  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text'   },
-  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'      },
-  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'           },
-  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
+  { id: 'general',  label: 'General',  icon: 'ph-identification-card' },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'               },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'          },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'      },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'                },
+  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text'      },
+  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'         },
+  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'              },
+  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text'    },
 ];
 
 function LoadingScreen() {
@@ -117,6 +119,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const slotUndoTimerRef = useRef(null);
   const [merchantShopOpen, setMerchantShopOpen] = useState(false);
   const [bagModalOpen, setBagModalOpen] = useState(false);
+  const [exportSheetOpen, setExportSheetOpen] = useState(false);
   const lastMerchantOpenedAtRef = useRef(0);
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
@@ -675,6 +678,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           characterName={myCreature.name}
           combatInfo={visibleCombatInfo}
           onPopOut={handlePopOut}
+          onExportSheet={() => setExportSheetOpen(true)}
           isDark={isDark}
           onToggleTheme={onToggleTheme}
         />
@@ -1614,6 +1618,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           onExecutePurchase={handlePlayerMerchantPurchase}
           onClose={() => setMerchantShopOpen(false)}
         />
+      )}
+      {exportSheetOpen && viewedCreature && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={viewedCreature}
+            onClose={() => setExportSheetOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

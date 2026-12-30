@@ -25,6 +25,7 @@ const ShopModal          = lazy(() => import('./ShopModal.jsx'));
 const TacticalMapModal   = lazy(() => import('./TacticalMapModal.jsx'));
 const MusicPlayerPanel   = lazy(() => import('./MusicPlayerPanel.jsx'));
 const TokenPrintModal    = lazy(() => import('./TokenPrintModal.jsx'));
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 const EncounterGeneratorModal = lazy(() => import('./EncounterGeneratorModal.jsx'));
 const TabletopSessionDrawer   = lazy(() => import('./TabletopSessionDrawer.jsx'));
 const TabletopCombatPickerModal = lazy(() => import('./TabletopCombatPickerModal.jsx'));
@@ -78,6 +79,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const [merchantShopState, setMerchantShopState] = useState(null); // { creatureId, asPlayerId?: string }
   const [vttInventoryState, setVttInventoryState] = useState(null); // { creatureId, tab: 'bag' | 'purse', isPlayerView?: bool }
   const [tokenPrintOpen, setTokenPrintOpen] = useState(false);
+  const [sheetExportOpen, setSheetExportOpen] = useState(false);
   const [encounterGeneratorOpen, setEncounterGeneratorOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [dmScreenOpen, setDmScreenOpen] = useState(false);
@@ -743,6 +745,16 @@ export default function DMApp({ isDark, onToggleTheme }) {
         </Suspense>
       )}
 
+      {sheetExportOpen && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={combat.creatures.find(c => c.type === 'player') || combat.creatures[0] || null}
+            creatures={combat.creatures}
+            onClose={() => setSheetExportOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {encounterGeneratorOpen && (
         <Suspense fallback={null}>
           <EncounterGeneratorModal
@@ -1023,6 +1035,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onOpenShop={() => openShop(2, '')}
             onOpenMusic={() => setMusicOpen(v => !v)}
             onOpenTokenPrint={() => setTokenPrintOpen(true)}
+            onOpenSheetExport={() => setSheetExportOpen(true)}
             onOpenNpcs={() => setActiveView('npcs')}
             onOpenEncounterGenerator={() => setEncounterGeneratorOpen(true)}
             onOpenTabletopCombat={() => setActiveView('tabletop')}

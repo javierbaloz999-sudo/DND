@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
@@ -11,16 +11,18 @@ import { getClassIconUrl } from '../icons/index.js';
 import { CONDITIONS } from '../constants/index.js';
 import { ConditionIcon } from './RpgStatusIcons.jsx';
 
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
+
 const COIN_KEYS   = ['gold', 'electrum', 'silver', 'copper'];
 const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
 
 const POPUP_TABS = [
-  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
-  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
-  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'             },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'          },
-  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
+  { id: 'general',  label: 'General',  icon: 'ph-identification-card' },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'               },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'          },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'      },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'                },
+  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text'    },
 ];
 
 function HpBar({ currentHp, maxHp }) {
@@ -54,6 +56,7 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
   const [coinToast,      setCoinToast]      = useState(null);
   const [requestModal,   setRequestModal]   = useState(null);
   const [restMenuOpen,   setRestMenuOpen]   = useState(false);
+  const [exportSheetOpen, setExportSheetOpen] = useState(false);
   const prevCoinsRef  = useRef(null);
   const toastTimerRef = useRef(null);
 
@@ -267,6 +270,20 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
 
           {/* Theme toggle + Back to full player view */}
           <div className="flex-shrink-0 self-start mt-0.5 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setExportSheetOpen(true)}
+              className="flex items-center justify-center w-7 h-7 rounded transition-colors"
+              style={{
+                background: 'rgba(139,105,20,0.12)',
+                border: '1px solid rgba(212,168,75,0.3)',
+                color: '#f2d08b',
+              }}
+              title="Exportar / imprimir hoja de personaje (PDF A4)"
+              aria-label="Exportar hoja de personaje a PDF"
+            >
+              <i className="ph-bold ph-file-pdf text-sm" />
+            </button>
             {onToggleTheme && (
               <button
                 type="button"
@@ -744,6 +761,15 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
           onCancelRequest={cancelRequest}
           onClose={() => setRequestModal(null)}
         />
+      )}
+
+      {exportSheetOpen && myCreature && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={myCreature}
+            onClose={() => setExportSheetOpen(false)}
+          />
+        </Suspense>
       )}
 
       <DiceTray />

@@ -22,6 +22,7 @@ import TokenAvatar from './TokenAvatar.jsx';
 import { rollDice } from '../utils/dice.js';
 
 const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 
 const MONSTER_TYPE_OPTIONS = [
   { key: '',            label: 'Sin tipo' },
@@ -51,12 +52,12 @@ const STAT_DEFS = [
 ];
 
 const DETAIL_TABS = [
-  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'          },
-  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'     },
-  { id: 'clase',    label: 'Clase',    icon: 'ph-shield-star'    },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'           },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'        },
-  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
+  { id: 'general',  label: 'General',  icon: 'ph-identification-card' },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'               },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'          },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-shield-star'         },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'                },
+  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text'      },
 ];
 
 const TYPE_LABELS = {
@@ -145,6 +146,7 @@ export default function CreatureInspector({
   const [creatingNewMod, setCreatingNewMod] = useState(false);
   const [newModuleName, setNewModuleName] = useState('');
   const [tokenEditorOpen, setTokenEditorOpen] = useState(false);
+  const [exportSheetOpen, setExportSheetOpen] = useState(false);
   const feedbackTimerRef = useRef(null);
   const savePopoverRef = useRef(null);
 
@@ -633,6 +635,16 @@ export default function CreatureInspector({
                 )}
               </>
             )}
+
+            <button
+              type="button"
+              onClick={() => setExportSheetOpen(true)}
+              title="Exportar / imprimir hoja de personaje (PDF A4)"
+              aria-label="Exportar hoja de personaje a PDF"
+              className="p-1.5 text-[#5c3317] hover:text-[#2c1a0e] hover:bg-[#e0ccaa]/80 rounded-lg transition-colors flex-shrink-0"
+            >
+              <i className="ph-bold ph-file-pdf text-base"></i>
+            </button>
 
             <button
               type="button"
@@ -1201,6 +1213,14 @@ export default function CreatureInspector({
               onUpdate(creature.id, { token: '', tokenFrame: 'auto', tokenMode: 'circle' })
             }
             onClose={() => setTokenEditorOpen(false)}
+          />
+        </Suspense>
+      )}
+      {exportSheetOpen && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={creature}
+            onClose={() => setExportSheetOpen(false)}
           />
         </Suspense>
       )}

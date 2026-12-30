@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   normalizeMapConfig,
   buildGridGeometry,
@@ -84,6 +84,8 @@ import VttInitiativeBar from './vtt/VttInitiativeBar.jsx';
 import VttOnMapTab from './vtt/VttOnMapTab.jsx';
 import VttTokensTab from './vtt/VttTokensTab.jsx';
 import VttScenesTab from './vtt/VttScenesTab.jsx';
+
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 import {
   VttPinEditorModal,
   VttPinPlayPopover,
@@ -179,11 +181,11 @@ function carveWallsForDoor(existingWalls, door) {
 }
 
 const DRAWER_TABS = [
+  { id: 'general',  label: 'General',  icon: 'ph-identification-card' },
   { id: 'combate',  label: 'Combate',  icon: 'ph-sword' },
   { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand' },
   { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap' },
   { id: 'perfil',   label: 'Perfil',   icon: 'ph-user' },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle' },
   { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text' },
 ];
 
@@ -1721,6 +1723,7 @@ export default function TacticalMapModal({
   const [ruler, setRuler] = useState(null); // { kind, p1, p2 }
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
   const [combatDrawerId, setCombatDrawerId] = useState(null);
+  const [exportSheetCreature, setExportSheetCreature] = useState(null);
   const [actionMenuCreatureId, setActionMenuCreatureId] = useState(null);
   const [placingCreatureId, setPlacingCreatureId] = useState(null);
   const [pendingSpellAoe, setPendingSpellAoe] = useState(null); // { spellName, areaKind, sizeFt, areaLabel, saveAbility, dc, dice, damageType }
@@ -7007,7 +7010,7 @@ export default function TacticalMapModal({
             : (PROF_BONUS[Math.max(1, Math.min(20, parseInt(drawerCreature.characterLevel, 10) || 1)) - 1] ?? 2);
           const wisScore = parseInt(drawerCreature.stats?.wis, 10);
           const wisMod = Number.isNaN(wisScore) ? null : Math.floor((wisScore - 10) / 2);
-          const percProf = drawerCreature.skillProfs?.perception;
+          const percProf = drawerCreature.skillProfs?.percepcion ?? drawerCreature.skillProfs?.perception;
           const passivePerc = wisMod === null
             ? null
             : 10 + wisMod + (percProf === 'expertise' ? drawerPb * 2 : percProf ? drawerPb : 0);
@@ -7088,6 +7091,15 @@ export default function TacticalMapModal({
                       )}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setExportSheetCreature(drawerCreature)}
+                    title="Exportar / imprimir hoja de personaje (PDF A4)"
+                    aria-label="Exportar hoja de personaje a PDF"
+                    className="p-1 rounded-lg text-[#5c3317] hover:bg-[#d8c290] transition-colors"
+                  >
+                    <i className="ph-bold ph-file-pdf text-sm"></i>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setCombatDrawerId(null)}
@@ -13098,6 +13110,14 @@ export default function TacticalMapModal({
           onSendLogEntry={onSendLogEntry}
           onClose={() => setWeaponAttackModalState(null)}
         />
+      )}
+      {exportSheetCreature && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={exportSheetCreature}
+            onClose={() => setExportSheetCreature(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
