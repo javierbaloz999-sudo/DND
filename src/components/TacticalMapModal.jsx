@@ -91,7 +91,7 @@ import { VttLightingSvg, VttLightingBar } from './vtt/VttLightingLayer.jsx';
 import { VttPropsPicker, VttPropEditModal } from './vtt/VttPropsPicker.jsx';
 import VttContainerModal from './vtt/VttContainerModal.jsx';
 import VttMapEventsPanel from './vtt/VttMapEventsPanel.jsx';
-import VttMapStateOverlay from './vtt/VttMapStateOverlay.jsx';
+import VttMapStateOverlay, { VttMapStateImageLayer } from './vtt/VttMapStateOverlay.jsx';
 import { getMapState, saveMapState } from '../utils/vttMapStates.js';
 import { loadVttShortcuts } from '../utils/vttShortcuts.js';
 
@@ -1752,36 +1752,58 @@ export default function TacticalMapModal({
   const [editingPropId, setEditingPropId] = useState(null);
   const [openContainerPropId, setOpenContainerPropId] = useState(null);
   const [mapEventsOpen, setMapEventsOpen] = useState(false);
-  const [mapState, setMapState] = useState({ stateBImageId: '', events: [] });
-  const [stateBDataUrl, setStateBDataUrl] = useState('');
+  const [mapState, setMapState] = useState({ layers: [], events: [] });
+  const [layerDataUrls, setLayerDataUrls] = useState({});
   const [paintingEventId, setPaintingEventId] = useState(null);
+  const [highlightedEventId, setHighlightedEventId] = useState(null);
+  const [previewLayerId, setPreviewLayerId] = useState(null);
+  const [stateBPreviewOpacity, setStateBPreviewOpacity] = useState(0);
   useEffect(() => {
     const id = activeMap?.id;
     setPaintingEventId(null);
+    setHighlightedEventId(null);
+    setPreviewLayerId(null);
+    setStateBPreviewOpacity(0);
     if (!id) {
-      setMapState({ stateBImageId: '', events: [] });
-      setStateBDataUrl('');
+      setMapState({ layers: [], events: [] });
+      setLayerDataUrls({});
       return;
     }
     const st = getMapState(id);
     setMapState(st);
-    if (st.stateBImageId) {
-      let alive = true;
-      getLocalImage(st.stateBImageId)
-        .then(rec => {
-          if (alive) setStateBDataUrl(rec?.dataUrl || '');
-        })
-        .catch(() => {
-          if (alive) setStateBDataUrl('');
-        });
-      return () => { alive = false; };
-    }
-    setStateBDataUrl('');
+    let alive = true;
+    Promise.all(
+      (st.layers || []).map(async (layer) => {
+        if (!layer.imageId) return [layer.id, ''];
+        try {
+          const rec = await getLocalImage(layer.imageId);
+          return [layer.id, rec?.dataUrl || ''];
+        } catch {
+          return [layer.id, ''];
+        }
+      })
+    ).then((entries) => {
+      if (!alive) return;
+      const nextMap = {};
+      for (const [lid, url] of entries) {
+        if (url) nextMap[lid] = url;
+      }
+      setLayerDataUrls(nextMap);
+    });
+    return () => { alive = false; };
   }, [activeMap?.id]);
   const handleChangeMapState = useCallback((next) => {
     setMapState(next);
     if (activeMap?.id) saveMapState(activeMap.id, next);
   }, [activeMap?.id]);
+  const handleUpdateLayerDataUrl = useCallback((layerId, url) => {
+    setLayerDataUrls(prev => {
+      const next = { ...prev };
+      if (url) next[layerId] = url;
+      else delete next[layerId];
+      return next;
+    });
+  }, []);
   const [vttShortcuts, setVttShortcuts] = useState(() => loadVttShortcuts());
   useEffect(() => {
     const onUpdate = (e) => {
@@ -7420,9 +7442,15 @@ export default function TacticalMapModal({
                       <VttMapEventsPanel
                         mapId={activeMap?.id}
                         mapState={mapState}
-                        stateBDataUrl={stateBDataUrl}
+                        layerDataUrls={layerDataUrls}
                         isDesignMode={vttMode === 'design'}
                         paintingEventId={paintingEventId}
+                        highlightedEventId={highlightedEventId}
+                        onSetHighlightedEventId={setHighlightedEventId}
+                        previewLayerId={previewLayerId}
+                        previewOpacity={stateBPreviewOpacity}
+                        onChangePreviewLayer={setPreviewLayerId}
+                        onChangePreviewOpacity={setStateBPreviewOpacity}
                         onSetPaintingEventId={(id) => {
                           setPaintingEventId(id);
                           if (id) {
@@ -7433,8 +7461,14 @@ export default function TacticalMapModal({
                           }
                         }}
                         onChangeMapState={handleChangeMapState}
-                        onStateBLoaded={setStateBDataUrl}
-                        onClose={() => { setMapEventsOpen(false); setPaintingEventId(null); }}
+                        onUpdateLayerDataUrl={handleUpdateLayerDataUrl}
+                        onClose={() => {
+                          setMapEventsOpen(false);
+                          setPaintingEventId(null);
+                          setHighlightedEventId(null);
+                          setPreviewLayerId(null);
+                          setStateBPreviewOpacity(0);
+                        }}
                       />
                     </div>
                   )}
@@ -9052,6 +9086,19 @@ export default function TacticalMapModal({
                   </div>
                 )}
 
+                {/* Map State B image layer (sits directly above Map A and strictly BELOW the grid overlay) */}
+                <VttMapStateImageLayer
+                  mapState={mapState}
+                  layerDataUrls={layerDataUrls}
+                  previewLayerId={mapEventsOpen ? previewLayerId : null}
+                  previewOpacity={mapEventsOpen ? stateBPreviewOpacity : 0}
+                  stageStyle={metrics.stageStyle}
+                  imgStyle={metrics.imgStyle}
+                  grid={cfg.grid}
+                  refW={refW}
+                  refH={refH}
+                />
+
                 {/* SVG Grid overlay */}
                 {gridGeom && (
                   <svg
@@ -10191,11 +10238,11 @@ export default function TacticalMapModal({
                   );
                 })}
 
-                {/* Map State B Masked Tile Events Layer (sits right on top of base map image) */}
+                {/* Map State B painted-cell outlines (above grid while painting in Design mode) */}
                 <VttMapStateOverlay
                   mapState={mapState}
-                  stateBDataUrl={stateBDataUrl}
                   paintingEventId={vttMode === 'design' ? paintingEventId : null}
+                  highlightedEventId={mapEventsOpen ? highlightedEventId : null}
                   grid={cfg.grid}
                   refW={refW}
                   refH={refH}
