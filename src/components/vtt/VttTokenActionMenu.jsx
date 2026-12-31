@@ -15,7 +15,7 @@ const TACTICAL_ACTIONS = [
   { id: 'dash', label: 'Correr (Dash)', icon: 'ph-person-simple-run', note: 'Duplica su velocidad este turno' },
   { id: 'dodge', label: 'Esquivar', icon: 'ph-shield', note: 'Ataques contra él con desventaja; ventaja en salv. DES' },
   { id: 'disengage', label: 'Destrabarse', icon: 'ph-footprints', note: 'Su movimiento no provoca ataques de oportunidad' },
-  { id: 'help', label: 'Ayudar', icon: 'ph-handshake', note: 'Otorga ventaja al próximo ataque o prueba de un aliado' },
+  { id: 'help', label: 'Ayudar', icon: 'ph-handshake', note: '5 ft · Elige un aliado para reanimar (0 PV) o darle Ventaja' },
   { id: 'hide', label: 'Esconderse', icon: 'ph-eye-slash', note: 'Realiza una prueba de Sigilo para ocultarse' },
 ];
 
@@ -297,6 +297,20 @@ export default function VttTokenActionMenu({
   };
 
   const handleTacticalAction = (act) => {
+    if (act.id === 'help') {
+      window.dispatchEvent(new CustomEvent('dnd-physical-action', {
+        detail: { kind: 'help', actorId: creature.id, rangeFt: 5 },
+      }));
+      onClose?.();
+      return;
+    }
+    if (act.id === 'hide') {
+      window.dispatchEvent(new CustomEvent('dnd-physical-action', {
+        detail: { kind: 'hide', actorId: creature.id },
+      }));
+      onClose?.();
+      return;
+    }
     window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
       detail: {
         creatureId: creature.id,
@@ -309,7 +323,7 @@ export default function VttTokenActionMenu({
       id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'chat',
       name: creature.name || 'DM',
-      text: `⚔️ ${creature.name} usa **${act.label}** — ${act.note}.`,
+      text: `⚔️ ${creature.name} usa **${act.label}**: ${act.note}.`,
       ts: Date.now(),
     });
     onClose?.();

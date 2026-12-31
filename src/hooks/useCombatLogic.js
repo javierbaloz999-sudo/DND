@@ -23,7 +23,31 @@ const deepClone = (obj) => {
   }
 };
 
-export const rollQuickInitiative = (stats) => {
+export const getCreatureInitiativeDetails = (creature) => {
+  const dexVal = parseInt(creature?.stats?.dex, 10);
+  const dexMod = Number.isNaN(dexVal) ? 0 : Math.floor((dexVal - 10) / 2);
+  const fmt = (n) => (n >= 0 ? `+${n}` : `${n}`);
+  if (creature?.initiativeBonus !== undefined && creature?.initiativeBonus !== '' && Number.isFinite(Number(creature.initiativeBonus))) {
+    const totalMod = Number(creature.initiativeBonus);
+    return { totalMod, dexMod, breakdown: `Bono inic. ${fmt(totalMod)}` };
+  }
+  const hasAlert = Array.isArray(creature?.feats) && creature.feats.some(f => {
+    const fid = typeof f === 'string' ? f : (f?.featId || f?.id || f?.name || '');
+    return /alerta|alert/i.test(String(fid));
+  });
+  const level = Math.max(1, Number(creature?.characterLevel) || 1);
+  const pb = Number(creature?.profBonus) || (Math.floor((level - 1) / 4) + 2);
+  const alertBonus = hasAlert ? pb : 0;
+  const totalMod = dexMod + alertBonus;
+  const parts = [`DES ${fmt(dexMod)}`];
+  if (alertBonus > 0) parts.push(`Alerta ${fmt(alertBonus)}`);
+  return { totalMod, dexMod, breakdown: parts.join(', ') };
+};
+
+export const rollQuickInitiative = (stats, creature = null) => {
+  if (creature) {
+    return Math.floor(Math.random() * 20) + 1 + getCreatureInitiativeDetails(creature).totalMod;
+  }
   const dexVal = parseInt(stats?.dex, 10);
   const dexMod = Number.isNaN(dexVal) ? 0 : Math.floor((dexVal - 10) / 2);
   return Math.floor(Math.random() * 20) + 1 + dexMod;
@@ -1368,6 +1392,98 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     setRound(1);
   };
 
+  const applyInitiativeUpdates = useCallback((updatesById = {}, { sort = true, resetTurnToFirst = false } = {}) => {
+    const activeIdBefore = turnIndex >= 0 ? creatures[turnIndex]?.id : null;
+    const rawEntries = Object.entries(updatesById || {});
+    let nextCreaturesList = null;
+
+    setCreatures(prev => {
+      const groupInits = new Map();
+      if (rawEntries.length > 0) {
+        const updateMap = new Map(rawEntries.map(([id, val]) => [id, Math.round(Number(val) || 0)]));
+        prev.forEach(c => {
+          if (updateMap.has(c.id) && c.groupId) {
+            groupInits.set(c.groupId, updateMap.get(c.id));
+          }
+        });
+      }
+      const updated = prev.map(c => {
+        if (updatesById && Object.prototype.hasOwnProperty.call(updatesById, c.id)) {
+          return { ...c, initiative: Math.round(Number(updatesById[c.id]) || 0) };
+        }
+        if (c.groupId && groupInits.has(c.groupId)) {
+          return { ...c, initiative: groupInits.get(c.groupId) };
+        }
+        return c;
+      });
+      if (sort) {
+        updated.sort((a, b) => {
+          if (a.inCombat && !b.inCombat) return -1;
+          if (!a.inCombat && b.inCombat) return 1;
+          const initDiff = (Number(b.initiative) || 0) - (Number(a.initiative) || 0);
+          if (initDiff !== 0) return initDiff;
+          const modDiff = getCreatureInitiativeDetails(b).totalMod - getCreatureInitiativeDetails(a).totalMod;
+          if (modDiff !== 0) return modDiff;
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+      }
+      nextCreaturesList = updated;
+      return updated;
+    });
+
+    if (turnIndex >= 0) {
+      if (resetTurnToFirst) {
+        setTurnIndex(0);
+      } else if (activeIdBefore) {
+        // Defer lookup to next tick? We can compute synchronously against current creatures with same sort!
+        const nextSim = [...creatures].map(c => {
+          if (updatesById && Object.prototype.hasOwnProperty.call(updatesById, c.id)) {
+            return { ...c, initiative: Math.round(Number(updatesById[c.id]) || 0) };
+          }
+          return c;
+        });
+        if (sort) {
+          nextSim.sort((a, b) => {
+            if (a.inCombat && !b.inCombat) return -1;
+            if (!a.inCombat && b.inCombat) return 1;
+            const initDiff = (Number(b.initiative) || 0) - (Number(a.initiative) || 0);
+            if (initDiff !== 0) return initDiff;
+            const modDiff = getCreatureInitiativeDetails(b).totalMod - getCreatureInitiativeDetails(a).totalMod;
+            if (modDiff !== 0) return modDiff;
+            return String(a.name || '').localeCompare(String(b.name || ''));
+          });
+        }
+        const ni = nextSim.findIndex(c => c.id === activeIdBefore);
+        if (ni >= 0) setTurnIndex(ni);
+      }
+    }
+    return nextCreaturesList;
+  }, [creatures, turnIndex]);
+
+  const reorderCombatCreatures = useCallback((orderedIds = []) => {
+    if (!Array.isArray(orderedIds) || orderedIds.length < 2) return;
+    const activeIdBefore = turnIndex >= 0 ? creatures[turnIndex]?.id : null;
+    const idSet = new Set(orderedIds);
+    const byId = new Map(creatures.map(c => [c.id, c]));
+    const orderedObjects = orderedIds.map(id => byId.get(id)).filter(Boolean);
+    if (orderedObjects.length < 2) return;
+
+    let cursor = 0;
+    const nextList = creatures.map(c => {
+      if (idSet.has(c.id)) {
+        const replacement = orderedObjects[cursor];
+        cursor += 1;
+        return replacement || c;
+      }
+      return c;
+    });
+    setCreatures(nextList);
+    if (turnIndex >= 0 && activeIdBefore) {
+      const ni = nextList.findIndex(c => c.id === activeIdBefore);
+      if (ni >= 0) setTurnIndex(ni);
+    }
+  }, [creatures, turnIndex]);
+
   const startOrReorderCombat = (configMap, enterCombatMode = true) => {
     const alreadyInCombat = viewMode === 'combat';
     const activeBeforeId = alreadyInCombat && turnIndex >= 0 ? creatures[turnIndex]?.id : null;
@@ -2014,6 +2130,6 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     enterCombat, exitCombat, resumeCombat, toggleInCombat, startCombatFromMap,
     // Utility handlers
     summonCompanion, dismissCompanion,
-    sortInitiative, startOrReorderCombat, reorderPrepItems, linkCreaturesIntoGroup, unlinkGroup, unlinkCreatureFromGroup, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,
+    sortInitiative, applyInitiativeUpdates, reorderCombatCreatures, startOrReorderCombat, reorderPrepItems, linkCreaturesIntoGroup, unlinkGroup, unlinkCreatureFromGroup, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,
   };
 }

@@ -214,7 +214,7 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
     clearTimeout(autoCloseTimerRef.current);
   }, []);
 
-  const scheduleAutoMinimizeIfNeeded = useCallback(() => {
+  const scheduleAutoMinimizeIfNeeded = useCallback((delayMs = 3800) => {
     if (!autoOpenedRef.current) return;
     clearTimeout(autoCloseTimerRef.current);
     autoCloseTimerRef.current = setTimeout(() => {
@@ -223,7 +223,7 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
         setAutoCallbackTray(false);
         setPanelOpen(false);
       }
-    }, 950);
+    }, delayMs);
   }, []);
 
   const toggleDiceMode = () => {
@@ -679,6 +679,16 @@ export default function DiceTray({ defaultRightOffset = 16 }) {
           dimensions (display:none would collapse them and break WebGL). ── */}
       <div
         className="dp-panel"
+        onMouseEnter={() => {
+          if (autoOpenedRef.current) {
+            clearTimeout(autoCloseTimerRef.current);
+          }
+        }}
+        onMouseLeave={() => {
+          if (autoOpenedRef.current && !rolling && hasRolledRef.current) {
+            scheduleAutoMinimizeIfNeeded(1600);
+          }
+        }}
         onPointerDown={() => {
           if (autoOpenedRef.current) {
             clearTimeout(autoCloseTimerRef.current);

@@ -45,6 +45,8 @@ function parseSimpleDice(expr) {
 export default function SpellTargetModal({
   config,
   isPlayerView = false,
+  helpBuff = null,
+  onConsumeHelp = null,
   // config: {
   //   spellName, casterName, targets: [{ creature, count }],
   //   mode: 'single'|'projectiles'|'multi'|'self',
@@ -84,8 +86,9 @@ export default function SpellTargetModal({
     return list;
   }, [targets]);
 
-  const [advMode, setAdvMode] = useState('normal'); // 'normal' | 'adv' | 'dis'
+  const [advMode, setAdvMode] = useState(() => (isAttack && helpBuff ? 'adv' : 'normal')); // 'normal' | 'adv' | 'dis'
   const [rollingKind, setRollingKind] = useState(null); // null | 'attack' | 'damage' | 'heal'
+  const helpConsumedRef = useRef(false);
 
   // Attack results per slotKey: { d20, d20Alt?, bonus, total, outcome: 'hit'|'crit'|'miss'|null }
   const [attackResults, setAttackResults] = useState({});
@@ -146,6 +149,10 @@ export default function SpellTargetModal({
   const handleRollAttacks = (rerollAll = false) => {
     const toRoll = rerollAll ? slots : unrolledAttackSlots;
     if (toRoll.length === 0) return;
+    if (helpBuff && !helpConsumedRef.current) {
+      helpConsumedRef.current = true;
+      onConsumeHelp?.();
+    }
     const dicePerSlot = advMode === 'normal' ? 1 : 2;
     const totalDice = toRoll.length * dicePerSlot;
     const bonus = Number(attackBonus) || 0;
@@ -176,7 +183,15 @@ export default function SpellTargetModal({
             if (d20 === 20) outcome = 'crit';
             else if (d20 === 1) outcome = 'miss';
             else outcome = total >= ac ? 'hit' : 'miss';
-            next[slot.slotKey] = { d20, d20Alt, bonus, total, outcome };
+            next[slot.slotKey] = {
+              d20,
+              d20Alt,
+              bonus,
+              total,
+              outcome,
+              usedAdvMode: advMode,
+              helpedByName: helpBuff?.helperName || '',
+            };
           });
           return next;
         });
@@ -322,11 +337,30 @@ export default function SpellTargetModal({
       const detailText = summaryParts.length > 0
         ? summaryParts.join(', ')
         : 'Todos los ataques fallaron';
+      let attackSummary = '';
+      if (isAttack) {
+        const atkParts = slots
+          .map(s => {
+            const r = attackResults[s.slotKey];
+            if (!r) return null;
+            const bSigned = r.bonus >= 0 ? `+${r.bonus}` : `${r.bonus}`;
+            if (r.d20Alt != null) {
+              if (r.usedAdvMode === 'adv') {
+                const modeTag = r.helpedByName ? `🤝 Ventaja por Ayuda de ${r.helpedByName}` : 'Ventaja';
+                return `${modeTag} · 2d20: **${r.d20}** y ${r.d20Alt} -> mejor **${r.d20}** ${bSigned} = **${r.total}**`;
+              }
+              return `Desventaja · 2d20: ${r.d20Alt} y **${r.d20}** -> menor **${r.d20}** ${bSigned} = **${r.total}**`;
+            }
+            return `d20: **${r.d20}** ${bSigned} = **${r.total}**`;
+          })
+          .filter(Boolean);
+        if (atkParts.length > 0) attackSummary = ` (${atkParts.join(' · ')})`;
+      }
       onSendLogEntry({
         id: `spell_tgt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'chat',
         name: isPlayerView ? (casterName || 'PJ') : 'DM · Combate',
-        text: `${prefix} ${casterTag}${spellName}${scaledNote ? ` (${scaledNote})` : ''}: ${detailText}`,
+        text: `${prefix} ${casterTag}${spellName}${scaledNote ? ` (${scaledNote})` : ''}${attackSummary}: ${detailText}`,
         ts: Date.now(),
       });
     }
@@ -409,29 +443,36 @@ export default function SpellTargetModal({
         {(isAttack || hasDiceRoll) && (
           <div className="px-4 py-2 bg-[#1c120a] border-b border-[#8b6914]/30 flex items-center justify-between gap-2 flex-wrap flex-shrink-0">
             {isAttack ? (
-              <div className="inline-flex rounded-lg bg-[#120b06] border border-[#8b6914]/40 p-0.5">
-                {[
-                  { id: 'dis', label: 'Desv.' },
-                  { id: 'normal', label: 'Normal' },
-                  { id: 'adv', label: 'Ventaja' },
-                ].map(opt => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setAdvMode(opt.id)}
-                    className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
-                      advMode === opt.id
-                        ? opt.id === 'adv'
-                          ? 'bg-[#15803d] text-white'
-                          : opt.id === 'dis'
-                            ? 'bg-[#7f1d1d] text-white'
-                            : 'bg-[#d4a84b] text-[#1a0e05]'
-                        : 'text-[#c9a96e]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex rounded-lg bg-[#120b06] border border-[#8b6914]/40 p-0.5">
+                  {[
+                    { id: 'dis', label: 'Desv.' },
+                    { id: 'normal', label: 'Normal' },
+                    { id: 'adv', label: 'Ventaja' },
+                  ].map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setAdvMode(opt.id)}
+                      className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
+                        advMode === opt.id
+                          ? opt.id === 'adv'
+                            ? 'bg-[#15803d] text-white'
+                            : opt.id === 'dis'
+                              ? 'bg-[#7f1d1d] text-white'
+                              : 'bg-[#d4a84b] text-[#1a0e05]'
+                          : 'text-[#c9a96e]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {helpBuff && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#14532d]/80 border border-[#4ade80]/65 text-[#bbf7d0] font-bold text-[10px]">
+                    🤝 Ayuda de {helpBuff.helperName} (2d20)
+                  </span>
+                )}
               </div>
             ) : (
               <span className="text-[11px] text-[#c9a96e]">

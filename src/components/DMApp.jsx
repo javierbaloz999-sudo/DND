@@ -947,6 +947,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 onUnlinkFromGroup: combat.unlinkCreatureFromGroup,
                 onUpdateGroupInitiative: combat.updateGroupInitiative,
                 onSortInitiative: combat.sortInitiative,
+                onApplyInitiatives: combat.applyInitiativeUpdates,
+                onReorderCombat: combat.reorderCombatCreatures,
                 onStartCombatFromMap: combat.startCombatFromMap,
                 onResumeCombat: combat.resumeCombat,
                 onExitCombat: combat.exitCombat,

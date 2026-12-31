@@ -76,6 +76,8 @@ export default function WeaponAttackModal({
   attacksRemaining = 0,
   maxAttacks = 0,
   isPlayerView = false,
+  helpBuff = null,
+  onConsumeHelp = null,
   onApplyHpChange,
   onUpdateClassResource = null,
   onUpdateItem = null,
@@ -89,8 +91,9 @@ export default function WeaponAttackModal({
       distFt,
       longRangeDisadvantage,
       hostileWithin5ft,
+      helpedBy: helpBuff?.helperName || '',
     });
-  }, [attacker, target, weapon, distFt, longRangeDisadvantage, hostileWithin5ft]);
+  }, [attacker, target, weapon, distFt, longRangeDisadvantage, hostileWithin5ft, helpBuff?.helperName]);
 
   const [advMode, setAdvMode] = useState(() =>
     condEval.rollMode === 'advantage' ? 'adv' : condEval.rollMode === 'disadvantage' ? 'dis' : 'normal'
@@ -102,6 +105,7 @@ export default function WeaponAttackModal({
   const [useAbsorbElements, setUseAbsorbElements] = useState(false);
   const ammoConsumedRef = useRef(false);
   const attackSpentRef = useRef(false);
+  const helpConsumedRef = useRef(false);
   const effectiveMaxAttacks = useMemo(
     () => (Number(maxAttacks) > 0 ? Number(maxAttacks) : getMaxAttacksPerAction(attacker, weapon)),
     [maxAttacks, attacker, weapon]
@@ -301,6 +305,10 @@ export default function WeaponAttackModal({
   }, [parsedWeaponDice, diceExpr, ammoEffect, activeRidersList, isCrit]);
 
   const handleRollAttack = () => {
+    if (helpBuff && !helpConsumedRef.current) {
+      helpConsumedRef.current = true;
+      onConsumeHelp?.();
+    }
     // Spend Action / Extra Attack strike in BG3 Turn Economy (unless triggered as a Reaction like Opportunity Attack)
     if (attacker?.id && !isReaction && !attackSpentRef.current) {
       attackSpentRef.current = true;
@@ -329,7 +337,7 @@ export default function WeaponAttackModal({
 
     rollDice(
       `${diceCount}d20`,
-      `Ataque · ${attacker.name} — ${weapon.name}${ammoTag}${advLabel}`,
+      `Ataque · ${attacker.name}: ${weapon.name}${ammoTag}${advLabel}`,
       (_total, rolls) => {
         const arr = Array.isArray(rolls) ? rolls : [];
         let d20;
@@ -378,12 +386,40 @@ export default function WeaponAttackModal({
           }
         }
 
-        setAttackRoll({ d20, d20Alt, bonus: hitBonus, total, outcome });
+        setAttackRoll({
+          d20,
+          d20Alt,
+          bonus: hitBonus,
+          total,
+          outcome,
+          usedAdvMode: advMode,
+          helpedByName: helpBuff?.helperName || '',
+        });
         setRollingKind(null);
       },
       null,
       { force: true, skipLog: true }
     );
+  };
+
+  const formatAttackLogDetail = () => {
+    const vsAc = isPlayerView && target?.type !== 'player' ? '' : ` vs CA ${targetAc}`;
+    if (attackRoll?.d20Alt != null) {
+      if (attackRoll.usedAdvMode === 'adv') {
+        const tag = attackRoll.helpedByName ? `🤝 Ventaja por Ayuda de ${attackRoll.helpedByName}` : 'Ventaja';
+        return `(${tag} · 2d20: **${attackRoll.d20}** y ${attackRoll.d20Alt} -> mejor **${attackRoll.d20}** ${hitBonusSigned} = **${attackRoll.total}**${vsAc})`;
+      }
+      if (attackRoll.usedAdvMode === 'dis') {
+        return `(Desventaja · 2d20: ${attackRoll.d20Alt} y **${attackRoll.d20}** -> menor **${attackRoll.d20}** ${hitBonusSigned} = **${attackRoll.total}**${vsAc})`;
+      }
+    }
+    if (attackRoll?.helpedByName) {
+      return `(Ayuda de ${attackRoll.helpedByName} canceló Desventaja · d20: **${attackRoll.d20}** ${hitBonusSigned} = **${attackRoll.total}**${vsAc})`;
+    }
+    if (attackRoll?.d20 != null) {
+      return `(d20: **${attackRoll.d20}** ${hitBonusSigned} = **${attackRoll.total}**${vsAc})`;
+    }
+    return `(${attackRoll?.total ?? '?'}${vsAc})`;
   };
 
   const cycleOutcome = () => {
@@ -403,7 +439,7 @@ export default function WeaponAttackModal({
         id: `wpn_miss_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'chat',
         name: attacker.name || 'DM',
-        text: `⚔️ ${attacker.name}${moveNote} ataca a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'}${isPlayerView && target?.type !== 'player' ? '' : ` vs CA ${targetAc}`}) → **FALLO**.`,
+        text: `⚔️ ${attacker.name}${moveNote} ataca a ${target.name} con **${weapon.name}**${ammoNote} ${formatAttackLogDetail()} -> **FALLO**.`,
         ts: Date.now(),
       });
     }
@@ -539,7 +575,7 @@ export default function WeaponAttackModal({
             id: `wpn_hit_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             kind: 'chat',
             name: attacker.name || 'DM',
-            text: `⚔️ ${attacker.name}${moveNote} impacta a ${target.name} con **${weapon.name}**${ammoNote} (${attackRoll?.total ?? '?'}${isPlayerView && target?.type !== 'player' ? '' : ` vs CA ${targetAc}`})${critTag} → **−${finalTotalDamage} PG** [${breakdownParts.join(' ')}]${reactNote}`,
+            text: `⚔️ ${attacker.name}${moveNote} impacta a ${target.name} con **${weapon.name}**${ammoNote} ${formatAttackLogDetail()}${critTag} -> **−${finalTotalDamage} PG** [${breakdownParts.join(' ')}]${reactNote}`,
             ts: Date.now(),
           });
         }
@@ -658,6 +694,11 @@ export default function WeaponAttackModal({
                       title={`Probabilidad de impactar contra CA ${targetAc} con bono ${hitBonus >= 0 ? `+${hitBonus}` : hitBonus}`}
                     >
                       {hitPct}% impacto
+                    </span>
+                  )}
+                  {helpBuff && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#14532d]/80 border border-[#4ade80]/65 text-[#bbf7d0] font-bold text-[9.5px]">
+                      🤝 Ayuda de {helpBuff.helperName} (Ventaja: 2d20)
                     </span>
                   )}
                   {movedFt > 0 && (

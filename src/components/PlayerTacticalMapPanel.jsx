@@ -157,6 +157,9 @@ export default function PlayerTacticalMapPanel({
   const pingTimerRef = useRef(null);
   const lastRemotePingIdRef = useRef(null);
   const prevRemoteTokensRef = useRef({});
+  const prevDmBonusFtRef = useRef(0);
+  const [consumedHelpTs, setConsumedHelpTs] = useState(0);
+  const prevHelpTsRef = useRef(0);
   const localMovedIdsRef = useRef(new Set());
   const trailTimersRef = useRef(new Map());
 
@@ -791,7 +794,11 @@ export default function PlayerTacticalMapPanel({
       : (Number(entity?.speed ?? pos?.speed) || 30);
     const baseFt = immobilized ? 0 : Math.max(0, rawSpeed - exhPen);
     const dashed = Boolean(dashedByToken[tokenId]);
-    const maxFt = dashed ? baseFt * 2 : baseFt;
+    const bonusMeta = tacticalBoard?.turnBonusMoveFt;
+    const dmBonusFt = (inCombat && bonusMeta && bonusMeta.round === round && bonusMeta.turnIndex === turnIndex)
+      ? Math.max(0, Number(bonusMeta.byId?.[tokenId]) || 0)
+      : 0;
+    const maxFt = (dashed ? baseFt * 2 : baseFt) + dmBonusFt;
     const movedFt = Number(movedByToken[tokenId]) || 0;
     const remFt = Math.max(0, Math.round((maxFt - movedFt) * 10) / 10);
     const canMove = Boolean(
@@ -801,8 +808,32 @@ export default function PlayerTacticalMapPanel({
       isTurnActive &&
       (!inCombat || !isTacticalScale || remFt > 0)
     );
-    return { isSelf, isControlled, isTurnActive, immobilized, baseFt, maxFt, movedFt, remFt, dashed, canMove };
-  }, [myCreatureId, inCombat, activeCreatureId, activeGroupId, myConditions, myExhaustionLevel, mySpeedFt, dashedByToken, movedByToken, tacticalBoard?.allowPlayerMove, onMoveMyToken, isTacticalScale]);
+    return { isSelf, isControlled, isTurnActive, immobilized, baseFt, dmBonusFt, maxFt, movedFt, remFt, dashed, canMove };
+  }, [myCreatureId, inCombat, round, turnIndex, activeCreatureId, activeGroupId, myConditions, myExhaustionLevel, mySpeedFt, dashedByToken, movedByToken, tacticalBoard?.allowPlayerMove, tacticalBoard?.turnBonusMoveFt, onMoveMyToken, isTacticalScale]);
+
+  // Active Help buff (Advantage 2d20 on next attack) synced from DM board
+  const rawHelpBuff = tacticalBoard?.helpBuffs?.[myCreatureId] || null;
+  const activeHelpBuff = rawHelpBuff && rawHelpBuff.ts !== consumedHelpTs ? rawHelpBuff : null;
+  useEffect(() => {
+    const curTs = activeHelpBuff?.ts || 0;
+    if (curTs && curTs !== prevHelpTsRef.current) {
+      showActionToast(`🤝 ${activeHelpBuff.helperName || 'Un aliado'} te ayuda: Ventaja (2d20) en tu próximo ataque`, 3600);
+    }
+    prevHelpTsRef.current = curTs;
+  }, [activeHelpBuff?.ts, activeHelpBuff?.helperName, showActionToast]);
+
+  // Notify player when DM grants extra movement feet during this turn
+  useEffect(() => {
+    const bonusMeta = tacticalBoard?.turnBonusMoveFt;
+    const curBonus = (inCombat && bonusMeta && bonusMeta.round === round && bonusMeta.turnIndex === turnIndex)
+      ? Math.max(0, Number(bonusMeta.byId?.[myCreatureId]) || 0)
+      : 0;
+    const prevBonus = prevDmBonusFtRef.current;
+    prevDmBonusFtRef.current = curBonus;
+    if (curBonus > prevBonus) {
+      showActionToast(`El DM te otorgó +${curBonus - prevBonus} ft de movimiento este turno`, 3200);
+    }
+  }, [tacticalBoard?.turnBonusMoveFt, inCombat, round, turnIndex, myCreatureId, showActionToast]);
 
   // Primary status token for the toolbar badge (currently dragged token, or active controlled token, or self)
   const activeControlledToken = useMemo(() => {
@@ -1284,6 +1315,12 @@ export default function PlayerTacticalMapPanel({
           localMovedIdsRef.current.add(tid);
           onMoveMyToken?.(dest, tid);
         }
+      } else if (dragBlocked && movedPx >= 5) {
+        showActionToast(
+          dragWallCheck.blocked
+            ? 'Movimiento bloqueado por un muro'
+            : 'Sin movimiento restante (usa Correr o pide pies extra al DM)'
+        );
       }
       setDraggingSelf(null);
     }
@@ -1410,10 +1447,28 @@ export default function PlayerTacticalMapPanel({
       const hitStr = hitBonus >= 0 ? `+${hitBonus}` : `${hitBonus}`;
       const isRanged = Boolean(pendingWeaponAttack.rangeInfo?.isRanged);
       const maxAtk = getMaxAttacksPerAction(myCreature, wpn);
+      const hasHelpAdv = Boolean(activeHelpBuff);
+      const helpName = activeHelpBuff?.helperName || 'Aliado';
+      if (hasHelpAdv) {
+        setConsumedHelpTs(activeHelpBuff.ts);
+      }
       setPlayerEco(prev => spendAttackActionEconomy(prev, maxAtk, false));
       setPendingWeaponAttack(null);
-      rollDice('1d20', `Ataque · ${myCreature.name} — ${wpn.name}`, (tot, rolls) => {
-        const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number' ? rolls[0] : (Number(tot) || 10);
+      rollDice(hasHelpAdv ? '2d20' : '1d20', `Ataque · ${myCreature.name}: ${wpn.name}${hasHelpAdv ? ' (Ventaja)' : ''}`, (tot, rolls) => {
+        const arr = Array.isArray(rolls) ? rolls : [];
+        let d20;
+        let d20Alt = null;
+        if (hasHelpAdv && arr.length >= 2 && typeof arr[0] === 'number' && typeof arr[1] === 'number') {
+          d20 = Math.max(arr[0], arr[1]);
+          d20Alt = Math.min(arr[0], arr[1]);
+        } else if (hasHelpAdv) {
+          const r1 = typeof arr[0] === 'number' ? arr[0] : (Number(tot) || 10);
+          const r2 = Math.floor(Math.random() * 20) + 1;
+          d20 = Math.max(r1, r2);
+          d20Alt = Math.min(r1, r2);
+        } else {
+          d20 = typeof arr[0] === 'number' ? arr[0] : (Number(tot) || 10);
+        }
         const atkTotal = d20 + hitBonus;
         emitVttVfx(isRanged
           ? { kind: 'projectile', fromId: myCreatureId, toId: tokenId, damageType: dmgMeta.damageType || '' }
@@ -1422,14 +1477,18 @@ export default function PlayerTacticalMapPanel({
         const coverNote = cover.label ? ` · ${cover.label}` : '';
         const critNote = d20 === 20 ? ' 💥 **¡CRÍTICO!**' : d20 === 1 ? ' (**1 Nat**)' : '';
         const dmgStr = dmgMeta.diceExpr || dmgMeta.formula || '';
+        const rollDetail = hasHelpAdv
+          ? `(🤝 Ventaja por Ayuda de ${helpName} · 2d20: **${d20}** y ${d20Alt} -> mejor **${d20}** ${hitStr} = **${atkTotal}**)`
+          : `(d20: **${d20}** ${hitStr} = **${atkTotal}**)`;
         onSendLogEntry?.({
           id: `pwatk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           kind: 'player_combat_action',
           actionKind: 'weapon',
           attackerId: myCreatureId,
           targetId: tokenId,
+          consumedHelpForId: hasHelpAdv ? myCreatureId : undefined,
           name: myCreature.name,
-          text: `⚔️ **${myCreature.name}** ataca a **${entity.name}** con **${wpn.name}** → Ataque **${atkTotal}** (${d20}${hitStr})${critNote}${dmgStr ? ` · Daño \`${dmgStr}\`` : ''}${coverNote}`,
+          text: `⚔️ **${myCreature.name}** ataca a **${entity.name}** con **${wpn.name}** ${rollDetail}${critNote}${dmgStr ? ` · Daño \`${dmgStr}\`` : ''}${coverNote}`,
           ts: Date.now(),
         });
       }, null, { force: true, skipLog: true });
@@ -1465,19 +1524,42 @@ export default function PlayerTacticalMapPanel({
         ? { kind: 'heal', targetId: firstId }
         : { kind: 'projectile', fromId: myCreatureId, toId: firstId, damageType: sp.damageType || '' }
       );
-      const diceToRoll = sp.isAttack ? '1d20' : (sp.perHitDice || '');
+      const hasSpellHelpAdv = Boolean(sp.isAttack && activeHelpBuff);
+      const spellHelpName = activeHelpBuff?.helperName || 'Aliado';
+      if (hasSpellHelpAdv) {
+        setConsumedHelpTs(activeHelpBuff.ts);
+      }
+      const diceToRoll = sp.isAttack ? (hasSpellHelpAdv ? '2d20' : '1d20') : (sp.perHitDice || '');
       if (diceToRoll) {
-        rollDice(diceToRoll, `${sp.spellName} — ${myCreature.name}`, (tot, rolls) => {
+        rollDice(diceToRoll, `${sp.spellName}: ${myCreature.name}${hasSpellHelpAdv ? ' (Ventaja)' : ''}`, (tot, rolls) => {
           const val = Number(tot) || 0;
           if (sp.isAttack) {
-            const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number' ? rolls[0] : val;
+            const arr = Array.isArray(rolls) ? rolls : [];
+            let d20;
+            let d20Alt = null;
+            if (hasSpellHelpAdv && arr.length >= 2 && typeof arr[0] === 'number' && typeof arr[1] === 'number') {
+              d20 = Math.max(arr[0], arr[1]);
+              d20Alt = Math.min(arr[0], arr[1]);
+            } else if (hasSpellHelpAdv) {
+              const r1 = typeof arr[0] === 'number' ? arr[0] : val;
+              const r2 = Math.floor(Math.random() * 20) + 1;
+              d20 = Math.max(r1, r2);
+              d20Alt = Math.min(r1, r2);
+            } else {
+              d20 = typeof arr[0] === 'number' ? arr[0] : val;
+            }
             const bonus = Number(sp.attackBonus) || 0;
             const totalAtk = d20 + bonus;
+            const bSigned = bonus >= 0 ? `+${bonus}` : `${bonus}`;
+            const atkDetail = hasSpellHelpAdv
+              ? `(🤝 Ventaja por Ayuda de ${spellHelpName} · 2d20: **${d20}** y ${d20Alt} -> mejor **${d20}** ${bSigned} = **${totalAtk}**)`
+              : `(d20: **${d20}** ${bSigned} = **${totalAtk}**)`;
             onSendLogEntry?.({
               id: `pspt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
               kind: 'player_combat_action',
+              consumedHelpForId: hasSpellHelpAdv ? myCreatureId : undefined,
               name: myCreature.name,
-              text: `✨ **${myCreature.name}** lanza **${sp.spellName}** → **${targetNames.join(', ')}** · Ataque **${totalAtk}** (${d20}${bonus >= 0 ? `+${bonus}` : bonus})${sp.perHitDice ? ` · Daño \`${sp.perHitDice}\`` : ''}.`,
+              text: `✨ **${myCreature.name}** lanza **${sp.spellName}** -> **${targetNames.join(', ')}** · ${atkDetail}${sp.perHitDice ? ` · Daño \`${sp.perHitDice}\`` : ''}.`,
               ts: Date.now(),
             });
           } else {
@@ -1516,10 +1598,14 @@ export default function PlayerTacticalMapPanel({
         setPlayerEco(prev => ({ ...prev, action: false, attacksRemaining: 0 }));
         emitVttVfx({ kind: 'shield', targetId: tokenId, color: '#facc15' });
         onSendLogEntry?.({
-          id: `phelp_${Date.now()}`,
+          id: `phelp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           kind: 'player_combat_action',
+          actionKind: 'help',
+          helperId: myCreatureId,
+          helperName: myCreature.name,
+          targetId: tokenId,
           name: myCreature.name,
-          text: `🤝 **${myCreature.name}** usa **Ayudar** sobre **${entity.name}**.`,
+          text: `🤝 **${myCreature.name}** usa **Ayudar** sobre **${entity.name}** (Ventaja en su próximo ataque: 2d20).`,
           ts: Date.now(),
         });
       } else {
@@ -1664,20 +1750,31 @@ export default function PlayerTacticalMapPanel({
                 </span>
                 {inCombat && isTacticalScale && toolbarMoveInfo.baseFt > 0 && activeControlledToken && (() => {
                   const cannotUndash = toolbarMoveInfo.dashed && toolbarMoveInfo.movedFt > toolbarMoveInfo.baseFt + 0.5;
+                  const noActionForDash = !toolbarMoveInfo.dashed && activeControlledToken.id === myCreatureId && playerEco.action === false;
                   return (
                     <button
                       type="button"
-                      disabled={cannotUndash}
-                      onClick={() => setDashedByToken(prev => ({
-                        ...prev,
-                        [activeControlledToken.id]: !prev[activeControlledToken.id],
-                      }))}
+                      disabled={cannotUndash || noActionForDash}
+                      onClick={() => {
+                        const tid = activeControlledToken.id;
+                        const wasDashed = Boolean(dashedByToken[tid]);
+                        setDashedByToken(prev => ({ ...prev, [tid]: !wasDashed }));
+                        if (tid === myCreatureId) {
+                          setPlayerEco(prev => (
+                            !wasDashed
+                              ? { ...prev, action: false, attacksRemaining: 0 }
+                              : { ...prev, action: true }
+                          ));
+                        }
+                      }}
                       title={
                         toolbarMoveInfo.dashed
                           ? (cannotUndash
-                            ? 'Ya gastaste más de tu velocidad base — deshaz movimiento antes de quitar Correr'
-                            : 'Correr activo (×2 velocidad) — clic para desactivar')
-                          : 'Acción Correr (Dash): duplica la velocidad este turno'
+                            ? 'Ya gastaste más de tu velocidad base (deshaz movimiento antes de quitar Correr)'
+                            : 'Correr activo (×2 velocidad): clic para desactivar')
+                          : noActionForDash
+                            ? 'Ya gastaste tu Acción en este turno (no puedes Correr)'
+                            : 'Acción Correr (Dash): gasta tu Acción y duplica la velocidad este turno'
                       }
                       className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                         toolbarMoveInfo.dashed
@@ -2096,9 +2193,13 @@ export default function PlayerTacticalMapPanel({
         {myCreature && visibleTokens.some(v => v.id === myCreatureId) && (
           <VttTurnEconomyBar
             creature={myCreature}
+            helpBuff={activeHelpBuff}
             economy={{
               ...playerEco,
               moveUsedFt: movedByToken[myCreatureId] || 0,
+              bonusMoveFt: (inCombat && tacticalBoard?.turnBonusMoveFt?.round === round && tacticalBoard?.turnBonusMoveFt?.turnIndex === turnIndex)
+                ? Math.max(0, Number(tacticalBoard.turnBonusMoveFt.byId?.[myCreatureId]) || 0)
+                : 0,
               dashed: Boolean(dashedByToken[myCreatureId]),
             }}
             isActiveTurn={isMyTurn}
@@ -2130,6 +2231,9 @@ export default function PlayerTacticalMapPanel({
               economy={{
                 ...playerEco,
                 moveUsedFt: movedByToken[myCreatureId] || 0,
+                bonusMoveFt: (inCombat && tacticalBoard?.turnBonusMoveFt?.round === round && tacticalBoard?.turnBonusMoveFt?.turnIndex === turnIndex)
+                  ? Math.max(0, Number(tacticalBoard.turnBonusMoveFt.byId?.[myCreatureId]) || 0)
+                  : 0,
                 dashed: Boolean(dashedByToken[myCreatureId]),
               }}
               isPlayerView={true}
@@ -2674,7 +2778,7 @@ export default function PlayerTacticalMapPanel({
               const isOpen = openPinId === `pprop-${prop.id}`;
               const displayTitle = prop.title || meta.name;
               const displayMsg = prop.message ?? meta.defaultMessage ?? '';
-              const isInteractive = meta.interactionKind === 'note' || meta.interactionKind === 'container' || meta.interactionKind === 'scenery';
+              const isInteractive = meta.interactionKind === 'note' || meta.interactionKind === 'container' || meta.interactionKind === 'scenery' || meta.interactionKind === 'mechanism';
               const handlePropClick = (e) => {
                 e.stopPropagation();
                 if (!isInteractive) return;
@@ -2710,17 +2814,23 @@ export default function PlayerTacticalMapPanel({
                     zIndex: isOpen ? 40 : 14,
                   }}
                 >
-                  <div className="relative w-10 h-10 flex items-center justify-center transition-transform group-hover:scale-110">
-                    {(prop.kind === 'brazier' || prop.kind === 'campfire') && (
+                  <div className={`relative ${Number(prop.scale) >= 2 ? 'w-16 h-16' : 'w-10 h-10'} flex items-center justify-center transition-transform group-hover:scale-110`}>
+                    {(prop.kind === 'brazier' || prop.kind === 'campfire' || prop.kind === 'chandelier') && (
                       <div
                         className="vtt-torch-glow absolute left-1/2 top-1/2 w-24 h-24 rounded-full -z-10"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {prop.kind === 'arcane_crystal' && (
+                      <div
+                        className="vtt-arcane-glow absolute left-1/2 top-1/2 w-24 h-24 rounded-full -z-10"
                         aria-hidden="true"
                       />
                     )}
                     <img
                       src={meta.iconUrl}
                       alt={displayTitle}
-                      className="vtt-prop-icon w-10 h-10 object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]"
+                      className={`vtt-prop-icon ${Number(prop.scale) >= 2 ? 'w-16 h-16' : 'w-10 h-10'} object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]`}
                       draggable={false}
                     />
                   </div>

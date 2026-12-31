@@ -185,10 +185,10 @@ export default function ModulesManager({
 
   return (
     <div className="flex-grow flex flex-col overflow-hidden rounded-xl border border-[#8b6914]/25 bg-[#f7efe0]/70 shadow-sm">
-      <section className="flex-1 overflow-y-auto custom-scrollbar p-4 md:p-5">
-        <div className="w-full flex flex-col gap-4">
+      <section className={`flex-1 overflow-y-auto custom-scrollbar ${activeSubTab === 'sessions' ? 'p-2.5 md:p-3' : 'p-4 md:p-5'}`}>
+        <div className={`w-full flex flex-col ${activeSubTab === 'sessions' ? 'gap-2.5' : 'gap-4'}`}>
           {/* Illustrated Campaign Banner Header */}
-          <div className="ornate-frame relative rounded-2xl overflow-hidden border-2 border-[#8b6914]/55 shadow-lg bg-[#1c120a] min-h-[146px] flex flex-col justify-end">
+          <div className={`ornate-frame relative rounded-2xl overflow-hidden border-2 border-[#8b6914]/55 shadow-lg bg-[#1c120a] flex flex-col justify-end ${activeSubTab === 'sessions' ? 'min-h-[80px]' : 'min-h-[146px]'}`}>
             <img
               src={activeCoverSrc}
               alt=""

@@ -29,6 +29,8 @@ input[type=number],
 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background: #8b6914; border-radius: 4px; }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #a07820; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 
 /* ── Number input spinners ── */
 input[type=number]::-webkit-inner-spin-button,
@@ -493,44 +495,47 @@ body::after {
 
 /* ── Round plaque — carved stone tablet ── */
 .round-plaque {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 6px 20px;
+  display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px;
+  padding: 4px 10px;
   background: linear-gradient(180deg, #120a04 0%, #1e1008 60%, #120a04 100%);
   border: 1px solid rgba(139,105,20,0.5);
   border-radius: 8px;
   box-shadow:
     inset 0 2px 6px rgba(0,0,0,0.6),
     inset 0 -1px 0 rgba(212,168,75,0.08),
-    0 0 0 3px rgba(139,105,20,0.12),
+    0 0 0 2px rgba(139,105,20,0.12),
     0 4px 12px rgba(0,0,0,0.4);
   position: relative;
+  white-space: nowrap;
+}
+.round-plaque .round-counter {
+  font-size: 1.2rem;
 }
 .round-plaque::before {
   content: '';
   position: absolute;
-  inset: 3px;
-  border-radius: 5px;
+  inset: 2px;
+  border-radius: 6px;
   border: 1px solid rgba(139,105,20,0.2);
   pointer-events: none;
 }
 .round-plaque-label {
   font-family: 'Cinzel', Georgia, serif;
-  font-size: 7px; font-weight: 700;
-  letter-spacing: 0.28em;
-  color: rgba(201,169,110,0.55);
+  font-size: 8px; font-weight: 700;
+  letter-spacing: 0.2em;
+  color: rgba(201,169,110,0.65);
   text-transform: uppercase;
-  margin-bottom: 1px;
 }
 
 /* ── Header divider ── */
 .header-controls-divider {
-  width: 1px; height: 40px;
+  width: 1px; height: 26px;
   background: linear-gradient(180deg, transparent 0%, rgba(139,105,20,0.4) 30%, rgba(139,105,20,0.4) 70%, transparent 100%);
 }
 
 /* ── Prev turn button ── */
 .header-btn-prev {
-  width: 36px; height: 36px;
+  width: 32px; height: 32px;
   display: flex; align-items: center; justify-content: center;
   color: #c9a96e;
   border-radius: 8px;
@@ -552,16 +557,17 @@ body::after {
 }
 .btn-siguiente {
   position: relative; overflow: hidden;
-  display: flex; align-items: center; gap: 7px;
+  display: flex; align-items: center; gap: 5px;
   background: linear-gradient(135deg, #2c1a0e 0%, #4a2810 40%, #3d2010 100%);
   border: 1px solid rgba(212,168,75,0.35);
   border-top-color: rgba(212,168,75,0.5);
   border-radius: 8px;
-  padding: 8px 18px;
+  padding: 6px 12px;
   color: #d4a84b;
   font-family: 'Cinzel', Georgia, serif;
-  font-size: 13px; font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 12px; font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
   box-shadow: 0 2px 12px rgba(0,0,0,0.4), inset 0 1px 0 rgba(212,168,75,0.12);
   transition: all 0.18s ease;
   cursor: pointer;
@@ -586,7 +592,7 @@ body::after {
 
 /* ── Reset button ── */
 .header-btn-reset {
-  width: 36px; height: 36px;
+  width: 32px; height: 32px;
   display: flex; align-items: center; justify-content: center;
   color: #c9a96e; border-radius: 8px;
   border: 1px solid transparent;
@@ -1587,31 +1593,50 @@ html[data-theme="dark"] :is(
 html[data-theme="dark"] :is(
   .bg-\[\#f0e6cc\], .bg-\[\#f0e6cc\]\/90, .bg-\[\#f0e6cc\]\/85, .bg-\[\#f0e6cc\]\/80, .bg-\[\#f0e6cc\]\/75,
   .bg-\[\#f0e6cc\]\/70, .bg-\[\#f0e6cc\]\/65, .bg-\[\#f0e6cc\]\/60, .bg-\[\#f0e6cc\]\/55,
-  .bg-\[\#f0e6cc\]\/50, .bg-\[\#f0e6cc\]\/45, .bg-\[\#f0e6cc\]\/40
+  .bg-\[\#f0e6cc\]\/50, .bg-\[\#f0e6cc\]\/45, .bg-\[\#f0e6cc\]\/40,
+  .bg-\[\#f3ebd8\], .bg-\[\#f2e5c6\], .bg-\[\#f2e5c6\]\/70,
+  .bg-\[\#f4ead5\], .bg-\[\#f4ead5\]\/80, .bg-\[\#f5e7cb\], .bg-\[\#f5ebd6\],
+  .bg-\[\#ede1c4\], .bg-\[\#ede1c4\]\/85,
+  .bg-\[\#f3e6c8\], .bg-\[\#f3e6c8\]\/75, .bg-\[\#f6eedc\]
 ) { background-color: #211811 !important; }
 
 html[data-theme="dark"] :is(
   .bg-\[\#faf4e8\], .bg-\[\#faf4e8\]\/95, .bg-\[\#faf4e8\]\/90, .bg-\[\#faf4e8\]\/85,
   .bg-\[\#faf4e8\]\/80, .bg-\[\#faf4e8\]\/75, .bg-\[\#faf4e8\]\/70, .bg-\[\#faf4e8\]\/65,
-  .bg-\[\#faf4e8\]\/60, .bg-\[\#faf4e8\]\/50, .bg-\[\#faf4e8\]\/45, .bg-\[\#faf4e8\]\/40,
-  .bg-\[\#faf4e8\]\/35
+  .bg-\[\#faf4e8\]\/60, .bg-\[\#faf4e8\]\/55, .bg-\[\#faf4e8\]\/50, .bg-\[\#faf4e8\]\/45, .bg-\[\#faf4e8\]\/40,
+  .bg-\[\#faf4e8\]\/35, .bg-\[\#fbf6ea\], .bg-\[\#fffaf0\]
 ) { background-color: #281d15 !important; }
 
 html[data-theme="dark"] :is(
   .bg-\[\#e8d4a8\], .bg-\[\#e8d4a8\]\/85, .bg-\[\#e8d4a8\]\/80, .bg-\[\#e8d4a8\]\/75,
   .bg-\[\#e8d4a8\]\/70, .bg-\[\#e8d4a8\]\/65, .bg-\[\#e8d4a8\]\/60, .bg-\[\#e8d4a8\]\/55,
   .bg-\[\#e8d4a8\]\/50, .bg-\[\#e8d4a8\]\/45, .bg-\[\#e8d4a8\]\/40, .bg-\[\#e8d4a8\]\/35,
-  .bg-\[\#e8d4a8\]\/30, .bg-\[\#e8dcc8\]\/60, .bg-\[\#e8d8b9\],
+  .bg-\[\#e8d4a8\]\/30, .bg-\[\#e8dcc8\]\/60, .bg-\[\#e8dcc8\]\/40, .bg-\[\#e8d8b9\],
   .bg-\[\#e8d9b8\], .bg-\[\#e8d9be\], .bg-\[\#f0e2c6\],
-  .bg-\[\#f5ead4\], .bg-\[\#f5ead4\]\/70
+  .bg-\[\#f5ead4\], .bg-\[\#f5ead4\]\/80, .bg-\[\#f5ead4\]\/70, .bg-\[\#f5ead4\]\/60,
+  .bg-\[\#ead9b7\], .bg-\[\#ead9b7\]\/60,
+  .bg-\[\#e8dcc4\], .bg-\[\#e8dcc4\]\/65,
+  .bg-\[\#ebd4a6\], .bg-\[\#e5d1a3\], .bg-\[\#e5d1a3\]\/65,
+  .bg-\[\#e0ccaa\], .bg-\[\#e0ccaa\]\/80, .bg-\[\#e0ccaa\]\/70, .bg-\[\#e0ccaa\]\/60,
+  .bg-\[\#e5d5b0\], .bg-\[\#edd8c8\], .bg-\[\#e0e4e8\],
+  .bg-\[\#d8c290\], .bg-\[\#d8c498\], .bg-\[\#d8be85\], .bg-\[\#d9be89\],
+  .bg-\[\#dcc38f\], .bg-\[\#dcc69c\], .bg-\[\#dcc6a0\], .bg-\[\#dec389\], .bg-\[\#dfc590\]
 ) { background-color: #251b13 !important; }
 
 html[data-theme="dark"] :is(.bg-\[\#f7effc\]) { background-color: #261831 !important; }
-html[data-theme="dark"] :is(.bg-\[\#f0f7ee\]\/80, .bg-\[\#1a5c2a\]\/5) { background-color: rgba(26, 92, 42, 0.22) !important; }
+html[data-theme="dark"] :is(.bg-\[\#f0f7ee\]\/80, .bg-\[\#1a5c2a\]\/5, .bg-\[\#e8efe6\], .bg-\[\#e8efe6\]\/60) { background-color: rgba(26, 92, 42, 0.22) !important; }
 html[data-theme="dark"] :is(.bg-\[\#e8f0f8\]\/75, .bg-\[\#1a3a6b\]\/8, .bg-\[\#1a3a6b\]\/12) { background-color: rgba(30, 64, 128, 0.22) !important; }
 html[data-theme="dark"] :is(.bg-\[\#7a1c1c\]\/5) { background-color: rgba(168, 42, 42, 0.16) !important; }
 html[data-theme="dark"] :is(.bg-\[\#b45309\]\/15) { background-color: rgba(217, 119, 6, 0.22) !important; }
 html[data-theme="dark"] :is(.text-\[\#92400e\]) { color: #fbbf24 !important; }
+html[data-theme="dark"] .bg-\[\#f0fdf4\]\/85 { background-color: rgba(20, 83, 45, 0.28) !important; }
+html[data-theme="dark"] .bg-\[\#fef3c7\] { background-color: rgba(180, 83, 9, 0.28) !important; }
+html[data-theme="dark"] .bg-\[\#dbeafe\] { background-color: rgba(30, 64, 175, 0.28) !important; }
+html[data-theme="dark"] .bg-\[\#ede9fe\] { background-color: rgba(91, 33, 182, 0.28) !important; }
+html[data-theme="dark"] .bg-\[\#ccfbf1\] { background-color: rgba(17, 94, 89, 0.30) !important; }
+html[data-theme="dark"] .bg-\[\#fee2e2\] { background-color: rgba(153, 27, 27, 0.28) !important; }
+html[data-theme="dark"] .bg-\[\#e0f2fe\] { background-color: rgba(12, 74, 110, 0.32) !important; }
+html[data-theme="dark"] .bg-\[\#e0f2fe\].text-\[\#082f49\] { color: #bae6fd !important; }
 
 html[data-theme="dark"] :is(.bg-white, .bg-white\/90, .bg-white\/85, .bg-white\/80, .bg-white\/75, .bg-white\/70) {
   background-color: #1a130d !important;
@@ -1627,6 +1652,11 @@ html[data-theme="dark"] [class*="hover:bg-[#e8d9b8]"]:hover,
 html[data-theme="dark"] [class*="hover:bg-[#f0e2c6]"]:hover,
 html[data-theme="dark"] [class*="hover:bg-[#faf4e8]"]:hover,
 html[data-theme="dark"] [class*="hover:bg-[#f0e6cc]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#ebd4a6]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#edd8c8]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#fffaf0]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#d4b886]"]:hover,
+html[data-theme="dark"] [class*="hover:bg-[#fee2e2]"]:hover,
 html[data-theme="dark"] [class*="hover:bg-white"]:hover {
   background-color: #36271b !important;
 }
@@ -1664,23 +1694,27 @@ html[data-theme="dark"] .feat-cat-fighting { background-color: rgba(239, 68, 68,
 html[data-theme="dark"] .feat-cat-epic     { background-color: rgba(168, 85, 247, 0.24); color: #d8b4fe !important; border-color: rgba(192, 132, 252, 0.5) !important; }
 
 /* Primary & secondary ink colors → warm candlelit ivory & burnished gold */
+html[data-theme="dark"] .vtt-log-strong { color: #f5d07a !important; }
+html[data-theme="dark"] .text-\[\#1c120a\]:not(.bg-\[\#d4a84b\]):not(.bg-\[\#facc15\]):not(.bg-\[\#e5bd62\]) { color: #f5d07a !important; }
 html[data-theme="dark"] .text-\[\#2c1a0e\]:not(.bg-\[\#d4a84b\]) { color: #f3e7cf !important; }
 html[data-theme="dark"] .text-\[\#3d2512\]:not(.bg-\[\#d4a84b\]) { color: #ead8b8 !important; }
-html[data-theme="dark"] .text-\[\#4a3520\]:not(.bg-\[\#d4a84b\]) { color: #e2cfa9 !important; }
-html[data-theme="dark"] :is(.text-\[\#5c3317\], .text-\[\#5a3410\], .text-\[\#5c4a10\]):not(.bg-\[\#d4a84b\]) { color: #dec499 !important; }
-html[data-theme="dark"] :is(.text-\[\#6b4c2a\], .text-\[\#6b4c2a\]\/85, .text-\[\#6b4c2a\]\/70, .text-\[\#6b4c2a\]\/60, .text-\[\#6b4c00\]):not(.bg-\[\#d4a84b\]) { color: #cbb187 !important; }
-html[data-theme="dark"] :is(.text-\[\#8b6914\], .text-\[\#8b6914\]\/60, .text-\[\#7a4a00\], .text-\[\#7a3c10\], .text-\[\#7a4020\]):not(.bg-\[\#d4a84b\]) { color: #e2bc62 !important; }
-html[data-theme="dark"] .text-\[\#8b6914\]\/40 { color: rgba(226, 188, 98, 0.48) !important; }
+html[data-theme="dark"] :is(.text-\[\#4a3520\], .text-\[\#3e2b1a\], .text-\[\#4a321e\]):not(.bg-\[\#d4a84b\]) { color: #e2cfa9 !important; }
+html[data-theme="dark"] :is(.text-\[\#5c3317\], .text-\[\#5a3410\], .text-\[\#5c4a10\], .text-\[\#5c3d1e\], .text-\[\#5c3a00\], .text-\[\#5a4010\]):not(.bg-\[\#d4a84b\]) { color: #dec499 !important; }
+html[data-theme="dark"] :is(.text-\[\#5c4328\], .text-\[\#6e5233\], .text-\[\#6b5335\]) { color: #ccb592 !important; }
+html[data-theme="dark"] :is(.text-\[\#6b4c2a\], .text-\[\#6b4c2a\]\/85, .text-\[\#6b4c2a\]\/70, .text-\[\#6b4c2a\]\/60, .text-\[\#6b4c00\], .text-\[\#70583c\], .text-\[\#786148\], .text-\[\#7a5d3b\], .text-\[\#7c6648\], .text-\[\#8a7052\], .text-\[\#8a7054\], .text-\[\#8b5a14\], .text-\[\#8b7355\], .text-\[\#5a6e5c\]):not(.bg-\[\#d4a84b\]) { color: #cbb187 !important; }
+html[data-theme="dark"] :is(.text-\[\#8b6914\], .text-\[\#8b6914\]\/70, .text-\[\#8b6914\]\/60, .text-\[\#7a4a00\], .text-\[\#7a3c10\], .text-\[\#7a4020\]):not(.bg-\[\#d4a84b\]) { color: #e2bc62 !important; }
+html[data-theme="dark"] :is(.text-\[\#8b6914\]\/50, .text-\[\#8b6914\]\/45, .text-\[\#8b6914\]\/40) { color: rgba(226, 188, 98, 0.48) !important; }
 html[data-theme="dark"] .text-\[\#8a6d50\] { color: #b79f7d !important; }
 html[data-theme="dark"] .text-\[\#a08060\] { color: #a79070 !important; }
-html[data-theme="dark"] :is(.text-\[\#5a6472\], .text-\[\#52525b\]) { color: #b4becb !important; }
+html[data-theme="dark"] :is(.text-\[\#5a6472\], .text-\[\#52525b\], .text-\[\#475569\], .text-\[\#57534e\], .text-\[\#78716c\]) { color: #b4becb !important; }
 
 /* Semantic accent text lifted for high contrast on dark surfaces */
-html[data-theme="dark"] :is(.text-\[\#1a3a6b\], .text-\[\#1a3a6b\]\/80, .text-\[\#1a2c4a\], .text-\[\#1a5c6b\], .text-\[\#1a5c8b\]) { color: #8cbcff !important; }
-html[data-theme="dark"] :is(.text-\[\#7a1c1c\], .text-\[\#7a1c1c\]\/70, .text-\[\#7a1c1c\]\/65, .text-\[\#7a1c1c\]\/60, .text-\[\#7a1c1c\]\/55, .text-\[\#8b1c1c\], .text-\[\#6b1c1c\], .text-\[\#9b1c1c\]) { color: #f48484 !important; }
-html[data-theme="dark"] :is(.text-\[\#9a2c12\], .text-\[\#9a3412\], .text-\[\#c2410c\]) { color: #fb9a6b !important; }
-html[data-theme="dark"] :is(.text-\[\#1a5c2a\], .text-\[\#2c6b3a\], .text-\[\#3a6a3a\], .text-\[\#3d6b2a\]) { color: #6ee090 !important; }
-html[data-theme="dark"] :is(.text-\[\#4a1c6b\], .text-\[\#4a1c6b\]\/70, .text-\[\#4a1c6b\]\/60, .text-\[\#6b1a8b\], .text-\[\#6b35a8\], .text-\[\#7a35c0\]) { color: #cfa0ff !important; }
+html[data-theme="dark"] :is(.text-\[\#1a3a6b\], .text-\[\#1a3a6b\]\/80, .text-\[\#1a2c4a\], .text-\[\#1a5c6b\], .text-\[\#1a5c8b\], .text-\[\#0f2548\], .text-\[\#1e40af\], .text-\[\#155e75\]) { color: #8cbcff !important; }
+html[data-theme="dark"] .text-\[\#115e59\] { color: #5eead4 !important; }
+html[data-theme="dark"] :is(.text-\[\#7a1c1c\], .text-\[\#7a1c1c\]\/80, .text-\[\#7a1c1c\]\/75, .text-\[\#7a1c1c\]\/70, .text-\[\#7a1c1c\]\/65, .text-\[\#7a1c1c\]\/60, .text-\[\#7a1c1c\]\/55, .text-\[\#8b1c1c\], .text-\[\#6b1c1c\], .text-\[\#9b1c1c\], .text-\[\#5c1010\], .text-\[\#7f1d1d\], .text-\[\#991b1b\]) { color: #f48484 !important; }
+html[data-theme="dark"] :is(.text-\[\#9a2c12\], .text-\[\#9a3412\], .text-\[\#c2410c\], .text-\[\#a04010\]) { color: #fb9a6b !important; }
+html[data-theme="dark"] :is(.text-\[\#1a5c2a\], .text-\[\#2c6b3a\], .text-\[\#2e6b3e\], .text-\[\#3a6a3a\], .text-\[\#3d6b2a\], .text-\[\#0f3d1c\], .text-\[\#14532d\], .text-\[\#166534\], .text-\[\#15803d\]) { color: #6ee090 !important; }
+html[data-theme="dark"] :is(.text-\[\#4a1c6b\], .text-\[\#4a1c6b\]\/70, .text-\[\#4a1c6b\]\/60, .text-\[\#6b1a8b\], .text-\[\#6b21a8\], .text-\[\#6b35a8\], .text-\[\#7a35c0\], .text-\[\#6b2e8b\], .text-\[\#5b21b6\], .text-\[\#6d28d9\]) { color: #cfa0ff !important; }
 
 /* Keep crisp cream text on solid filled dark-accent buttons */
 html[data-theme="dark"] :is(.bg-\[\#3d2512\], .bg-\[\#1a3a6b\], .bg-\[\#1a5c2a\], .bg-\[\#7a1c1c\], .bg-\[\#8b6914\], .bg-\[\#4a1c6b\]).text-\[\#f2e0b6\] {
@@ -2104,6 +2138,12 @@ html[data-theme="dark"] body::after {
   pointer-events: none;
   animation: vtt-torch-flicker 2.8s ease-in-out infinite;
 }
+.vtt-arcane-glow {
+  background: radial-gradient(circle, rgba(56,189,248,0.44) 0%, rgba(129,140,248,0.20) 44%, rgba(0,0,0,0) 72%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: vtt-torch-flicker 3.4s ease-in-out infinite;
+}
 
 .vtt-token-3d {
   box-shadow:
@@ -2329,7 +2369,8 @@ html[data-theme="dark"] .vtt-drawer-body button[class*="text-[#7a1c1c]"]:hover {
 }
 
 /* Preserve full-color custom VTT prop SVG icons in dark mode */
-html[data-theme="dark"] img.vtt-prop-icon {
+html[data-theme="dark"] img.vtt-prop-icon,
+html[data-theme="dark"] img[src*="/vtt-props/"] {
   filter: none !important;
 }
 

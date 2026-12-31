@@ -24,6 +24,8 @@ function detectPartyLevel(players) {
 export default function EncounterGeneratorModal({
   players = [],
   creatures = [],
+  sceneContext = null, // { sceneTitle?: string, sceneCreatureIds?: string[] }
+  onApplyToScene = null,
   onUpdateCreature,
   onSendLogEntry,
   onClose,
@@ -46,13 +48,27 @@ export default function EncounterGeneratorModal({
   const [selectedHazardIds, setSelectedHazardIds] = useState(['haz_rising_lava']);
   const [selectedTreatIds, setSelectedTreatIds] = useState(['treat_oil_barrels']);
 
-  // Target enemies for 1-click action injection
-  const nonPlayerCreatures = useMemo(
-    () => (creatures || []).filter(c => c && c.type !== 'player'),
-    [creatures]
+  // Target enemies for 1-click action injection (prioritizing enemies in the active session block)
+  const sceneCreatureIdSet = useMemo(
+    () => new Set(Array.isArray(sceneContext?.sceneCreatureIds) ? sceneContext.sceneCreatureIds : []),
+    [sceneContext]
   );
+  const nonPlayerCreatures = useMemo(() => {
+    const list = (creatures || []).filter(c => c && c.type !== 'player');
+    if (sceneCreatureIdSet.size === 0) return list;
+    return [...list].sort((a, b) => {
+      const aIn = sceneCreatureIdSet.has(a.id) ? 0 : 1;
+      const bIn = sceneCreatureIdSet.has(b.id) ? 0 : 1;
+      return aIn - bIn;
+    });
+  }, [creatures, sceneCreatureIdSet]);
   const [targetCreatureIds, setTargetCreatureIds] = useState([]);
   const [feedback, setFeedback] = useState(null); // { ok: bool, text: string }
+  // Scene apply options (shown when opened from Modulos -> Sesiones)
+  const [autoPlaceProps, setAutoPlaceProps] = useState(true);
+  const [hideAmbushEnemies, setHideAmbushEnemies] = useState(true);
+  const [addPuzzleCheck, setAddPuzzleCheck] = useState(true);
+  const [alsoInjectActions, setAlsoInjectActions] = useState(true);
 
   const scaling = useMemo(() => getTierScaling(partyLevel), [partyLevel]);
 
@@ -310,7 +326,7 @@ export default function EncounterGeneratorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-[75] flex items-center justify-center p-2.5 sm:p-4 bg-black/75 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Taller de Encuentros Tácticos"
@@ -932,6 +948,7 @@ export default function EncounterGeneratorModal({
                     <div className="max-h-40 overflow-y-auto custom-scrollbar flex flex-col gap-1 pr-0.5">
                       {nonPlayerCreatures.map(c => {
                         const checked = targetCreatureIds.includes(c.id);
+                        const inScene = sceneCreatureIdSet.has(c.id);
                         return (
                           <label
                             key={c.id}
@@ -957,7 +974,12 @@ export default function EncounterGeneratorModal({
                               <i className="ph-bold ph-skull text-xs text-[#a68c64]" />
                             )}
                             <span className="truncate font-semibold flex-1">{c.name}</span>
-                            <span className="text-[10px] text-[#a68c64]">PG {c.currentHp ?? c.maxHp ?? 0}</span>
+                            {inScene && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#1a5c2a] text-[#dcfce7] font-bold flex-shrink-0">
+                                En esta escena
+                              </span>
+                            )}
+                            <span className="text-[10px] text-[#a68c64] flex-shrink-0">PG {c.currentHp ?? c.maxHp ?? 0}</span>
                           </label>
                         );
                       })}
@@ -977,8 +999,95 @@ export default function EncounterGeneratorModal({
               </div>
             </div>
 
-            {/* Right Footer: Export / Send to VTT Log */}
+            {/* Right Footer: Export / Apply to Scene / Send to VTT Log */}
             <div className="p-3 bg-[#14100c] border-t border-[#8b6914]/35 flex flex-col gap-2 flex-shrink-0">
+              {onApplyToScene && (
+                <>
+                  <div className="rounded-lg bg-[#1a130c] border border-[#8b6914]/35 p-2 space-y-1.5 text-[10.5px] text-[#e8d9be]">
+                    <div className="text-[9.5px] uppercase tracking-wider font-bold text-[#d4a84b]">
+                      Opciones al aplicar a la escena
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoPlaceProps}
+                        onChange={e => setAutoPlaceProps(e.target.checked)}
+                        className="accent-[#1a5c2a]"
+                      />
+                      <span>Ubicar objetos tácticos en el mapa (con imagen)</span>
+                    </label>
+                    {selectedTypeId === 'ambush' && (
+                      <label className="flex items-center gap-2 cursor-pointer text-[#bae6fd]">
+                        <input
+                          type="checkbox"
+                          checked={hideAmbushEnemies}
+                          onChange={e => setHideAmbushEnemies(e.target.checked)}
+                          className="accent-[#38bdf8]"
+                        />
+                        <span>Ocultar enemigos y crear prueba de Percepción (Emboscada)</span>
+                      </label>
+                    )}
+                    {selectedTypeId === 'puzzle' && (
+                      <label className="flex items-center gap-2 cursor-pointer text-[#e9d5ff]">
+                        <input
+                          type="checkbox"
+                          checked={addPuzzleCheck}
+                          onChange={e => setAddPuzzleCheck(e.target.checked)}
+                          className="accent-[#a855f7]"
+                        />
+                        <span>Crear prueba de Investigación (Puzle)</span>
+                      </label>
+                    )}
+                    {targetCreatureIds.length > 0 && selectedActions.length > 0 && onUpdateCreature && (
+                      <label className="flex items-center gap-2 cursor-pointer text-[#fde68a]">
+                        <input
+                          type="checkbox"
+                          checked={alsoInjectActions}
+                          onChange={e => setAlsoInjectActions(e.target.checked)}
+                          className="accent-[#d4a84b]"
+                        />
+                        <span>
+                          Inyectar {selectedActions.length} acción{selectedActions.length !== 1 ? 'es' : ''} en {targetCreatureIds.length} enemigo{targetCreatureIds.length !== 1 ? 's' : ''}
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!hasAnySelection}
+                    onClick={() => {
+                      const summaryText = buildSceneBriefText();
+                      if (alsoInjectActions && targetCreatureIds.length > 0 && selectedActions.length > 0 && onUpdateCreature) {
+                        handleInjectActions();
+                      }
+                      onApplyToScene({
+                        combatType: selectedCombatType,
+                        themes: selectedThemes,
+                        selectedActions,
+                        hazards: selectedHazards,
+                        treats: selectedTreats,
+                        partyLevel,
+                        scaling,
+                        summaryText,
+                        options: {
+                          autoPlaceProps,
+                          hideAmbushEnemies,
+                          addPuzzleCheck,
+                        },
+                      });
+                      setFeedback({
+                        ok: true,
+                        text: `Aplicado a ${sceneContext?.sceneTitle ? `"${sceneContext.sceneTitle}"` : 'la escena actual'}.`,
+                      });
+                    }}
+                    className="w-full py-2.5 px-3 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] disabled:opacity-40 border border-[#4ade80]/55 text-[#dcfce7] text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition-colors"
+                    title="Crea objetos gráficos tácticos, peligros, relojes, pruebas y plan estructurado en este bloque"
+                  >
+                    <i className="ph-bold ph-sparkle text-sm text-[#fde68a]" />
+                    Aplicar a {sceneContext?.sceneTitle ? `"${sceneContext.sceneTitle}"` : 'esta escena'}
+                  </button>
+                </>
+              )}
               <div className="flex items-center gap-2">
                 {onSendLogEntry && (
                   <button

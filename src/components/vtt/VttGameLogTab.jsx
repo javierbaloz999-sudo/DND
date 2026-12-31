@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { rollDice } from '../../utils/dice.js';
 import { getCheckModifierDetails } from '../../constants/dndChecks.js';
+import { getCreatureInitiativeDetails } from '../../hooks/useCombatLogic.js';
 import { formatEffectSummary } from '../modules/CheckConsequencesEditor.jsx';
 import {
   evaluateHaggleRoll,
@@ -448,6 +449,73 @@ export default function VttGameLogTab({
     }, 6000);
   };
 
+  const handlePlayerInitiativeRoll = (entry) => {
+    if (!isPlayer || !currentCreature || !onSendEntry || rollingReqId) return;
+    const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
+    if (allowed.length > 0 && !allowed.includes(currentCreature.id)) return;
+
+    const alreadyRolled = entries.some(
+      x => x?.kind === 'initiative_result'
+        && x.requestId === entry.requestId
+        && x.playerCreatureId === currentCreature.id
+    );
+    if (alreadyRolled) return;
+
+    const details = getCreatureInitiativeDetails(currentCreature);
+    const mod = details.totalMod;
+    const notation = mod === 0 ? '1d20' : `1d20${mod > 0 ? '+' : ''}${mod}`;
+    setRollingReqId(entry.requestId);
+
+    let resolved = false;
+    let fallbackTimer = null;
+
+    const finishRoll = (total, rolls) => {
+      if (resolved) return;
+      resolved = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      const d20Val = Array.isArray(rolls) && rolls.length > 0
+        ? Number(rolls[0]?.value ?? rolls[0] ?? (total - mod))
+        : (total - mod);
+
+      onSendEntry({
+        id: `ires_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'initiative_result',
+        requestId: entry.requestId,
+        round: entry.round || 1,
+        name: `${currentCreature.name} · Iniciativa`,
+        playerCreatureId: currentCreature.id,
+        playerName: currentCreature.name,
+        senderCreatureId: currentCreature.id,
+        d20: d20Val,
+        totalMod: mod,
+        total,
+        breakdown: details.breakdown,
+        text: `🎲 **${currentCreature.name}** tira Iniciativa: d20 (**${d20Val}**) ${formatMod(mod)} = **${total}** (${details.breakdown}).`,
+        ts: Date.now(),
+      });
+      setRollingReqId(null);
+    };
+
+    try {
+      rollDice(notation, `Iniciativa (${currentCreature.name})`, (total, rolls) => {
+        finishRoll(total, rolls);
+      }, null, { force: true, skipLog: true });
+    } catch {
+      const d20 = Math.floor(Math.random() * 20) + 1;
+      finishRoll(d20 + mod, [d20]);
+    }
+
+    fallbackTimer = setTimeout(() => {
+      if (!resolved) {
+        const d20 = Math.floor(Math.random() * 20) + 1;
+        finishRoll(d20 + mod, [d20]);
+      }
+    }, 6000);
+  };
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [entries.length]);
@@ -561,8 +629,10 @@ export default function VttGameLogTab({
             const isHaggleResult = entry.kind === 'haggle_result';
             const isCheckRequest = entry.kind === 'check_request';
             const isCheckResult = entry.kind === 'check_result';
+            const isInitRequest = entry.kind === 'initiative_request';
+            const isInitResult = entry.kind === 'initiative_result';
             const isPortalUse = entry.kind === 'portal_use';
-            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && !isPortalUse && (entry.kind === 'chat' || (entry.text && entry.total == null));
+            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && !isInitRequest && !isInitResult && !isPortalUse && (entry.kind === 'chat' || (entry.text && entry.total == null));
             const displayName = entry.name || entry.sender || 'Jugador';
             const isDmSender = String(displayName).toUpperCase().startsWith('DM');
             const isPrivate = Boolean(entry.dmOnly || entry.secret);
@@ -591,6 +661,109 @@ export default function VttGameLogTab({
                   <span className="text-[9px] opacity-70 flex-shrink-0">
                     {formatTime(entry.ts)}
                   </span>
+                </div>
+              );
+            }
+
+            if (isInitRequest) {
+              const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
+              const canRoll = isPlayer && currentCreature?.id && (allowed.length === 0 || allowed.includes(currentCreature.id));
+              const myResult = canRoll
+                ? entries.find(x => x?.kind === 'initiative_result' && x.requestId === entry.requestId && x.playerCreatureId === currentCreature.id)
+                : null;
+              const allResults = entries.filter(x => x?.kind === 'initiative_result' && x.requestId === entry.requestId);
+              const myInitDetails = canRoll ? getCreatureInitiativeDetails(currentCreature) : null;
+              const isRollingThis = rollingReqId === entry.requestId;
+
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border-2 p-2.5 text-xs space-y-2 ${
+                    isPlayer
+                      ? 'bg-[#faf4e8] border-[#d4a84b] text-[#2c1a0e] shadow-sm'
+                      : 'bg-[#2a1512] border-[#d4a84b]/75 text-[#f2e0b6]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#991b1b] text-[#fde68a] flex items-center justify-center text-[10px] font-bold flex-shrink-0">
+                        <i className="ph-bold ph-swords"></i>
+                      </span>
+                      <span className="font-cinzel font-bold text-[11px] truncate">
+                        Iniciativa · Ronda {entry.round || 1}
+                      </span>
+                    </div>
+                    <span className={`text-[9px] flex-shrink-0 ${isPlayer ? 'text-[#6b4c2a]' : 'text-[#c9a96e]'}`}>
+                      {formatTime(entry.ts)}
+                    </span>
+                  </div>
+
+                  <p className={`text-xs leading-relaxed ${isPlayer ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]'}`}>
+                    {entry.text || 'El DM solicita tirar iniciativa para ordenar el combate.'}
+                  </p>
+
+                  {myResult ? (
+                    <div className="px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 bg-[#1a5c2a]/20 text-[#1a5c2a] border border-[#1a5c2a]/40">
+                      <i className="ph-bold ph-check-circle"></i>
+                      <span>
+                        Iniciativa enviada: {myResult.total} (d20: {myResult.d20} {formatMod(myResult.totalMod)})
+                      </span>
+                    </div>
+                  ) : canRoll ? (
+                    <button
+                      type="button"
+                      onClick={() => handlePlayerInitiativeRoll(entry)}
+                      disabled={isRollingThis}
+                      className="w-full py-2 px-3 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] disabled:opacity-50 text-[#fef3c7] border border-[#f5d07a]/65 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                    >
+                      <i className="ph-bold ph-dice-twenty text-sm text-[#fde68a]"></i>
+                      <span>
+                        {isRollingThis
+                          ? 'Tirando iniciativa...'
+                          : `Tirar Iniciativa (1d20 ${formatMod(myInitDetails?.totalMod || 0)})`}
+                      </span>
+                    </button>
+                  ) : null}
+
+                  {allResults.length > 0 && (
+                    <div className={`text-[10px] flex items-center gap-1 flex-wrap ${isPlayer ? 'text-[#6b4c2a]' : 'text-[#fde68a]/90'}`}>
+                      <i className="ph-bold ph-check text-[10px]"></i>
+                      <span>
+                        Recibidas: {allResults.map(r => `${r.playerName} (${r.total})`).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (isInitResult) {
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border p-2.5 text-xs space-y-1 ${
+                    isPlayer
+                      ? 'bg-[#faf4e8] border-[#d4a84b]/60 text-[#2c1a0e]'
+                      : 'bg-[#2a1a0e]/95 border-[#d4a84b]/55 text-[#f2e0b6]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-5 h-5 rounded-full bg-[#991b1b] text-[#fde68a] flex items-center justify-center text-[9px] font-bold flex-shrink-0">
+                        <i className="ph-bold ph-dice-twenty text-xs"></i>
+                      </span>
+                      <span className="font-bold text-[11px] truncate">
+                        {entry.playerName || entry.name} · Iniciativa
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-lg font-mono font-black text-sm bg-[#991b1b] text-[#fef3c7] border border-[#f5d07a]/60 flex-shrink-0">
+                      {entry.total}
+                    </span>
+                  </div>
+                  <div className={`text-[10px] ${isPlayer ? 'text-[#5c4328]' : 'text-[#e5d5b5]'}`}>
+                    d20 ({entry.d20}) {formatMod(entry.totalMod || 0)} = <strong className={isPlayer ? 'vtt-log-strong font-bold text-[#1c120a]' : 'font-bold text-[#f5d07a]'}>{entry.total}</strong>
+                    {entry.breakdown ? ` (${entry.breakdown})` : ''}
+                  </div>
                 </div>
               );
             }
@@ -987,7 +1160,7 @@ export default function VttGameLogTab({
                   <p className={`text-xs leading-relaxed whitespace-pre-wrap pl-6 ${isPlayer && !isPrivate ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]/95'}`}>
                     {renderFormattedText(
                       entry.text,
-                      isPlayer && !isPrivate ? 'font-bold text-[#1c120a]' : 'font-bold text-[#f5d07a]',
+                      isPlayer && !isPrivate ? 'vtt-log-strong font-bold text-[#1c120a]' : 'font-bold text-[#f5d07a]',
                       isPlayer && !isPrivate
                     )}
                   </p>
@@ -1002,7 +1175,7 @@ export default function VttGameLogTab({
                           entry.breakdown.map((b, bi) => (
                             <span key={`${b?.type || bi}_${bi}`}>
                               {b?.type ? `${b.type}: ` : ''}
-                              <strong className="text-[#f2d08b]">{b?.total ?? ''}</strong>
+                              <strong className={isPlayer && !isPrivate ? 'vtt-log-strong font-bold text-[#7a4a00]' : 'font-bold text-[#f2d08b]'}>{b?.total ?? ''}</strong>
                             </span>
                           ))
                         ) : typeof entry.breakdown === 'string' && entry.breakdown ? (

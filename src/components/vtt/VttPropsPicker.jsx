@@ -22,7 +22,7 @@ export function VttPropsPicker({
       data-vtt-no-zoom="true"
       onPointerDown={e => e.stopPropagation()}
       onWheel={e => e.stopPropagation()}
-      className={`absolute ${posCls} z-50 w-[308px] rounded-xl bg-[#160e07]/95 backdrop-blur-md border border-[#d4a84b]/65 shadow-2xl p-2 space-y-2`}
+      className={`absolute ${posCls} z-50 w-[348px] rounded-xl bg-[#160e07]/95 backdrop-blur-md border border-[#d4a84b]/65 shadow-2xl p-2 space-y-2`}
     >
       <div className="flex items-center justify-between px-1">
         <span className="text-[9.5px] uppercase tracking-wider font-cinzel font-bold text-[#e2c27f]">
@@ -34,7 +34,7 @@ export function VttPropsPicker({
       </div>
 
       {/* Category tabs */}
-      <div className="grid grid-cols-4 gap-1 bg-black/40 p-1 rounded-lg border border-[#8b6914]/30">
+      <div className="grid grid-cols-5 gap-1 bg-black/40 p-1 rounded-lg border border-[#8b6914]/30">
         {VTT_PROP_CATEGORIES.map(c => (
           <button
             key={c.id}

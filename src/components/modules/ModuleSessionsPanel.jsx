@@ -13,6 +13,31 @@ import QuickGiveItemModal from './QuickGiveItemModal.jsx';
 import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
 import ItemContainerFieldsEditor from './ItemContainerFieldsEditor.jsx';
 import CheckConsequencesEditor from './CheckConsequencesEditor.jsx';
+import SessionFlowGraph from './SessionFlowGraph.jsx';
+import SessionMapPlanner from './SessionMapPlanner.jsx';
+import SessionResourcesDrawer from './SessionResourcesDrawer.jsx';
+import TacticalPlanBanner from './TacticalPlanBanner.jsx';
+import EncounterGeneratorModal from '../EncounterGeneratorModal.jsx';
+import { interpolateScale } from '../../data/tacticalEncountersData.js';
+import {
+  VTT_PROP_MAP,
+  TACTICAL_TREAT_TO_PROP_KIND,
+  TACTICAL_HAZARD_TO_PROP_KIND,
+} from '../../utils/vttProps.js';
+import {
+  readAllStagingStores,
+  computeScenePlacementStats,
+  loadBoardsStore,
+  saveBoardsStore,
+  loadMapPinsStore,
+  saveMapPinsStore,
+  loadCheckZonesStore,
+  saveCheckZonesStore,
+  loadVttPropsStore,
+  saveVttPropsStore,
+  notifyVttStoresUpdated,
+  VTT_STORES_UPDATED_EVENT,
+} from '../../utils/vttStagingStore.js';
 import { DND_CHECK_GROUPS, ALL_DND_CHECK_VALUES } from '../../constants/dndChecks.js';
 import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
 import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
@@ -112,7 +137,6 @@ export default function ModuleSessionsPanel({
   const [activeSceneId, setActiveSceneId] = useState(null);
   const [dragOverSceneId, setDragOverSceneId] = useState(null);
   const [showSessionNotes, setShowSessionNotes] = useState(false);
-  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [giveItemResource, setGiveItemResource] = useState(null);
   const [giveItemMerchantId, setGiveItemMerchantId] = useState('');
   const [openMerchantShopKey, setOpenMerchantShopKey] = useState(null);
@@ -121,6 +145,35 @@ export default function ModuleSessionsPanel({
   const [openExitPickerSceneId, setOpenExitPickerSceneId] = useState(null);
   const [containerModalState, setContainerModalState] = useState(null);
   const [sessionToast, setSessionToast] = useState('');
+  const [stagingRevision, setStagingRevision] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(() => {
+    try {
+      return localStorage.getItem('dndTracker_SessionsMapExpanded') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('dndTracker_SessionsMapExpanded', mapExpanded ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [mapExpanded]);
+  const [onlyUnplaced, setOnlyUnplaced] = useState(false);
+  const [blockRightTab, setBlockRightTab] = useState('all'); // 'all' | 'chars' | 'items' | 'clues' | 'checks' | 'exits'
+  const [highlightedTarget, setHighlightedTarget] = useState(null);
+  const [drawingZoneRequest, setDrawingZoneRequest] = useState(null);
+  const [activeBlockMapId, setActiveBlockMapId] = useState(null);
+  const [tacticalWorkshopOpen, setTacticalWorkshopOpen] = useState(false);
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+
+  useEffect(() => {
+    const onStoresUpdated = () => setStagingRevision(v => v + 1);
+    window.addEventListener(VTT_STORES_UPDATED_EVENT, onStoresUpdated);
+    return () => window.removeEventListener(VTT_STORES_UPDATED_EVENT, onStoresUpdated);
+  }, []);
 
   const musicMoods = useMemo(() => loadMusicMoods(), []);
 
@@ -482,7 +535,55 @@ export default function ModuleSessionsPanel({
     if (!selected) return;
     const newSceneId = onAddScene(module.id, selected.id, { template: templateId });
     if (newSceneId) setActiveSceneId(newSceneId);
-    setTemplateMenuOpen(false);
+  };
+
+  const handleDuplicateSceneBlock = (sceneId) => {
+    if (!selected) return;
+    const src = scenes.find(s => s.id === sceneId);
+    if (!src) return;
+    const newSceneId = onAddScene(module.id, selected.id, {
+      title: `${src.title || 'Bloque'} (copia)`,
+      template: src.template || 'blank',
+      durationMin: src.durationMin ?? 45,
+      readAloud: src.readAloud || '',
+      notes: src.notes || '',
+      mood: src.mood || '',
+      resourceIds: [...(src.resourceIds || [])],
+      creatureIds: [...(src.creatureIds || [])],
+      connectedSceneIds: [...(src.connectedSceneIds || [])],
+      checks: (src.checks || []).map(ch => ({ ...ch, id: generateId() })),
+    });
+    if (newSceneId) {
+      if (src.containers?.length || src.tacticalPlan) {
+        onUpdateScene?.(module.id, selected.id, newSceneId, {
+          ...(src.containers?.length ? { containers: src.containers.map(c => ({ ...c, id: `ctr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, itemIds: [...(c.itemIds || [])] })) } : {}),
+          ...(src.tacticalPlan ? { tacticalPlan: JSON.parse(JSON.stringify(src.tacticalPlan)) } : {}),
+        });
+      }
+      setActiveSceneId(newSceneId);
+      showSessionToast(`Bloque "${src.title || 'Bloque'}" duplicado.`);
+    }
+  };
+
+  const handleEnsureInBlock = (kind, id) => {
+    if (!selected || !activeSceneObj || !id) return;
+    if (kind === 'creature') {
+      if (!sessionLinkedCreatureSet.has(id) && onToggleLinkedCreature) {
+        onToggleLinkedCreature(module.id, selected.id, id);
+      }
+      if (!(activeSceneObj.creatureIds || []).includes(id)) {
+        onToggleSceneCreature?.(module.id, selected.id, activeSceneObj.id, id);
+      }
+      return;
+    }
+    if (kind === 'resource') {
+      if (!(selected.linkedResourceIds || []).includes(id)) {
+        onToggleLinkedResource?.(module.id, selected.id, id);
+      }
+      if (!(activeSceneObj.resourceIds || []).includes(id)) {
+        onToggleSceneResource?.(module.id, selected.id, activeSceneObj.id, id);
+      }
+    }
   };
 
   const handleCarryOverPending = () => {
@@ -756,105 +857,838 @@ export default function ModuleSessionsPanel({
   };
 
   const activeSceneIndex = scenes.findIndex(sc => sc.id === effectiveActiveSceneId);
+  const activeSceneObj = activeSceneIndex >= 0 ? scenes[activeSceneIndex] : (scenes[0] || null);
+  const moduleMaps = useMemo(
+    () => resources.filter(r => r.type === 'map'),
+    [resources]
+  );
+
+  // Live staging stats for every block + portal connections for SessionFlowGraph
+  const { allStores, blockStatsById, portalLinksBySceneId } = useMemo(() => {
+    const stores = readAllStagingStores();
+    const mapIdsSet = new Set(moduleMaps.map(m => m.id));
+    const statsById = {};
+    const portalMap = {};
+    scenes.forEach(sc => {
+      const scMapIds = (sc.resourceIds || []).filter(rid => mapIdsSet.has(rid));
+      const st = computeScenePlacementStats(sc, scMapIds, stores, resources);
+      statsById[sc.id] = { ...st, hasMap: scMapIds.length > 0, mapIds: scMapIds };
+      // Resolve portal targetMapIds -> target scene IDs
+      const linkedSceneIds = new Set();
+      st.portalTargetMapIds.forEach(tMid => {
+        scenes.forEach(other => {
+          if (other.id !== sc.id && (other.resourceIds || []).includes(tMid)) {
+            linkedSceneIds.add(other.id);
+          }
+        });
+      });
+      portalMap[sc.id] = Array.from(linkedSceneIds);
+    });
+    return { allStores: stores, blockStatsById: statsById, portalLinksBySceneId: portalMap };
+  }, [scenes, resources, moduleMaps, stagingRevision]);
+
+  const activeBlockStats = activeSceneObj ? blockStatsById[activeSceneObj.id] : null;
+  const activeBlockMapIds = activeBlockStats?.mapIds || [];
+  const activeStageMapId = activeBlockMapIds.includes(activeBlockMapId)
+    ? activeBlockMapId
+    : (activeBlockMapIds[0] || null);
+
+  const makeStageDragProps = (kind, id) => ({
+    draggable: true,
+    onDragStart: (e) => {
+      e.dataTransfer.setData('application/x-dnd-stage', JSON.stringify({ kind, id }));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    },
+    onMouseEnter: () => setHighlightedTarget({ kind: kind === 'item' || kind === 'description' ? 'resource' : kind, id }),
+    onMouseLeave: () => setHighlightedTarget(null),
+  });
+
+  const handleStageToMap = (kind, id) => {
+    if (!activeStageMapId || !id) {
+      showSessionToast('Asigna primero un mapa a este bloque.');
+      return;
+    }
+    // Slight deterministic offset so repeated clicks don't stack directly on top of each other
+    const jitter = () => 0.35 + ((Math.random() * 0.3));
+    const px = Number(jitter().toFixed(3));
+    const py = Number(jitter().toFixed(3));
+
+    if (kind === 'creature') {
+      const c = allCreatures.find(x => x.id === id);
+      const boards = loadBoardsStore();
+      const cur = boards[activeStageMapId] || {};
+      boards[activeStageMapId] = {
+        ...cur,
+        [id]: { ...(cur[id] || {}), x: cur[id]?.x ?? px, y: cur[id]?.y ?? py, size: cur[id]?.size || 1, hidden: cur[id]?.hidden ?? false },
+      };
+      saveBoardsStore(boards);
+      notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['boards'] });
+      setStagingRevision(v => v + 1);
+      showSessionToast(`${c?.name || 'Personaje'} ubicado en el mapa.`);
+      return;
+    }
+    if (kind === 'container') {
+      const ctr = (activeSceneObj?.containers || []).find(x => x.id === id);
+      const pins = loadMapPinsStore();
+      const list = Array.isArray(pins[activeStageMapId]) ? pins[activeStageMapId] : [];
+      if (!list.some(p => p.containerId === id)) {
+        pins[activeStageMapId] = [
+          ...list,
+          { id: `pin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, kind: 'object', label: ctr?.title || 'Contenedor', icon: 'ph-package', x: px, y: py, containerId: id, visibleTo: [] },
+        ];
+        saveMapPinsStore(pins);
+        notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['pins'] });
+        setStagingRevision(v => v + 1);
+      }
+      showSessionToast(`Contenedor "${ctr?.title || 'Contenedor'}" ubicado en el mapa.`);
+      return;
+    }
+    if (kind === 'item' || kind === 'description') {
+      const res = resources.find(x => x.id === id);
+      if (res?.tacticalPropKind && VTT_PROP_MAP.has(res.tacticalPropKind)) {
+        const meta = VTT_PROP_MAP.get(res.tacticalPropKind);
+        const propsStore = loadVttPropsStore();
+        const list = Array.isArray(propsStore[activeStageMapId]) ? propsStore[activeStageMapId] : [];
+        if (!list.some(p => p.resourceId === id)) {
+          propsStore[activeStageMapId] = [
+            ...list,
+            {
+              id: `prop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              kind: meta.id,
+              resourceId: id,
+              isHazardResource: res.type === 'hazard',
+              name: meta.name,
+              title: res.title || meta.name,
+              message: res.content || meta.defaultMessage || '',
+              diceExpr: res.tacticalDiceExpr || '',
+              dc: res.tacticalDc ?? null,
+              damageType: res.tacticalDamageType || '',
+              radiusFt: res.tacticalRadiusFt ?? null,
+              lockedDc: res.tacticalLockedDc ?? null,
+              x: px,
+              y: py,
+              hidden: false,
+            },
+          ];
+          saveVttPropsStore(propsStore);
+          notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['props'] });
+          setStagingRevision(v => v + 1);
+        }
+        showSessionToast(`Objeto gráfico "${res.title || meta.name}" ubicado en el mapa.`);
+        return;
+      }
+      const isItem = kind === 'item';
+      const pins = loadMapPinsStore();
+      const list = Array.isArray(pins[activeStageMapId]) ? pins[activeStageMapId] : [];
+      if (!list.some(p => p.resourceId === id)) {
+        pins[activeStageMapId] = [
+          ...list,
+          {
+            id: `pin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            kind: isItem ? 'object' : 'note',
+            label: res?.title || (isItem ? 'Objeto' : 'Pista'),
+            icon: isItem ? 'ph-package' : 'ph-scroll',
+            notes: !isItem ? (res?.content || '') : '',
+            x: px,
+            y: py,
+            resourceId: id,
+            visibleTo: [],
+          },
+        ];
+        saveMapPinsStore(pins);
+        notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['pins'] });
+        setStagingRevision(v => v + 1);
+      }
+      showSessionToast(`"${res?.title || 'Elemento'}" ubicado en el mapa.`);
+      return;
+    }
+    if (kind === 'hazard') {
+      const res = resources.find(x => x.id === id);
+      if (res?.tacticalPropKind && VTT_PROP_MAP.has(res.tacticalPropKind)) {
+        const meta = VTT_PROP_MAP.get(res.tacticalPropKind);
+        const propsStore = loadVttPropsStore();
+        const list = Array.isArray(propsStore[activeStageMapId]) ? propsStore[activeStageMapId] : [];
+        if (!list.some(p => p.resourceId === id)) {
+          propsStore[activeStageMapId] = [
+            ...list,
+            {
+              id: `prop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              kind: meta.id,
+              resourceId: id,
+              isHazardResource: true,
+              name: meta.name,
+              title: res.title || meta.name,
+              message: res.content || meta.defaultMessage || '',
+              diceExpr: res.tacticalDiceExpr || '',
+              dc: res.tacticalDc ?? null,
+              damageType: res.tacticalDamageType || '',
+              radiusFt: res.tacticalRadiusFt ?? null,
+              lockedDc: res.tacticalLockedDc ?? null,
+              x: px,
+              y: py,
+              hidden: false,
+            },
+          ];
+          saveVttPropsStore(propsStore);
+          notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['props'] });
+          setStagingRevision(v => v + 1);
+        }
+        showSessionToast(`Objeto de peligro "${res.title || meta.name}" ubicado en el mapa.`);
+        return;
+      }
+      const zones = loadCheckZonesStore();
+      const list = Array.isArray(zones[activeStageMapId]) ? zones[activeStageMapId] : [];
+      if (!list.some(z => z.zoneType === 'hazard' && (z.hazardResourceId === id || z.resourceId === id))) {
+        zones[activeStageMapId] = [
+          ...list,
+          {
+            id: `hz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            zoneType: 'hazard',
+            hazardResourceId: id,
+            resourceId: id,
+            label: res?.title || 'Peligro',
+            dc: res?.detectDc || res?.disarmDc || '',
+            damageOrEffect: res?.damageOrEffect || '',
+            notes: res?.content || '',
+            shape: 'circle',
+            cx: px,
+            cy: py,
+            r: 0.075,
+            visibleTo: [],
+          },
+        ];
+        saveCheckZonesStore(zones);
+        notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['zones'] });
+        setStagingRevision(v => v + 1);
+      }
+      showSessionToast(`Peligro "${res?.title || 'Peligro'}" ubicado en el mapa.`);
+      return;
+    }
+    if (kind === 'check') {
+      const chk = (activeSceneObj?.checks || []).find(x => x.id === id);
+      const zones = loadCheckZonesStore();
+      const list = Array.isArray(zones[activeStageMapId]) ? zones[activeStageMapId] : [];
+      if (!list.some(z => z.zoneType !== 'hazard' && z.checkId === id)) {
+        zones[activeStageMapId] = [
+          ...list,
+          {
+            id: `cz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            zoneType: 'check',
+            checkId: id,
+            label: `${chk?.skill || 'Prueba'} CD ${chk?.dc || 12}`,
+            skill: chk?.skill || 'Percepción',
+            dc: chk?.dc || 12,
+            note: chk?.note || '',
+            shape: 'circle',
+            cx: px,
+            cy: py,
+            r: 0.075,
+            visibleTo: [],
+          },
+        ];
+        saveCheckZonesStore(zones);
+        notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['zones'] });
+        setStagingRevision(v => v + 1);
+      }
+      showSessionToast(`Prueba "${chk?.skill || 'Prueba'} CD ${chk?.dc || 12}" ubicada en el mapa.`);
+    }
+  };
+
+  const handleSetAmbushEnemiesHidden = (hideFlag) => {
+    if (!activeStageMapId) {
+      showSessionToast('Asigna primero un mapa a este bloque.');
+      return;
+    }
+    const boards = loadBoardsStore();
+    const board = { ...(boards[activeStageMapId] || {}) };
+    const byId = new Map((allCreatures || []).map(c => [c.id, c]));
+    let changed = 0;
+    Object.keys(board).forEach(cid => {
+      const c = byId.get(cid);
+      if (!c) return;
+      if (c.type === 'enemy' || c.type === 'boss') {
+        if (Boolean(board[cid]?.hidden) !== Boolean(hideFlag)) {
+          board[cid] = { ...board[cid], hidden: Boolean(hideFlag) };
+          changed += 1;
+        }
+      }
+    });
+    if (changed > 0) {
+      boards[activeStageMapId] = board;
+      saveBoardsStore(boards);
+      notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['boards'] });
+      setStagingRevision(v => v + 1);
+    }
+    showSessionToast(
+      changed > 0
+        ? (hideFlag ? `${changed} enemigo${changed === 1 ? '' : 's'} oculto${changed === 1 ? '' : 's'} para emboscada.` : `${changed} enemigo${changed === 1 ? '' : 's'} revelado${changed === 1 ? '' : 's'}.`)
+        : (hideFlag ? 'No había enemigos visibles para ocultar.' : 'No había enemigos ocultos.')
+    );
+  };
+
+  const ambushStats = useMemo(() => {
+    if (!activeStageMapId) return { totalEnemies: 0, hiddenEnemies: 0 };
+    const board = allStores?.boards?.[activeStageMapId] || {};
+    const byId = new Map((allCreatures || []).map(c => [c.id, c]));
+    let totalEnemies = 0;
+    let hiddenEnemies = 0;
+    Object.entries(board).forEach(([cid, entry]) => {
+      const c = byId.get(cid);
+      if (!c) return;
+      if (c.type === 'enemy' || c.type === 'boss') {
+        totalEnemies += 1;
+        if (entry?.hidden) hiddenEnemies += 1;
+      }
+    });
+    return { totalEnemies, hiddenEnemies };
+  }, [activeStageMapId, allStores, allCreatures]);
+
+  const handlePlaceMissingCreatures = (onlyEnemiesHidden = false) => {
+    if (!activeStageMapId || !activeSceneObj) {
+      showSessionToast('Asigna primero un mapa a este bloque.');
+      return;
+    }
+    const boards = loadBoardsStore();
+    const board = { ...(boards[activeStageMapId] || {}) };
+    const byId = new Map((allCreatures || []).map(c => [c.id, c]));
+    const isAmbush = activeSceneObj.tacticalPlan?.combatType?.id === 'ambush';
+    const candidates = (activeSceneObj.creatureIds || [])
+      .filter(cid => !board[cid])
+      .map(cid => byId.get(cid))
+      .filter(c => c && (!onlyEnemiesHidden || c.type === 'enemy' || c.type === 'boss'));
+    if (candidates.length === 0) {
+      showSessionToast('No hay criaturas faltantes por ubicar.');
+      return;
+    }
+    candidates.forEach((c, idx) => {
+      const col = idx % 5;
+      const row = Math.floor(idx / 5);
+      const x = Number(Math.min(0.88, Math.max(0.12, 0.22 + col * 0.12)).toFixed(3));
+      const y = Number(Math.min(0.86, Math.max(0.14, 0.22 + row * 0.12)).toFixed(3));
+      const hide = (onlyEnemiesHidden || isAmbush) && (c.type === 'enemy' || c.type === 'boss');
+      board[c.id] = { x, y, size: 1, hidden: hide };
+    });
+    boards[activeStageMapId] = board;
+    saveBoardsStore(boards);
+    notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['boards'] });
+    setStagingRevision(v => v + 1);
+    showSessionToast(
+      onlyEnemiesHidden
+        ? `${candidates.length} enemigo${candidates.length === 1 ? '' : 's'} ubicado${candidates.length === 1 ? '' : 's'} y oculto${candidates.length === 1 ? '' : 's'}.`
+        : `${candidates.length} personaje${candidates.length === 1 ? '' : 's'} ubicado${candidates.length === 1 ? '' : 's'} en el mapa.`
+    );
+  };
+
+  const unplacedEnemyCount = useMemo(() => {
+    if (!activeStageMapId || !activeSceneObj) return 0;
+    const board = allStores?.boards?.[activeStageMapId] || {};
+    const byId = new Map((allCreatures || []).map(c => [c.id, c]));
+    return (activeSceneObj.creatureIds || []).filter(cid => {
+      const c = byId.get(cid);
+      return c && (c.type === 'enemy' || c.type === 'boss') && !board[cid];
+    }).length;
+  }, [activeStageMapId, activeSceneObj, allStores, allCreatures]);
+
+  const handleApplyTacticalEncounterToScene = (payload) => {
+    if (!selected || !activeSceneObj) return;
+    const lv = payload?.partyLevel || 3;
+    const scaling = payload?.scaling || { dc: 12, highDc: 13, hit: '+4', light: '1d6', medium: '2d6', heavy: '3d6' };
+    const opts = payload?.options || { autoPlaceProps: true, hideAmbushEnemies: true, addPuzzleCheck: true };
+    const createdIds = [];
+    let updatedCount = 0;
+    const autoPropsToPlace = [];
+    const blockResIds = new Set(activeSceneObj.resourceIds || []);
+    const findExistingTacticalRes = (sourceId) =>
+      resources.find(r => r.tacticalSourceId === sourceId && (blockResIds.has(r.id) || (selected.linkedResourceIds || []).includes(r.id)));
+
+    if (onAddResourceWithData) {
+      // 1. Environmental Hazards (idempotent via tacticalSourceId)
+      (payload?.hazards || []).forEach(hz => {
+        const scaledRule = interpolateScale(hz.init20Rule, lv);
+        const propKind = TACTICAL_HAZARD_TO_PROP_KIND[hz.id] || '';
+        const meta = propKind ? VTT_PROP_MAP.get(propKind) : null;
+        const fields = {
+          type: 'hazard',
+          subtype: 'environmental',
+          tacticalSourceId: hz.id,
+          title: hz.label,
+          detectDc: String(scaling.dc || 12),
+          damageOrEffect: meta?.diceExpr || scaling.medium || '2d6',
+          content: `${scaledRule}${hz.escalation ? `\nEscalada: ${hz.escalation}` : ''}`,
+          dmNotes: hz.mapIdea || '',
+          tags: propKind ? 'tactico, peligro, prop' : 'tactico, peligro',
+          imageUrl: meta?.iconUrl || '',
+          ...(propKind
+            ? {
+                tacticalPropKind: propKind,
+                tacticalDc: Number(scaling.dc) || meta?.dc || 12,
+                tacticalDiceExpr: meta?.diceExpr || scaling.medium || '2d6',
+                tacticalDamageType: meta?.damageType || 'Veneno',
+                tacticalRadiusFt: meta?.radiusFt || 10,
+                tacticalLockedDc: meta?.lockedDc ?? null,
+              }
+            : {}),
+        };
+        const existing = findExistingTacticalRes(hz.id);
+        let resId = null;
+        if (existing) {
+          onUpdateResource?.(module.id, existing.id, fields);
+          resId = existing.id;
+          updatedCount += 1;
+        } else {
+          resId = onAddResourceWithData(module.id, fields);
+          if (resId) createdIds.push(resId);
+        }
+        if (resId && !blockResIds.has(resId)) {
+          if (!(selected.linkedResourceIds || []).includes(resId)) {
+            onToggleLinkedResource?.(module.id, selected.id, resId);
+          }
+          onToggleSceneResource?.(module.id, selected.id, activeSceneObj.id, resId);
+        }
+        if (resId && meta && opts.autoPlaceProps !== false) {
+          autoPropsToPlace.push({
+            kind: meta.id,
+            resourceId: resId,
+            isHazardResource: true,
+            name: meta.name,
+            title: hz.label,
+            message: scaledRule,
+            dc: Number(scaling.dc) || meta.dc || 12,
+            diceExpr: meta.diceExpr || scaling.medium || '2d6',
+            damageType: meta.damageType || 'Veneno',
+            radiusFt: meta.radiusFt || 10,
+            lockedDc: meta.lockedDc ?? null,
+          });
+        }
+      });
+
+      // 2. Map Treats -> real graphic Item resources linked to top-down VTT Props (idempotent via tacticalSourceId)
+      (payload?.treats || []).forEach(tr => {
+        const scaledRule = interpolateScale(tr.rule, lv);
+        const propKind = TACTICAL_TREAT_TO_PROP_KIND[tr.id] || '';
+        const meta = propKind ? VTT_PROP_MAP.get(propKind) : null;
+        const scaledDice = tr.id === 'treat_oil_barrels' || tr.id === 'treat_forge_hammer' || tr.id === 'treat_siege_weapon'
+          ? (scaling.heavy || meta?.diceExpr || '3d6')
+          : tr.id === 'treat_brazier_coal'
+            ? (scaling.light || meta?.diceExpr || '1d6')
+            : (scaling.medium || meta?.diceExpr || '2d6');
+        const effectiveDc = tr.id === 'treat_forge_hammer' ? (scaling.highDc || 13) : (scaling.dc || 12);
+        const fields = {
+          type: 'item',
+          subtype: 'tactical_prop',
+          tacticalSourceId: tr.id,
+          title: tr.label,
+          content: scaledRule,
+          dmNotes: tr.mapIdea || '',
+          tags: 'tactico, objeto, prop',
+          imageUrl: meta?.iconUrl || '',
+          ...(propKind
+            ? {
+                tacticalPropKind: propKind,
+                tacticalDc: Number(effectiveDc),
+                tacticalDiceExpr: meta?.interactionKind === 'explosive' ? scaledDice : '',
+                tacticalDamageType: meta?.damageType || 'Contundente',
+                tacticalRadiusFt: meta?.radiusFt || 10,
+                tacticalLockedDc: meta?.lockedDc ?? null,
+              }
+            : {}),
+        };
+        const existing = findExistingTacticalRes(tr.id);
+        let resId = null;
+        if (existing) {
+          onUpdateResource?.(module.id, existing.id, fields);
+          resId = existing.id;
+          updatedCount += 1;
+        } else {
+          resId = onAddResourceWithData(module.id, fields);
+          if (resId) createdIds.push(resId);
+        }
+        if (resId && !blockResIds.has(resId)) {
+          if (!(selected.linkedResourceIds || []).includes(resId)) {
+            onToggleLinkedResource?.(module.id, selected.id, resId);
+          }
+          onToggleSceneResource?.(module.id, selected.id, activeSceneObj.id, resId);
+        }
+        if (resId && meta && opts.autoPlaceProps !== false) {
+          autoPropsToPlace.push({
+            kind: meta.id,
+            resourceId: resId,
+            isHazardResource: false,
+            name: meta.name,
+            title: tr.label,
+            message: scaledRule,
+            dc: Number(effectiveDc),
+            diceExpr: meta.interactionKind === 'explosive' ? scaledDice : '',
+            damageType: meta.damageType || 'Contundente',
+            radiusFt: meta.radiusFt || 10,
+            lockedDc: meta.lockedDc ?? null,
+          });
+        }
+      });
+    }
+
+    // 3. Auto-place OR update existing graphic props in-place (preserving user-dragged x, y!)
+    let placedPropCount = 0;
+    if (activeStageMapId && autoPropsToPlace.length > 0 && opts.autoPlaceProps !== false) {
+      const propsStore = loadVttPropsStore();
+      const nextList = Array.isArray(propsStore[activeStageMapId]) ? [...propsStore[activeStageMapId]] : [];
+      autoPropsToPlace.forEach((pr, idx) => {
+        const existingIdx = nextList.findIndex(p => p.resourceId === pr.resourceId);
+        if (existingIdx >= 0) {
+          nextList[existingIdx] = {
+            ...nextList[existingIdx],
+            title: pr.title,
+            message: pr.message,
+            dc: pr.dc,
+            diceExpr: pr.diceExpr,
+            damageType: pr.damageType,
+            radiusFt: pr.radiusFt,
+            lockedDc: pr.lockedDc,
+          };
+        } else {
+          const col = idx % 4;
+          const row = Math.floor(idx / 4);
+          const x = Number(Math.min(0.86, Math.max(0.14, 0.30 + col * 0.13)).toFixed(3));
+          const y = Number(Math.min(0.82, Math.max(0.18, 0.34 + row * 0.14)).toFixed(3));
+          nextList.push({
+            ...pr,
+            id: `prop_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+            x,
+            y,
+            hidden: false,
+          });
+          placedPropCount += 1;
+        }
+      });
+      propsStore[activeStageMapId] = nextList;
+      saveVttPropsStore(propsStore);
+      notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['props'] });
+    }
+
+    // 4. Structured Tactical Plan (combatType, clocks, Init 20 events, themes)
+    const ct = payload?.combatType || null;
+    const clocks = [];
+    const init20Events = [];
+
+    (payload?.hazards || []).forEach(hz => {
+      init20Events.push({
+        id: `ev_${hz.id}`,
+        label: hz.label,
+        icon: hz.icon || 'ph-fire',
+        color: hz.color || '#ef4444',
+        rule: interpolateScale(hz.init20Rule, lv),
+        escalation: hz.escalation || '',
+      });
+      if (hz.id === 'haz_dam_break') {
+        clocks.push({ id: `clk_${hz.id}`, label: 'Ruptura de la represa', value: 0, max: 3 });
+      }
+      if (hz.id === 'haz_iron_throne') {
+        clocks.push({ id: `clk_${hz.id}`, label: 'Extracción contrarreloj', value: 0, max: 5 });
+      }
+    });
+
+    if (ct?.id === 'targeted_strike') {
+      clocks.push({ id: 'clk_targeted_strike', label: 'Objetivo clave (huida / alarma / ritual)', value: 0, max: 4 });
+    }
+    if (ct?.id === 'horde') {
+      clocks.push({ id: 'clk_horde_wave', label: 'Llegada de 2a oleada por flanco', value: 0, max: 2 });
+    }
+    if (ct?.id === 'boss_battle') {
+      init20Events.unshift({
+        id: 'ev_boss_lair',
+        label: 'Acción de Guarida del Jefe',
+        icon: 'ph-crown',
+        color: '#ef4444',
+        rule: 'En Iniciativa 20 el jefe ejecuta una acción ambiental de su guarida para romper la posición del grupo.',
+        escalation: 'Al bajar del 50% de PG activa la 2a fase.',
+      });
+      clocks.push({ id: 'clk_boss_phase2', label: '2a Fase del Jefe (50% PG)', value: 0, max: 2 });
+    }
+
+    const tacticalPlan = {
+      partyLevel: lv,
+      scaling,
+      combatType: ct
+        ? { id: ct.id, label: ct.label, icon: ct.icon, color: ct.color, objective: ct.objective, tacticTip: ct.tacticTip }
+        : null,
+      themes: (payload?.themes || []).map(th => ({
+        id: th.id,
+        label: th.label,
+        icon: th.icon,
+        color: th.color,
+        howToRun: th.howToRun || '',
+        counterplay: th.counterplay || '',
+      })),
+      clocks,
+      init20Events,
+      updatedAt: Date.now(),
+    };
+
+    // 5. Combat Type automated scene mechanics (Ambush hide + checks, Puzzle check)
+    let nextChecks = Array.isArray(activeSceneObj.checks) ? [...activeSceneObj.checks] : [];
+    let hiddenCount = 0;
+
+    if (ct?.id === 'ambush' && opts.hideAmbushEnemies !== false) {
+      if (activeStageMapId) {
+        const boards = loadBoardsStore();
+        const board = { ...(boards[activeStageMapId] || {}) };
+        const byId = new Map((allCreatures || []).map(c => [c.id, c]));
+        Object.keys(board).forEach(cid => {
+          const c = byId.get(cid);
+          if (c && (c.type === 'enemy' || c.type === 'boss') && !board[cid]?.hidden) {
+            board[cid] = { ...board[cid], hidden: true };
+            hiddenCount += 1;
+          }
+        });
+        if (hiddenCount > 0) {
+          boards[activeStageMapId] = board;
+          saveBoardsStore(boards);
+          notifyVttStoresUpdated({ source: 'sessions', mapId: activeStageMapId, keys: ['boards'] });
+        }
+      }
+      if (!nextChecks.some(ch => ch.tacticalTag === 'ambush_detect')) {
+        nextChecks.push({
+          id: `chk_${Date.now()}_amb`,
+          tacticalTag: 'ambush_detect',
+          skill: 'Percepción',
+          dc: String(scaling.dc || 12),
+          note: 'Detectar enemigos ocultos antes de la emboscada',
+          onSuccess: [
+            { id: `ef_${Date.now()}_1`, type: 'text', visibility: 'private', text: 'Detectas movimiento en las sombras antes del ataque sorpresa.' },
+          ],
+          onFailure: [
+            { id: `ef_${Date.now()}_2`, type: 'text', visibility: 'public', text: 'Emboscada: los enemigos atacan con ventaja en el primer asalto.' },
+          ],
+        });
+      }
+    }
+
+    if (ct?.id === 'puzzle' && opts.addPuzzleCheck !== false && !nextChecks.some(ch => ch.tacticalTag === 'puzzle_clue')) {
+      nextChecks.push({
+        id: `chk_${Date.now()}_puz`,
+        tacticalTag: 'puzzle_clue',
+        skill: 'Investigación',
+        dc: String(scaling.dc || 12),
+        note: 'Descubrir la pista o mecánica clave del combate-puzle',
+        onSuccess: [
+          { id: `ef_${Date.now()}_3`, type: 'text', visibility: 'public', text: 'Identificas el mecanismo o punto débil del encuentro.' },
+        ],
+        onFailure: [
+          { id: `ef_${Date.now()}_4`, type: 'text', visibility: 'private', text: 'Todavía no logras descifrar el patrón del entorno.' },
+        ],
+      });
+    }
+
+    // 6. Replace previous [Taller Táctico ...] section in DM notes (no stacking duplicates!)
+    const summaryLines = [];
+    if (ct) summaryLines.push(`Tipo de combate: ${ct.label}`);
+    if ((payload?.themes || []).length > 0) summaryLines.push(`Temas tácticos: ${payload.themes.map(t => t.label).join(', ')}`);
+    if ((payload?.hazards || []).length > 0) summaryLines.push(`Peligros ambientales: ${payload.hazards.map(h => h.label).join(', ')}`);
+    if ((payload?.treats || []).length > 0) summaryLines.push(`Objetos del mapa: ${payload.treats.map(t => t.label).join(', ')}`);
+    const header = `[Taller Táctico · Niv. ${lv}]`;
+    const blockSummary = `${header}\n${summaryLines.map(l => `- ${l}`).join('\n')}`;
+    const cleanedNotes = (activeSceneObj.notes || '')
+      .replace(/\n*\[Taller Táctico[^\]]*\][\s\S]*?(?=\n\n(?!- )|$)/g, '')
+      .trim();
+
+    onUpdateScene?.(module.id, selected.id, activeSceneObj.id, {
+      tacticalPlan,
+      checks: nextChecks,
+      notes: summaryLines.length > 0
+        ? (cleanedNotes ? `${cleanedNotes}\n\n${blockSummary}` : blockSummary)
+        : cleanedNotes,
+    });
+
+    setStagingRevision(v => v + 1);
+    setBlockRightTab('all');
+
+    const details = [];
+    if (createdIds.length > 0) details.push(`${createdIds.length} nuevos`);
+    if (updatedCount > 0) details.push(`${updatedCount} actualizados`);
+    if (placedPropCount > 0) details.push(`${placedPropCount} en mapa`);
+    if (hiddenCount > 0) details.push(`${hiddenCount} enemigos ocultos`);
+    showSessionToast(`Taller aplicado: ${details.length ? details.join(', ') : 'plan actualizado'}.`);
+  };
+
+  const renderPlacementBadge = (isPlaced) => (
+    <span
+      className={`text-[8.5px] font-bold px-1.5 py-0.2 rounded-full border flex-shrink-0 inline-flex items-center gap-0.5 ${
+        isPlaced
+          ? 'bg-[#1a5c2a] text-[#dcfce7] border-[#4ade80]/50'
+          : 'bg-[#8b6914]/15 text-[#6b4c2a] border-[#8b6914]/30'
+      }`}
+    >
+      <i className={`ph-bold ${isPlaced ? 'ph-check' : 'ph-map-pin'} text-[8px]`} />
+      {isPlaced ? 'En mapa' : 'Sin ubicar'}
+    </span>
+  );
 
   return (
     <div className="flex flex-col gap-3.5 w-full">
-      {/* Compact top Session selector bar */}
-      <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 text-xs font-cinzel font-bold text-[#2c1a0e]">
-            <i className="ph-bold ph-calendar-check text-[#8b6914] text-sm"></i>
-            <span>Sesión activa:</span>
-          </div>
-
-          {sessions.length > 0 ? (
-            <select
-              value={selected?.id || ''}
-              onChange={e => { setSelectedId(e.target.value); setPickerOpen(false); }}
-              className="text-xs font-bold bg-[#faf4e8] border border-[#8b6914]/40 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer max-w-[300px]"
-            >
-              {sessions.map(s => {
-                const status = STATUS_META[s.status] || STATUS_META.planned;
-                return (
-                  <option key={s.id} value={s.id}>
-                    #{s.sessionNumber} · {s.title || `Sesión ${s.sessionNumber}`} ({status.label})
-                  </option>
-                );
-              })}
-            </select>
-          ) : (
-            <span className="text-xs text-[#8b6914] italic">Ninguna creada todavía</span>
-          )}
-
-          <button
-            type="button"
-            onClick={handleAddSession}
-            className="text-xs font-bold bg-[#1a3a6b] text-[#f2e0b6] px-3 py-1.5 rounded-lg hover:bg-[#0f2548] transition-colors flex items-center gap-1.5 shadow-sm"
-          >
-            <i className="ph-bold ph-plus text-xs"></i>
-            <span>Nueva sesión</span>
-          </button>
-        </div>
-
-        {selected && (
-          <div className="flex flex-wrap items-center gap-2">
-            {totalEstimatedMin > 0 && (
-              <span
-                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[#8b6914]/15 text-[#6b4c2a] border border-[#8b6914]/35 flex items-center gap-1"
-                title="Duración estimada sumando todos los bloques de esta sesión"
+      {/* Compact top Session selector bar (with inline title + Objetivo/Notas toggle) */}
+      <div className="bg-[#f0e6cc] border border-[#8b6914]/30 rounded-xl px-3 py-2 shadow-sm flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+            {sessions.length > 0 ? (
+              <select
+                value={selected?.id || ''}
+                onChange={e => { setSelectedId(e.target.value); setPickerOpen(false); }}
+                className="text-xs font-bold bg-[#faf4e8] border border-[#8b6914]/40 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] cursor-pointer max-w-[210px]"
               >
-                <i className="ph-bold ph-clock text-xs text-[#8b6914]"></i>
-                <span>~{formatDurationTotal(totalEstimatedMin)}</span>
-              </span>
+                {sessions.map(s => {
+                  const status = STATUS_META[s.status] || STATUS_META.planned;
+                  return (
+                    <option key={s.id} value={s.id}>
+                      #{s.sessionNumber} · {s.title || `Sesión ${s.sessionNumber}`} ({status.label})
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
+              <span className="text-xs text-[#8b6914] italic">Ninguna creada todavía</span>
             )}
-            {pendingBlocksCount > 0 && onCarryOverPendingScenes && (
-              <button
-                type="button"
-                onClick={handleCarryOverPending}
-                className="text-[11px] font-bold bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#1a3a6b] border border-[#1a3a6b]/35 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1"
-                title="Crear la siguiente sesión llevando automáticamente los bloques que quedaron sin jugar"
-              >
-                <i className="ph-bold ph-arrow-fat-lines-right text-xs"></i>
-                <span>Pasar pendientes ({pendingBlocksCount})</span>
-              </button>
+
+            {selected && (
+              <input
+                type="text"
+                value={selected.title || ''}
+                onChange={e => onUpdateSession(module.id, selected.id, { title: e.target.value })}
+                placeholder="Título del día de juego..."
+                className="font-cinzel font-bold text-sm bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] flex-1 min-w-[140px] max-w-[280px] pb-0.5"
+              />
             )}
-            <input
-              type="date"
-              value={selected.date || ''}
-              onChange={e => onUpdateSession(module.id, selected.id, { date: e.target.value })}
-              className="text-[11px] bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg px-2 py-1 text-[#6b4c2a] focus:outline-none focus:border-[#d4a84b]"
-            />
-            <select
-              value={selected.status || 'planned'}
-              onChange={e => onUpdateSession(module.id, selected.id, { status: e.target.value })}
-              className="text-[11px] font-bold bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg px-2.5 py-1 text-[#2c1a0e] focus:outline-none cursor-pointer"
-            >
-              {SESSION_STATUSES.map(st => (
-                <option key={st.id} value={st.id}>{st.label}</option>
-              ))}
-            </select>
-            {onOpenTacticalSession && (
-              <button
-                type="button"
-                onClick={() => {
-                  const firstMap = linkedResources.find(r => r.type === 'map') || null;
-                  onOpenTacticalSession(selected, firstMap);
-                }}
-                className="text-xs font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
-                title="Abrir el Tablero Táctico precargado con esta sesión"
-              >
-                <i className="ph-bold ph-map-trifold text-xs"></i>
-                <span>Abrir en VTT</span>
-              </button>
-            )}
+
             <button
               type="button"
-              onClick={() => handleRemoveSession(selected.id)}
-              className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1.5 rounded-lg hover:bg-[#7a1c1c]/10"
-              title="Eliminar esta sesión"
+              onClick={handleAddSession}
+              className="text-[11px] font-bold bg-[#1a3a6b] text-[#f2e0b6] px-2.5 py-1 rounded-lg hover:bg-[#0f2548] transition-colors flex items-center gap-1 shadow-sm flex-shrink-0"
+              title="Crear nueva sesión"
             >
-              <i className="ph-bold ph-trash text-sm"></i>
+              <i className="ph-bold ph-plus text-xs"></i>
+              <span className="hidden sm:inline">Nueva</span>
             </button>
+          </div>
+
+          {selected && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sessionToast && (
+                <span className="text-[10px] font-bold text-[#1a5c2a] bg-[#1a5c2a]/15 border border-[#1a5c2a]/35 px-2 py-0.5 rounded-lg">
+                  {sessionToast}
+                </span>
+              )}
+              {totalEstimatedMin > 0 && (
+                <span
+                  className="text-[10.5px] font-bold px-2 py-1 rounded-lg bg-[#8b6914]/15 text-[#6b4c2a] border border-[#8b6914]/35 flex items-center gap-1"
+                  title="Duración estimada sumando todos los bloques de esta sesión"
+                >
+                  <i className="ph-bold ph-clock text-xs text-[#8b6914]"></i>
+                  <span>~{formatDurationTotal(totalEstimatedMin)}</span>
+                </span>
+              )}
+              {pendingBlocksCount > 0 && onCarryOverPendingScenes && (
+                <button
+                  type="button"
+                  onClick={handleCarryOverPending}
+                  className="text-[10.5px] font-bold bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#1a3a6b] border border-[#1a3a6b]/35 px-2 py-1 rounded-lg transition-colors flex items-center gap-1"
+                  title="Crear la siguiente sesión llevando automáticamente los bloques que quedaron sin jugar"
+                >
+                  <i className="ph-bold ph-arrow-fat-lines-right text-xs"></i>
+                  <span>Pendientes ({pendingBlocksCount})</span>
+                </button>
+              )}
+              <input
+                type="date"
+                value={selected.date || ''}
+                onChange={e => onUpdateSession(module.id, selected.id, { date: e.target.value })}
+                className="text-[10.5px] bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg px-2 py-1 text-[#6b4c2a] focus:outline-none focus:border-[#d4a84b]"
+              />
+              <select
+                value={selected.status || 'planned'}
+                onChange={e => onUpdateSession(module.id, selected.id, { status: e.target.value })}
+                className="text-[10.5px] font-bold bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg px-2 py-1 text-[#2c1a0e] focus:outline-none cursor-pointer"
+              >
+                {SESSION_STATUSES.map(st => (
+                  <option key={st.id} value={st.id}>{st.label}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setShowSessionNotes(v => !v)}
+                className={`text-[10.5px] font-bold px-2 py-1 rounded-lg border transition-colors flex items-center gap-1 ${
+                  showSessionNotes
+                    ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
+                    : 'bg-[#faf4e8] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                }`}
+                title="Mostrar u ocultar objetivo y notas generales de la sesión"
+              >
+                <i className="ph-bold ph-notebook text-xs"></i>
+                <span className="hidden xl:inline">Notas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(v => !v)}
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-colors flex items-center gap-1 shadow-sm ${
+                  drawerOpen
+                    ? 'bg-[#3d2512] text-[#f2d08b] border-[#d4a84b]'
+                    : 'bg-[#faf4e8] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/45'
+                }`}
+                title="Mostrar u ocultar el cajón flotante de Recursos de la Sesión"
+              >
+                <i className="ph-bold ph-package text-xs text-[#8b6914]"></i>
+                <span>Recursos ({linkedResources.length + linkedCreatures.length})</span>
+              </button>
+              {onOpenTacticalSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstMap = linkedResources.find(r => r.type === 'map') || null;
+                    onOpenTacticalSession(selected, firstMap);
+                  }}
+                  className="text-[11px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                  title="Abrir el Tablero Táctico precargado con esta sesión"
+                >
+                  <i className="ph-bold ph-map-trifold text-xs"></i>
+                  <span>Abrir en VTT</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleRemoveSession(selected.id)}
+                className="text-[#a08060] hover:text-[#7a1c1c] transition-colors p-1 rounded-lg hover:bg-[#7a1c1c]/10"
+                title="Eliminar esta sesión"
+              >
+                <i className="ph-bold ph-trash text-sm"></i>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {selected && showSessionNotes && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#8b6914]/20">
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                Objetivo o gancho de la sesión
+              </label>
+              <textarea
+                value={selected.objective || ''}
+                onChange={e => onUpdateSession(module.id, selected.id, { objective: e.target.value })}
+                placeholder="¿Qué debería ocurrir hoy o cuál es el punto de partida?"
+                rows={2}
+                className="w-full bg-white/70 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none custom-scrollbar"
+              />
+            </div>
+            <div>
+              <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
+                Notas generales de mesa
+              </label>
+              <textarea
+                value={selected.dmNotes || ''}
+                onChange={e => onUpdateSession(module.id, selected.id, { dmNotes: e.target.value })}
+                placeholder="Decisiones de los jugadores, botín pendiente, recordatorios..."
+                rows={2}
+                className="w-full bg-white/70 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none custom-scrollbar"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -867,1055 +1701,103 @@ export default function ModuleSessionsPanel({
           </p>
         </div>
       ) : (
-        /* 2-Column Modular Session Builder: Left = Available Session Resources & NPCs, Right = Modular Scene Blocks */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* LEFT COLUMN: Available Resources & Characters for this Session */}
-          <div className="lg:col-span-4 bg-[#f0e6cc] border border-[#8b6914]/35 rounded-xl shadow-sm flex flex-col lg:h-[72vh] overflow-hidden">
-            <div className="p-3 border-b border-[#8b6914]/25 bg-[#e8d4a8]/45 flex flex-col gap-2 flex-shrink-0">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="font-cinzel font-bold text-xs text-[#2c1a0e] flex items-center gap-1.5">
-                  <i className="ph-bold ph-package text-[#8b6914]"></i>
-                  <span>Disponibles para hoy</span>
-                </h4>
-                {paletteTab === 'resources' ? (
-                  <button
-                    type="button"
-                    onClick={() => setPickerOpen(o => !o)}
-                    className="text-[10px] font-bold text-[#1a3a6b] hover:underline flex items-center gap-1"
-                  >
-                    <i className={`ph-bold ${pickerOpen ? 'ph-x' : 'ph-plus-circle'}`}></i>
-                    <span>{pickerOpen ? 'Cerrar' : 'Del Módulo'}</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    {onToggleLinkedCreature && (
-                      <button
-                        type="button"
-                        onClick={() => setPickerOpen(o => !o)}
-                        className="text-[10px] font-bold text-[#1a3a6b] hover:underline flex items-center gap-1"
-                      >
-                        <i className={`ph-bold ${pickerOpen ? 'ph-x' : 'ph-plus-circle'}`}></i>
-                        <span>{pickerOpen ? 'Cerrar' : 'Del Módulo'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => (factionFormMode ? setFactionFormMode(null) : openNewFactionForm())}
-                      className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] shadow-sm transition-colors inline-flex items-center gap-1"
-                      title="Crear una nueva facción con título, color y símbolo"
-                    >
-                      <i className={`ph-bold ${factionFormMode ? 'ph-x' : 'ph-plus-circle'} text-xs`}></i>
-                      <span>{factionFormMode ? 'Cerrar' : 'Facción'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+        /* Block-focused planning studio: Flow Graph + floating Session Resources drawer + full-width Active Block */
+        <div className="flex flex-col gap-2.5">
+          {/* Visual Flow Strip / Diagram of Blocks */}
+          <SessionFlowGraph
+            scenes={scenes}
+            activeSceneId={effectiveActiveSceneId}
+            blockStatsById={blockStatsById}
+            portalLinksBySceneId={portalLinksBySceneId}
+            templates={SCENE_TEMPLATES}
+            onSelectScene={(id) => {
+              setActiveSceneId(id);
+              setDrawingZoneRequest(null);
+            }}
+            onAddSceneTemplate={(tplId) => handleCreateSceneBlock(tplId)}
+            onDuplicateScene={handleDuplicateSceneBlock}
+            onMoveScene={(id, dir) => onMoveScene?.(module.id, selected.id, id, dir)}
+            onDeleteScene={(id) => onRemoveScene?.(module.id, selected.id, id)}
+          />
 
-              {/* Palette Tabs: Resources of Session vs Characters (PNJ/Enemies/Bosses) */}
-              <div className="grid grid-cols-2 gap-1 bg-[#faf4e8] p-0.5 rounded-lg border border-[#8b6914]/30">
-                <button
-                  type="button"
-                  onClick={() => setPaletteTab('resources')}
-                  className={`text-[11px] font-bold py-1 rounded-md transition-colors flex items-center justify-center gap-1 ${
-                    paletteTab === 'resources'
-                      ? 'bg-[#3d2512] text-[#f2e0b6]'
-                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                  }`}
-                >
-                  <i className="ph-bold ph-map-trifold text-xs"></i>
-                  <span>Recursos ({linkedResources.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaletteTab('creatures')}
-                  className={`text-[11px] font-bold py-1 rounded-md transition-colors flex items-center justify-center gap-1 ${
-                    paletteTab === 'creatures'
-                      ? 'bg-[#3d2512] text-[#f2e0b6]'
-                      : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                  }`}
-                >
-                  <i className="ph-bold ph-users text-xs"></i>
-                  <span>Personajes ({linkedCreatures.length})</span>
-                </button>
-              </div>
+          {/* FLOATING LEFT DRAWER (memoized so hover highlights never re-render it) */}
+          {drawerOpen && (
+            <SessionResourcesDrawer
+              onClose={() => setDrawerOpen(false)}
+              moduleId={module.id}
+              sessionId={selected.id}
+              paletteTab={paletteTab}
+              setPaletteTab={setPaletteTab}
+              pickerOpen={pickerOpen}
+              setPickerOpen={setPickerOpen}
+              paletteSearch={paletteSearch}
+              setPaletteSearch={setPaletteSearch}
+              charGroupMode={charGroupMode}
+              setCharGroupMode={setCharGroupMode}
+              charScope={charScope}
+              setCharScope={setCharScope}
+              openResAccordions={openResAccordions}
+              setOpenResAccordions={setOpenResAccordions}
+              openCharAccordions={openCharAccordions}
+              setOpenCharAccordions={setOpenCharAccordions}
+              openFactionAccordions={openFactionAccordions}
+              setOpenFactionAccordions={setOpenFactionAccordions}
+              toggleAllAccordions={toggleAllAccordions}
+              dragOverFactionId={dragOverFactionId}
+              setDragOverFactionId={setDragOverFactionId}
+              handleDropOnFaction={handleDropOnFaction}
+              factions={factions}
+              removeFaction={removeFaction}
+              getFactionById={getFactionById}
+              factionFormMode={factionFormMode}
+              setFactionFormMode={setFactionFormMode}
+              openNewFactionForm={openNewFactionForm}
+              openEditFactionForm={openEditFactionForm}
+              handleSaveFactionForm={handleSaveFactionForm}
+              facDraftName={facDraftName}
+              setFacDraftName={setFacDraftName}
+              facDraftColor={facDraftColor}
+              setFacDraftColor={setFacDraftColor}
+              facDraftIcon={facDraftIcon}
+              setFacDraftIcon={setFacDraftIcon}
+              facDraftImage={facDraftImage}
+              setFacDraftImage={setFacDraftImage}
+              setFacImageEditorOpen={setFacImageEditorOpen}
+              linkedResources={linkedResources}
+              linkedCreatures={linkedCreatures}
+              linkableResources={linkableResources}
+              allModuleEntities={allModuleEntities}
+              filteredPaletteResources={filteredPaletteResources}
+              paletteCreatures={paletteCreatures}
+              sessionLinkedResourceSet={sessionLinkedResourceSet}
+              sessionLinkedCreatureSet={sessionLinkedCreatureSet}
+              resourceBlockBadges={resourceBlockBadges}
+              creatureBlockBadges={creatureBlockBadges}
+              scenes={scenes}
+              effectiveActiveSceneId={effectiveActiveSceneId}
+              activeSceneIndex={activeSceneIndex}
+              blockPickerTarget={blockPickerTarget}
+              localThumbs={localThumbs}
+              resourceAccordions={RESOURCE_ACCORDIONS}
+              creatureAccordions={CREATURE_ACCORDIONS}
+              typeMeta={TYPE_META}
+              onAddResource={onAddResource}
+              setAddModalType={setAddModalType}
+              onToggleLinkedResource={onToggleLinkedResource}
+              onToggleLinkedCreature={onToggleLinkedCreature}
+              handleRemoveFromSession={handleRemoveFromSession}
+              handleAssignButtonClick={handleAssignButtonClick}
+              handleDragStart={handleDragStart}
+              renderInlineBlockPicker={renderInlineBlockPicker}
+              setPreviewResourceId={setPreviewResourceId}
+              setEditingResourceId={setEditingResourceId}
+              onOpenCreatureSheet={onOpenCreatureSheet}
+            />
+          )}
 
-              {/* Quick pull from Module resources */}
-              {pickerOpen && paletteTab === 'resources' && (
-                <div className="p-2 bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg max-h-36 overflow-y-auto custom-scrollbar">
-                  <div className="text-[9.5px] font-bold uppercase text-[#6b4c2a] mb-1.5">
-                    Añadir recursos del Módulo a esta sesión:
-                  </div>
-                  {linkableResources.length === 0 ? (
-                    <p className="text-[10.5px] text-[#8b6914] italic">
-                      No hay recursos en el Módulo todavía.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {linkableResources.map(r => {
-                        const meta = TYPE_META[r.type] || TYPE_META.description;
-                        const isLinked = sessionLinkedResourceSet.has(r.id);
-                        return (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => onToggleLinkedResource?.(module.id, selected.id, r.id)}
-                            className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors flex items-center gap-1 ${
-                              isLinked
-                                ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                            }`}
-                          >
-                            <i className={`ph-bold ${isLinked ? 'ph-check' : meta.icon} text-[9px]`}></i>
-                            <span className="truncate max-w-[140px]">{r.title || 'Sin título'}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Quick pull from Module entities (PNJ, Enemigos, Jefes) */}
-              {pickerOpen && paletteTab === 'creatures' && (
-                <div className="p-2 bg-[#faf4e8] border border-[#8b6914]/35 rounded-lg max-h-40 overflow-y-auto custom-scrollbar">
-                  <div className="text-[9.5px] font-bold uppercase text-[#6b4c2a] mb-1.5">
-                    Añadir personajes del Módulo a esta sesión:
-                  </div>
-                  {allModuleEntities.length === 0 ? (
-                    <p className="text-[10.5px] text-[#8b6914] italic">
-                      No hay Enemigos, PNJ ni Jefes en el Módulo todavía.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {allModuleEntities.map(c => {
-                        const isLinked = sessionLinkedCreatureSet.has(c.id);
-                        const roleIcon = c.type === 'boss' ? 'ph-crown-simple' : c.type === 'enemy' ? 'ph-skull' : 'ph-person-simple';
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => onToggleLinkedCreature?.(module.id, selected.id, c.id)}
-                            className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors flex items-center gap-1 ${
-                              isLinked
-                                ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                : 'bg-white/80 text-[#2c1a0e] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                            }`}
-                          >
-                            <i className={`ph-bold ${isLinked ? 'ph-check' : roleIcon} text-[9px]`}></i>
-                            <span className="truncate max-w-[140px]">{c.name || 'Sin nombre'}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Search + Expand/Collapse all */}
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1 min-w-0">
-                  <i className="ph-bold ph-magnifying-glass text-[#8b6914] text-xs absolute left-2.5 top-1/2 -translate-y-1/2"></i>
-                  <input
-                    type="text"
-                    value={paletteSearch}
-                    onChange={e => setPaletteSearch(e.target.value)}
-                    placeholder={paletteTab === 'resources' ? 'Buscar recurso...' : 'Buscar personaje...'}
-                    className="w-full text-xs bg-[#faf4e8] border border-[#8b6914]/30 rounded-lg pl-7 pr-2.5 py-1 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b]"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toggleAllAccordions(true)}
-                  className="p-1.5 rounded-lg bg-[#faf4e8] hover:bg-[#e8d4a8] border border-[#8b6914]/30 text-[#6b4c2a]"
-                  title="Expandir todas las categorías"
-                >
-                  <i className="ph-bold ph-arrows-out-line-vertical text-xs"></i>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleAllAccordions(false)}
-                  className="p-1.5 rounded-lg bg-[#faf4e8] hover:bg-[#e8d4a8] border border-[#8b6914]/30 text-[#6b4c2a]"
-                  title="Contraer todas las categorías"
-                >
-                  <i className="ph-bold ph-arrows-in-line-vertical text-xs"></i>
-                </button>
-              </div>
-
-              {paletteTab === 'creatures' && (
-                <div className="space-y-1">
-                  <div className="grid grid-cols-2 gap-1 bg-[#faf4e8] p-0.5 rounded-lg border border-[#8b6914]/35">
-                    <button
-                      type="button"
-                      onClick={() => setCharGroupMode('faction')}
-                      className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
-                        charGroupMode === 'faction'
-                          ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
-                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                      }`}
-                    >
-                      <i className="ph-bold ph-flag-banner text-xs"></i>
-                      <span>Por Facciones ({factions.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCharGroupMode('role')}
-                      className={`py-1 rounded-md text-[11px] font-bold transition-colors flex items-center justify-center gap-1 ${
-                        charGroupMode === 'role'
-                          ? 'bg-[#d4a84b] text-[#1a0e05] shadow-sm'
-                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                      }`}
-                    >
-                      <i className="ph-bold ph-users text-xs"></i>
-                      <span>Por Rol</span>
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1 bg-[#faf4e8]/75 p-0.5 rounded-lg border border-[#8b6914]/25">
-                    <button
-                      type="button"
-                      onClick={() => setCharScope('all')}
-                      className={`py-0.5 rounded text-[10px] font-bold transition-colors ${
-                        charScope === 'all'
-                          ? 'bg-[#3d2512] text-[#f2e0b6]'
-                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                      }`}
-                      title="Ver todos los personajes del módulo para clasificarlos en facciones"
-                    >
-                      Todos del módulo ({allModuleEntities.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCharScope('session')}
-                      className={`py-0.5 rounded text-[10px] font-bold transition-colors ${
-                        charScope === 'session'
-                          ? 'bg-[#3d2512] text-[#f2e0b6]'
-                          : 'text-[#6b4c2a] hover:bg-[#e8d4a8]'
-                      }`}
-                      title="Ver solo los personajes añadidos a esta sesión"
-                    >
-                      Solo sesión ({linkedCreatures.length})
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="text-[10px] text-[#6b4c2a] flex items-center gap-1">
-                <i className="ph-bold ph-hand-grabbing text-[#8b6914]"></i>
-                <span>
-                  {scenes.length > 1 ? (
-                    <>
-                      Arrastra a cualquier bloque o pulsa <strong>+</strong> para elegir en qué bloque o bloques incluirlo.
-                    </>
-                  ) : (
-                    <>
-                      Arrastra a una facción para clasificar, o pulsa <strong>+</strong> para añadir a{' '}
-                      <strong>{activeSceneIndex >= 0 ? `Bloque #${activeSceneIndex + 1}` : 'un nuevo bloque'}</strong>.
-                    </>
-                  )}
-                </span>
-              </div>
-
-              {/* Inline Create / Edit Faction form with Title, Color & Symbol/Image */}
-              {paletteTab === 'creatures' && factionFormMode && (
-                <form
-                  onSubmit={handleSaveFactionForm}
-                  className="p-2.5 rounded-xl bg-[#faf4e8] border-2 border-[#8b6914]/55 shadow-sm flex flex-col gap-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-[#5c3317]">
-                      {factionFormMode === 'new' ? 'Nueva Facción' : 'Editar Facción'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFactionFormMode(null)}
-                      className="text-[#6b4c2a] hover:text-[#2c1a0e]"
-                    >
-                      <i className="ph-bold ph-x text-xs"></i>
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setFacImageEditorOpen(true)}
-                      title="Subir y recortar imagen para el símbolo de la facción"
-                      className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 border-2 overflow-hidden transition-transform hover:scale-105"
-                      style={{
-                        borderColor: facDraftColor,
-                        backgroundColor: facDraftImage ? `${facDraftColor}20` : facDraftColor,
-                        color: '#ffffff',
-                      }}
-                    >
-                      {facDraftImage ? (
-                        <img src={facDraftImage} alt="Símbolo" className="w-full h-full object-cover" />
-                      ) : (
-                        <i className={`ph-bold ${facDraftIcon} text-base`}></i>
-                      )}
-                    </button>
-                    <input
-                      type="text"
-                      value={facDraftName}
-                      onChange={e => setFacDraftName(e.target.value)}
-                      placeholder="Nombre (ej. Leones Azules, Culto...)"
-                      className="flex-1 min-w-0 text-xs font-bold bg-white border border-[#8b6914]/45 rounded-lg px-2.5 py-1.5 text-[#2c1a0e] focus:outline-none focus:border-[#8b6914]"
-                      autoFocus
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {FACTION_COLORS.map(col => (
-                        <button
-                          key={col.id}
-                          type="button"
-                          onClick={() => setFacDraftColor(col.hex)}
-                          title={col.label}
-                          className={`w-4 h-4 rounded-full transition-transform ${
-                            facDraftColor === col.hex ? 'ring-2 ring-[#2c1a0e] scale-110' : 'opacity-75 hover:opacity-100'
-                          }`}
-                          style={{ backgroundColor: col.hex }}
-                        />
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFacImageEditorOpen(true)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] text-[10px] font-bold transition-colors"
-                    >
-                      <i className="ph-bold ph-crop text-[11px]"></i>
-                      {facDraftImage ? 'Cambiar imagen' : 'Subir imagen'}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-10 gap-1">
-                    {FACET_ICON_PRESETS.map(p => {
-                      const selected = !facDraftImage && facDraftIcon === p.icon;
-                      return (
-                        <button
-                          key={p.icon}
-                          type="button"
-                          onClick={() => { setFacDraftIcon(p.icon); setFacDraftImage(''); }}
-                          title={p.label}
-                          className={`h-6 rounded border flex items-center justify-center transition-all ${
-                            selected ? 'ring-2 ring-offset-1 scale-105' : 'text-[#2c1a0e] bg-[#faf4e8] hover:bg-[#e8d4a8]'
-                          }`}
-                          style={selected
-                            ? { backgroundColor: facDraftColor, color: '#fff', borderColor: facDraftColor }
-                            : { borderColor: `${facDraftColor}77` }
-                          }
-                        >
-                          <i className={`ph-bold ${p.icon} text-xs`}></i>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setFactionFormMode(null)}
-                      className="px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-[#6b4c2a] hover:bg-[#e8d4a8]"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!facDraftName.trim()}
-                      className="px-3 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#144720] disabled:opacity-40 text-[#f2e0b6] text-[10.5px] font-bold shadow-sm transition-colors"
-                    >
-                      {factionFormMode === 'new' ? 'Crear Facción' : 'Guardar cambios'}
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-
-            {/* Scrollable Accordion Folders (VTT Tokens style — block layout so accordions never shrink/clip) */}
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 pb-12 space-y-2">
-              {paletteTab === 'resources' ? (
-                RESOURCE_ACCORDIONS.map(acc => {
-                  const group = filteredPaletteResources.filter(r => r.type === acc.id);
-                  const isOpen = Boolean(openResAccordions[acc.id] || paletteSearch.trim());
-
-                  return (
-                    <div
-                      key={acc.id}
-                      className={`rounded-xl border border-[#8b6914]/30 border-l-4 ${acc.accentBorder} bg-[#faf4e8] overflow-hidden shadow-sm`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 hover:bg-[#e8d4a8]/45 transition-colors">
-                        <button
-                          type="button"
-                          onClick={() => setOpenResAccordions(prev => ({ ...prev, [acc.id]: !prev[acc.id] }))}
-                          className="flex items-center gap-2 flex-1 text-left min-w-0"
-                        >
-                          <i className={`ph-bold ${acc.icon} ${acc.iconCls} text-sm flex-shrink-0`}></i>
-                          <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
-                            {acc.label}
-                          </span>
-                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]">
-                            {group.length}
-                          </span>
-                        </button>
-                        <div className="flex items-center gap-1 flex-shrink-0">
-                          {onAddResource && (
-                            <button
-                              type="button"
-                              onClick={() => setAddModalType(acc.id)}
-                              className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-md bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] transition-colors flex items-center gap-0.5"
-                              title={`Crear o importar ${acc.label} para esta sesión`}
-                            >
-                              <i className="ph-bold ph-plus text-[9px]"></i>
-                              <span>Crear</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setOpenResAccordions(prev => ({ ...prev, [acc.id]: !prev[acc.id] }))}
-                            className="p-0.5 text-[#6b4c2a]"
-                          >
-                            <i className={`ph-bold ${isOpen ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
-                          </button>
-                        </div>
-                      </div>
-
-                      {isOpen && (
-                        <div className="px-2 pb-2 pt-1.5 border-t border-[#8b6914]/20 flex flex-col gap-1.5 bg-[#f0e6cc]/45">
-                          {group.length === 0 ? (
-                            <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
-                              Sin recursos aquí. Pulsa &ldquo;+ Crear&rdquo; arriba o &ldquo;+ Del Módulo&rdquo;.
-                            </p>
-                          ) : (
-                            group.map(r => {
-                              const thumbSrc = (r.localImageId && localThumbs[r.localImageId]) || r.imageUrl || '';
-                              const usedInBlocks = resourceBlockBadges.get(r.id) || [];
-                              const activeSceneObj = scenes.find(sc => sc.id === effectiveActiveSceneId);
-                              const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.resourceIds || []).includes(r.id));
-
-                              const isPickerOpenForItem = Boolean(
-                                scenes.length > 1 &&
-                                blockPickerTarget?.kind === 'resource' &&
-                                blockPickerTarget?.id === r.id
-                              );
-                              const btnActive = scenes.length > 1 ? usedInBlocks.length > 0 : isInActiveBlock;
-
-                              return (
-                                <div
-                                  key={r.id}
-                                  className={`bg-[#faf4e8] border rounded-lg overflow-hidden transition-colors flex flex-col ${
-                                    isPickerOpenForItem
-                                      ? 'border-[#d4a84b] ring-1 ring-[#d4a84b]/60'
-                                      : 'border-[#8b6914]/25 hover:border-[#8b6914]/60'
-                                  }`}
-                                >
-                                  <div
-                                    draggable
-                                    onDragStart={e => handleDragStart(e, 'resource', r.id)}
-                                    className="p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
-                                  >
-                                    <div
-                                      className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                                      onClick={() => setPreviewResourceId(r.id)}
-                                    >
-                                      {thumbSrc && (
-                                        <img
-                                          src={thumbSrc}
-                                          alt={r.title || 'Recurso'}
-                                          className="w-8 h-8 rounded object-cover flex-shrink-0 border border-[#8b6914]/25"
-                                        />
-                                      )}
-                                      <div className="flex-1 min-w-0">
-                                        <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
-                                          {r.title || 'Sin título'}
-                                        </div>
-                                        <div className="flex items-center gap-1 flex-wrap">
-                                          {r.price && (
-                                            <span className="text-[9px] font-bold text-[#8b6914]">{r.price}</span>
-                                          )}
-                                          {r.cr && (
-                                            <span className="text-[9px] font-bold text-[#7a1c1c]">VD {r.cr}</span>
-                                          )}
-                                          {usedInBlocks.map(bNum => (
-                                            <span
-                                              key={bNum}
-                                              className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
-                                              title={`Usado en Bloque #${bNum}`}
-                                            >
-                                              B{bNum}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    <div className="flex items-center gap-0.5 flex-shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => setEditingResourceId(r.id)}
-                                        className="p-1 text-[#6b4c2a] hover:text-[#1a3a6b]"
-                                        title="Editar recurso"
-                                      >
-                                        <i className="ph-bold ph-pencil-simple text-[11px]"></i>
-                                      </button>
-                                      {onToggleLinkedResource && (
-                                        <button
-                                          type="button"
-                                          onClick={() => handleRemoveFromSession(r.id)}
-                                          className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
-                                          title="Quitar de esta sesión (sigue guardado en el Módulo)"
-                                        >
-                                          <i className="ph-bold ph-trash text-[11px]"></i>
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAssignButtonClick('resource', r.id)}
-                                        className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors inline-flex items-center gap-0.5 ${
-                                          btnActive
-                                            ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                            : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                                        }`}
-                                        title={
-                                          scenes.length > 1
-                                            ? 'Elegir en qué bloques incluir este recurso'
-                                            : isInActiveBlock
-                                            ? 'Quitar del bloque activo'
-                                            : 'Añadir al bloque activo'
-                                        }
-                                      >
-                                        <i className={`ph-bold ${btnActive ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
-                                        {scenes.length > 1 && usedInBlocks.length > 0 && (
-                                          <span className="text-[9px] leading-none">{usedInBlocks.length}</span>
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                  {renderInlineBlockPicker('resource', r.id)}
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              ) : charGroupMode === 'faction' ? (
-                (() => {
-                  const sortByInSession = (arr) =>
-                    [...arr].sort((a, b) => {
-                      const aScore = (sessionLinkedCreatureSet.has(a.id) ? 2 : 0) + ((creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0);
-                      const bScore = (sessionLinkedCreatureSet.has(b.id) ? 2 : 0) + ((creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0);
-                      return bScore - aScore;
-                    });
-
-                  const facIds = new Set(factions.map(f => f.id));
-                  const sections = [
-                    ...factions.map(fac => ({
-                      id: fac.id,
-                      label: fac.name,
-                      color: fac.color || '#8b6914',
-                      icon: fac.icon || 'ph-flag-banner',
-                      iconImage: fac.iconImage || '',
-                      items: sortByInSession(paletteCreatures.filter(c => c.factionId === fac.id)),
-                    })),
-                    {
-                      id: 'unassigned',
-                      label: 'Sin facción',
-                      color: '#64748b',
-                      icon: 'ph-users',
-                      iconImage: '',
-                      items: sortByInSession(paletteCreatures.filter(c => !c.factionId || !facIds.has(c.factionId))),
-                    },
-                  ];
-
-                  const activeSceneObj = scenes.find(sc => sc.id === effectiveActiveSceneId);
-
-                  return sections.map(sec => {
-                    const inSessionCount = sec.items.filter(c => sessionLinkedCreatureSet.has(c.id)).length;
-                    const isOpen = paletteSearch.trim()
-                      ? sec.items.length > 0
-                      : (openFactionAccordions[sec.id] !== undefined ? Boolean(openFactionAccordions[sec.id]) : false);
-                    const isDropTarget = dragOverFactionId === sec.id;
-                    const facObj = sec.id !== 'unassigned' ? factions.find(f => f.id === sec.id) : null;
-
-                    return (
-                      <div
-                        key={sec.id}
-                        onDragOver={e => {
-                          e.preventDefault();
-                          if (dragOverFactionId !== sec.id) setDragOverFactionId(sec.id);
-                        }}
-                        onDragLeave={e => {
-                          if (!e.currentTarget.contains(e.relatedTarget)) {
-                            setDragOverFactionId(prev => (prev === sec.id ? null : prev));
-                          }
-                        }}
-                        onDrop={e => handleDropOnFaction(e, sec.id)}
-                        className={`rounded-xl border border-l-4 overflow-hidden shadow-sm transition-all ${
-                          isDropTarget
-                            ? 'ring-2 ring-offset-1 bg-[#f0e6cc] border-[#d4a84b]'
-                            : 'border-[#8b6914]/30 bg-[#faf4e8]'
-                        }`}
-                        style={{
-                          borderLeftColor: sec.color,
-                          ...(isDropTarget ? { boxShadow: `0 0 0 2px ${sec.color}88` } : {}),
-                        }}
-                      >
-                        <div className="w-full flex items-center justify-between gap-1.5 px-2.5 py-2 hover:bg-[#e8d4a8]/45 transition-colors">
-                          <button
-                            type="button"
-                            onClick={() => setOpenFactionAccordions(prev => ({ ...prev, [sec.id]: !isOpen }))}
-                            className="flex items-center gap-2 min-w-0 flex-1 text-left"
-                          >
-                            {sec.iconImage ? (
-                              <img src={sec.iconImage} alt={sec.label} className="w-5 h-5 rounded-full object-cover flex-shrink-0 border" style={{ borderColor: sec.color }} />
-                            ) : (
-                              <span
-                                className="w-5 h-5 rounded-full inline-flex items-center justify-center flex-shrink-0"
-                                style={{ backgroundColor: sec.color, color: '#ffffff', border: '1px solid rgba(255,255,255,0.22)' }}
-                              >
-                                <i className={`ph-bold ${sec.icon} text-[11px]`}></i>
-                              </span>
-                            )}
-                            <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
-                              {sec.label}
-                            </span>
-                            <span
-                              className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]"
-                              title={inSessionCount > 0 ? `${inSessionCount} participan en esta sesión de ${sec.items.length} totales` : `${sec.items.length} totales`}
-                            >
-                              {inSessionCount > 0 ? `${inSessionCount}/${sec.items.length}` : sec.items.length}
-                            </span>
-                          </button>
-                          <div className="flex items-center gap-0.5 flex-shrink-0">
-                            {isDropTarget && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a] text-white mr-1">
-                                Soltar aquí
-                              </span>
-                            )}
-                            {facObj && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditFactionForm(facObj)}
-                                  className="p-1 text-[#6b4c2a] hover:text-[#1a3a6b] rounded"
-                                  title="Editar título, color o símbolo de la facción"
-                                >
-                                  <i className="ph-bold ph-pencil-simple text-[11px]"></i>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (window.confirm(`¿Eliminar la facción "${facObj.name}"? Sus personajes pasarán a "Sin facción".`)) {
-                                      removeFaction(facObj.id);
-                                    }
-                                  }}
-                                  className="p-1 text-[#a08060] hover:text-[#7a1c1c] rounded"
-                                  title="Eliminar facción"
-                                >
-                                  <i className="ph-bold ph-trash text-[11px]"></i>
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setOpenFactionAccordions(prev => ({ ...prev, [sec.id]: !isOpen }))}
-                              className="p-1 text-[#6b4c2a]"
-                            >
-                              <i className={`ph-bold ${isOpen ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
-                            </button>
-                          </div>
-                        </div>
-
-                        {isOpen && (
-                          <div className="px-2 pb-2 pt-1.5 border-t border-[#8b6914]/20 flex flex-col gap-1.5 bg-[#f0e6cc]/45">
-                            {sec.items.length === 0 ? (
-                              <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
-                                Sin personajes en esta sesión. Pulsa &ldquo;+ Del Módulo&rdquo; arriba o pásalos desde Recursos.
-                              </p>
-                            ) : (
-                              sec.items.map(c => {
-                                const usedInBlocks = creatureBlockBadges.get(c.id) || [];
-                                const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.creatureIds || []).includes(c.id));
-                                const initials = (c.name || '?').slice(0, 2).toUpperCase();
-
-                                const isPickerOpenForItem = Boolean(
-                                  scenes.length > 1 &&
-                                  blockPickerTarget?.kind === 'creature' &&
-                                  blockPickerTarget?.id === c.id
-                                );
-                                const btnActive = scenes.length > 1 ? usedInBlocks.length > 0 : isInActiveBlock;
-
-                                return (
-                                  <div
-                                    key={c.id}
-                                    className={`bg-[#faf4e8] border rounded-lg overflow-hidden transition-colors flex flex-col ${
-                                      isPickerOpenForItem
-                                        ? 'border-[#d4a84b] ring-1 ring-[#d4a84b]/60'
-                                        : 'border-[#8b6914]/25 hover:border-[#8b6914]/60'
-                                    }`}
-                                  >
-                                    <div
-                                      draggable
-                                      onDragStart={e => handleDragStart(e, 'creature', c.id)}
-                                      className="p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
-                                    >
-                                      <div
-                                        className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                                        onClick={() => onOpenCreatureSheet?.(c.id)}
-                                      >
-                                        {c.token ? (
-                                          <TokenAvatar
-                                            token={c.token}
-                                            tokenFrame={c.tokenFrame}
-                                            tokenMode={c.tokenMode}
-                                            creatureType={c.type}
-                                            name={c.name}
-                                            size="badge"
-                                          />
-                                        ) : (
-                                          <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
-                                            {initials}
-                                          </span>
-                                        )}
-                                        <div className="flex-1 min-w-0">
-                                          <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
-                                            <span className="truncate">{c.name}</span>
-                                          </div>
-                                          {usedInBlocks.length > 0 ? (
-                                            <div className="flex items-center gap-1">
-                                              {usedInBlocks.map(bNum => (
-                                                <span
-                                                  key={bNum}
-                                                  className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
-                                                >
-                                                  B{bNum}
-                                                </span>
-                                              ))}
-                                            </div>
-                                          ) : sessionLinkedCreatureSet.has(c.id) ? (
-                                            <span className="inline-block text-[8px] font-bold px-1 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
-                                              En sesión
-                                            </span>
-                                          ) : null}
-                                        </div>
-                                      </div>
-
-                                      <div className="flex items-center gap-0.5 flex-shrink-0">
-                                        {onToggleLinkedCreature && (
-                                          <button
-                                            type="button"
-                                            onClick={() => onToggleLinkedCreature(module.id, selected.id, c.id)}
-                                            className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
-                                            title="Quitar de esta sesión (sigue en el Módulo)"
-                                          >
-                                            <i className="ph-bold ph-trash text-[11px]"></i>
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => handleAssignButtonClick('creature', c.id)}
-                                          className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 inline-flex items-center gap-0.5 ${
-                                            btnActive
-                                              ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                              : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                                          }`}
-                                          title={
-                                            scenes.length > 1
-                                              ? 'Elegir en qué bloques incluir este personaje'
-                                              : isInActiveBlock
-                                              ? 'Quitar del bloque activo'
-                                              : 'Añadir al bloque activo'
-                                          }
-                                        >
-                                          <i className={`ph-bold ${btnActive ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
-                                          {scenes.length > 1 && usedInBlocks.length > 0 && (
-                                            <span className="text-[9px] leading-none">{usedInBlocks.length}</span>
-                                          )}
-                                        </button>
-                                      </div>
-                                    </div>
-                                    {renderInlineBlockPicker('creature', c.id)}
-                                  </div>
-                                );
-                              })
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  });
-                })()
-              ) : (
-                CREATURE_ACCORDIONS.map(acc => {
-                  const group = paletteCreatures
-                    .filter(c => c.type === acc.id)
-                    .sort((a, b) => {
-                      const aScore = (sessionLinkedCreatureSet.has(a.id) ? 2 : 0) + ((creatureBlockBadges.get(a.id)?.length || 0) > 0 ? 1 : 0);
-                      const bScore = (sessionLinkedCreatureSet.has(b.id) ? 2 : 0) + ((creatureBlockBadges.get(b.id)?.length || 0) > 0 ? 1 : 0);
-                      return bScore - aScore;
-                    });
-                  const inSessionCount = group.filter(c => sessionLinkedCreatureSet.has(c.id)).length;
-                  const isOpen = Boolean(openCharAccordions[acc.id] || paletteSearch.trim());
-
-                  return (
-                    <div
-                      key={acc.id}
-                      className={`rounded-xl border border-[#8b6914]/30 border-l-4 ${acc.accentBorder} bg-[#faf4e8] overflow-hidden shadow-sm`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setOpenCharAccordions(prev => ({ ...prev, [acc.id]: !prev[acc.id] }))}
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#e8d4a8]/45 transition-colors text-left"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <i className={`ph-bold ${acc.icon} ${acc.iconCls} text-sm flex-shrink-0`}></i>
-                          <span className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate">
-                            {acc.label}
-                          </span>
-                          <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/15 text-[#6b4c2a]" title={inSessionCount > 0 ? `${inSessionCount} participan en esta sesión de ${group.length} totales` : `${group.length} totales`}>
-                            {inSessionCount > 0 ? `${inSessionCount}/${group.length}` : group.length}
-                          </span>
-                        </div>
-                        <i className={`ph-bold ${isOpen ? 'ph-caret-up' : 'ph-caret-down'} text-xs text-[#6b4c2a]`}></i>
-                      </button>
-
-                      {isOpen && (
-                        <div className="px-2 pb-2 pt-1.5 border-t border-[#8b6914]/20 flex flex-col gap-1.5 bg-[#f0e6cc]/45">
-                          {group.length === 0 ? (
-                            <p className="text-[10px] text-[#8b6914] italic px-1 py-0.5">
-                              Sin personajes en esta sesión. Pulsa &ldquo;+ Del Módulo&rdquo; arriba o pásalos desde Recursos.
-                            </p>
-                          ) : (
-                            group.map(c => {
-                              const usedInBlocks = creatureBlockBadges.get(c.id) || [];
-                              const activeSceneObj = scenes.find(sc => sc.id === effectiveActiveSceneId);
-                              const isInActiveBlock = Boolean(activeSceneObj && (activeSceneObj.creatureIds || []).includes(c.id));
-                              const initials = (c.name || '?').slice(0, 2).toUpperCase();
-
-                              const isPickerOpenForItem = Boolean(
-                                scenes.length > 1 &&
-                                blockPickerTarget?.kind === 'creature' &&
-                                blockPickerTarget?.id === c.id
-                              );
-                              const btnActive = scenes.length > 1 ? usedInBlocks.length > 0 : isInActiveBlock;
-
-                              return (
-                                <div
-                                  key={c.id}
-                                  className={`bg-[#faf4e8] border rounded-lg overflow-hidden transition-colors flex flex-col ${
-                                    isPickerOpenForItem
-                                      ? 'border-[#d4a84b] ring-1 ring-[#d4a84b]/60'
-                                      : 'border-[#8b6914]/25 hover:border-[#8b6914]/60'
-                                  }`}
-                                >
-                                  <div
-                                    draggable
-                                    onDragStart={e => handleDragStart(e, 'creature', c.id)}
-                                    className="p-1.5 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing"
-                                  >
-                                    <div
-                                      className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
-                                      onClick={() => onOpenCreatureSheet?.(c.id)}
-                                    >
-                                      {c.token ? (
-                                        <TokenAvatar
-                                          token={c.token}
-                                          tokenFrame={c.tokenFrame}
-                                          tokenMode={c.tokenMode}
-                                          creatureType={c.type}
-                                          name={c.name}
-                                          size="badge"
-                                        />
-                                      ) : (
-                                        <span className="w-6 h-6 rounded-full bg-[#3d2512] text-[#f2e0b6] text-[9px] font-bold inline-flex items-center justify-center flex-shrink-0">
-                                          {initials}
-                                        </span>
-                                      )}
-                                      <div className="flex-1 min-w-0">
-                                        <div className="font-cinzel font-bold text-[11px] text-[#2c1a0e] truncate flex items-center gap-1">
-                                          {(() => {
-                                            const fac = getFactionById(c.factionId);
-                                            return fac ? (
-                                              <span
-                                                className="w-2 h-2 rounded-full flex-shrink-0"
-                                                style={{ backgroundColor: fac.color }}
-                                                title={`Facción: ${fac.name}`}
-                                              />
-                                            ) : null;
-                                          })()}
-                                          <span className="truncate">{c.name}</span>
-                                        </div>
-                                        {usedInBlocks.length > 0 ? (
-                                          <div className="flex items-center gap-1">
-                                            {usedInBlocks.map(bNum => (
-                                              <span
-                                                key={bNum}
-                                                className="text-[8px] font-bold px-1 rounded bg-[#1a5c2a]/15 text-[#1a5c2a]"
-                                              >
-                                                B{bNum}
-                                              </span>
-                                            ))}
-                                          </div>
-                                        ) : sessionLinkedCreatureSet.has(c.id) ? (
-                                          <span className="inline-block text-[8px] font-bold px-1 rounded bg-[#8b6914]/15 text-[#6b4c2a]">
-                                            En sesión
-                                          </span>
-                                        ) : null}
-                                      </div>
-                                    </div>
-
-                                    <div className="flex items-center gap-0.5 flex-shrink-0">
-                                      {onToggleLinkedCreature && (
-                                        <button
-                                          type="button"
-                                          onClick={() => onToggleLinkedCreature(module.id, selected.id, c.id)}
-                                          className="p-1 text-[#a08060] hover:text-[#7a1c1c]"
-                                          title="Quitar de esta sesión (sigue en el Módulo)"
-                                        >
-                                          <i className="ph-bold ph-trash text-[11px]"></i>
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAssignButtonClick('creature', c.id)}
-                                        className={`text-[10px] font-bold px-1.5 py-1 rounded-md border transition-colors flex-shrink-0 inline-flex items-center gap-0.5 ${
-                                          btnActive
-                                            ? 'bg-[#1a5c2a] text-[#faf4e8] border-[#1a5c2a]'
-                                            : 'bg-[#f0e6cc] hover:bg-[#e8d4a8] text-[#2c1a0e] border-[#8b6914]/35'
-                                        }`}
-                                        title={
-                                          scenes.length > 1
-                                            ? 'Elegir en qué bloques incluir este personaje'
-                                            : isInActiveBlock
-                                            ? 'Quitar del bloque activo'
-                                            : 'Añadir personaje al bloque activo'
-                                        }
-                                      >
-                                        <i className={`ph-bold ${btnActive ? 'ph-check' : 'ph-plus'} text-[10px]`}></i>
-                                        {scenes.length > 1 && usedInBlocks.length > 0 && (
-                                          <span className="text-[9px] leading-none">{usedInBlocks.length}</span>
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                  {renderInlineBlockPicker('creature', c.id)}
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* RIGHT / CENTER WORKSPACE: Modular Session Blocks */}
-          <div className="lg:col-span-8 flex flex-col gap-3.5">
-            {/* Session Title + Notes Toggle + Add Block */}
-            <div className="bg-[#faf4e8] border border-[#8b6914]/35 rounded-xl p-3.5 shadow-sm flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                  <span className="text-xs font-bold bg-[#8b6914]/20 text-[#6b4c2a] px-2 py-1 rounded-lg flex-shrink-0">
-                    #{selected.sessionNumber}
-                  </span>
-                  <input
-                    type="text"
-                    value={selected.title || ''}
-                    onChange={e => onUpdateSession(module.id, selected.id, { title: e.target.value })}
-                    placeholder="Título del día de juego (ej. Llegada a Phandalin)..."
-                    className="font-cinzel font-bold text-base bg-transparent border-b border-[#8b6914]/35 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] w-full pb-0.5"
-                  />
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-shrink-0 relative">
-                  {sessionToast && (
-                    <span className="text-[10.5px] font-bold text-[#1a5c2a] bg-[#1a5c2a]/15 border border-[#1a5c2a]/35 px-2 py-1 rounded-lg">
-                      {sessionToast}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowSessionNotes(v => !v)}
-                    className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border transition-colors flex items-center gap-1 ${
-                      showSessionNotes
-                        ? 'bg-[#8b6914] text-[#faf4e8] border-[#8b6914]'
-                        : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
-                    }`}
-                  >
-                    <i className="ph-bold ph-notebook text-xs"></i>
-                    <span>Objetivo / Notas</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTemplateMenuOpen(v => !v)}
-                    className="text-xs font-bold bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
-                  >
-                    <i className="ph-bold ph-plus-circle text-sm"></i>
-                    <span>Nuevo Bloque</span>
-                    <i className="ph-bold ph-caret-down text-[10px]"></i>
-                  </button>
-
-                  {templateMenuOpen && (
-                    <div
-                      className="absolute right-0 top-full mt-1.5 z-30 w-56 bg-[#faf4e8] border-2 border-[#8b6914] rounded-xl shadow-xl p-1.5 flex flex-col gap-1"
-                      onClick={e => e.stopPropagation()}
-                    >
-                      <div className="text-[9px] uppercase font-bold text-[#8b6914] px-2 pt-1 pb-0.5 tracking-wider">
-                        Elige plantilla de bloque
-                      </div>
-                      {SCENE_TEMPLATES.map(tpl => (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => handleCreateSceneBlock(tpl.id)}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#e8d4a8] text-xs font-bold text-[#2c1a0e] flex items-center justify-between gap-2 transition-colors"
-                        >
-                          <span className="flex items-center gap-2">
-                            <i className={`ph-bold ${tpl.icon} text-[#8b6914]`}></i>
-                            <span>{tpl.label}</span>
-                          </span>
-                          <span className="text-[9.5px] font-normal text-[#6b4c2a]">{tpl.defaultDuration}m</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {showSessionNotes && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#8b6914]/20">
-                  <div>
-                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
-                      Objetivo o gancho de la sesión
-                    </label>
-                    <textarea
-                      value={selected.objective || ''}
-                      onChange={e => onUpdateSession(module.id, selected.id, { objective: e.target.value })}
-                      placeholder="¿Qué debería ocurrir hoy o cuál es el punto de partida?"
-                      rows={3}
-                      className="w-full bg-white/70 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none custom-scrollbar"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[9px] uppercase font-bold text-[#6b4c2a] block mb-1 tracking-wider">
-                      Notas generales de mesa
-                    </label>
-                    <textarea
-                      value={selected.dmNotes || ''}
-                      onChange={e => onUpdateSession(module.id, selected.id, { dmNotes: e.target.value })}
-                      placeholder="Decisiones de los jugadores, botín pendiente, recordatorios..."
-                      rows={3}
-                      className="w-full bg-white/70 border border-[#8b6914]/30 rounded p-2 text-xs text-[#2c1a0e] focus:outline-none custom-scrollbar"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Modular Scene Blocks List */}
+          {/* RIGHT / CENTER WORKSPACE: Full-width Active Block Planning Studio */}
+          <div className="w-full flex flex-col gap-3">
+            {/* Modular Scene Blocks List (single active block focus) */}
             {scenes.length === 0 ? (
               <div className="bg-[#faf4e8]/70 border-2 border-dashed border-[#8b6914]/35 rounded-xl p-10 text-center flex flex-col items-center gap-2">
                 <i className="ph-bold ph-squares-four text-3xl text-[#8b6914]/50"></i>
@@ -1941,8 +1823,9 @@ export default function ModuleSessionsPanel({
               </div>
             ) : (
               <div className="flex flex-col gap-3.5">
-                {scenes.map((sc, idx) => {
-                  const isActiveBlock = sc.id === effectiveActiveSceneId;
+                {scenes.filter(sc => sc.id === (activeSceneObj?.id || scenes[0]?.id)).map((sc) => {
+                  const idx = scenes.findIndex(x => x.id === sc.id);
+                  const isActiveBlock = true;
                   const isDragOver = sc.id === dragOverSceneId;
                   const blockResources = (sc.resourceIds || [])
                     .map(id => linkableResources.find(r => r.id === id))
@@ -2053,11 +1936,18 @@ export default function ModuleSessionsPanel({
                             </div>
                           )}
 
-                          {isActiveBlock && (
-                            <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-[#8b6914] text-[#faf4e8]">
-                              Activo
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              setTacticalWorkshopOpen(true);
+                            }}
+                            className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-[#2a1c10] hover:bg-[#3d2512] text-[#f2d08b] border border-[#d4a84b]/60 flex items-center gap-1 shadow-sm"
+                            title="Abrir Taller de Encuentros Tácticos para este bloque"
+                          >
+                            <i className="ph-bold ph-lightning text-xs text-[#d4a84b]"></i>
+                            <span>Taller Táctico</span>
+                          </button>
                           {blockMaps.length > 0 && onOpenTacticalSession && (
                             <button
                               type="button"
@@ -2101,119 +1991,287 @@ export default function ModuleSessionsPanel({
                         </div>
                       </div>
 
-                      {/* Block Body */}
-                      <div className="p-3.5 flex flex-col gap-3">
-                        {isEmptyBlock ? (
-                          <div className="border border-dashed border-[#8b6914]/35 rounded-lg p-4 text-center text-[11px] text-[#8b6914]">
-                            Arrastra recursos o personajes desde la columna izquierda hasta aquí (o pulsa <strong>+</strong> mientras este bloque esté activo).
-                          </div>
-                        ) : (
-                          <div className="flex flex-col gap-3">
-                            {/* Escenario (Mapas / Planos — vista amplia para preparación) */}
-                            {blockMaps.length > 0 && (
-                              <div className="space-y-2">
-                                <div className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
-                                  <i className="ph-bold ph-map-trifold text-[#1a5c2a] text-xs"></i>
-                                  <span>Escenarios y Planos ({blockMaps.length})</span>
-                                </div>
-                                <div className={`grid gap-3 ${blockMaps.length === 1 ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'}`}>
-                                  {blockMaps.map(m => {
-                                    const thumbSrc = (m.localImageId && localThumbs[m.localImageId]) || m.imageUrl || '';
+                      {/* Active Block Body: spacious full-width 2-column studio */}
+                      <div className="p-2.5 grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                        {/* LEFT: Large Interactive Map Staging Planner + Plan Banner + Read-Aloud + DM Notes */}
+                        <div className={`${mapExpanded ? 'lg:col-span-12' : 'lg:col-span-8 xl:col-span-9'} flex flex-col gap-2.5 min-w-0`}>
+                          {blockMaps.length > 0 ? (
+                            <SessionMapPlanner
+                              isExpanded={mapExpanded}
+                              onToggleExpand={() => setMapExpanded(v => !v)}
+                              blockMaps={blockMaps}
+                              allModuleMaps={moduleMaps}
+                              activeMapId={activeStageMapId}
+                              onSelectMapId={setActiveBlockMapId}
+                              activeScene={sc}
+                              allScenes={scenes}
+                              allCreatures={allCreatures}
+                              moduleResources={resources}
+                              players={combatPlayers}
+                              activeModuleId={module.id}
+                              highlightedTarget={highlightedTarget}
+                              drawingZoneRequest={drawingZoneRequest}
+                              onClearDrawingZoneRequest={() => setDrawingZoneRequest(null)}
+                              onUpdateResource={onUpdateResource}
+                              onUpdateScene={(mid, sid, scid, patch) => onUpdateScene?.(mid, sid, scid, patch)}
+                              onOpenCreatureSheet={onOpenCreatureSheet}
+                              onOpenInVtt={(m) => onOpenTacticalSession?.(selected, m)}
+                              onStagingChanged={() => setStagingRevision(v => v + 1)}
+                              onAddPortalExitScene={(targetSceneId) => {
+                                const cur = Array.isArray(sc.connectedSceneIds) ? sc.connectedSceneIds : [];
+                                if (!cur.includes(targetSceneId)) {
+                                  onUpdateScene?.(module.id, selected.id, sc.id, {
+                                    connectedSceneIds: [...cur, targetSceneId],
+                                  });
+                                }
+                              }}
+                              onEnsureInBlock={handleEnsureInBlock}
+                              onToast={showSessionToast}
+                            />
+                          ) : (
+                            <div className="rounded-xl border-2 border-dashed border-[#8b6914]/45 bg-[#1a120a]/90 text-[#f2e0b6] p-6 flex flex-col items-center gap-3 text-center">
+                              <i className="ph-bold ph-map-trifold text-4xl text-[#d4a84b]/70" />
+                              <div>
+                                <p className="font-cinzel font-bold text-sm text-[#f2d08b]">
+                                  Este bloque todavía no tiene plano asignado
+                                </p>
+                                <p className="text-xs text-[#c9a96e] mt-0.5 max-w-md">
+                                  Elige un plano de tu módulo o sube uno nuevo para posicionar enemigos, objetos, trampas, pruebas, muros y portales directamente aquí.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setAddModalType('map')}
+                                  className="px-3 py-1.5 rounded-lg bg-[#d4a84b] hover:bg-[#e5be67] text-[#1a0e05] text-xs font-black flex items-center gap-1.5 shadow-sm"
+                                >
+                                  <i className="ph-bold ph-plus-circle" />
+                                  Crear / subir plano
+                                </button>
+                                {moduleMaps.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setMapPickerOpen(v => !v)}
+                                    className="px-3 py-1.5 rounded-lg bg-[#2a1c10] hover:bg-[#3d2512] border border-[#8b6914]/55 text-[#f2e0b6] text-xs font-bold flex items-center gap-1.5"
+                                  >
+                                    <i className="ph-bold ph-images" />
+                                    Elegir del módulo ({moduleMaps.length})
+                                  </button>
+                                )}
+                              </div>
+                              {mapPickerOpen && moduleMaps.length > 0 && (
+                                <div className="w-full max-w-xl grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-[#8b6914]/30">
+                                  {moduleMaps.map(m => {
+                                    const tSrc = (m.localImageId && localThumbs[m.localImageId]) || m.imageUrl || '';
                                     return (
-                                      <div
+                                      <button
                                         key={m.id}
-                                        className="group relative rounded-xl overflow-hidden border-2 border-[#8b6914]/35 hover:border-[#d4a84b] bg-[#1a1008] shadow-sm transition-all"
+                                        type="button"
+                                        onClick={() => {
+                                          if (!(selected.linkedResourceIds || []).includes(m.id)) {
+                                            onToggleLinkedResource?.(module.id, selected.id, m.id);
+                                          }
+                                          onToggleSceneResource?.(module.id, selected.id, sc.id, m.id);
+                                          setMapPickerOpen(false);
+                                          showSessionToast(`Plano "${m.title || 'Mapa'}" asignado al bloque.`);
+                                        }}
+                                        className="rounded-lg overflow-hidden border border-[#8b6914]/45 hover:border-[#f2c96d] bg-[#120b05] text-left transition-colors"
                                       >
-                                        <div
-                                          onClick={() => setPreviewResourceId(m.id)}
-                                          className={`w-full cursor-pointer overflow-hidden relative ${
-                                            blockMaps.length === 1 ? 'h-48 sm:h-56' : 'h-44 sm:h-48'
-                                          }`}
-                                          title="Clic para ampliar y ver detalles del plano"
-                                        >
-                                          {thumbSrc ? (
-                                            <img
-                                              src={thumbSrc}
-                                              alt={m.title || 'Mapa'}
-                                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                                            />
-                                          ) : (
-                                            <div className="w-full h-full bg-[#24160b] flex flex-col items-center justify-center gap-1.5 text-[#a08060]">
-                                              <i className="ph-bold ph-map-trifold text-3xl text-[#8b6914]/60"></i>
-                                              <span className="text-[11px]">Sin imagen de plano</span>
-                                            </div>
-                                          )}
-                                          <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent pointer-events-none" />
-                                        </div>
-
-                                        {/* Remove button top-right */}
-                                        <button
-                                          type="button"
-                                          onClick={() => onToggleSceneResource?.(module.id, selected.id, sc.id, m.id)}
-                                          className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/65 hover:bg-[#7a1c1c] text-[#f2e0b6] hover:text-white flex items-center justify-center transition-colors border border-white/15"
-                                          title="Quitar plano de este bloque"
-                                        >
-                                          <i className="ph-bold ph-x text-xs"></i>
-                                        </button>
-
-                                        {/* Bottom overlay bar: Title + Actions */}
-                                        <div className="absolute inset-x-0 bottom-0 px-3 py-2 flex items-center justify-between gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={() => setPreviewResourceId(m.id)}
-                                            className="min-w-0 flex-1 text-left font-cinzel font-bold text-sm text-[#f2e0b6] hover:text-[#fde68a] truncate drop-shadow"
-                                          >
-                                            {m.title || 'Mapa sin título'}
-                                          </button>
-                                          <div className="flex items-center gap-1.5 flex-shrink-0">
-                                            <button
-                                              type="button"
-                                              onClick={() => setPreviewResourceId(m.id)}
-                                              className="text-[10.5px] font-bold px-2 py-1 rounded-lg bg-black/65 hover:bg-black/85 text-[#f2e0b6] border border-[#d4a84b]/40 inline-flex items-center gap-1 transition-colors"
-                                              title="Ver plano ampliado / compartir a celulares"
-                                            >
-                                              <i className="ph-bold ph-magnifying-glass-plus text-xs"></i>
-                                              <span>Ver</span>
-                                            </button>
-                                            {onOpenTacticalSession && (
-                                              <button
-                                                type="button"
-                                                onClick={() => onOpenTacticalSession(selected, m)}
-                                                className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] border border-[#4ade80]/40 inline-flex items-center gap-1 shadow transition-colors"
-                                                title="Abrir este plano en el VTT"
-                                              >
-                                                <i className="ph-bold ph-map-pin-area text-xs"></i>
-                                                <span>Abrir VTT</span>
-                                              </button>
-                                            )}
+                                        {tSrc ? (
+                                          <img src={tSrc} alt={m.title} className="w-full h-20 object-cover" />
+                                        ) : (
+                                          <div className="w-full h-20 flex items-center justify-center text-[#8b6914]">
+                                            <i className="ph-bold ph-map-trifold text-xl" />
                                           </div>
+                                        )}
+                                        <div className="px-2 py-1 text-[10.5px] font-bold truncate text-[#f2e0b6]">
+                                          {m.title || 'Mapa'}
                                         </div>
-                                      </div>
+                                      </button>
                                     );
                                   })}
                                 </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Tactical Encounter Plan Banner (Ambush bar, Clocks, Init 20, Themes) */}
+                          {sc.tacticalPlan && (
+                            <TacticalPlanBanner
+                              plan={sc.tacticalPlan}
+                              ambushStats={ambushStats}
+                              unplacedEnemyCount={unplacedEnemyCount}
+                              hasMap={Boolean(activeStageMapId)}
+                              onPlaceHiddenEnemies={() => handlePlaceMissingCreatures(true)}
+                              onToggleHideEnemies={() => handleSetAmbushEnemiesHidden(true)}
+                              onRevealAllEnemies={() => handleSetAmbushEnemiesHidden(false)}
+                              onUpdatePlan={(nextPlan) => onUpdateScene?.(module.id, selected.id, sc.id, { tacticalPlan: nextPlan })}
+                              onClearPlan={() => onUpdateScene?.(module.id, selected.id, sc.id, { tacticalPlan: null })}
+                              onOpenWorkshop={() => setTacticalWorkshopOpen(true)}
+                              onSendLogEntry={onSendLogEntry}
+                            />
+                          )}
+                        </div>
+
+                        {/* RIGHT: Sleek Tabbed Elements Panel (hidden when map is expanded) */}
+                        {!mapExpanded && (
+                        <div className="lg:col-span-4 xl:col-span-3 flex flex-col gap-2 min-w-0 lg:max-h-[78vh] lg:overflow-y-auto lg:pr-1 custom-scrollbar">
+                          {/* Element Category Tabs + Sin ubicar filter */}
+                          <div className="sticky top-0 z-10 bg-[#faf4e8]/95 backdrop-blur-sm pb-1.5 border-b border-[#8b6914]/25 flex flex-col gap-1.5">
+                            <div className="flex flex-wrap gap-1">
+                              {[
+                                { id: 'all',    label: 'Todo' },
+                                { id: 'chars',  label: `PJ/PNJ (${blockCreatures.length})` },
+                                { id: 'items',  label: `Obj. (${blockItems.length})` },
+                                { id: 'clues',  label: `Pistas (${blockDescriptions.length})` },
+                                { id: 'checks', label: `CDs (${blockHazards.length + (sc.checks || []).length})` },
+                                { id: 'script', label: 'Guion' },
+                                { id: 'exits',  label: 'Salidas' },
+                              ].map(tab => (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  onClick={() => setBlockRightTab(tab.id)}
+                                  className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors ${
+                                    blockRightTab === tab.id
+                                      ? 'bg-[#3d2512] text-[#f2d08b] border-[#d4a84b]'
+                                      : 'bg-[#f0e6cc] text-[#6b4c2a] border-[#8b6914]/30 hover:bg-[#e8d4a8]'
+                                  }`}
+                                >
+                                  {tab.label}
+                                </button>
+                              ))}
+                            </div>
+                            {activeStageMapId && activeBlockStats && activeBlockStats.total > activeBlockStats.placed && (
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setOnlyUnplaced(v => !v)}
+                                  className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                                    onlyUnplaced
+                                      ? 'bg-[#7a1c1c] text-[#fee2e2] border-[#ef4444]/60'
+                                      : 'bg-[#faf4e8] text-[#7a1c1c] border-[#7a1c1c]/35 hover:bg-[#7a1c1c]/10'
+                                  }`}
+                                >
+                                  <i className="ph-bold ph-map-pin-line text-[9px]" />
+                                  Sin ubicar ({activeBlockStats.total - activeBlockStats.placed})
+                                </button>
+                                {onlyUnplaced && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOnlyUnplaced(false)}
+                                    className="text-[9.5px] font-bold text-[#6b4c2a] hover:underline"
+                                  >
+                                    Ver todos
+                                  </button>
+                                )}
                               </div>
                             )}
+                          </div>
 
-                            {/* Personajes en esta escena (tarjetas limpias y uniformes) */}
-                            {blockCreatures.length > 0 && (
-                              <div className="space-y-2 pt-1 border-t border-[#8b6914]/15">
-                                <div className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
-                                  <i className="ph-bold ph-users text-[#8b6914] text-xs"></i>
-                                  <span>Personajes presentes ({blockCreatures.length})</span>
+                          {/* Guion / Read-Aloud & DM Notes tab right beside the map (no vertical scroll needed!) */}
+                          {blockRightTab === 'script' && (
+                            <div className="flex flex-col gap-2.5">
+                              <div className="rounded-lg bg-[#f5ead4] border border-[#8b6914]/35 border-l-4 border-l-[#8b6914] p-2.5 flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[9.5px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1">
+                                    <i className="ph-bold ph-megaphone text-[#8b6914]"></i>
+                                    Leer en voz alta
+                                  </span>
+                                  {onSendLogEntry && (sc.readAloud || '').trim() && (
+                                    <button
+                                      type="button"
+                                      onClick={e => { e.stopPropagation(); handleSendReadAloud(sc); }}
+                                      className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] flex items-center gap-1"
+                                    >
+                                      <i className="ph-bold ph-paper-plane-tilt text-[9px]"></i>
+                                      <span>Al Chat</span>
+                                    </button>
+                                  )}
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  {blockCreatures.map(c => {
+                                <textarea
+                                  value={sc.readAloud || ''}
+                                  onChange={e => onUpdateScene(module.id, selected.id, sc.id, { readAloud: e.target.value })}
+                                  placeholder="Lo que describes a los jugadores al entrar..."
+                                  rows={6}
+                                  className="w-full text-xs italic bg-transparent text-[#2c1a0e] focus:outline-none custom-scrollbar"
+                                />
+                              </div>
+                              <div className="rounded-lg bg-white/80 border border-[#8b6914]/30 p-2.5 flex flex-col gap-1.5">
+                                <span className="text-[9.5px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1">
+                                  <i className="ph-bold ph-lock-simple text-[#8b6914]"></i>
+                                  Notas privadas del DM
+                                </span>
+                                <textarea
+                                  value={sc.notes || ''}
+                                  onChange={e => onUpdateScene(module.id, selected.id, sc.id, { notes: e.target.value })}
+                                  placeholder="Secretos, consecuencias, resumen del Taller Táctico..."
+                                  rows={10}
+                                  className="w-full text-xs bg-transparent text-[#2c1a0e] focus:outline-none custom-scrollbar"
+                                />
+                              </div>
+                            </div>
+                          )}
+                          {blockMaps.length > 0 && (
+                            <p className="text-[10px] text-[#6b4c2a] italic -mt-1 flex items-center gap-1">
+                              <i className="ph-bold ph-hand-grabbing text-[#8b6914]" />
+                              Arrastra cualquier tarjeta al plano o usa <strong>+ Al mapa</strong>.
+                            </p>
+                          )}
+
+                          {isEmptyBlock ? (
+                            <div className="border border-dashed border-[#8b6914]/35 rounded-lg p-4 text-center text-[11px] text-[#8b6914] flex flex-col items-center gap-2">
+                              <span>Este bloque aún no tiene personajes, objetos ni pistas.</span>
+                              <button
+                                type="button"
+                                onClick={() => setDrawerOpen(true)}
+                                className="px-2.5 py-1 rounded-lg bg-[#1a3a6b] text-[#f2e0b6] text-[10.5px] font-bold"
+                              >
+                                Abrir Recursos de Sesión
+                              </button>
+                            </div>
+                          ) : null}
+
+                          <div className="flex flex-col gap-3">
+                            {/* Personajes en esta escena */}
+                            {blockCreatures.length > 0 && (blockRightTab === 'all' || blockRightTab === 'chars') && (() => {
+                              const unplacedCrs = blockCreatures.filter(c => !activeBlockStats?.placedCreatureIds?.has(c.id));
+                              const visibleCrs = onlyUnplaced ? unplacedCrs : blockCreatures;
+                              if (visibleCrs.length === 0) return null;
+                              return (
+                              <div className="space-y-2 pt-1 border-t border-[#8b6914]/15">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="text-[10px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1.5">
+                                    <i className="ph-bold ph-users text-[#8b6914] text-xs"></i>
+                                    <span>Personajes presentes ({visibleCrs.length})</span>
+                                  </div>
+                                  {activeStageMapId && unplacedCrs.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePlaceMissingCreatures(false)}
+                                      className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-[#1a5c2a] hover:bg-[#134520] text-[#dcfce7] inline-flex items-center gap-1"
+                                      title="Ubicar todos los personajes del bloque que aún no están en el mapa"
+                                    >
+                                      <i className="ph-bold ph-map-pin-plus text-[9px]" />
+                                      Ubicar faltantes ({unplacedCrs.length})
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="grid grid-cols-1 gap-2">
+                                  {visibleCrs.map(c => {
                                     const roleMeta = CREATURE_ROLE_META[c.type] || CREATURE_ROLE_META.neutral;
                                     const initials = (c.name || '?').slice(0, 2).toUpperCase();
                                     const merchantStock = c.isMerchant ? getCreatureForSaleItems(c) : [];
                                     const shopKey = `${sc.id}_${c.id}`;
                                     const isShopOpen = openMerchantShopKey === shopKey;
+                                    const isPlaced = Boolean(activeBlockStats?.placedCreatureIds?.has(c.id));
                                     return (
                                       <div
                                         key={c.id}
-                                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#f0e6cc]/55 border border-[#8b6914]/30 hover:border-[#8b6914]/60 transition-colors"
+                                        {...makeStageDragProps('creature', c.id)}
+                                        className="flex flex-col gap-1.5 px-2.5 py-2 rounded-xl bg-[#f0e6cc]/65 border border-[#8b6914]/35 hover:border-[#d4a84b] cursor-grab active:cursor-grabbing transition-colors"
                                       >
+                                      <div className="flex items-center justify-between gap-2">
                                         <button
                                           type="button"
                                           onClick={() => onOpenCreatureSheet?.(c.id)}
@@ -2266,6 +2324,19 @@ export default function ModuleSessionsPanel({
                                             <i className="ph-bold ph-x text-xs"></i>
                                           </button>
                                         </div>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#8b6914]/15">
+                                        {renderPlacementBadge(isPlaced)}
+                                        {activeStageMapId && !isPlaced && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleStageToMap('creature', c.id)}
+                                            className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a] hover:bg-[#134520] text-[#dcfce7]"
+                                          >
+                                            + Al mapa
+                                          </button>
+                                        )}
+                                      </div>
                                       </div>
                                     );
                                   })}
@@ -2341,28 +2412,46 @@ export default function ModuleSessionsPanel({
                                   );
                                 })}
                               </div>
-                            )}
+                              );
+                            })()}
 
                             {/* Peligros y Trampas (DMG 2024) */}
-                            {blockHazards.length > 0 && (
+                            {blockHazards.length > 0 && (blockRightTab === 'all' || blockRightTab === 'checks') && (
                               <div className="space-y-1.5">
                                 <div className="text-[9.5px] uppercase font-bold text-[#9b1c1c] flex items-center gap-1">
                                   <i className="ph-bold ph-warning-octagon"></i>
                                   <span>Peligros y Trampas ({blockHazards.length})</span>
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  {blockHazards.map(hz => (
+                                <div className="grid grid-cols-1 gap-2">
+                                  {blockHazards.filter(hz => !onlyUnplaced || !(activeBlockStats?.placedHazardIds?.has(hz.id) || activeBlockStats?.placedResourceIds?.has(hz.id))).map(hz => {
+                                    const isPlaced = Boolean(activeBlockStats?.placedHazardIds?.has(hz.id) || activeBlockStats?.placedResourceIds?.has(hz.id));
+                                    return (
                                     <div
                                       key={hz.id}
-                                      className="p-2.5 rounded-lg bg-[#7a1c1c]/8 border border-[#9b1c1c]/35 flex flex-col gap-1"
+                                      {...makeStageDragProps('hazard', hz.id)}
+                                      className="p-2.5 rounded-lg bg-[#7a1c1c]/8 border border-[#9b1c1c]/35 hover:border-[#ef4444] cursor-grab active:cursor-grabbing flex flex-col gap-1"
                                     >
                                       <div className="flex items-start justify-between gap-2">
                                         <button
                                           type="button"
                                           onClick={() => setPreviewResourceId(hz.id)}
-                                          className="font-bold text-xs text-[#2c1a0e] hover:text-[#9b1c1c] text-left truncate"
+                                          className="flex items-center gap-2 min-w-0 font-bold text-xs text-[#2c1a0e] hover:text-[#9b1c1c] text-left"
                                         >
-                                          {hz.title || 'Peligro / Trampa'}
+                                          {hz.tacticalPropKind && VTT_PROP_MAP.has(hz.tacticalPropKind) && (
+                                            <span className="w-8 h-8 rounded-lg bg-[#1a120a] p-0.5 border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 shadow-sm">
+                                              <img
+                                                src={VTT_PROP_MAP.get(hz.tacticalPropKind).iconUrl}
+                                                alt=""
+                                                className="vtt-prop-icon w-full h-full object-contain"
+                                              />
+                                            </span>
+                                          )}
+                                          <span className="truncate">{hz.title || 'Peligro / Trampa'}</span>
+                                          {hz.tacticalPropKind && VTT_PROP_MAP.has(hz.tacticalPropKind) && (
+                                            <span className="text-[8px] px-1 py-0.2 rounded bg-[#d4a84b]/25 border border-[#8b6914]/45 text-[#5c3317] flex-shrink-0">
+                                              Prop gráfico
+                                            </span>
+                                          )}
                                         </button>
                                         <button
                                           type="button"
@@ -2393,29 +2482,73 @@ export default function ModuleSessionsPanel({
                                       {hz.content && (
                                         <p className="text-[10.5px] text-[#6b4c2a] line-clamp-2">{hz.content}</p>
                                       )}
+                                      <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#9b1c1c]/20">
+                                        {renderPlacementBadge(isPlaced)}
+                                        {activeStageMapId && (
+                                          <div className="flex items-center gap-1">
+                                            {!isPlaced && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleStageToMap('hazard', hz.id)}
+                                                className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#5f1414] text-white"
+                                              >
+                                                + Al mapa
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => setDrawingZoneRequest({ zoneType: 'hazard', shape: 'circle', hazardResource: hz })}
+                                              className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#faf4e8] border border-[#9b1c1c]/40 text-[#9b1c1c]"
+                                              title="Dibujar círculo rojo en el mapa"
+                                            >
+                                              ◯
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setDrawingZoneRequest({ zoneType: 'hazard', shape: 'rect', hazardResource: hz })}
+                                              className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#faf4e8] border border-[#9b1c1c]/40 text-[#9b1c1c]"
+                                              title="Dibujar cuadrado rojo en el mapa"
+                                            >
+                                              □
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setDrawingZoneRequest({ zoneType: 'hazard', shape: 'freehand', hazardResource: hz })}
+                                              className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#faf4e8] border border-[#9b1c1c]/40 text-[#9b1c1c]"
+                                              title="Dibujar forma libre roja en el mapa"
+                                            >
+                                              ✎
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
                                     </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}
 
                             {/* Descripciones / Notas / Pistas */}
-                            {blockDescriptions.length > 0 && (
+                            {blockDescriptions.length > 0 && (blockRightTab === 'all' || blockRightTab === 'clues') && (
                               <div className="space-y-1.5">
                                 <div className="text-[9.5px] uppercase font-bold text-[#6b4c2a] flex items-center gap-1">
                                   <i className="ph-bold ph-scroll text-[#1a3a6b]"></i>
                                   <span>Descripciones y Pistas ({blockDescriptions.length})</span>
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  {blockDescriptions.map(d => {
+                                <div className="grid grid-cols-1 gap-2">
+                                  {blockDescriptions.filter(d => !onlyUnplaced || !activeBlockStats?.placedResourceIds?.has(d.id)).map(d => {
                                     const liveCount = sessionActive
                                       ? (sessionSharedResources?.[d.id]?.targetCreatureIds?.length || 0)
                                       : 0;
+                                    const isPlaced = Boolean(activeBlockStats?.placedResourceIds?.has(d.id));
                                     return (
                                       <div
                                         key={d.id}
-                                        className="bg-[#f0e6cc]/55 border border-[#8b6914]/30 rounded-lg p-2 flex items-start justify-between gap-2"
+                                        {...makeStageDragProps('description', d.id)}
+                                        className="bg-[#f0e6cc]/65 border border-[#8b6914]/35 hover:border-[#d4a84b] cursor-grab active:cursor-grabbing rounded-lg p-2 flex flex-col gap-1.5"
                                       >
+                                      <div className="flex items-start justify-between gap-2">
                                         <div
                                           className="flex-1 min-w-0 cursor-pointer"
                                           onClick={() => setPreviewResourceId(d.id)}
@@ -2452,6 +2585,19 @@ export default function ModuleSessionsPanel({
                                           </button>
                                         </div>
                                       </div>
+                                      <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#8b6914]/15">
+                                        {renderPlacementBadge(isPlaced)}
+                                        {activeStageMapId && !isPlaced && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleStageToMap('description', d.id)}
+                                            className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6]"
+                                          >
+                                            + Al mapa
+                                          </button>
+                                        )}
+                                      </div>
+                                      </div>
                                     );
                                   })}
                                 </div>
@@ -2459,7 +2605,7 @@ export default function ModuleSessionsPanel({
                             )}
 
                             {/* Objetos y Tesoros (con agrupación en contenedores, sin botones de venta/entrega) */}
-                            {(blockItems.length > 0 || (sc.containers || []).length > 0) && (() => {
+                            {(blockItems.length > 0 || (sc.containers || []).length > 0) && (blockRightTab === 'all' || blockRightTab === 'items') && (() => {
                               const sceneContainers = Array.isArray(sc.containers) ? sc.containers : [];
                               const groupedItemIdSet = new Set();
                               const usedAsContainerResSet = new Set();
@@ -2503,7 +2649,8 @@ export default function ModuleSessionsPanel({
                                         return (
                                           <div
                                             key={ctr.id}
-                                            className="rounded-xl border border-[#8b6914]/45 bg-[#f0e6cc]/45 overflow-hidden"
+                                            {...makeStageDragProps('container', ctr.id)}
+                                            className="rounded-xl border border-[#8b6914]/45 hover:border-[#d4a84b] bg-[#f0e6cc]/45 overflow-hidden cursor-grab active:cursor-grabbing"
                                           >
                                             <div className="px-3 py-2 bg-[#f0e6cc]/65 border-b border-[#8b6914]/25 flex items-center justify-between gap-2 flex-wrap">
                                               <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -2531,6 +2678,16 @@ export default function ModuleSessionsPanel({
                                                 )}
                                               </div>
                                               <div className="flex items-center gap-1 flex-shrink-0">
+                                                {renderPlacementBadge(Boolean(activeBlockStats?.placedContainerIds?.has(ctr.id)))}
+                                                {activeStageMapId && !activeBlockStats?.placedContainerIds?.has(ctr.id) && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleStageToMap('container', ctr.id)}
+                                                    className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#1a5c2a] text-[#dcfce7]"
+                                                  >
+                                                    + Mapa
+                                                  </button>
+                                                )}
                                                 <button
                                                   type="button"
                                                   onClick={() => openEditContainerModal(sc, ctr)}
@@ -2602,23 +2759,42 @@ export default function ModuleSessionsPanel({
 
                                   {/* Objetos sueltos (no agrupados en contenedor) */}
                                   {looseItems.length > 0 && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                      {looseItems.map(it => (
+                                    <div className="grid grid-cols-1 gap-2">
+                                      {looseItems.filter(it => !onlyUnplaced || !activeBlockStats?.placedResourceIds?.has(it.id)).map(it => {
+                                        const isPlaced = Boolean(activeBlockStats?.placedResourceIds?.has(it.id));
+                                        return (
                                         <div
                                           key={it.id}
-                                          className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#f0e6cc]/55 border border-[#8b6914]/30 hover:border-[#8b6914]/60 transition-colors"
+                                          {...makeStageDragProps('item', it.id)}
+                                          className="flex flex-col gap-1.5 px-2.5 py-2 rounded-xl bg-[#f0e6cc]/65 border border-[#8b6914]/35 hover:border-[#d4a84b] cursor-grab active:cursor-grabbing transition-colors"
                                         >
+                                        <div className="flex items-center justify-between gap-2">
                                           <button
                                             type="button"
                                             onClick={() => setPreviewResourceId(it.id)}
                                             className="flex items-center gap-2 min-w-0 flex-1 text-left hover:text-[#1a3a6b]"
                                           >
-                                            <span className="w-6 h-6 rounded-lg bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
-                                              <ItemRpgIcon item={it} size={14} />
-                                            </span>
+                                            {it.tacticalPropKind && VTT_PROP_MAP.has(it.tacticalPropKind) ? (
+                                              <span className="w-8 h-8 rounded-lg bg-[#1a120a] p-0.5 border border-[#8b6914]/50 flex items-center justify-center flex-shrink-0 shadow-sm">
+                                                <img
+                                                  src={VTT_PROP_MAP.get(it.tacticalPropKind).iconUrl}
+                                                  alt=""
+                                                  className="vtt-prop-icon w-full h-full object-contain"
+                                                />
+                                              </span>
+                                            ) : (
+                                              <span className="w-6 h-6 rounded-lg bg-[#231811] border border-[#8b6914]/45 inline-flex items-center justify-center flex-shrink-0">
+                                                <ItemRpgIcon item={it} size={14} />
+                                              </span>
+                                            )}
                                             <div className="min-w-0 flex-1">
                                               <div className="text-xs font-bold text-[#2c1a0e] truncate flex items-center gap-1.5">
                                                 <span className="truncate">{it.title || 'Objeto'}</span>
+                                                {it.tacticalPropKind && VTT_PROP_MAP.has(it.tacticalPropKind) && (
+                                                  <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#1a5c2a]/15 text-[#1a5c2a] border border-[#1a5c2a]/35 flex-shrink-0">
+                                                    Prop gráfico
+                                                  </span>
+                                                )}
                                                 {it.isContainer && (
                                                   <span className="text-[8.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#8b6914]/20 text-[#6b4c2a] border border-[#8b6914]/35 flex-shrink-0">
                                                     Contenedor
@@ -2661,7 +2837,21 @@ export default function ModuleSessionsPanel({
                                             </button>
                                           </div>
                                         </div>
-                                      ))}
+                                        <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#8b6914]/15">
+                                          {renderPlacementBadge(isPlaced)}
+                                          {activeStageMapId && !isPlaced && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleStageToMap('item', it.id)}
+                                              className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#8b6914] hover:bg-[#6b4c2a] text-[#faf4e8]"
+                                            >
+                                              + Al mapa
+                                            </button>
+                                          )}
+                                        </div>
+                                        </div>
+                                        );
+                                      })}
                                     </div>
                                   )}
                                 </div>
@@ -2669,7 +2859,7 @@ export default function ModuleSessionsPanel({
                             })()}
 
                             {/* Monstruos y Encuentros */}
-                            {(blockMonsters.length > 0 || blockEncounters.length > 0) && (
+                            {(blockMonsters.length > 0 || blockEncounters.length > 0) && blockRightTab === 'all' && (
                               <div className="space-y-1.5">
                                 <div className="text-[9.5px] uppercase font-bold text-[#7a1c1c] flex items-center gap-1">
                                   <i className="ph-bold ph-swords"></i>
@@ -2703,52 +2893,26 @@ export default function ModuleSessionsPanel({
                               </div>
                             )}
                           </div>
-                        )}
-
-                        {/* Read-Aloud Narrative Box */}
-                        <div className="rounded-lg bg-[#f5ead4] border border-[#8b6914]/35 border-l-4 border-l-[#8b6914] p-2.5 flex flex-col gap-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1">
-                              <i className="ph-bold ph-megaphone text-[#8b6914]"></i>
-                              Texto para leer en voz alta
-                            </span>
-                            {onSendLogEntry && (sc.readAloud || '').trim() && (
-                              <button
-                                type="button"
-                                onClick={e => { e.stopPropagation(); handleSendReadAloud(sc); }}
-                                className="text-[9.5px] font-bold px-2 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#f2e0b6] flex items-center gap-1"
-                                title="Enviar este texto narrativo al Chat / Game Log"
-                              >
-                                <i className="ph-bold ph-paper-plane-tilt text-[9px]"></i>
-                                <span>Enviar al Chat</span>
-                              </button>
-                            )}
-                          </div>
-                          <textarea
-                            value={sc.readAloud || ''}
-                            onChange={e => onUpdateScene(module.id, selected.id, sc.id, { readAloud: e.target.value })}
-                            placeholder="Lo que describes a los jugadores al entrar en esta escena..."
-                            rows={2}
-                            className="w-full text-xs italic bg-transparent text-[#2c1a0e] focus:outline-none custom-scrollbar"
-                          />
-                        </div>
 
                         {/* Skill Checks / CDs */}
-                        <div className="flex flex-col gap-1.5" onClick={e => e.stopPropagation()}>
+                        {(blockRightTab === 'all' || blockRightTab === 'checks') && (
+                        <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8b6914]/20" onClick={e => e.stopPropagation()}>
                           <div className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1">
                             <i className="ph-bold ph-dice-twenty text-[#8b6914]"></i>
                             <span>Pruebas y CDs rápidas</span>
                           </div>
                           {(sc.checks || []).length > 0 && (
                             <div className="space-y-1.5">
-                              {(sc.checks || []).map(ch => {
+                              {(sc.checks || []).filter(ch => !onlyUnplaced || !activeBlockStats?.placedCheckIds?.has(ch.id)).map(ch => {
                                 const checkKey = `${sc.id}_${ch.id}`;
                                 const isExpanded = expandedCheckKey === checkKey;
                                 const totalEffects = (ch.onSuccess?.length || 0) + (ch.onFailure?.length || 0);
+                                const isCheckPlaced = Boolean(activeBlockStats?.placedCheckIds?.has(ch.id));
                                 return (
                                   <div
                                     key={ch.id}
-                                    className="rounded-xl bg-[#f0e6cc]/55 border border-[#8b6914]/30 px-2.5 py-1.5 space-y-1.5"
+                                    {...makeStageDragProps('check', ch.id)}
+                                    className="rounded-xl bg-[#f0e6cc]/65 border border-[#8b6914]/35 hover:border-[#38bdf8] cursor-grab active:cursor-grabbing px-2.5 py-1.5 space-y-1.5"
                                   >
                                     <div className="flex items-center justify-between gap-2 flex-wrap">
                                       <div className="flex items-center gap-1.5 min-w-0 flex-1 text-[11px] text-[#2c1a0e]">
@@ -2780,6 +2944,46 @@ export default function ModuleSessionsPanel({
                                           <i className="ph-bold ph-x text-[10px]"></i>
                                         </button>
                                       </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#8b6914]/15">
+                                      {renderPlacementBadge(isCheckPlaced)}
+                                      {activeStageMapId && (
+                                        <div className="flex items-center gap-1">
+                                          {!isCheckPlaced && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleStageToMap('check', ch.id)}
+                                              className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#1a3a6b] hover:bg-[#0f2548] text-[#dbeafe]"
+                                            >
+                                              + Al mapa
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => setDrawingZoneRequest({ zoneType: 'check', shape: 'circle', check: ch })}
+                                            className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#faf4e8] border border-[#1a3a6b]/40 text-[#1a3a6b]"
+                                            title="Dibujar círculo azul en el mapa"
+                                          >
+                                            ◯
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setDrawingZoneRequest({ zoneType: 'check', shape: 'rect', check: ch })}
+                                            className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#faf4e8] border border-[#1a3a6b]/40 text-[#1a3a6b]"
+                                            title="Dibujar cuadrado azul en el mapa"
+                                          >
+                                            □
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setDrawingZoneRequest({ zoneType: 'check', shape: 'freehand', check: ch })}
+                                            className="text-[9px] font-bold px-1 py-0.5 rounded bg-[#faf4e8] border border-[#1a3a6b]/40 text-[#1a3a6b]"
+                                            title="Dibujar forma libre azul en el mapa"
+                                          >
+                                            ✎
+                                          </button>
+                                        </div>
+                                      )}
                                     </div>
 
                                     {isExpanded && (
@@ -2855,9 +3059,10 @@ export default function ModuleSessionsPanel({
                             </button>
                           </div>
                         </div>
+                        )}
 
                         {/* Non-linear Paths / Exits to other Blocks */}
-                        {scenes.length > 1 && (
+                        {scenes.length > 1 && (blockRightTab === 'all' || blockRightTab === 'exits') && (
                           <div className="flex flex-col gap-1.5 pt-1 border-t border-[#8b6914]/20" onClick={e => e.stopPropagation()}>
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[9px] uppercase font-bold text-[#6b4c2a] tracking-wider flex items-center gap-1">
@@ -2922,14 +3127,8 @@ export default function ModuleSessionsPanel({
                           </div>
                         )}
 
-                        {/* Quick DM notes for this modular block */}
-                        <textarea
-                          value={sc.notes || ''}
-                          onChange={e => onUpdateScene(module.id, selected.id, sc.id, { notes: e.target.value })}
-                          placeholder="Notas privadas del DM (secretos, consecuencias, recordatorios...)"
-                          rows={2}
-                          className="w-full text-xs bg-white/70 border border-[#8b6914]/25 rounded-lg p-2 text-[#2c1a0e] focus:outline-none focus:border-[#d4a84b] custom-scrollbar"
-                        />
+                        </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -2938,6 +3137,22 @@ export default function ModuleSessionsPanel({
             )}
           </div>
         </div>
+      )}
+
+      {/* Taller de Encuentros Tácticos integrado en Sesiones */}
+      {tacticalWorkshopOpen && activeSceneObj && (
+        <EncounterGeneratorModal
+          players={combatPlayers}
+          creatures={allCreatures}
+          sceneContext={{
+            sceneTitle: activeSceneObj.title || `Bloque ${activeSceneIndex + 1}`,
+            sceneCreatureIds: activeSceneObj.creatureIds || [],
+          }}
+          onApplyToScene={handleApplyTacticalEncounterToScene}
+          onUpdateCreature={onUpdateCreature}
+          onSendLogEntry={onSendLogEntry}
+          onClose={() => setTacticalWorkshopOpen(false)}
+        />
       )}
 
       {/* Quick Give / Charge Item modal */}

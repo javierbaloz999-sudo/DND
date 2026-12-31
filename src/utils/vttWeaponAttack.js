@@ -522,11 +522,15 @@ export function getTargetDefensiveReactions(target, { hasReaction = true, attack
 export function computeAttackAdvantageFromConditions(
   attacker,
   target,
-  { isRanged = false, distFt = 5, longRangeDisadvantage = false, hostileWithin5ft = false } = {}
+  { isRanged = false, distFt = 5, longRangeDisadvantage = false, hostileWithin5ft = false, helpedBy = '' } = {}
 ) {
   const advReasons = [];
   const disadvReasons = [];
   let autoCrit = false;
+
+  if (helpedBy) {
+    advReasons.push(`Ayuda de ${helpedBy}`);
+  }
 
   const normConds = (c) =>
     (Array.isArray(c?.conditions) ? c.conditions : []).map(x =>

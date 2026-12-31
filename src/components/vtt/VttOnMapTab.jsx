@@ -37,6 +37,12 @@ export default function VttOnMapTab({
   onOpenAoeModal = null,
   onRemovePlacement,
   onStartCombatFromMap = null,
+  onRequestPlayerInitiatives = null,
+  onRollDmInitiatives = null,
+  onRollSingleInitiative = null,
+  onUpdateSingleInitiative = null,
+  onSortInitiatives = null,
+  onReorderCombat = null,
   onNextTurn = null,
   onPrevTurn = null,
   onSwitchToTokens = null,
@@ -46,6 +52,10 @@ export default function VttOnMapTab({
   const [factionFilter, setFactionFilter] = useState('all'); // 'all' | 'players' | 'hidden' | 'unassigned' | factionId
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const [hpDrafts, setHpDrafts] = useState({}); // { [creatureId]: string }
+  const [editingInitId, setEditingInitId] = useState(null);
+  const [initDraft, setInitDraft] = useState('');
+  const [draggedId, setDraggedId] = useState(null);
+  const [dragOverInfo, setDragOverInfo] = useState(null); // { id, pos: 'before'|'after' }
 
   const toggleGroup = (key) =>
     setCollapsedGroups(prev => ({ ...prev, [key]: !prev[key] }));
@@ -113,14 +123,41 @@ export default function VttOnMapTab({
     setHpDrafts(prev => ({ ...prev, [creatureId]: '' }));
   };
 
-  // Initiative-sorted list (active turn stays visible in natural initiative order)
-  const initiativeList = useMemo(() => {
-    return [...filteredCreatures].sort((a, b) => {
-      const initDiff = (Number(b.initiative) || 0) - (Number(a.initiative) || 0);
-      if (initDiff !== 0) return initDiff;
-      return (a.name || '').localeCompare(b.name || '');
-    });
-  }, [filteredCreatures]);
+  // Initiative list preserves exact store order (sorted by roll actions & respects DM drag-and-drop)
+  const initiativeList = useMemo(() => [...filteredCreatures], [filteredCreatures]);
+  const canDragReorder = viewMode === 'initiative' && !search.trim() && effectiveFilter === 'all' && Boolean(onReorderCombat);
+
+  const commitInlineInit = (creatureId) => {
+    const val = parseInt(initDraft, 10);
+    setEditingInitId(null);
+    setInitDraft('');
+    if (!Number.isNaN(val) && onUpdateSingleInitiative) {
+      onUpdateSingleInitiative(creatureId, val);
+    }
+  };
+
+  const handleCardDrop = (targetId) => {
+    if (!draggedId || !dragOverInfo || draggedId === targetId || !onReorderCombat) {
+      setDraggedId(null);
+      setDragOverInfo(null);
+      return;
+    }
+    const ids = initiativeList.map(x => x.id);
+    const fromIdx = ids.indexOf(draggedId);
+    const targetIdx = ids.indexOf(targetId);
+    if (fromIdx < 0 || targetIdx < 0) {
+      setDraggedId(null);
+      setDragOverInfo(null);
+      return;
+    }
+    ids.splice(fromIdx, 1);
+    let insertIdx = ids.indexOf(targetId);
+    if (dragOverInfo.pos === 'after') insertIdx += 1;
+    ids.splice(insertIdx, 0, draggedId);
+    onReorderCombat(ids);
+    setDraggedId(null);
+    setDragOverInfo(null);
+  };
 
   // Grouped by Faction
   const factionGroups = useMemo(() => {
@@ -202,9 +239,35 @@ export default function VttOnMapTab({
     const itemCount = getUnifiedCreatureItems(c).length;
     const isNpc = c.type !== 'player';
 
+    const isDragOverBefore = dragOverInfo?.id === c.id && dragOverInfo?.pos === 'before';
+    const isDragOverAfter = dragOverInfo?.id === c.id && dragOverInfo?.pos === 'after';
+
     return (
       <div
         key={c.id}
+        draggable={canDragReorder && editingInitId !== c.id}
+        onDragStart={e => {
+          if (!canDragReorder) return;
+          setDraggedId(c.id);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', c.id);
+        }}
+        onDragOver={e => {
+          if (!canDragReorder || !draggedId || draggedId === c.id) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+          setDragOverInfo({ id: c.id, pos });
+        }}
+        onDrop={e => {
+          if (!canDragReorder) return;
+          e.preventDefault();
+          handleCardDrop(c.id);
+        }}
+        onDragEnd={() => {
+          setDraggedId(null);
+          setDragOverInfo(null);
+        }}
         onClick={() => {
           onCenterToken?.(c.id);
           onOpenCombatDrawer?.(c.id);
@@ -217,26 +280,65 @@ export default function VttOnMapTab({
             : isSelected
             ? 'bg-[#2d1c0e] border-[#d4a84b]/75'
             : 'bg-[#1c130b]/95 border-[#8b6914]/35 hover:bg-[#26190e] hover:border-[#d4a84b]/60'
-        } ${isDead ? 'opacity-65' : ''}`}
+        } ${isDead ? 'opacity-65' : ''} ${draggedId === c.id ? 'opacity-40' : ''} ${
+          isDragOverBefore ? 'border-t-2 border-t-[#facc15]' : ''
+        } ${isDragOverAfter ? 'border-b-2 border-b-[#facc15]' : ''}`}
         style={
           faction && !isActive && !isDrawerOpen
             ? { borderLeftWidth: '3px', borderLeftColor: faction.color }
             : undefined
         }
       >
-        {/* Top row: Initiative + Avatar + Name + Quick Actions */}
-        <div className="flex items-center gap-2 min-w-0">
-          {/* Initiative pill */}
-          <div
-            className={`w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold flex-shrink-0 border ${
-              isActive
-                ? 'bg-[#14532d] border-[#4ade80] text-[#bbf7d0]'
-                : 'bg-[#120b06] border-[#8b6914]/40 text-[#d4a84b]'
-            }`}
-            title={`Iniciativa: ${c.initiative ?? 0}`}
-          >
-            {c.initiative ?? 0}
-          </div>
+        {/* Top row: Drag handle + Initiative + Avatar + Name + Quick Actions */}
+        <div className="flex items-center gap-1.5 min-w-0">
+          {canDragReorder && (
+            <span
+              className="text-[#8b6914]/70 group-hover:text-[#f5d07a] cursor-grab active:cursor-grabbing flex-shrink-0"
+              title="Arrastra para reordenar el turno manualmente"
+              onClick={e => e.stopPropagation()}
+            >
+              <i className="ph-bold ph-dots-six-vertical text-xs"></i>
+            </span>
+          )}
+          {/* Initiative pill (editable inline on click) */}
+          {editingInitId === c.id ? (
+            <input
+              type="number"
+              autoFocus
+              value={initDraft}
+              onClick={e => e.stopPropagation()}
+              onChange={e => setInitDraft(e.target.value)}
+              onBlur={() => commitInlineInit(c.id)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitInlineInit(c.id);
+                } else if (e.key === 'Escape') {
+                  setEditingInitId(null);
+                  setInitDraft('');
+                }
+              }}
+              className="w-8 h-6 rounded-md text-center text-[10.5px] font-mono font-bold bg-[#120b06] border border-[#facc15] text-[#fef08a] focus:outline-none flex-shrink-0"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={e => {
+                if (!onUpdateSingleInitiative) return;
+                e.stopPropagation();
+                setEditingInitId(c.id);
+                setInitDraft(String(c.initiative ?? 0));
+              }}
+              className={`w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold flex-shrink-0 border transition-colors ${
+                isActive
+                  ? 'bg-[#14532d] border-[#4ade80] text-[#bbf7d0]'
+                  : 'bg-[#120b06] border-[#8b6914]/40 text-[#d4a84b] hover:border-[#facc15]'
+              }`}
+              title={`Iniciativa: ${c.initiative ?? 0}${onUpdateSingleInitiative ? ' (clic para editar)' : ''}`}
+            >
+              {c.initiative ?? 0}
+            </button>
+          )}
 
           {/* Avatar */}
           {c.token ? (
@@ -301,6 +403,16 @@ export default function VttOnMapTab({
 
           {/* Action icons */}
           <div className="flex items-center gap-0.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
+            {combatActive && isNpc && onRollSingleInitiative && (
+              <button
+                type="button"
+                onClick={() => onRollSingleInitiative(c.id)}
+                title={`Tirar iniciativa (1d20 + mod) para ${c.name}`}
+                className="p-1 rounded text-xs text-[#f5d07a] hover:text-white hover:bg-[#7a1c1c]/60 transition-colors"
+              >
+                <i className="ph-bold ph-dice-twenty"></i>
+              </button>
+            )}
             {(c.type === 'player' || c.isMerchant || itemCount > 0) && (
               <button
                 type="button"
@@ -495,6 +607,44 @@ export default function VttOnMapTab({
           )}
         </div>
       </div>
+
+      {/* Initiative quick action strip (DM in active combat) */}
+      {combatActive && placedCreatures.length > 0 && (onRequestPlayerInitiatives || onRollDmInitiatives || onSortInitiatives) && (
+        <div className="px-2.5 py-1.5 border-b border-[#8b6914]/30 bg-[#1a1109] flex items-center gap-1.5 flex-shrink-0">
+          {onRequestPlayerInitiatives && (
+            <button
+              type="button"
+              onClick={onRequestPlayerInitiatives}
+              title="Enviar solicitud en el Game Log para que los jugadores tiren su iniciativa"
+              className="flex-1 py-1 px-2 rounded-lg bg-[#0c4a6e]/85 hover:bg-[#0284c7] border border-[#38bdf8]/55 text-[#e0f2fe] text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+            >
+              <i className="ph-bold ph-megaphone text-xs"></i>
+              <span>Pedir inic. PJs</span>
+            </button>
+          )}
+          {onRollDmInitiatives && (
+            <button
+              type="button"
+              onClick={onRollDmInitiatives}
+              title="Tirar iniciativa (1d20 + modificadores) a todos los PNJ, Enemigos y Jefes en el mapa"
+              className="flex-1 py-1 px-2 rounded-lg bg-[#7a1c1c]/85 hover:bg-[#991b1b] border border-[#f5d07a]/55 text-[#fef3c7] text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+            >
+              <i className="ph-bold ph-dice-twenty text-xs text-[#fde68a]"></i>
+              <span>Tirar PNJ/Enem.</span>
+            </button>
+          )}
+          {onSortInitiatives && (
+            <button
+              type="button"
+              onClick={onSortInitiatives}
+              title="Reordenar automáticamente de mayor a menor iniciativa"
+              className="py-1 px-2 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f5d07a] text-[10px] font-bold inline-flex items-center justify-center transition-colors flex-shrink-0"
+            >
+              <i className="ph-bold ph-sort-descending text-xs"></i>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Empty state */}
       {placedCreatures.length === 0 ? (
@@ -745,7 +895,7 @@ export default function VttOnMapTab({
 
           {/* Footer hint */}
           <div className="px-3 py-1.5 border-t border-[#8b6914]/20 bg-[#120b06] text-[10px] text-[#8b6914] flex items-center justify-between flex-shrink-0">
-            <span>Clic en una tarjeta para abrir su ficha</span>
+            <span>{canDragReorder ? 'Arrastra ⋮⋮ para reordenar · clic en nro para editar' : 'Clic en una tarjeta para abrir su ficha'}</span>
             <span className="text-[#a08060] font-bold">{filteredCreatures.length}/{placedCreatures.length}</span>
           </div>
         </>

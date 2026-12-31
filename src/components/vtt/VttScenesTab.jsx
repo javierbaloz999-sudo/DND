@@ -3,6 +3,7 @@ import TokenAvatar from '../TokenAvatar.jsx';
 import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
 import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 import { getLocalImage } from '../../utils/moduleImageStore.js';
+import TacticalPlanBanner from '../modules/TacticalPlanBanner.jsx';
 
 export default function VttScenesTab({
   allMaps = [],
@@ -28,6 +29,9 @@ export default function VttScenesTab({
   onGiveBlockItem = null,
   onSendReadAloud = null,
   onUpdateBlockNotes = null,
+  onUpdateBlockTacticalPlan = null,
+  onSetAmbushEnemiesHidden = null,
+  onSendLogEntry = null,
   onPlaceCreature = null,
   mapPins = [],
   onPlaceResourcePin = null,
@@ -540,6 +544,31 @@ export default function VttScenesTab({
                             </div>
                           )}
                         </div>
+
+                        {/* Compact Tactical Encounter Plan (Ambush controls, Clocks, Init 20, Themes) */}
+                        {block.tacticalPlan && (() => {
+                          const byId = new Map((creatures || []).map(c => [c.id, c]));
+                          let totalEnemies = 0;
+                          let hiddenEnemies = 0;
+                          Object.entries(placements || {}).forEach(([cid, entry]) => {
+                            const cr = byId.get(cid);
+                            if (cr && (cr.type === 'enemy' || cr.type === 'boss')) {
+                              totalEnemies += 1;
+                              if (entry?.hidden) hiddenEnemies += 1;
+                            }
+                          });
+                          return (
+                            <TacticalPlanBanner
+                              plan={block.tacticalPlan}
+                              ambushStats={{ totalEnemies, hiddenEnemies }}
+                              hasMap={Boolean(selectedMapId)}
+                              onToggleHideEnemies={onSetAmbushEnemiesHidden ? () => onSetAmbushEnemiesHidden(true) : null}
+                              onRevealAllEnemies={onSetAmbushEnemiesHidden ? () => onSetAmbushEnemiesHidden(false) : null}
+                              onUpdatePlan={onUpdateBlockTacticalPlan ? (nextPlan) => onUpdateBlockTacticalPlan(block.id, nextPlan) : null}
+                              onSendLogEntry={onSendLogEntry}
+                            />
+                          );
+                        })()}
 
                         {/* Segmented sub-tabs for clean, uncluttered navigation */}
                         {availableTabs.length > 0 && (

@@ -82,6 +82,7 @@ export default function SettingsModal({
     ? 'bg-[#140d08] border-[#8b6914]/35'
     : 'bg-[#ede1c4]/85 border-[#8b6914]/35';
   const subText = isDark ? 'text-[#c9a96e]' : 'text-[#6b4c2a]';
+  const headingText = isDark ? 'text-[#d4a84b]' : 'text-[#7a4a00]';
 
   return (
     <div
@@ -112,7 +113,7 @@ export default function SettingsModal({
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto custom-scrollbar">
           {/* 1. Apariencia */}
           <div className={`rounded-xl border p-3.5 space-y-2.5 ${sectionBg}`}>
-            <div className="text-[11px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b] flex items-center gap-1.5">
+            <div className={`text-[11px] font-cinzel font-bold uppercase tracking-wider ${headingText} flex items-center gap-1.5`}>
               <i className="ph-bold ph-palette text-sm"></i>
               <span>Apariencia</span>
             </div>
@@ -146,7 +147,7 @@ export default function SettingsModal({
 
           {/* 2. Reglas y Mesa */}
           <div className={`rounded-xl border p-3.5 space-y-3 ${sectionBg}`}>
-            <div className="text-[11px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b] flex items-center gap-1.5">
+            <div className={`text-[11px] font-cinzel font-bold uppercase tracking-wider ${headingText} flex items-center gap-1.5`}>
               <i className="ph-bold ph-compass-tool text-sm"></i>
               <span>Reglas y Mesa</span>
             </div>
@@ -211,7 +212,7 @@ export default function SettingsModal({
 
           {/* 3. Respaldo y Datos */}
           <div className={`rounded-xl border p-3.5 space-y-2.5 ${sectionBg}`}>
-            <div className="text-[11px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b] flex items-center gap-1.5">
+            <div className={`text-[11px] font-cinzel font-bold uppercase tracking-wider ${headingText} flex items-center gap-1.5`}>
               <i className="ph-bold ph-floppy-disk-back text-sm"></i>
               <span>Respaldo completo (Backup)</span>
             </div>
@@ -246,7 +247,11 @@ export default function SettingsModal({
               />
             </div>
             {backupStatus && (
-              <div className="text-[11px] font-semibold text-[#86efac] bg-[#14532d]/30 border border-[#4ade80]/40 rounded-lg px-2.5 py-1.5">
+              <div className={`text-[11px] font-semibold border rounded-lg px-2.5 py-1.5 ${
+                isDark
+                  ? 'text-[#86efac] bg-[#14532d]/40 border-[#4ade80]/40'
+                  : 'text-[#14532d] bg-[#dcfce7] border-[#16a34a]/45'
+              }`}>
                 {backupStatus}
               </div>
             )}
@@ -257,7 +262,7 @@ export default function SettingsModal({
             <button
               type="button"
               onClick={() => setShowShortcuts(v => !v)}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between text-[11px] font-cinzel font-bold uppercase tracking-wider text-[#d4a84b] hover:bg-black/10 transition-colors"
+              className={`w-full px-3.5 py-2.5 flex items-center justify-between text-[11px] font-cinzel font-bold uppercase tracking-wider ${headingText} hover:bg-black/10 transition-colors`}
             >
               <span className="flex items-center gap-1.5">
                 <i className="ph-bold ph-keyboard text-sm"></i>
@@ -279,7 +284,7 @@ export default function SettingsModal({
                       setCapturingShortcutId(null);
                       setVttShortcuts(resetVttShortcuts());
                     }}
-                    className="text-[10px] font-bold text-[#d4a84b] hover:underline flex-shrink-0"
+                    className={`text-[10px] font-bold ${headingText} hover:underline flex-shrink-0`}
                   >
                     Restaurar
                   </button>

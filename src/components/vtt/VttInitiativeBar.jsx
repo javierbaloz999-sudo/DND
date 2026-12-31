@@ -71,16 +71,11 @@ export default function VttInitiativeBar({
   }, [factions]);
 
   const ordered = useMemo(() => {
-    const list = creatures.filter(c => {
+    return creatures.filter(c => {
       if (!c) return false;
       const isDeadNonPlayer = ((c.currentHp !== undefined && c.currentHp !== null && Number(c.currentHp) <= 0) || Boolean(c.isDead) || Boolean(c.isDefeated)) && c.type !== 'player';
       if (hideDead && isDeadNonPlayer) return false;
       return true;
-    });
-    return [...list].sort((a, b) => {
-      const diff = (Number(b.initiative) || 0) - (Number(a.initiative) || 0);
-      if (diff !== 0) return diff;
-      return (a.name || '').localeCompare(b.name || '');
     });
   }, [creatures, hideDead]);
 

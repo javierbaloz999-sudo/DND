@@ -101,21 +101,30 @@ export default function VttTurnEconomyBar({
   isPlayerView = false,
   onToggleResource,
   onResetEconomy,
+  onGrantMoveFeet = null,
   onEndTurn = null,
   onUpdateClassResource = null,
   onOpenActionMenu = null,
+  helpBuff = null,
+  creaturesList = [],
+  allEconomies = null,
 }) {
   const [hotbarOpen, setHotbarOpen] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
+  const [grantMoveOpen, setGrantMoveOpen] = useState(false);
+  const [grantTargetId, setGrantTargetId] = useState(creature?.id || '');
+  const [customMoveFt, setCustomMoveFt] = useState('10');
   const [hoveredSlot, setHoveredSlot] = useState(null);
   const [dragIdx, setDragIdx] = useState(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
   const [customIdsByCreature, setCustomIdsByCreature] = useState(() => loadAllHotbarConfigs());
 
-  // Close editor when switching creature
+  // Close editor and grant-move popover when switching creature or combat state
   useEffect(() => {
     setEditOpen(false);
-  }, [creature?.id]);
+    setGrantMoveOpen(false);
+    setGrantTargetId(creature?.id || '');
+  }, [creature?.id, combatActive]);
 
   // Clear floating tooltip when context changes
   useEffect(() => {
@@ -125,7 +134,8 @@ export default function VttTurnEconomyBar({
   if (!creature) return null;
 
   const baseSpeed = parseCreatureSpeedFt(creature);
-  const maxMove = economy?.dashed ? baseSpeed * 2 : baseSpeed;
+  const bonusMoveFt = Math.max(0, Math.round(Number(economy?.bonusMoveFt) || 0));
+  const maxMove = (economy?.dashed ? baseSpeed * 2 : baseSpeed) + bonusMoveFt;
   const usedMove = Math.max(0, Math.round(Number(economy?.moveUsedFt) || 0));
   const remainingMove = Math.max(0, maxMove - usedMove);
   const movePct = maxMove > 0 ? Math.max(0, Math.min(100, Math.round((remainingMove / maxMove) * 100))) : 0;
@@ -611,6 +621,14 @@ export default function VttTurnEconomyBar({
               {!combatActive ? 'Exploración · Libre' : (isActiveTurn ? 'Turno activo' : 'Seleccionado')}
             </div>
           </div>
+          {helpBuff && (
+            <span
+              className="px-1.5 py-0.5 rounded-full bg-[#14532d]/85 border border-[#4ade80]/65 text-[#bbf7d0] text-[9px] font-bold whitespace-nowrap"
+              title={`Ayuda activa de ${helpBuff.helperName}: tu próximo ataque tira 2d20 y elige el mejor resultado`}
+            >
+              🤝 Ayudado (Ventaja)
+            </span>
+          )}
         </div>
 
         {/* 3 BG3 Action Economy Gems + Movement Gauge (hidden in free Exploration mode) */}
@@ -686,7 +704,10 @@ export default function VttTurnEconomyBar({
         </div>
 
         {/* Movement Gauge */}
-        <div className="flex items-center gap-1.5 pl-1.5 border-l border-[#8b6914]/35">
+        <div
+          className="relative flex items-center gap-1.5 pl-1.5 border-l border-[#8b6914]/35"
+          title={`Base ${baseSpeed} ft${economy?.dashed ? ' (Correr ×2)' : ''}${bonusMoveFt > 0 ? ` + ${bonusMoveFt} ft del DM` : ''}`}
+        >
           <i className="ph-bold ph-footprints text-xs text-[#7dd3fc]"></i>
           <div className="flex flex-col gap-1 w-16">
             <div className="flex items-center justify-between text-[8.5px] font-mono font-bold tabular-nums leading-none whitespace-nowrap">
@@ -705,6 +726,32 @@ export default function VttTurnEconomyBar({
               />
             </div>
           </div>
+          {bonusMoveFt > 0 && (
+            <span
+              className="px-1 py-0.5 rounded bg-[#14532d]/85 border border-[#4ade80]/55 text-[#86efac] text-[8.5px] font-mono font-bold leading-none whitespace-nowrap"
+              title={`+${bonusMoveFt} ft otorgados por el DM en este turno`}
+            >
+              +{bonusMoveFt}
+            </span>
+          )}
+          {!isPlayerView && combatActive && onGrantMoveFeet && (
+            <button
+              type="button"
+              onClick={() => {
+                setGrantTargetId(creature.id);
+                setGrantMoveOpen(v => !v);
+              }}
+              title="Otorgar pies extra de movimiento a cualquier PJ o PNJ en este turno"
+              className={`px-2 h-5 rounded-full border text-[9.5px] font-bold flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors ${
+                grantMoveOpen
+                  ? 'bg-[#166534] border-[#4ade80] text-[#dcfce7]'
+                  : 'bg-[#14532d]/85 hover:bg-[#166534] border-[#4ade80]/60 text-[#bbf7d0] hover:text-white'
+              }`}
+            >
+              <i className="ph-bold ph-plus text-[9px]"></i>
+              <span>Mov.</span>
+            </button>
+          )}
           {!isPlayerView && (
             <button
               type="button"
@@ -715,6 +762,111 @@ export default function VttTurnEconomyBar({
               <i className="ph-bold ph-arrow-counter-clockwise text-[9.5px]"></i>
             </button>
           )}
+          {!isPlayerView && combatActive && onGrantMoveFeet && grantMoveOpen && (() => {
+            const safeList = Array.isArray(creaturesList) && creaturesList.length > 0 ? creaturesList : [creature];
+            const targetObj = safeList.find(c => c.id === grantTargetId) || creature;
+            const targetEco = allEconomies ? (allEconomies[targetObj.id] || {}) : (targetObj.id === creature.id ? (economy || {}) : {});
+            const tBase = parseCreatureSpeedFt(targetObj);
+            const tBonus = Math.max(0, Math.round(Number(targetEco?.bonusMoveFt) || 0));
+            const tMax = (targetEco?.dashed ? tBase * 2 : tBase) + tBonus;
+            const tUsed = Math.max(0, Math.round(Number(targetEco?.moveUsedFt) || 0));
+            const tRem = Math.max(0, tMax - tUsed);
+            return (
+              <div
+                onPointerDown={e => e.stopPropagation()}
+                className="vtt-pop-in absolute top-full right-0 mt-2 z-[60] w-60 rounded-xl bg-[#140c06]/96 border border-[#d4a84b]/65 shadow-2xl p-2.5 space-y-2 text-[#f2e0b6]"
+              >
+                <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#8b6914]/35">
+                  <span className="font-cinzel font-bold text-[10.5px] text-[#f5d07a] truncate">
+                    Movimiento extra
+                  </span>
+                  <span className="text-[9.5px] font-mono font-bold text-[#bae6fd] whitespace-nowrap">
+                    {tRem}/{tMax} ft
+                  </span>
+                </div>
+                {safeList.length > 1 ? (
+                  <select
+                    value={targetObj.id}
+                    onChange={e => setGrantTargetId(e.target.value)}
+                    className="w-full px-2 py-1 rounded-lg bg-[#0c0704] border border-[#8b6914]/50 text-[#f2e0b6] text-[10.5px] font-bold focus:outline-none focus:border-[#4ade80]"
+                  >
+                    {safeList.map(c => {
+                      const roleTag = c.type === 'player' ? 'PJ' : c.type === 'enemy' ? 'Enem.' : 'PNJ';
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({roleTag})
+                        </option>
+                      );
+                    })}
+                  </select>
+                ) : (
+                  <div className="text-[10.5px] font-bold text-[#f2e0b6] truncate">
+                    {targetObj.name}
+                  </div>
+                )}
+                <div className="grid grid-cols-4 gap-1">
+                  {[5, 10, 15, 30].map(val => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        onGrantMoveFeet(targetObj.id, val);
+                        setGrantMoveOpen(false);
+                      }}
+                      className="py-1 rounded-lg bg-[#14532d]/80 hover:bg-[#166534] border border-[#4ade80]/50 text-[#dcfce7] text-[10px] font-mono font-bold transition-colors"
+                    >
+                      +{val}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min="5"
+                    step="5"
+                    value={customMoveFt}
+                    onChange={e => setCustomMoveFt(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        const val = parseInt(customMoveFt, 10);
+                        if (val > 0) {
+                          onGrantMoveFeet(targetObj.id, val);
+                          setGrantMoveOpen(false);
+                        }
+                      }
+                    }}
+                    className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-[#0c0704] border border-[#8b6914]/50 text-[#f2e0b6] text-[11px] font-mono focus:outline-none focus:border-[#4ade80]"
+                    placeholder="Pies..."
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = parseInt(customMoveFt, 10);
+                      if (val > 0) {
+                        onGrantMoveFeet(targetObj.id, val);
+                        setGrantMoveOpen(false);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#166534] hover:bg-[#15803d] border border-[#4ade80]/60 text-[#dcfce7] text-[10.5px] font-bold transition-colors"
+                  >
+                    Dar
+                  </button>
+                </div>
+                {tBonus > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onGrantMoveFeet(targetObj.id, 'clear');
+                      setGrantMoveOpen(false);
+                    }}
+                    className="w-full py-1 rounded-lg bg-[#3a1212]/90 hover:bg-[#5c1616] border border-[#ef4444]/45 text-[#fecaca] text-[10px] font-bold transition-colors"
+                  >
+                    Quitar extra (-{tBonus} ft)
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
           </>
         ) : (
