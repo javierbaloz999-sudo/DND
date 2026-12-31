@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="ao" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#000" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="darkWood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5c381c"/>
+      <stop offset="50%" stop-color="#3f2410"/>
+      <stop offset="100%" stop-color="#221208"/>
+    </linearGradient>
+    <linearGradient id="iron" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#9ca3af"/>
+      <stop offset="45%" stop-color="#4b5563"/>
+      <stop offset="100%" stop-color="#1f2937"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="48" rx="26" ry="11" fill="url(#ao)"/>
+  <rect x="10" y="29" width="44" height="20" rx="2.5" fill="url(#darkWood)" stroke="#140b05" stroke-width="1.6"/>
+  <path d="M9 28c0-9 5-14 23-14s23 5 23 14v3H9z" fill="url(#darkWood)" stroke="#140b05" stroke-width="1.6"/>
+  <path d="M12 22h40M11 26h42M12 37h40M12 43h40" stroke="#180d06" stroke-width="0.9" opacity="0.65"/>
+  <rect x="15" y="14.8" width="5.5" height="34.4" fill="url(#iron)" stroke="#111827" stroke-width="0.9"/>
+  <rect x="43.5" y="14.8" width="5.5" height="34.4" fill="url(#iron)" stroke="#111827" stroke-width="0.9"/>
+  <rect x="9.5" y="28" width="45" height="3.2" fill="url(#iron)" stroke="#111827" stroke-width="0.8"/>
+  <circle cx="17.7" cy="20" r="1" fill="#e5e7eb"/><circle cx="17.7" cy="44" r="1" fill="#e5e7eb"/>
+  <circle cx="46.2" cy="20" r="1" fill="#e5e7eb"/><circle cx="46.2" cy="44" r="1" fill="#e5e7eb"/>
+  <path d="M27.5 31v-3a4.5 4.5 0 0 1 9 0v3" fill="none" stroke="url(#gold)" stroke-width="2.6"/>
+  <rect x="25.5" y="30.5" width="13" height="11" rx="2" fill="url(#gold)" stroke="#451a03" stroke-width="1.2"/>
+  <circle cx="32" cy="35" r="1.5" fill="#1a0d05"/>
+  <rect x="31.3" y="35.5" width="1.4" height="3.2" fill="#1a0d05"/>
+</svg>

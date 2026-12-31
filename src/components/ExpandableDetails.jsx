@@ -586,24 +586,30 @@ export default function ExpandableDetails({
 
         return (
           <div className="space-y-3">
-            {/* Passive senses & quick derived strip */}
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+            {/* Passive senses & quick derived strip (3x2 with icons when narrow, 6x1 when wide) */}
+            <div className={`grid gap-1.5 ${narrow ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'}`}>
               {[
-                { label: 'BC', val: `+${pb}`, title: 'Bono de Competencia' },
-                { label: 'Iniciativa', val: fmtS(initMod), title: 'Tirar iniciativa', onClick: () => rollCheck(initMod, 'Iniciativa') },
-                { label: 'Velocidad', val: `${creature.speed ?? 30} ft`, title: 'Velocidad base' },
-                { label: 'Perc. Pas.', val: passivePerc, title: 'Percepción Pasiva' },
-                { label: 'Persp. Pas.', val: passiveIns, title: 'Perspicacia Pasiva' },
-                { label: 'Inv. Pas.', val: passiveInv, title: 'Investigación Pasiva' },
+                { label: 'BC', sub: 'Comp.', icon: 'ph-shield-star', val: `+${pb}`, title: 'Bono de Competencia' },
+                { label: 'Iniciativa', icon: 'ph-lightning', val: fmtS(initMod), title: 'Clic para tirar iniciativa', onClick: () => rollCheck(initMod, 'Iniciativa') },
+                { label: 'Velocidad', icon: 'ph-person-simple-run', val: `${creature.speed ?? 30} ft`, title: 'Velocidad base' },
+                { label: 'Percepción', sub: 'Pas.', icon: 'ph-eye', val: passivePerc, title: 'Percepción Pasiva' },
+                { label: 'Perspicacia', sub: 'Pas.', icon: 'ph-mask-happy', val: passiveIns, title: 'Perspicacia Pasiva' },
+                { label: 'Investigación', sub: 'Pas.', icon: 'ph-magnifying-glass', val: passiveInv, title: 'Investigación Pasiva' },
               ].map(item => (
                 <div
                   key={item.label}
                   onClick={item.onClick}
                   title={item.title}
-                  className={`rounded-lg border border-[#8b6914]/35 bg-[#faf4e8]/90 px-2 py-1.5 text-center ${item.onClick ? 'cursor-pointer hover:bg-[#e8d4a8] transition-colors' : ''}`}
+                  className={`rounded-lg border border-[#8b6914]/35 bg-[#faf4e8]/90 px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 text-center ${item.onClick ? 'cursor-pointer hover:bg-[#e8d4a8] transition-colors' : ''}`}
                 >
-                  <div className="text-[9px] font-bold uppercase tracking-wider text-[#6b4c2a] truncate">{item.label}</div>
-                  <div className="font-mono font-black text-sm text-[#2c1a0e] leading-tight">{item.val}</div>
+                  <div className="flex items-center justify-center gap-1 text-[9.5px] font-bold uppercase tracking-wide text-[#6b4c2a] leading-none whitespace-nowrap">
+                    <i className={`ph-bold ${item.icon} text-[11px] text-[#8b6914] flex-shrink-0`}></i>
+                    <span>{item.label}</span>
+                  </div>
+                  <div className="font-mono font-black text-sm text-[#2c1a0e] leading-tight whitespace-nowrap">
+                    {item.val}
+                    {item.sub ? <span className="ml-1 text-[8.5px] font-sans font-bold uppercase text-[#8a6d50]">{item.sub}</span> : null}
+                  </div>
                 </div>
               ))}
             </div>

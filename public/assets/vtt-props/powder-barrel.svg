@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="ao" cx="50%" cy="55%" r="45%">
+      <stop offset="0%" stop-color="#000" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lid" cx="42%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#9e3d28"/>
+      <stop offset="55%" stop-color="#6b2014"/>
+      <stop offset="100%" stop-color="#360c07"/>
+    </radialGradient>
+    <radialGradient id="rim" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#7f8794"/>
+      <stop offset="55%" stop-color="#374151"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="40" rx="24" ry="18" fill="url(#ao)"/>
+  <circle cx="32" cy="31" r="22" fill="url(#rim)" stroke="#0f172a" stroke-width="1.8"/>
+  <circle cx="32" cy="31" r="18.5" fill="url(#lid)" stroke="#2c0905" stroke-width="1.2"/>
+  <path d="M22 15v32M32 13v36M42 15v32" stroke="#2c0905" stroke-width="1.2" opacity="0.65"/>
+  <path d="M32 20c3.6 5.2 6.8 7.8 6.8 12.2a6.8 6.8 0 0 1-13.6 0c0-4.4 3.2-7 6.8-12.2z" fill="#f97316" stroke="#450a0a" stroke-width="1"/>
+  <path d="M32 25c2 3 3.6 4.6 3.6 7.2a3.6 3.6 0 0 1-7.2 0c0-2.6 1.6-4.2 3.6-7.2z" fill="#fef08a"/>
+</svg>

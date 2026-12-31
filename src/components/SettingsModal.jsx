@@ -1,5 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { exportFullBackup, importFullBackup } from '../utils/fullBackup.js';
+import {
+  VTT_SHORTCUT_DEFS,
+  loadVttShortcuts,
+  saveVttShortcuts,
+  resetVttShortcuts,
+} from '../utils/vttShortcuts.js';
 
 export default function SettingsModal({
   isDark = false,
@@ -13,7 +19,28 @@ export default function SettingsModal({
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupStatus, setBackupStatus] = useState('');
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [vttShortcuts, setVttShortcuts] = useState(() => loadVttShortcuts());
+  const [capturingShortcutId, setCapturingShortcutId] = useState(null);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!capturingShortcutId) return undefined;
+    const onKey = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setCapturingShortcutId(null);
+        return;
+      }
+      if (e.key.length === 1 && /^[a-zA-Z0-9]$/.test(e.key)) {
+        const key = e.key.toLowerCase();
+        setVttShortcuts(prev => saveVttShortcuts({ ...prev, [capturingShortcutId]: key }));
+        setCapturingShortcutId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [capturingShortcutId]);
 
   const handleExport = async () => {
     setBackupBusy(true);
@@ -239,24 +266,55 @@ export default function SettingsModal({
               <i className={`ph-bold ${showShortcuts ? 'ph-caret-up' : 'ph-caret-down'} text-xs`}></i>
             </button>
             {showShortcuts && (
-              <div className="px-3.5 pb-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
-                {[
-                  ['M', 'Abrir / cerrar Estructura'],
-                  ['H', 'Centrar cámara en el grupo'],
-                  ['Shift + V', 'Vista de Jugador (Preview)'],
-                  ['Ctrl + clic', 'Saltar por portal (solo DM)'],
-                  ['F', 'Niebla y Exploración BG3'],
-                  ['P', 'Colocar Portal / Pin (Diseño)'],
-                  ['G', 'Ajustar Cuadrícula (Diseño)'],
-                  ['B / T', 'Muros / Terreno (Diseño)'],
-                ].map(([key, desc]) => (
-                  <div key={key} className="flex items-center justify-between gap-2">
-                    <span className={subText}>{desc}</span>
-                    <kbd className="px-1.5 py-0.5 rounded bg-[#2c1a0e] border border-[#8b6914]/50 font-mono text-[10px] font-bold text-[#f2d08b] flex-shrink-0">
-                      {key}
-                    </kbd>
-                  </div>
-                ))}
+              <div className="px-3.5 pb-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className={subText}>
+                    {capturingShortcutId
+                      ? 'Pulsa una letra o número (Esc cancela)…'
+                      : 'Haz clic en una tecla para personalizarla.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCapturingShortcutId(null);
+                      setVttShortcuts(resetVttShortcuts());
+                    }}
+                    className="text-[10px] font-bold text-[#d4a84b] hover:underline flex-shrink-0"
+                  >
+                    Restaurar
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  {VTT_SHORTCUT_DEFS.map(def => {
+                    const curKey = vttShortcuts[def.id] || def.defaultKey;
+                    const isCapturing = capturingShortcutId === def.id;
+                    const isDuplicate = VTT_SHORTCUT_DEFS.some(o => o.id !== def.id && (vttShortcuts[o.id] || o.defaultKey) === curKey);
+                    return (
+                      <div key={def.id} className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-black/15 border border-[#8b6914]/20">
+                        <span className={`truncate ${subText}`} title={`${def.group}: ${def.label}`}>
+                          {def.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCapturingShortcutId(isCapturing ? null : def.id)}
+                          title={isDuplicate ? 'Tecla duplicada con otra herramienta' : 'Clic para cambiar atajo'}
+                          className={`min-w-[28px] px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase border transition-colors flex-shrink-0 ${
+                            isCapturing
+                              ? 'bg-[#d4a84b] border-[#fef08a] text-[#1a0e05] animate-pulse'
+                              : isDuplicate
+                                ? 'bg-[#7f1d1d]/70 border-[#f87171] text-[#fecaca]'
+                                : 'bg-[#2c1a0e] hover:bg-[#422814] border-[#8b6914]/55 text-[#f2d08b]'
+                          }`}
+                        >
+                          {isCapturing ? '…' : curKey}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] opacity-75 pt-1 border-t border-[#8b6914]/20 flex items-center justify-between">
+                  <span className={subText}>Fijos: <kbd className="font-mono font-bold">M</kbd> Estructura · <kbd className="font-mono font-bold">Shift+V</kbd> Vista PJ · <kbd className="font-mono font-bold">Esc</kbd> Cerrar</span>
+                </div>
               </div>
             )}
           </div>

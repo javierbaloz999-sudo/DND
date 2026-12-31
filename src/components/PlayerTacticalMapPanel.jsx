@@ -29,6 +29,7 @@ import VttExamineTooltip from './vtt/VttExamineTooltip.jsx';
 import VttTurnEconomyBar from './vtt/VttTurnEconomyBar.jsx';
 import VttTokenActionMenu from './vtt/VttTokenActionMenu.jsx';
 import { VTT_PROP_MAP, VTT_PROP_TYPES } from '../utils/vttProps.js';
+import VttContainerModal from './vtt/VttContainerModal.jsx';
 import { isVttSfxMuted, setVttSfxMuted, playVttSfx } from '../utils/vttAudio.js';
 import { rollDice } from '../utils/dice.js';
 import {
@@ -278,6 +279,7 @@ export default function PlayerTacticalMapPanel({
   }, [tacticalBoard?.tokens]);
 
   const [inspectedElement, setInspectedElement] = useState(null);
+  const [localContainerOverrides, setLocalContainerOverrides] = useState({});
 
   // Clear each optimistic position only once Firestore echoes the matching coords (or token vanishes)
   useEffect(() => {
@@ -2658,33 +2660,83 @@ export default function PlayerTacticalMapPanel({
               );
             })}
 
-            {/* Visible Barrelmancy props (read-only for players) */}
-            {visibleProps.map(prop => {
+            {/* Visible VTT Objects (players can click notes/containers/levers within 10 ft) */}
+            {visibleProps.filter(prop => {
               const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+              return !(prop.hidden ?? Boolean(meta.hiddenForPlayers));
+            }).map(prop => {
+              const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+              const isOpen = openPinId === `pprop-${prop.id}`;
+              const displayTitle = prop.title || meta.name;
+              const displayMsg = prop.message ?? meta.defaultMessage ?? '';
+              const isInteractive = meta.interactionKind === 'note' || meta.interactionKind === 'container' || meta.interactionKind === 'scenery';
+              const handlePropClick = (e) => {
+                e.stopPropagation();
+                if (!isInteractive) return;
+                const myPos = tokens?.[myCreatureId];
+                if (myPos && cfg?.grid?.type !== 'none') {
+                  const scaleFt = cfg.grid?.scaleUnit === 'm'
+                    ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                    : (Number(cfg.grid?.scaleValue) || 5);
+                  const distFt = measureMapDistance(myPos, prop, cfg.grid, refW, refH).cells * scaleFt;
+                  if (distFt > 10.8) {
+                    setActionToast(`Acércate a 10 ft o menos de "${displayTitle}" para interactuar (${Math.round(distFt)} ft).`);
+                    setTimeout(() => setActionToast(''), 2600);
+                    return;
+                  }
+                }
+                if (meta.interactionKind === 'container') {
+                  setOpenPinId(`pcontainer-${prop.id}`);
+                  return;
+                }
+                setOpenPinId(prev => (prev === `pprop-${prop.id}` ? null : `pprop-${prop.id}`));
+              };
               return (
                 <div
                   key={`pprop-${prop.id}`}
-                  title={meta.name}
-                  className="absolute pointer-events-none select-none"
+                  onPointerDown={e => { if (isInteractive) e.stopPropagation(); }}
+                  onClick={handlePropClick}
+                  title={isInteractive ? `${displayTitle} · Clic para interactuar (≤10 ft)` : displayTitle}
+                  className={`absolute select-none ${isInteractive ? 'cursor-pointer group' : 'pointer-events-none'} ${prop.opened ? 'opacity-65' : ''}`}
                   style={{
                     left: `${prop.x * 100}%`,
                     top: `${prop.y * 100}%`,
                     transform: 'translate(-50%, -50%)',
-                    zIndex: 14,
+                    zIndex: isOpen ? 40 : 14,
                   }}
                 >
-                  <div
-                    className="relative w-7 h-7 rounded-lg border-2 flex items-center justify-center shadow-[0_3px_10px_rgba(0,0,0,0.85)]"
-                    style={{ backgroundColor: meta.bg, borderColor: meta.color }}
-                  >
-                    {prop.kind === 'brazier' && (
+                  <div className="relative w-10 h-10 flex items-center justify-center transition-transform group-hover:scale-110">
+                    {(prop.kind === 'brazier' || prop.kind === 'campfire') && (
                       <div
                         className="vtt-torch-glow absolute left-1/2 top-1/2 w-24 h-24 rounded-full -z-10"
                         aria-hidden="true"
                       />
                     )}
-                    <span className="text-sm leading-none">{meta.emoji}</span>
+                    <img
+                      src={meta.iconUrl}
+                      alt={displayTitle}
+                      className="vtt-prop-icon w-10 h-10 object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]"
+                      draggable={false}
+                    />
                   </div>
+                  {isOpen && meta.interactionKind !== 'note' && (() => {
+                    const hAlign = prop.x < 0.24 ? 'left-0' : (prop.x > 0.76 ? 'right-0' : 'left-1/2 -translate-x-1/2');
+                    const vAlign = prop.y < 0.28 ? 'top-full mt-3' : 'bottom-full mb-3';
+                    return (
+                      <div
+                        onClick={e => e.stopPropagation()}
+                        className={`vtt-pop-in absolute ${vAlign} ${hAlign} min-w-[180px] max-w-[240px] p-2.5 rounded-xl bg-[#160d07]/95 backdrop-blur-md border border-[#d4a84b]/70 shadow-2xl text-[#f2e0b6] space-y-1`}
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-[#8b6914]/30 pb-1">
+                          <span className="font-cinzel font-bold text-[11px] truncate">{displayTitle}</span>
+                          <button type="button" onClick={() => setOpenPinId(null)} className="text-[#c9a96e] hover:text-white text-xs"><i className="ph-bold ph-x"></i></button>
+                        </div>
+                        <div className="text-[10.5px] text-[#e8d9be] leading-snug whitespace-pre-wrap max-h-28 overflow-y-auto custom-scrollbar">
+                          {displayMsg || 'Sin detalles.'}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -2957,6 +3009,72 @@ export default function PlayerTacticalMapPanel({
           </div>
         </div>
       )}
+      {typeof openPinId === 'string' && openPinId.startsWith('pprop-') && (() => {
+        const pid = openPinId.slice('pprop-'.length);
+        const targetProp = visibleProps.find(p => p.id === pid);
+        if (!targetProp) return null;
+        const meta = VTT_PROP_MAP.get(targetProp.kind) || VTT_PROP_TYPES[0];
+        if (meta.interactionKind !== 'note') return null;
+        const displayTitle = targetProp.title || meta.name;
+        const displayMsg = targetProp.message ?? meta.defaultMessage ?? '';
+        return (
+          <div
+            data-vtt-no-zoom="true"
+            onClick={() => setOpenPinId(null)}
+            onWheel={e => e.stopPropagation()}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="vtt-pop-in vtt-parchment-note w-full max-w-[440px] px-6 py-5 space-y-3"
+            >
+              <div className="vtt-parchment-title flex items-center gap-2.5 pb-2">
+                <span className="vtt-wax-seal flex-shrink-0" aria-hidden="true">✦</span>
+                <span className="font-bold text-[14px] leading-tight truncate flex-1">{displayTitle}</span>
+                <img src={meta.iconUrl} alt="" className="vtt-prop-icon w-7 h-7 flex-shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setOpenPinId(null)}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-[#3d240d]/15 hover:bg-[#3d240d]/30 text-[#3d240d] transition-colors flex-shrink-0"
+                  title="Cerrar"
+                  aria-label="Cerrar"
+                >
+                  <i className="ph-bold ph-x text-sm"></i>
+                </button>
+              </div>
+              <div className="vtt-parchment-body text-[15px] leading-relaxed whitespace-pre-wrap max-h-[55vh] overflow-y-auto custom-scrollbar pr-1">
+                {displayMsg || 'El pergamino está en blanco…'}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      {typeof openPinId === 'string' && openPinId.startsWith('pcontainer-') && (() => {
+        const pid = openPinId.slice('pcontainer-'.length);
+        const rawProp = visibleProps.find(p => p.id === pid);
+        if (!rawProp) return null;
+        const targetProp = localContainerOverrides[pid]
+          ? { ...rawProp, ...localContainerOverrides[pid] }
+          : rawProp;
+        const meta = VTT_PROP_MAP.get(targetProp.kind) || VTT_PROP_TYPES[0];
+        return (
+          <VttContainerModal
+            prop={targetProp}
+            meta={meta}
+            isDm={false}
+            activeCreature={myCreature}
+            canEditCreature={Boolean(canEdit && onUpdateMyCreature)}
+            onUpdateCreature={onUpdateMyCreature ? (_id, patch) => onUpdateMyCreature(patch) : null}
+            onSaveContents={(patch) => {
+              setLocalContainerOverrides(prev => ({
+                ...prev,
+                [pid]: { ...(prev[pid] || {}), ...patch },
+              }));
+            }}
+            onClose={() => setOpenPinId(null)}
+          />
+        );
+      })()}
     </div>
   );
 

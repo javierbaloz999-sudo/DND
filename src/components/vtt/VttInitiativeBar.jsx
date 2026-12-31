@@ -346,7 +346,11 @@ export default function VttInitiativeBar({
 
       {/* Hover Expanded Full Initiative Roster */}
       {expanded && (
-        <div className="w-[290px] max-h-[60vh] rounded-2xl bg-[#120b06]/92 border border-[#d4a84b]/50 shadow-[0_14px_36px_rgba(0,0,0,0.75)] backdrop-blur-md flex flex-col overflow-hidden animate-[fadeIn_120ms_ease-out]">
+        <div
+          data-vtt-no-zoom="true"
+          onWheel={e => e.stopPropagation()}
+          className="w-[290px] max-h-[60vh] rounded-2xl bg-[#120b06]/92 border border-[#d4a84b]/50 shadow-[0_14px_36px_rgba(0,0,0,0.75)] backdrop-blur-md flex flex-col overflow-hidden animate-[fadeIn_120ms_ease-out]"
+        >
           <div className="px-3 py-1.5 border-b border-[#8b6914]/35 flex items-center justify-between gap-2 bg-[#1c120a]/80">
             <span className="font-cinzel font-bold text-[11px] text-[#f5d07a] tracking-wide">
               Orden de Iniciativa ({ordered.length})

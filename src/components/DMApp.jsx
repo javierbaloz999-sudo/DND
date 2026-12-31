@@ -955,6 +955,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onSwitchToCombat={() => setActiveView('modules')}
               onClose={() => setActiveView('modules')}
               partyTreasury={party.treasury}
+              onAddPartyCoins={party.addPartyCoins}
               onOpenTreasury={() => setTreasuryOpen(true)}
               onOpenDmScreen={() => setDmScreenOpen(true)}
               onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg, isPlayerView: Boolean(cfg?.isPlayerView) })}
