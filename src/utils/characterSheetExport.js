@@ -7,6 +7,46 @@ import { loadFactions } from './factions.js';
 
 export const SHEET_TEMPLATES_STORAGE_KEY = 'dndTracker_SheetTemplates';
 export const SHEET_BRANDING_STORAGE_KEY = 'dndTracker_SheetBranding';
+export const SHEET_CHAR_OVERRIDES_STORAGE_KEY = 'dndTracker_SheetCharOverrides';
+
+export function loadAllCharOverrides() {
+  try {
+    const raw = localStorage.getItem(SHEET_CHAR_OVERRIDES_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCharOverrides(charId, patch) {
+  if (!charId) return loadAllCharOverrides();
+  const all = loadAllCharOverrides();
+  all[charId] = { ...(all[charId] || {}), ...patch };
+  localStorage.setItem(SHEET_CHAR_OVERRIDES_STORAGE_KEY, JSON.stringify(all));
+  return all;
+}
+
+export function clearCharOverrides(charId) {
+  const all = loadAllCharOverrides();
+  if (charId && all[charId]) {
+    delete all[charId];
+    localStorage.setItem(SHEET_CHAR_OVERRIDES_STORAGE_KEY, JSON.stringify(all));
+  }
+  return all;
+}
+
+export function resolveEffectiveBranding(globalBranding, charId, allOverrides = null) {
+  const base = globalBranding || loadSheetBranding();
+  if (!charId) return base;
+  const map = allOverrides || loadAllCharOverrides();
+  const ov = map?.[charId];
+  if (!ov || typeof ov !== 'object') return base;
+  return {
+    ...base,
+    ...ov,
+    moduleRows: Array.isArray(ov.moduleRows) && ov.moduleRows.length > 0 ? ov.moduleRows : base.moduleRows,
+  };
+}
 
 export const DEFAULT_SHEET_BRANDING = {
   campaignTitle: '',
@@ -18,7 +58,12 @@ export const DEFAULT_SHEET_BRANDING = {
   emblemUrl: '',
   logoUrl: '',
   watermarkUrl: '',
-  watermarkOpacity: 0.14,
+  watermarkOpacity: 0.16,
+  watermarkScale: 0.78,
+  watermarkX: 50,
+  watermarkY: 54,
+  watermarkRemoveBg: true,
+  watermarkMonochrome: true,
   bottomOrnamentUrl: '',
   moduleBlockTitle: 'Progreso de Campaña',
   moduleRows: [
@@ -27,12 +72,143 @@ export const DEFAULT_SHEET_BRANDING = {
     { label: '', progress: 0 },
   ],
   moduleNotes: '',
+  paperStyle: 'parchment',
+  borderStyle: 'classic',
+  pageSize: 'letter',
+  // Optional Campaign / Special Sheet (campaign-agnostic, all titles editable)
+  campaignPageSubtitle: 'Progreso de Campaña',
+  campaignCenterIconUrl: '',
+  campaignIconScale: 1.15,
+  campaignIconX: 50,
+  campaignIconY: 50,
+  campaignIconRemoveBg: false,
+  campaignDefaultMax: 5,
+  campaignLeftTopTitle: 'Manifestación / Origen',
+  campaignLeftBottomTitle: 'Dones y Beneficios',
+  campaignRightTopTitle: 'Afinidad y Resonancia',
+  campaignRightBottomTitle: 'Técnicas y Conjuros',
+  campaignArtsTitle: 'Técnicas o Artes',
+  campaignBondTitle: 'Vínculo con la Campaña',
+  campaignMilestonesTitle: 'Hitos de Desarrollo',
+  campaignNotesTitle: 'Notas de Campaña',
 };
+
+export const SHEET_PAGE_SIZES = [
+  { id: 'letter', label: 'Carta', desc: '215.9 × 279.4 mm (estándar)' },
+  { id: 'a4',     label: 'A4',    desc: '210 × 297 mm (internacional)' },
+];
+
+export function buildPageSizeCss(pageSize = 'letter') {
+  const isA4 = pageSize === 'a4';
+  if (isA4) {
+    return `@page { size: A4 portrait; margin: 0; }
+    .sheet-page { width: 210mm; height: 297mm; }`;
+  }
+  return `@page { size: letter portrait; margin: 0; }
+    .sheet-page { width: 215.9mm; height: 279.4mm; }
+    .sheet-page .sheet-content { padding: 6.4mm 7.8mm; gap: 2.2mm; }
+    .sheet-page .attr-card { min-height: 53mm; }
+    .sheet-page .weapons-row { min-height: 27mm; }
+    .sheet-page .bottom-colophon { height: 8.5mm; margin-bottom: -2mm; }
+    .sheet-page .colophon-img { height: 8.5mm; }
+    .sheet-page .camp-medallion-wrap { width: 56mm; height: 56mm; }
+    .sheet-page .camp-center-clip { width: 41mm; height: 41mm; }
+    .sheet-page .camp-art-circle { width: 22.5mm; height: 22.5mm; }`;
+}
+
+export const SHEET_PAPER_STYLES = [
+  { id: 'parchment', label: 'Pergamino antiguo', desc: 'Papel clásico de libro del s. XVIII', swatch: 'linear-gradient(135deg, #ead8b3 0%, #f5ead1 55%, #dfc594 100%)', ink: '#2b1a0c' },
+  { id: 'vellum',    label: 'Vitela marfil',     desc: 'Crema clara, lectura nítida',        swatch: 'linear-gradient(135deg, #faf5e8 0%, #fffdf6 55%, #eee5cf 100%)', ink: '#26180d' },
+  { id: 'aged',      label: 'Códice envejecido', desc: 'Tono ocre tostado con viñeta',       swatch: 'linear-gradient(135deg, #c9ad7c 0%, #e4d1aa 55%, #bfa06b 100%)', ink: '#201106' },
+  { id: 'arcane',    label: 'Grimorio arcano',   desc: 'Pizarra fría y tinta azul noche',    swatch: 'linear-gradient(135deg, #d7e0ea 0%, #eef2f6 55%, #c5d2e0 100%)', ink: '#162133' },
+  { id: 'crimson',   label: 'Crónica carmesí',   desc: 'Marfil rosado y tinta burdeos',      swatch: 'linear-gradient(135deg, #e7d1cd 0%, #f7eeeb 55%, #d9bdb7 100%)', ink: '#2d1216' },
+  { id: 'bw',        label: 'Tinta ligera (B/N)', desc: 'Blanco puro para impresora',         swatch: '#ffffff', ink: '#111111' },
+];
+
+export const SHEET_BORDER_STYLES = [
+  { id: 'classic',  label: 'Doble clásico',    desc: 'Línea exterior y filete fino' },
+  { id: 'ornate',   label: 'Esquinas grabadas', desc: 'Florones antiguos en 4 esquinas' },
+  { id: 'filigree', label: 'Filigrana real',   desc: 'Marco escalonado y rombos' },
+  { id: 'triple',   label: 'Edición de lujo',  desc: 'Triple trazo tinta y oro' },
+  { id: 'minimal',  label: 'Editorial limpio', desc: 'Filete simple con marcas' },
+  { id: 'none',     label: 'Sin borde',        desc: 'Página limpia a sangre' },
+];
+
+function resolvePaperMeta(paperStyle, theme) {
+  if (theme === 'bw' || paperStyle === 'bw') return { id: 'bw', isLight: true, cls: 'theme-bw paper-bw' };
+  const valid = SHEET_PAPER_STYLES.some(p => p.id === paperStyle) ? paperStyle : 'parchment';
+  return { id: valid, isLight: false, cls: `paper-${valid}` };
+}
+
+function resolveBorderId(borderStyle) {
+  return SHEET_BORDER_STYLES.some(b => b.id === borderStyle) ? borderStyle : 'classic';
+}
+
+function buildPageBorderHtml(borderStyle = 'classic') {
+  const b = resolveBorderId(borderStyle);
+  if (b === 'ornate') {
+    return `<svg class="page-border-svg" viewBox="0 0 210 297" preserveAspectRatio="none" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="203" height="290" fill="none" stroke="var(--ink)" stroke-width="0.9"/>
+      <rect x="5.2" y="5.2" width="199.6" height="286.6" fill="none" stroke="var(--accent)" stroke-width="0.45" opacity="0.88"/>
+      <g fill="none" stroke="var(--ink)" stroke-width="0.55" stroke-linecap="round">
+        <path d="M5.2 15 Q9 15 11 11 Q15 9 15 5.2 M5.2 11.5 Q9.5 11.5 11.5 5.2"/>
+        <circle cx="8" cy="8" r="1.2" fill="var(--accent)" stroke="var(--ink)" stroke-width="0.4"/>
+        <path d="M204.8 15 Q201 15 199 11 Q195 9 195 5.2 M204.8 11.5 Q200.5 11.5 198.5 5.2"/>
+        <circle cx="202" cy="8" r="1.2" fill="var(--accent)" stroke="var(--ink)" stroke-width="0.4"/>
+        <path d="M5.2 282 Q9 282 11 286 Q15 288 15 291.8 M5.2 285.5 Q9.5 285.5 11.5 291.8"/>
+        <circle cx="8" cy="289" r="1.2" fill="var(--accent)" stroke="var(--ink)" stroke-width="0.4"/>
+        <path d="M204.8 282 Q201 282 199 286 Q195 288 195 291.8 M204.8 285.5 Q200.5 285.5 198.5 291.8"/>
+        <circle cx="202" cy="289" r="1.2" fill="var(--accent)" stroke="var(--ink)" stroke-width="0.4"/>
+      </g>
+    </svg>`;
+  }
+  if (b === 'filigree') {
+    return `<svg class="page-border-svg" viewBox="0 0 210 297" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M9 3.5 H201 Q202.5 7.5 206.5 9 V288 Q202.5 289.5 201 293.5 H9 Q7.5 289.5 3.5 288 V9 Q7.5 7.5 9 3.5 Z"
+            fill="none" stroke="var(--ink)" stroke-width="0.95"/>
+      <path d="M11 5.6 H199 Q200.4 9.5 204.4 11 V286 Q200.4 287.5 199 291.4 H11 Q9.6 287.5 5.6 286 V11 Q9.6 9.5 11 5.6 Z"
+            fill="none" stroke="var(--accent)" stroke-width="0.45"/>
+      <g fill="var(--accent)" stroke="var(--ink)" stroke-width="0.35">
+        <polygon points="105,1.8 107.2,3.5 105,5.2 102.8,3.5"/>
+        <polygon points="105,291.8 107.2,293.5 105,295.2 102.8,293.5"/>
+        <polygon points="1.8,148.5 3.5,146.3 5.2,148.5 3.5,150.7"/>
+        <polygon points="204.8,148.5 206.5,146.3 208.2,148.5 206.5,150.7"/>
+      </g>
+    </svg>`;
+  }
+  return '';
+}
+
+function buildWatermarkImgHtml(branding, opacityScale = 1) {
+  if (!branding?.watermarkUrl) return '';
+  const op = Math.max(0.02, Math.min(0.85, (Number(branding.watermarkOpacity) || 0.16) * opacityScale));
+  const scale = Math.max(0.2, Math.min(1.6, Number(branding.watermarkScale) || 0.78));
+  const x = Math.max(0, Math.min(100, branding.watermarkX ?? 50));
+  const y = Math.max(0, Math.min(100, branding.watermarkY ?? 54));
+  const removeBg = branding.watermarkRemoveBg !== false;
+  const mono = branding.watermarkMonochrome !== false;
+  const filters = [];
+  if (mono) filters.push('grayscale(0.75) sepia(0.45)');
+  if (removeBg) filters.push('contrast(1.18) brightness(1.06)');
+  const style = [
+    `left:${x}%`,
+    `top:${y}%`,
+    `width:${Math.round(scale * 100)}%`,
+    `max-width:none`,
+    `max-height:none`,
+    `opacity:${op.toFixed(2)}`,
+    `mix-blend-mode:${removeBg ? 'multiply' : 'normal'}`,
+    filters.length ? `filter:${filters.join(' ')}` : 'filter:none',
+  ].join(';');
+  return `<img src="${escapeHtml(branding.watermarkUrl)}" class="sheet-watermark" style="${style}" alt="" />`;
+}
 
 // Swappable vintage engraving ornaments stored in /public/assets/sheet-ornaments/
 export const SHEET_ORNAMENT_PATHS = {
   str: '/assets/sheet-ornaments/attr-str.jpg',
   dex: '/assets/sheet-ornaments/attr-dex.jpg',
+  strAxe: '/assets/sheet-ornaments/attr-str-axe.svg',
+  dexBow: '/assets/sheet-ornaments/attr-dex-bow.svg',
   con: '/assets/sheet-ornaments/attr-con.jpg',
   int: '/assets/sheet-ornaments/attr-int.jpg',
   wis: '/assets/sheet-ornaments/attr-wis.jpg',
@@ -62,6 +238,71 @@ const SVG_CARTOUCHE_FRAME = `<svg class="orn-frame-svg" viewBox="0 0 200 120" pr
         fill="rgba(252,246,232,0.48)" stroke="var(--ink)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
   <path d="M12.5 6.5 H187.5 Q189.5 11.5 193.5 13.5 V106.5 Q189.5 108.5 187.5 113.5 H12.5 Q10.5 108.5 6.5 106.5 V13.5 Q10.5 11.5 12.5 6.5 Z"
         fill="none" stroke="var(--accent)" stroke-width="0.8" opacity="0.82" vector-effect="non-scaling-stroke"/>
+</svg>`;
+
+// Minimal geometric seal SVG for the compact 2x3 Proficiencies grid (empty vs filled)
+function renderProfSealSvg(active) {
+  return `<svg class="prof-seal ${active ? 'on' : ''}" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" fill="none" stroke="var(--ink)" stroke-width="1.3" opacity="${active ? '1' : '0.45'}"/>
+    <polygon points="12,1.5 14.2,4.2 12,3.4 9.8,4.2" fill="var(--ink)" opacity="${active ? '0.9' : '0.28'}"/>
+    <polygon points="12,22.5 14.2,19.8 12,20.6 9.8,19.8" fill="var(--ink)" opacity="${active ? '0.9' : '0.28'}"/>
+    <polygon points="1.5,12 4.2,9.8 3.4,12 4.2,14.2" fill="var(--ink)" opacity="${active ? '0.9' : '0.28'}"/>
+    <polygon points="22.5,12 19.8,9.8 20.6,12 19.8,14.2" fill="var(--ink)" opacity="${active ? '0.9' : '0.28'}"/>
+    <circle cx="12" cy="12" r="5.5" fill="none" stroke="var(--accent)" stroke-width="0.9" opacity="${active ? '0.9' : '0.35'}"/>
+    ${active ? `<circle cx="12" cy="12" r="3.4" fill="var(--ink)"/>` : ''}
+  </svg>`;
+}
+
+function renderProficienciesGridHtml(data) {
+  const norm = (arr) => (Array.isArray(arr) ? arr.map(x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).join(' ') : '');
+  const arm = norm(data.armorProfs);
+  const wpn = norm(data.weaponProfs);
+  const items = [
+    { lbl: 'ARMADURA LIVIANA', on: arm.includes('ligera') || arm.includes('liviana') || arm.includes('light') },
+    { lbl: 'ARMAS SIMPLES',    on: wpn.includes('simple') },
+    { lbl: 'ARMADURA MEDIA',   on: arm.includes('media') || arm.includes('medium') },
+    { lbl: 'ARMAS MARCIALES',  on: wpn.includes('marcial') || wpn.includes('martial') },
+    { lbl: 'ARMADURA PESADA',  on: arm.includes('pesada') || arm.includes('heavy') },
+    { lbl: 'ESCUDOS',          on: arm.includes('escudo') || arm.includes('shield') },
+  ];
+  return `<div class="prof-grid">${items.map(it => `<div class="prof-cell ${it.on ? 'on' : ''}"><span class="prof-cell-lbl">${it.lbl}</span>${renderProfSealSvg(it.on)}</div>`).join('')}</div>`;
+}
+
+// Clean SVG arcane ring for the 5 "Técnicas o Artes" seals on the Campaign Sheet
+const SVG_ARCANE_RING = `<svg class="camp-art-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+  <circle cx="50" cy="50" r="43" fill="none" stroke="var(--ink)" stroke-width="1.2" opacity="0.88"/>
+  <circle cx="50" cy="50" r="38" fill="none" stroke="var(--accent)" stroke-width="0.7" stroke-dasharray="3 2.5" opacity="0.82"/>
+  <circle cx="50" cy="50" r="33" fill="none" stroke="var(--ink)" stroke-width="0.6" opacity="0.5"/>
+  <g fill="var(--ink)" opacity="0.75">
+    <polygon points="50,2 52.5,7 50,5.5 47.5,7"/>
+    <polygon points="50,98 52.5,93 50,94.5 47.5,93"/>
+    <polygon points="2,50 7,47.5 5.5,50 7,52.5"/>
+    <polygon points="98,50 93,47.5 94.5,50 93,52.5"/>
+  </g>
+</svg>`;
+
+const SVG_CAMPAIGN_CENTER_FRAME = `<svg class="camp-medallion-svg" viewBox="0 0 180 180" aria-hidden="true">
+  <circle cx="90" cy="90" r="82" fill="none" stroke="var(--ink)" stroke-width="1.6" opacity="0.9"/>
+  <circle cx="90" cy="90" r="75" fill="none" stroke="var(--accent)" stroke-width="0.9" stroke-dasharray="4 3" opacity="0.85"/>
+  <circle cx="90" cy="90" r="66" fill="rgba(253,248,236,0.55)" stroke="var(--ink)" stroke-width="1.3"/>
+  <g stroke="var(--ink)" stroke-width="0.8" opacity="0.5">
+    <line x1="90" y1="2" x2="90" y2="20"/>
+    <line x1="90" y1="160" x2="90" y2="178"/>
+    <line x1="2" y1="90" x2="20" y2="90"/>
+    <line x1="160" y1="90" x2="178" y2="90"/>
+    <line x1="28" y1="28" x2="40" y2="40"/>
+    <line x1="152" y1="28" x2="140" y2="40"/>
+    <line x1="28" y1="152" x2="40" y2="140"/>
+    <line x1="152" y1="152" x2="140" y2="140"/>
+  </g>
+</svg>`;
+
+const SVG_DEFAULT_COMPASS = `<svg class="camp-default-ico" viewBox="0 0 100 100" aria-hidden="true">
+  <g fill="var(--ink)">
+    <path d="M50 8 L58 42 L92 50 L58 58 L50 92 L42 58 L8 50 L42 42 Z" fill="none" stroke="var(--ink)" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M50 20 L55 45 L80 50 L55 55 L50 80 L45 55 L20 50 L45 45 Z" fill="var(--ink)"/>
+    <circle cx="50" cy="50" r="6" fill="#faf4e6" stroke="var(--ink)" stroke-width="2"/>
+  </g>
 </svg>`;
 
 // Sculpted ogee-crest HP center frame with top jewel stud
@@ -178,6 +419,46 @@ function resolveSpellEntries(rawSpells) {
   }).filter(Boolean);
 }
 
+const FULL_LIST_PREPARED_CLASSES = new Set(['Clérigo', 'Druida']);
+
+function expandAccessibleClassSpells(baseSpells, characterClass, level, slotCounts) {
+  if (!FULL_LIST_PREPARED_CLASSES.has(characterClass)) return baseSpells;
+  const highestSlot = Array.isArray(slotCounts)
+    ? slotCounts.reduce((acc, count, idx) => (count > 0 ? idx + 1 : acc), 0)
+    : 0;
+  const maxSpellLevel = highestSlot > 0 ? highestSlot : Math.min(9, Math.max(1, Math.ceil((level || 1) / 2)));
+
+  const seen = new Set(baseSpells.map(s => normalizeSpellSearch(s.name)));
+  const normCls = normalizeSpellSearch(characterClass);
+  const allMap = getAllSpellsMap();
+  const extra = [];
+
+  for (const [spName, sp] of Object.entries(allMap)) {
+    if (!sp || typeof sp !== 'object') continue;
+    const lvl = Number(sp.level) || 0;
+    if (lvl < 1 || lvl > maxSpellLevel) continue;
+    const clsList = Array.isArray(sp.classes) ? sp.classes : [];
+    const matchesClass = clsList.some(c => normalizeSpellSearch(c) === normCls);
+    if (!matchesClass) continue;
+    const normName = normalizeSpellSearch(spName);
+    if (seen.has(normName)) continue;
+    seen.add(normName);
+    const saveRaw = String(sp.savingThrow || sp.save || '').toUpperCase();
+    extra.push({
+      ...sp,
+      name: spName,
+      level: lvl,
+      save: SAVE_ABBR_ES[saveRaw] || sp.savingThrow || sp.save || '—',
+      desc: sp.description || sp.desc || '',
+      castingTime: sp.castingTime || sp.casting_time || '—',
+      prepared: false,
+      fromClassList: true,
+    });
+  }
+
+  return [...baseSpells, ...extra];
+}
+
 export const SPELLCASTING_ABILITY_BY_CLASS = {
   'Artificiero': 'int',
   'Bardo':       'cha',
@@ -223,8 +504,8 @@ export const SAVING_THROW_PROFS_BY_CLASS = {
 };
 
 const ABILITY_META = [
-  { key: 'str', label: 'FUERZA',       img: SHEET_ORNAMENT_PATHS.str },
-  { key: 'dex', label: 'DESTREZA',     img: SHEET_ORNAMENT_PATHS.dex },
+  { key: 'str', label: 'FUERZA',       img: SHEET_ORNAMENT_PATHS.strAxe },
+  { key: 'dex', label: 'DESTREZA',     img: SHEET_ORNAMENT_PATHS.dexBow },
   { key: 'con', label: 'CONSTITUCIÓN', img: SHEET_ORNAMENT_PATHS.con },
   { key: 'int', label: 'INTELIGENCIA', img: SHEET_ORNAMENT_PATHS.int },
   { key: 'wis', label: 'SABIDURÍA',    img: SHEET_ORNAMENT_PATHS.wis },
@@ -433,7 +714,9 @@ export function extractSheetData(creature) {
   const spellAttackBonus = spellAbilityMod + pb;
   const spellSaveDc = 8 + spellAbilityMod + pb;
 
-  const spells = resolveSpellEntries(c.spells);
+  const slotCounts = getSpellSlotCounts(c);
+  const baseSpells = resolveSpellEntries(c.spells);
+  const spells = expandAccessibleClassSpells(baseSpells, c.characterClass || '', level, slotCounts);
   const cantripsCount = spells.filter(s => (Number(s.level) || 0) === 0).length;
   const preparedCount = spells.filter(s => (Number(s.level) || 0) > 0 && s.prepared !== false).length;
 
@@ -476,9 +759,54 @@ export function extractSheetData(creature) {
     notesText = String(rawNotes).trim();
   }
 
+  const classEntries = [];
+  if (Array.isArray(c.classes) && c.classes.length > 0) {
+    c.classes.forEach(cl => {
+      if (!cl) return;
+      const clsName = cl.name || cl.characterClass || cl.className || '';
+      if (!clsName) return;
+      classEntries.push({
+        name: clsName,
+        subclass: cl.subclass || cl.characterSubclass || '',
+        level: Math.max(1, parseInt(cl.level, 10) || 1),
+        iconUrl: getAssetAbsoluteUrl(getClassIconUrl(clsName)),
+      });
+    });
+  } else {
+    if (c.characterClass) {
+      classEntries.push({
+        name: c.characterClass,
+        subclass: c.characterSubclass || c.subclass || '',
+        level,
+        iconUrl: getAssetAbsoluteUrl(getClassIconUrl(c.characterClass)),
+      });
+    }
+    if (Array.isArray(c.multiclass)) {
+      c.multiclass.forEach(mc => {
+        if (!mc) return;
+        const clsName = mc.name || mc.characterClass || mc.className || '';
+        if (!clsName) return;
+        classEntries.push({
+          name: clsName,
+          subclass: mc.subclass || mc.characterSubclass || '',
+          level: Math.max(1, parseInt(mc.level, 10) || 1),
+          iconUrl: getAssetAbsoluteUrl(getClassIconUrl(clsName)),
+        });
+      });
+    } else if (c.secondaryClass) {
+      classEntries.push({
+        name: c.secondaryClass,
+        subclass: c.secondarySubclass || '',
+        level: Math.max(1, parseInt(c.secondaryLevel, 10) || 1),
+        iconUrl: getAssetAbsoluteUrl(getClassIconUrl(c.secondaryClass)),
+      });
+    }
+  }
+
   return {
     id: c.id || '',
     name: c.name || 'Personaje',
+    classEntries,
     tokenUrl: c.token ? getAssetAbsoluteUrl(c.token) : '',
     faction,
     race: capitalizeFirst(c.race || ''),
@@ -508,7 +836,7 @@ export function extractSheetData(creature) {
     spellAbilityKey,
     spellAttackBonus,
     spellSaveDc,
-    slotCounts: getSpellSlotCounts(c),
+    slotCounts,
     features: getFeaturesForCreature(c),
     feats,
     racialTraits: c.racialTraits || '',
@@ -590,6 +918,8 @@ function renderAbilityColumn(data, meta) {
 function renderMainPageHtml(data, opts = {}) {
   const {
     theme = 'parchment',
+    paperStyle = '',
+    borderStyle = '',
     customBgUrl = '',
     overlayOpacity = 1,
     includePortrait = true,
@@ -598,10 +928,12 @@ function renderMainPageHtml(data, opts = {}) {
     branding = DEFAULT_SHEET_BRANDING,
   } = opts;
 
-  const isLight = theme === 'bw';
+  const paper = resolvePaperMeta(paperStyle || branding.paperStyle, theme);
+  const borderId = resolveBorderId(borderStyle || branding.borderStyle);
+  const isLight = paper.isLight;
   const hasCustomBg = Boolean(customBgUrl);
   const bgUrl = isLight ? '' : (customBgUrl || getAssetAbsoluteUrl('/assets/sheet-parchment.jpg'));
-  const pageCls = `sheet-page ${isLight ? 'theme-bw' : (hasCustomBg ? 'has-custom-bg' : 'has-parchment-asset')}`;
+  const pageCls = `sheet-page ${paper.cls} border-${borderId} ${hasCustomBg ? 'has-custom-bg' : (isLight ? '' : 'has-parchment-asset')}`;
 
   const campaignTitle = branding.campaignTitle || data.characterClass || 'Crónica de Aventurero';
   const motto = branding.motto || (data.subclass ? `${data.characterClass} · ${data.subclass}` : (data.characterClass ? `${data.characterClass} · Nivel ${data.level}` : 'Fuerza · Honor · Destino'));
@@ -622,6 +954,30 @@ function renderMainPageHtml(data, opts = {}) {
   const dsFail = Number(data.deathSaves?.failures) || 0;
   const dsRow = (count, isDiamond = false) => [0, 1, 2].map(i => `<span class="ds-mark ${isDiamond ? 'diamond' : 'circle'} ${i < count ? 'on' : ''}"></span>`).join('');
 
+  const DMG_TYPE_RX = /(?<![\p{L}\p{N}])(ácido|acido|contundente|frío|frio|fuego|fuerza|relámpago|relampago|necrótico|necrotico|perforante|veneno|psíquico|psiquico|radiante|cortante|trueno|no mágico|no magico)(?![\p{L}\p{N}])/giu;
+  const splitDmgAndType = (rawDmg, explicitType) => {
+    const src = String(rawDmg || '').trim();
+    const types = [];
+    const pushUnique = (val) => {
+      const s = String(val || '').trim();
+      if (!s) return;
+      const cap = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+      const norm = cap.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (!types.some(t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === norm)) {
+        types.push(cap);
+      }
+    };
+    if (explicitType) {
+      String(explicitType).split(/[·,/|]+/).forEach(pushUnique);
+    }
+    if (!src) return { dmg: '—', type: types.join(' · ') };
+    const cleaned = src.replace(DMG_TYPE_RX, (m) => {
+      pushUnique(m);
+      return '';
+    }).replace(/\s{2,}/g, ' ').replace(/\s*\+\s*\+/g, ' + ').replace(/^\s*\+\s*|\s*\+\s*$/g, '').trim();
+    return { dmg: cleaned || src, type: types.join(' · ') };
+  };
+
   const weaponsRows = data.weapons.slice(0, 5).map(w => {
     const propParts = [];
     if (w.range) propParts.push(`Alc. ${w.range}`);
@@ -631,12 +987,13 @@ function renderMainPageHtml(data, opts = {}) {
       const ammo = data.items.find(it => typeof it === 'object' && it?.id === w.selectedAmmoId);
       if (ammo) propParts.push(`${ammo.name || 'Mun.'} ×${ammo.qty ?? 1}`);
     }
+    const { dmg, type } = splitDmgAndType(w.dmg || w.damage || '', w.type || w.damageType || '');
     return `
     <tr>
       <td class="wt-name">${escapeHtml(w.name || '—')}</td>
       <td class="wt-hit">${escapeHtml(w.hit || w.atkBonus || '—')}</td>
-      <td class="wt-dmg">${escapeHtml(w.dmg || w.damage || '—')}</td>
-      <td class="wt-type">${escapeHtml(w.type || w.damageType || '')}</td>
+      <td class="wt-dmg">${escapeHtml(dmg)}</td>
+      <td class="wt-type">${escapeHtml(type)}</td>
       <td class="wt-prop">${escapeHtml(propParts.join(' · '))}</td>
     </tr>`;
   }).join('');
@@ -660,18 +1017,19 @@ function renderMainPageHtml(data, opts = {}) {
     ? `<div class="line-item"><strong>Estilo de Combate:</strong> ${escapeHtml(data.fightingStyle)}</div>`
     : '';
 
-  // Summarize class features cleanly in the box (full text overflows neatly to Page 1b)
-  const mainFeatures = data.features.slice(0, 5);
+  // Show more class features comfortably on Page 1 (full width, 2 internal columns)
+  const mainFeatures = data.features.slice(0, 10);
   const featSummaryHtml = mainFeatures.length > 0
-    ? mainFeatures.map(f => `<div class="line-item"><strong>Nv.${f.level} ${escapeHtml(f.name)}:</strong> ${escapeHtml(String(f.desc || '').slice(0, 74))}${String(f.desc || '').length > 74 ? '…' : ''}</div>`).join('')
+    ? `<div class="feat-cols ${mainFeatures.length > 4 ? 'two-col' : ''}">${mainFeatures.map(f => {
+        const desc = String(f.desc || '').trim();
+        return `<div class="line-item"><strong>Nv.${f.level} ${escapeHtml(f.name)}:</strong> ${escapeHtml(desc.slice(0, 165))}${desc.length > 165 ? '…' : ''}</div>`;
+      }).join('')}</div>`
     : '<div class="line-empty">Sin rasgos de clase cargados todavía.</div>';
 
-  const overflowCount = Math.max(0, data.features.length - 5);
-  const profTextParts = [];
-  if (data.armorProfs.length) profTextParts.push(`<strong>Armaduras:</strong> ${escapeHtml(data.armorProfs.join(', '))}`);
-  if (data.weaponProfs.length) profTextParts.push(`<strong>Armas:</strong> ${escapeHtml(data.weaponProfs.join(', '))}`);
-  if (data.tools) profTextParts.push(`<strong>Herramientas:</strong> ${escapeHtml(data.tools)}`);
-  if (data.languages) profTextParts.push(`<strong>Idiomas:</strong> ${escapeHtml(data.languages)}`);
+  const overflowCount = Math.max(0, data.features.length - mainFeatures.length);
+  const extraProfParts = [];
+  if (data.tools) extraProfParts.push(`<strong>Herramientas:</strong> ${escapeHtml(data.tools)}`);
+  if (data.languages) extraProfParts.push(`<strong>Idiomas:</strong> ${escapeHtml(data.languages)}`);
 
   const invText = includeEquipment
     ? data.items.slice(0, 8).map(it => typeof it === 'string' ? it : `${it.name || ''}${it.qty > 1 ? ` ×${it.qty}` : ''}`).filter(Boolean).join(' · ')
@@ -690,7 +1048,8 @@ function renderMainPageHtml(data, opts = {}) {
   return `
   <section class="${pageCls}">
     ${bgUrl ? `<img src="${escapeHtml(bgUrl)}" class="sheet-bg-img" style="opacity:${overlayOpacity}" alt="" />` : ''}
-    ${watermarkUrl && !isLight ? `<img src="${escapeHtml(watermarkUrl)}" class="sheet-watermark" style="opacity:${watermarkOpacity}" alt="" />` : ''}
+    ${!isLight ? buildWatermarkImgHtml(branding, 1) : ''}
+    ${buildPageBorderHtml(borderId)}
     <div class="sheet-content">
       <!-- 1. Editorial Crest Header -->
       <header class="st-header ${showEmblem ? 'with-emblem' : 'no-emblem'}">
@@ -703,6 +1062,14 @@ function renderMainPageHtml(data, opts = {}) {
         <div class="st-title-col">
           <h1 class="st-campaign-title">${escapeHtml(campaignTitle)}</h1>
           <div class="st-motto-ribbon">${escapeHtml(motto)}</div>
+          ${data.classEntries?.length > 0 ? `
+          <div class="st-classes-wrap ${data.classEntries.length > 1 ? 'is-multi' : ''}">
+            ${data.classEntries.map(cl => `
+              <div class="st-class-pill">
+                ${cl.iconUrl ? `<img src="${escapeHtml(cl.iconUrl)}" class="st-class-ico" alt="" />` : ''}
+                <span>${escapeHtml(cl.name)}${cl.subclass ? ` · <em>${escapeHtml(cl.subclass)}</em>` : ''}${data.classEntries.length > 1 ? ` <small>Nivel ${cl.level}</small>` : ''}</span>
+              </div>`).join('')}
+          </div>` : ''}
           <div class="st-identity-row">
             <div class="id-field wide">
               <span class="id-lbl">NOMBRE</span>
@@ -836,8 +1203,8 @@ function renderMainPageHtml(data, opts = {}) {
         </div>
       </section>
 
-      <!-- 5. 3-Column Features / Species / Feats -->
-      <section class="trio-row">
+      <!-- 5. Full-width Class Features (2-col internal grid for generous room) -->
+      <section class="features-wide-row">
         <div class="scroll-panel orn-hosted">
           ${SVG_CARTOUCHE_FRAME}
           <div class="orn-inner">
@@ -850,13 +1217,25 @@ function renderMainPageHtml(data, opts = {}) {
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- 6. Clean 3-Column Bottom: Compact Proficiencies (2x3) / Species / Feats -->
+      <section class="bottom-trio-row">
+        <div class="scroll-panel orn-hosted">
+          ${SVG_CARTOUCHE_FRAME}
+          <div class="orn-inner">
+            <div class="panel-hdr">PROFICIENCIAS</div>
+            <div class="panel-body prof-panel-body">
+              ${renderProficienciesGridHtml(data)}
+              ${extraProfParts.length > 0 ? `<div class="prof-extra-line">${extraProfParts.join(' · ')}</div>` : ''}
+            </div>
+          </div>
+        </div>
         <div class="scroll-panel orn-hosted">
           ${SVG_CARTOUCHE_FRAME}
           <div class="orn-inner">
             <div class="panel-hdr">RASGOS DE ESPECIE</div>
-            <div class="panel-body">
-              ${data.racialTraits ? escapeHtml(data.racialTraits) : `<div class="line-empty">${escapeHtml(data.race || 'Sin rasgos registrados')}</div>`}
-            </div>
+            <div class="panel-body${data.racialTraits ? ' pre-text' : ''}">${data.racialTraits ? escapeHtml(String(data.racialTraits).trim()) : `<div class="line-empty">${escapeHtml(data.race || 'Sin rasgos registrados')}</div>`}</div>
           </div>
         </div>
         <div class="scroll-panel orn-hosted">
@@ -865,47 +1244,6 @@ function renderMainPageHtml(data, opts = {}) {
             <div class="panel-hdr">DOTES</div>
             <div class="panel-body">
               ${data.feats.length > 0 ? data.feats.map(fn => `<div class="line-item">• ${escapeHtml(fn)}</div>`).join('') : '<div class="line-empty">Sin dotes registradas</div>'}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 6. 4-Column Bottom: Profs / Inventory / Notes / Custom Module Block -->
-      <section class="quad-row">
-        <div class="scroll-panel orn-hosted has-spot">
-          ${SVG_CARTOUCHE_FRAME}
-          <div class="orn-inner">
-            <div class="panel-hdr">COMPETENCIAS Y HERRAMIENTAS</div>
-            <div class="panel-body small">${profTextParts.length > 0 ? profTextParts.join('<br/>') : '<div class="line-empty">—</div>'}</div>
-          </div>
-          <img src="${escapeHtml(getAssetAbsoluteUrl(SHEET_ORNAMENT_PATHS.swords))}" class="panel-spot etching-spot" alt="" />
-        </div>
-        <div class="scroll-panel orn-hosted has-spot">
-          ${SVG_CARTOUCHE_FRAME}
-          <div class="orn-inner">
-            <div class="panel-hdr">INVENTARIO</div>
-            <div class="panel-body small">
-              ${coinsLine ? `<div class="coins-pill">${coinsLine}</div>` : ''}
-              ${invText ? escapeHtml(invText) : '<div class="line-empty">—</div>'}
-            </div>
-          </div>
-          <img src="${escapeHtml(getAssetAbsoluteUrl(SHEET_ORNAMENT_PATHS.backpack))}" class="panel-spot etching-spot" alt="" />
-        </div>
-        <div class="scroll-panel orn-hosted has-spot">
-          ${SVG_CARTOUCHE_FRAME}
-          <div class="orn-inner">
-            <div class="panel-hdr">NOTAS</div>
-            <div class="panel-body small">${includeNotes && data.notes ? escapeHtml(data.notes) : '<div class="line-empty">—</div>'}</div>
-          </div>
-          <img src="${escapeHtml(getAssetAbsoluteUrl(SHEET_ORNAMENT_PATHS.quill))}" class="panel-spot etching-spot" alt="" />
-        </div>
-        <div class="scroll-panel orn-hosted module-panel">
-          ${SVG_CARTOUCHE_FRAME}
-          <div class="orn-inner">
-            <div class="panel-hdr">${escapeHtml(branding.moduleBlockTitle || 'PROGRESO DE CAMPAÑA')}</div>
-            <div class="panel-body small">
-              ${modRowsHtml}
-              ${branding.moduleNotes ? `<div class="mod-notes"><strong>Obs.:</strong> ${escapeHtml(branding.moduleNotes)}</div>` : ''}
             </div>
           </div>
         </div>
@@ -920,18 +1258,21 @@ function renderMainPageHtml(data, opts = {}) {
 }
 
 function renderOverflowPageHtml(data, opts = {}) {
-  const { theme = 'parchment', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
-  const extraFeatures = data.features.slice(5);
+  const { theme = 'parchment', paperStyle = '', borderStyle = '', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
+  const extraFeatures = data.features.slice(10);
   if (extraFeatures.length === 0) return '';
 
-  const isLight = theme === 'bw';
+  const paper = resolvePaperMeta(paperStyle || branding.paperStyle, theme);
+  const borderId = resolveBorderId(borderStyle || branding.borderStyle);
+  const isLight = paper.isLight;
   const bgUrl = isLight ? '' : (customBgUrl || getAssetAbsoluteUrl('/assets/sheet-parchment.jpg'));
-  const pageCls = `sheet-page ${isLight ? 'theme-bw' : (customBgUrl ? 'has-custom-bg' : 'has-parchment-asset')}`;
+  const pageCls = `sheet-page ${paper.cls} border-${borderId} ${customBgUrl ? 'has-custom-bg' : (isLight ? '' : 'has-parchment-asset')}`;
 
   return `
   <section class="${pageCls}">
     ${bgUrl ? `<img src="${escapeHtml(bgUrl)}" class="sheet-bg-img" style="opacity:${overlayOpacity}" alt="" />` : ''}
-    ${branding.watermarkUrl && !isLight ? `<img src="${escapeHtml(branding.watermarkUrl)}" class="sheet-watermark" style="opacity:${Number(branding.watermarkOpacity) || 0.14}" alt="" />` : ''}
+    ${!isLight ? buildWatermarkImgHtml(branding, 0.85) : ''}
+    ${buildPageBorderHtml(borderId)}
     <div class="sheet-content">
       <div class="overflow-hdr">
         <div class="overflow-title">${escapeHtml(data.name)} · Características Completas</div>
@@ -947,6 +1288,20 @@ function renderOverflowPageHtml(data, opts = {}) {
     </div>
   </section>`;
 }
+
+// Heraldic / illuminated-manuscript mineral pigments per spell level (0–9)
+const SPELL_LEVEL_COLORS = [
+  { border: '#6c6252', tint: 'rgba(108, 98, 82, 0.08)',  label: 'T'  }, // Truco (Sepia grafito)
+  { border: '#3b6647', tint: 'rgba(59, 102, 71, 0.09)',  label: '1º' }, // Verde musgo
+  { border: '#2f5b78', tint: 'rgba(47, 91, 120, 0.09)',  label: '2º' }, // Azul pizarra
+  { border: '#243d7d', tint: 'rgba(36, 61, 125, 0.10)',  label: '3º' }, // Ultramar / Lapis
+  { border: '#1f5f57', tint: 'rgba(31, 95, 87, 0.10)',   label: '4º' }, // Malaquita
+  { border: '#8f6517', tint: 'rgba(143, 101, 23, 0.11)', label: '5º' }, // Ocre dorado
+  { border: '#9b471e', tint: 'rgba(155, 71, 30, 0.11)',  label: '6º' }, // Terracota / cobre
+  { border: '#7f1f26', tint: 'rgba(127, 31, 38, 0.12)',  label: '7º' }, // Lacre carmesí
+  { border: '#55286f', tint: 'rgba(85, 40, 111, 0.12)',  label: '8º' }, // Púrpura imperial
+  { border: '#4a1c2e', tint: 'rgba(184, 137, 31, 0.16)', label: '9º', accent: '#b8891f' }, // Burdeos + oro viejo
+];
 
 function renderSpellCard(spell) {
   if (!spell) {
@@ -965,7 +1320,9 @@ function renderSpellCard(spell) {
       </div>`;
   }
 
-  const lvl = Number(spell.level) || 0;
+  const lvl = Math.max(0, Math.min(9, Number(spell.level) || 0));
+  const palette = SPELL_LEVEL_COLORS[lvl] || SPELL_LEVEL_COLORS[0];
+  const cardStyle = `--sp-col:${palette.border}; --sp-tint:${palette.tint}; --sp-acc:${palette.accent || palette.border};`;
   const school = SCHOOL_ES[String(spell.school || '').toLowerCase()] || spell.school || '';
   const comps = String(spell.components || '').toUpperCase();
   const hasV = comps.includes('V');
@@ -978,10 +1335,10 @@ function renderSpellCard(spell) {
   const saveLabel = spell.save || spell.savingThrow || '—';
 
   return `
-    <div class="spell-card">
+    <div class="spell-card has-lvl-color ${lvl === 0 ? 'is-cantrip' : ''} ${lvl === 9 ? 'is-epic' : ''}" style="${cardStyle}">
       <div class="spell-lvl-badge ${lvl === 0 ? 'cantrip' : ''}"><span>${lvl === 0 ? 'TRUCO' : 'NIVEL'}</span><strong>${lvl === 0 ? 'T' : lvl}</strong></div>
       <div class="spell-name">${escapeHtml(spell.name || 'Conjuro')}</div>
-      <div class="spell-school">${escapeHtml(school)}${lvl === 0 ? ' · Truco' : ''}</div>
+      <div class="spell-school">${escapeHtml(school)}${lvl === 0 ? ' · Truco' : ` · Nivel ${lvl}`}</div>
       <div class="spell-meta-grid">
         <div class="sm-item"><span>Rango</span><strong>${escapeHtml(spell.range || '—')}</strong></div>
         <div class="sm-item"><span>Tiempo</span><strong>${escapeHtml(spell.castingTime || spell.casting_time || '—')}</strong></div>
@@ -1003,10 +1360,12 @@ function renderSpellCard(spell) {
 
 function renderSpellPagesHtml(data, opts = {}) {
   if (!data.isCaster) return '';
-  const { theme = 'parchment', customSpellsBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
-  const isLight = theme === 'bw';
+  const { theme = 'parchment', paperStyle = '', borderStyle = '', customSpellsBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
+  const paper = resolvePaperMeta(paperStyle || branding.paperStyle, theme);
+  const borderId = resolveBorderId(borderStyle || branding.borderStyle);
+  const isLight = paper.isLight;
   const spellsBgUrl = isLight ? '' : (customSpellsBgUrl || getAssetAbsoluteUrl('/assets/sheet-parchment-spells.jpg'));
-  const pageCls = `sheet-page spells-page ${isLight ? 'theme-bw' : (customSpellsBgUrl ? 'has-custom-bg' : 'has-parchment-asset')}`;
+  const pageCls = `sheet-page spells-page ${paper.cls} border-${borderId} ${customSpellsBgUrl ? 'has-custom-bg' : (isLight ? '' : 'has-parchment-asset')}`;
 
   const sortedSpells = [...data.spells].sort((a, b) => (Number(a.level) || 0) - (Number(b.level) || 0) || String(a.name || '').localeCompare(String(b.name || '')));
   const perPage = 12;
@@ -1028,7 +1387,8 @@ function renderSpellPagesHtml(data, opts = {}) {
     pages.push(`
       <section class="${pageCls}">
         ${spellsBgUrl ? `<img src="${escapeHtml(spellsBgUrl)}" class="sheet-bg-img" style="opacity:${overlayOpacity}" alt="" />` : ''}
-        ${branding.watermarkUrl && !isLight ? `<img src="${escapeHtml(branding.watermarkUrl)}" class="sheet-watermark" style="opacity:${(Number(branding.watermarkOpacity) || 0.14) * 0.75}" alt="" />` : ''}
+        ${!isLight ? buildWatermarkImgHtml(branding, 0.7) : ''}
+        ${buildPageBorderHtml(borderId)}
         <div class="sheet-content">
           <header class="spells-header">
             <div class="scroll-panel sp-stats">
@@ -1048,6 +1408,9 @@ function renderSpellPagesHtml(data, opts = {}) {
               <div class="slots-grid">${slotCols}</div>
             </div>
           </header>
+          <div class="spell-legend" aria-label="Código de color por nivel">
+            ${SPELL_LEVEL_COLORS.map(c => `<span class="leg-chip"><i style="background:${c.border};"></i>${c.label}</span>`).join('')}
+          </div>
           <div class="spells-grid">${chunk.map(renderSpellCard).join('')}</div>
         </div>
       </section>`);
@@ -1059,7 +1422,7 @@ function renderSpellPagesHtml(data, opts = {}) {
 export const SHEET_FONTS_LINK = `<link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800;900&family=EB+Garamond:ital,wght@0,500;0,600;0,700;0,800;1,500&display=swap" rel="stylesheet" />`;
 
 export const CHARACTER_SHEET_CSS = `
-  @page { size: A4 portrait; margin: 0; }
+  @page { size: letter portrait; margin: 0; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { margin: 0; padding: 0; background: #231a13; font-family: 'EB Garamond', Georgia, serif; color: #201308; }
   .print-toolbar {
@@ -1076,8 +1439,8 @@ export const CHARACTER_SHEET_CSS = `
     --ink-soft: #5c3f20;
     --accent: #8b6914;
     position: relative;
-    width: 210mm;
-    height: 297mm;
+    width: 215.9mm;
+    height: 279.4mm;
     background: #f2e6cb;
     box-shadow: 0 12px 38px rgba(0,0,0,0.55);
     overflow: hidden;
@@ -1091,6 +1454,60 @@ export const CHARACTER_SHEET_CSS = `
     outline-offset: -1.4mm;
     pointer-events: none; z-index: 3;
   }
+  .page-border-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+
+  /* Border style presets */
+  .sheet-page.border-none::before,
+  .sheet-page.border-ornate::before,
+  .sheet-page.border-filigree::before { display: none; }
+  .sheet-page.border-triple::before {
+    inset: 3.2mm;
+    border: 2px solid var(--ink);
+    outline: 1px solid var(--accent);
+    outline-offset: -1.3mm;
+    box-shadow: inset 0 0 0 2.3mm transparent, inset 0 0 0 2.65mm var(--ink);
+  }
+  .sheet-page.border-minimal::before {
+    inset: 4.5mm;
+    border: 0.9px solid var(--ink);
+    outline: none;
+  }
+
+  /* Paper style presets */
+  .sheet-page.paper-vellum {
+    --ink: #26180d;
+    --ink-soft: #634b30;
+    --accent: #8c6a24;
+    background: #fbf5e6 !important;
+  }
+  .sheet-page.paper-vellum .sheet-bg-img { filter: brightness(1.18) saturate(0.42) contrast(0.92); opacity: 0.48 !important; }
+  .sheet-page.paper-aged {
+    --ink: #1f1106;
+    --ink-soft: #523218;
+    --accent: #7e5210;
+    background: #dec89c !important;
+  }
+  .sheet-page.paper-aged .sheet-bg-img { filter: sepia(0.32) brightness(0.86) contrast(1.1); }
+  .sheet-page.paper-aged::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 22mm rgba(74, 42, 12, 0.34); z-index: 2; }
+  .sheet-page.paper-arcane {
+    --ink: #162133;
+    --ink-soft: #3c516e;
+    --accent: #3d5d8c;
+    background: #eaeff5 !important;
+  }
+  .sheet-page.paper-arcane .sheet-bg-img { filter: grayscale(0.9) brightness(1.16) contrast(0.9) sepia(0.08) hue-rotate(175deg); opacity: 0.42 !important; }
+  .sheet-page.paper-arcane::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 18mm rgba(30, 52, 90, 0.16); z-index: 2; }
+  .sheet-page.paper-arcane .st-motto-ribbon { background: #1d3557; color: #f0f4fa; }
+  .sheet-page.paper-crimson {
+    --ink: #2d1216;
+    --ink-soft: #6b3438;
+    --accent: #82282f;
+    background: #f3e6e2 !important;
+  }
+  .sheet-page.paper-crimson .sheet-bg-img { filter: grayscale(0.75) brightness(1.12) sepia(0.28) hue-rotate(-32deg) saturate(1.1); opacity: 0.45 !important; }
+  .sheet-page.paper-crimson::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 18mm rgba(105, 28, 34, 0.18); z-index: 2; }
+  .sheet-page.paper-crimson .st-motto-ribbon { background: #5a1c22; color: #f7ece8; }
+
   .sheet-page.theme-bw { --ink: #111; --ink-soft: #444; --accent: #333; background: #fff !important; box-shadow: 0 8px 26px rgba(0,0,0,0.35); }
   .sheet-page:last-child { page-break-after: auto; break-after: auto; }
   .sheet-bg-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
@@ -1111,6 +1528,13 @@ export const CHARACTER_SHEET_CSS = `
   .st-title-col { display: flex; flex-direction: column; gap: 1.4mm; min-width: 0; }
   .st-campaign-title { margin: 0; text-align: center; font-family: 'Cinzel', Georgia, serif; font-size: 16.5pt; font-weight: 800; letter-spacing: 1px; color: var(--ink); text-transform: uppercase; line-height: 1.05; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st-motto-ribbon { margin: 0 auto; padding: 0.9mm 7mm; background: #1d2d44; color: #f4e6c6; font-family: 'Cinzel', Georgia, serif; font-size: 5.8pt; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; clip-path: polygon(0 0, 100% 0, 96% 50%, 100% 100%, 0 100%, 4% 50%); text-align: center; }
+  .st-classes-wrap { margin: 0.4mm auto 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1mm 2.8mm; }
+  .st-classes-wrap.is-multi { flex-direction: column; align-items: center; gap: 0.4mm; }
+  .st-class-pill { display: inline-flex; align-items: center; gap: 1.4mm; font-family: 'Cinzel', Georgia, serif; font-size: 6.4pt; font-weight: 800; letter-spacing: 0.6px; color: var(--ink); text-transform: uppercase; padding: 0.35mm 3mm; border-bottom: 0.6px solid rgba(92,63,32,0.35); }
+  .st-class-pill em { font-family: 'EB Garamond', Georgia, serif; font-style: italic; font-weight: 700; text-transform: none; font-size: 7.8pt; color: var(--ink-soft); }
+  .st-class-pill small { font-family: 'Cinzel', Georgia, serif; font-size: 5.2pt; font-weight: 700; color: var(--ink-soft); margin-left: 0.8mm; }
+  .st-class-ico { width: 4.2mm; height: 4.2mm; object-fit: contain; filter: sepia(0.85) brightness(0.32) contrast(1.4); }
+  .sheet-page.theme-bw .st-class-ico { filter: grayscale(1) brightness(0.15) contrast(2); }
   .sheet-page.theme-bw .st-motto-ribbon { background: #222; color: #fff; }
   .st-identity-row { display: grid; grid-template-columns: 1fr 16mm; gap: 2.5mm; align-items: end; margin-top: 0.8mm; }
   .st-identity-row.small { grid-template-columns: 1fr 1fr; margin-top: 0.2mm; }
@@ -1236,12 +1660,69 @@ export const CHARACTER_SHEET_CSS = `
   .eq-slot-val { font-family: 'EB Garamond', serif; font-size: 6pt; font-weight: 700; color: var(--ink); text-align: center; line-height: 1.1; margin-top: 0.8mm; word-break: break-word; overflow: hidden; }
   .sp-conc-tag { margin-top: 0.8mm; text-align: center; font-family: 'Cinzel', serif; font-size: 4.4pt; font-weight: 800; color: var(--ink); border-top: 0.6px dotted rgba(43,26,12,0.35); padding-top: 0.6mm; }
 
-  /* 5. Trio Row & 6. Quad Row */
+  /* 5. Wide Class Features & 6. Clean Bottom Trio */
+  .features-wide-row { flex: 1.15; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .features-wide-row > .scroll-panel { flex: 1; min-height: 0; }
+  .feat-cols { display: block; }
+  .feat-cols.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9mm 4.2mm; align-content: start; }
+  .bottom-trio-row { flex: 0.95; min-height: 0; overflow: hidden; display: grid; grid-template-columns: 1.05fr 0.98fr 0.97fr; gap: 2.4mm; }
+
+  /* Compact 2x3 Proficiencies grid */
+  .prof-panel-body { display: flex; flex-direction: column; justify-content: space-between; min-height: 0; }
+  .prof-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, 1fr); gap: 0.9mm 1.8mm; flex: 1; min-height: 0; align-items: stretch; }
+  .prof-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.35mm; text-align: center; padding: 0.35mm 0.4mm; border-radius: 3px; background: rgba(252,246,232,0.34); min-height: 0; overflow: hidden; }
+  .prof-cell.on { background: rgba(139,105,20,0.09); }
+  .prof-cell-lbl { font-family: 'Cinzel', serif; font-size: 4.15pt; font-weight: 800; letter-spacing: 0.15px; color: var(--ink-soft); line-height: 1.05; }
+  .prof-cell.on .prof-cell-lbl { color: var(--ink); }
+  .prof-seal { width: 4.8mm; height: 4.8mm; display: block; flex-shrink: 0; }
+  .prof-extra-line { margin-top: 1mm; padding-top: 0.7mm; border-top: 0.5px dotted rgba(43,26,12,0.32); font-size: 5.9pt; line-height: 1.15; color: var(--ink-soft); text-align: center; }
+
+  /* Campaign / Core Optional Sheet (Stonehill-inspired, campaign-agnostic) */
+  .camp-header { text-align: center; flex-shrink: 0; margin-bottom: 0.5mm; }
+  .camp-title { font-family: 'Cinzel', Georgia, serif; font-size: 16pt; font-weight: 800; letter-spacing: 1px; color: var(--ink); text-transform: uppercase; line-height: 1.08; }
+  .camp-subtitle-row { display: flex; align-items: center; justify-content: center; gap: 3mm; margin: 0.8mm 10mm 0.4mm; }
+  .camp-subtitle-row span { flex: 1; height: 0.7px; background: linear-gradient(90deg, transparent, var(--ink-soft), transparent); }
+  .camp-subtitle-row em { font-family: 'Cinzel', serif; font-style: normal; font-size: 9pt; font-weight: 800; letter-spacing: 0.6px; color: var(--ink); text-transform: uppercase; }
+  .camp-char-meta { font-family: 'EB Garamond', serif; font-size: 8.2pt; font-style: italic; color: var(--ink-soft); }
+
+  .camp-core-grid { flex: 1.5; min-height: 0; display: grid; grid-template-columns: 1fr 1.16fr 1fr; gap: 2.2mm; align-items: stretch; }
+  .camp-side-col { display: flex; flex-direction: column; gap: 2.2mm; min-height: 0; }
+  .camp-side-col > .scroll-panel { flex: 1; min-height: 0; }
+  .camp-table-hdr { display: grid; grid-template-columns: 1.1fr 0.7fr 1.4fr; gap: 1mm; font-family: 'Cinzel', serif; font-size: 4.3pt; font-weight: 800; color: var(--ink-soft); border-bottom: 0.6px solid rgba(43,26,12,0.35); padding-bottom: 0.5mm; margin-bottom: 0.8mm; text-align: center; }
+  .camp-center-col { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.4mm; min-height: 0; }
+  .camp-medallion-wrap { position: relative; width: 62mm; height: 62mm; display: flex; align-items: center; justify-content: center; }
+  .camp-medallion-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .camp-center-clip { position: relative; width: 45mm; height: 45mm; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .camp-center-img { width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center center; }
+  .camp-center-img.is-blend { mix-blend-mode: multiply; filter: contrast(1.16) brightness(1.06); }
+  .camp-default-ico { width: 34mm; height: 34mm; position: relative; }
+  .camp-motto-banner { width: 92%; text-align: center; padding: 1.6mm 3.5mm; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); background: rgba(252,246,232,0.68); font-family: 'EB Garamond', serif; font-size: 8pt; font-style: italic; font-weight: 600; color: var(--ink); line-height: 1.22; }
+  .sheet-page.theme-bw .camp-center-img { filter: grayscale(1) contrast(1.2); }
+
+  .camp-arts-panel { flex: 0.68; min-height: 0; }
+  .camp-arts-row { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2.2mm; align-items: center; padding: 0.6mm 1mm 0; }
+  .camp-art-item { display: flex; flex-direction: column; align-items: center; gap: 0.9mm; }
+  .camp-art-circle { position: relative; width: 25mm; height: 25mm; display: flex; align-items: center; justify-content: center; }
+  .camp-art-ring-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .camp-art-count { position: relative; font-family: 'Cinzel', serif; font-size: 6.4pt; font-weight: 800; color: var(--ink); letter-spacing: 0.2px; }
+  .camp-art-count small { font-size: 4.8pt; color: var(--ink-soft); font-weight: 700; }
+  .camp-art-lbl { width: 100%; text-align: center; font-family: 'EB Garamond', serif; font-size: 6.3pt; font-weight: 700; color: var(--ink); border-bottom: 0.6px solid rgba(92,63,32,0.45); min-height: 3.6mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .camp-bond-panel { flex: 0.56; min-height: 0; }
+  .camp-bottom-grid { flex: 0.95; min-height: 0; display: grid; grid-template-columns: 1fr 1.05fr; gap: 2.2mm; }
+  .camp-milestones-list { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 0.8mm; }
+  .camp-milestone-row { display: flex; align-items: center; gap: 2mm; }
+  .camp-ms-circle { width: 5.6mm; height: 5.6mm; border: 1.3px solid var(--ink); border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-family: 'Cinzel', serif; font-size: 5pt; font-weight: 800; color: var(--ink); background: rgba(254,249,236,0.7); }
+  .camp-ms-circle.on { background: var(--ink); color: #faf4e6; }
+  .camp-ms-line { flex: 1; border-bottom: 0.65px solid rgba(92,63,32,0.45); min-height: 4mm; font-family: 'EB Garamond', serif; font-size: 7.4pt; color: var(--ink); display: flex; align-items: flex-end; padding-bottom: 0.4mm; }
+  .camp-notes-pre { font-family: 'EB Garamond', serif; font-size: 7.8pt; line-height: 1.38; white-space: pre-wrap; color: var(--ink); margin-bottom: 1mm; }
+
   .trio-row { flex: 1.05; min-height: 0; overflow: hidden; display: grid; grid-template-columns: 1.25fr 0.95fr 0.9fr; gap: 2.3mm; }
   .quad-row { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-columns: 0.95fr 1.05fr 0.92fr 1.12fr; gap: 2.3mm; }
-  .panel-body { flex: 1; min-height: 0; font-family: 'EB Garamond', serif; font-size: 6.7pt; line-height: 1.2; color: var(--ink); white-space: pre-wrap; overflow: hidden; }
-  .panel-body.small { font-size: 6.5pt; line-height: 1.22; }
-  .line-item { margin-bottom: 0.7mm; }
+  .panel-body { flex: 1; min-height: 0; font-family: 'EB Garamond', serif; font-size: 6.4pt; line-height: 1.18; color: var(--ink); white-space: normal; overflow: hidden; }
+  .panel-body.pre-text { white-space: pre-wrap; }
+  .panel-body.small { font-size: 6.3pt; line-height: 1.2; }
+  .line-item { margin-bottom: 0.65mm; }
   .line-empty { color: var(--ink-soft); font-style: italic; opacity: 0.7; }
   .line-more { font-family: 'Cinzel', serif; font-size: 4.5pt; font-weight: 700; color: var(--ink-soft); margin-top: 0.8mm; text-align: center; }
   .coins-pill { font-family: 'Cinzel', serif; font-size: 5pt; font-weight: 700; text-align: center; border-bottom: 0.6px solid rgba(43,26,12,0.28); padding-bottom: 0.8mm; margin-bottom: 1mm; }
@@ -1276,8 +1757,36 @@ export const CHARACTER_SHEET_CSS = `
   .slot-dot.avail { background: var(--ink); }
   .slot-dot.dim { opacity: 0.25; }
 
+  .spell-legend { display: flex; align-items: center; justify-content: center; gap: 2.8mm; margin: -0.6mm 0 0.2mm; flex-shrink: 0; }
+  .leg-chip { display: inline-flex; align-items: center; gap: 0.9mm; font-family: 'Cinzel', serif; font-size: 4.5pt; font-weight: 800; color: var(--ink-soft); letter-spacing: 0.2px; }
+  .leg-chip i { width: 2.4mm; height: 2.4mm; border-radius: 50%; display: inline-block; border: 0.5px solid rgba(43,26,12,0.45); }
+  .sheet-page.theme-bw .spell-legend { display: none; }
+
   .spells-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr); gap: 2mm; }
   .spell-card { position: relative; border: 1.5px solid var(--ink); outline: 0.55px solid rgba(92,63,32,0.4); outline-offset: -0.9mm; border-radius: 4px; background: rgba(252,246,232,0.48); padding: 1.6mm 2mm 1.4mm; display: flex; flex-direction: column; gap: 0.7mm; overflow: hidden; }
+  .spell-card.has-lvl-color {
+    border: 1.9px solid var(--sp-col);
+    outline: 0.7px solid var(--sp-acc);
+    outline-offset: -1.1mm;
+    background: linear-gradient(180deg, var(--sp-tint) 0%, rgba(252,246,232,0.52) 22%, rgba(252,246,232,0.52) 100%);
+    box-shadow: inset 0 2.2mm 0 -1.5mm var(--sp-col);
+  }
+  .spell-card.has-lvl-color.is-cantrip { border-style: dashed; border-width: 1.5px; box-shadow: none; }
+  .spell-card.has-lvl-color.is-epic { border-width: 2.2px; outline-width: 1px; }
+  .spell-card.has-lvl-color .spell-lvl-badge { border-color: var(--sp-col); background: rgba(255,252,244,0.92); }
+  .spell-card.has-lvl-color .spell-lvl-badge strong { color: var(--sp-col); }
+  .spell-card.has-lvl-color .spell-name { color: var(--sp-col); }
+  .spell-card.has-lvl-color .flag.on { background: var(--sp-col); border-color: var(--sp-col); color: #faf4e6; }
+  .spell-card.has-lvl-color .prep-dot.on { background: var(--sp-col); border-color: var(--sp-col); }
+  .sheet-page.theme-bw .spell-card.has-lvl-color {
+    border-color: #222 !important; outline-color: #777 !important; background: #fff !important; box-shadow: none !important;
+  }
+  .sheet-page.theme-bw .spell-card.has-lvl-color .spell-name,
+  .sheet-page.theme-bw .spell-card.has-lvl-color .spell-lvl-badge strong { color: #111 !important; }
+  .sheet-page.theme-bw .spell-card.has-lvl-color .spell-lvl-badge,
+  .sheet-page.theme-bw .spell-card.has-lvl-color .flag.on,
+  .sheet-page.theme-bw .spell-card.has-lvl-color .prep-dot.on { border-color: #111 !important; background: #111 !important; color: #fff !important; }
+  .sheet-page.theme-bw .spell-card.has-lvl-color .spell-lvl-badge { background: #fff !important; }
   .spell-lvl-badge { position: absolute; top: 1mm; right: 1mm; width: 6.8mm; height: 6.8mm; border: 1.3px solid var(--ink); border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 0.9; background: rgba(255,251,240,0.8); }
   .spell-lvl-badge.cantrip { border-style: dashed; }
   .spell-lvl-badge span { font-family: 'Cinzel', serif; font-size: 2.7pt; font-weight: 800; color: var(--ink-soft); }
@@ -1358,10 +1867,12 @@ const SVG_PAPER_DOLL = `<svg class="paper-doll-svg" viewBox="0 0 100 180" aria-h
 </svg>`;
 
 function renderEquipmentPageHtml(data, opts = {}) {
-  const { theme = 'parchment', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
-  const isLight = theme === 'bw';
+  const { theme = 'parchment', paperStyle = '', borderStyle = '', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
+  const paper = resolvePaperMeta(paperStyle || branding.paperStyle, theme);
+  const borderId = resolveBorderId(borderStyle || branding.borderStyle);
+  const isLight = paper.isLight;
   const bgUrl = isLight ? '' : (customBgUrl || getAssetAbsoluteUrl('/assets/sheet-parchment.jpg'));
-  const pageCls = `sheet-page eq-page ${isLight ? 'theme-bw' : (customBgUrl ? 'has-custom-bg' : 'has-parchment-asset')}`;
+  const pageCls = `sheet-page eq-page ${paper.cls} border-${borderId} ${customBgUrl ? 'has-custom-bg' : (isLight ? '' : 'has-parchment-asset')}`;
   const campaignTitle = branding.campaignTitle || data.name || 'Crónica de Aventurero';
   const strScore = parseInt(data.stats?.str, 10);
   const carryCap = Number.isNaN(strScore) ? 150 : strScore * 15;
@@ -1392,7 +1903,8 @@ function renderEquipmentPageHtml(data, opts = {}) {
   return `
   <section class="${pageCls}">
     ${bgUrl ? `<img src="${escapeHtml(bgUrl)}" class="sheet-bg-img" style="opacity:${overlayOpacity}" alt="" />` : ''}
-    ${branding.watermarkUrl && !isLight ? `<img src="${escapeHtml(branding.watermarkUrl)}" class="sheet-watermark" style="opacity:${(Number(branding.watermarkOpacity) || 0.14) * 0.75}" alt="" />` : ''}
+    ${!isLight ? buildWatermarkImgHtml(branding, 0.72) : ''}
+    ${buildPageBorderHtml(borderId)}
     <div class="sheet-content">
       <header class="subpage-header">
         <div class="subpage-title">${escapeHtml(campaignTitle)}</div>
@@ -1513,17 +2025,20 @@ function renderEquipmentPageHtml(data, opts = {}) {
 }
 
 function renderNotesPageHtml(data, opts = {}) {
-  const { theme = 'parchment', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING, printNotesText = true } = opts;
-  const isLight = theme === 'bw';
+  const { theme = 'parchment', paperStyle = '', borderStyle = '', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING, printNotesText = true } = opts;
+  const paper = resolvePaperMeta(paperStyle || branding.paperStyle, theme);
+  const borderId = resolveBorderId(borderStyle || branding.borderStyle);
+  const isLight = paper.isLight;
   const bgUrl = isLight ? '' : (customBgUrl || getAssetAbsoluteUrl('/assets/sheet-parchment.jpg'));
-  const pageCls = `sheet-page notes-page ${isLight ? 'theme-bw' : (customBgUrl ? 'has-custom-bg' : 'has-parchment-asset')}`;
+  const pageCls = `sheet-page notes-page ${paper.cls} border-${borderId} ${customBgUrl ? 'has-custom-bg' : (isLight ? '' : 'has-parchment-asset')}`;
   const campaignTitle = branding.campaignTitle || data.name || 'Crónica de Aventurero';
   const noteText = printNotesText && data.notes ? String(data.notes).trim() : '';
 
   return `
   <section class="${pageCls}">
     ${bgUrl ? `<img src="${escapeHtml(bgUrl)}" class="sheet-bg-img" style="opacity:${overlayOpacity}" alt="" />` : ''}
-    ${branding.watermarkUrl && !isLight ? `<img src="${escapeHtml(branding.watermarkUrl)}" class="sheet-watermark" style="opacity:${(Number(branding.watermarkOpacity) || 0.14) * 0.6}" alt="" />` : ''}
+    ${!isLight ? buildWatermarkImgHtml(branding, 0.58) : ''}
+    ${buildPageBorderHtml(borderId)}
     <div class="sheet-content">
       <header class="subpage-header">
         <div class="subpage-title">${escapeHtml(campaignTitle)}</div>
@@ -1543,45 +2058,245 @@ function renderNotesPageHtml(data, opts = {}) {
   </section>`;
 }
 
+// Render an arcane circle with N radial 4-point stars around its perimeter (progress/max)
+function buildArtCircleSvg(progress = 0, max = 5, showStars = true) {
+  const safeMax = Math.max(1, Math.min(12, parseInt(max, 10) || 5));
+  const safeProg = Math.max(0, Math.min(safeMax, parseInt(progress, 10) || 0));
+  const stars = [];
+  if (showStars) {
+    const r = 44.5;
+    const starSize = safeMax >= 8 ? 3.9 : (safeMax >= 6 ? 4.4 : 4.9);
+    for (let i = 0; i < safeMax; i++) {
+      const angle = (-Math.PI / 2) + (i * 2 * Math.PI) / safeMax;
+      const cx = 50 + r * Math.cos(angle);
+      const cy = 50 + r * Math.sin(angle);
+      const on = i < safeProg;
+      const inner = starSize * 0.34;
+      const pts = [
+        [cx, cy - starSize],
+        [cx + inner, cy - inner],
+        [cx + starSize, cy],
+        [cx + inner, cy + inner],
+        [cx, cy + starSize],
+        [cx - inner, cy + inner],
+        [cx - starSize, cy],
+        [cx - inner, cy - inner],
+      ].map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+      stars.push(`<polygon points="${pts}" fill="${on ? 'var(--ink)' : 'rgba(253,248,236,0.92)'}" stroke="${on ? 'var(--accent)' : 'var(--ink)'}" stroke-width="${on ? '0.65' : '0.9'}" stroke-linejoin="round"/>`);
+    }
+  }
+  return `<svg class="camp-art-ring-svg" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="37" fill="none" stroke="var(--ink)" stroke-width="1.25" opacity="0.88"/>
+    <circle cx="50" cy="50" r="32.5" fill="none" stroke="var(--accent)" stroke-width="0.7" stroke-dasharray="2.8 2.2" opacity="0.82"/>
+    <circle cx="50" cy="50" r="28" fill="rgba(253,248,236,0.38)" stroke="var(--ink)" stroke-width="0.55" opacity="0.55"/>
+    ${stars.join('')}
+  </svg>`;
+}
+
+function renderCampaignPageHtml(data, opts = {}) {
+  const { theme = 'parchment', paperStyle = '', borderStyle = '', customBgUrl = '', overlayOpacity = 1, branding = DEFAULT_SHEET_BRANDING } = opts;
+  const paper = resolvePaperMeta(paperStyle || branding.paperStyle, theme);
+  const borderId = resolveBorderId(borderStyle || branding.borderStyle);
+  const isLight = paper.isLight;
+  const bgUrl = isLight ? '' : (customBgUrl || getAssetAbsoluteUrl('/assets/sheet-parchment.jpg'));
+  const pageCls = `sheet-page camp-page ${paper.cls} border-${borderId} ${customBgUrl ? 'has-custom-bg' : (isLight ? '' : 'has-parchment-asset')}`;
+
+  const campaignTitle = branding.campaignTitle || 'Crónica de Campaña';
+  const subtitle = branding.campaignPageSubtitle || 'Progreso de Campaña';
+  const motto = branding.motto || 'Destino · Voluntad · Memoria';
+  const centerImgUrl = branding.campaignCenterIconUrl || branding.emblemUrl || '';
+  const iconScale = Math.max(0.5, Math.min(2.5, Number(branding.campaignIconScale) || 1.15));
+  const iconX = Math.max(0, Math.min(100, branding.campaignIconX ?? 50));
+  const iconY = Math.max(0, Math.min(100, branding.campaignIconY ?? 50));
+  const iconBlend = Boolean(branding.campaignIconRemoveBg);
+  const defaultMax = Math.max(1, Math.min(12, parseInt(branding.campaignDefaultMax, 10) || 5));
+  const rows = Array.isArray(branding.moduleRows) ? branding.moduleRows : [];
+  const ruled = (n) => `<div class="ruled-lines small-gap">${'<div class="ruled-line"></div>'.repeat(n)}</div>`;
+
+  const artsHtml = [0, 1, 2, 3, 4].map(idx => {
+    const r = rows[idx] || {};
+    const max = Math.max(1, Math.min(12, parseInt(r.maxProgress, 10) || defaultMax));
+    const prog = Math.max(0, Math.min(max, parseInt(r.progress, 10) || 0));
+    const has = Boolean(r.label);
+    return `<div class="camp-art-item">
+      <div class="camp-art-circle">
+        ${buildArtCircleSvg(prog, max, has || defaultMax > 0)}
+        ${has ? `<span class="camp-art-count">${prog}<small>/${max}</small></span>` : ''}
+      </div>
+      <div class="camp-art-lbl">${escapeHtml(r.label || '')}</div>
+    </div>`;
+  }).join('');
+
+  const milestonesHtml = [0, 1, 2, 3, 4].map(idx => {
+    const r = rows[idx] || {};
+    const has = Boolean(r.label);
+    const max = Math.max(1, Math.min(12, parseInt(r.maxProgress, 10) || defaultMax));
+    const prog = Math.max(0, Math.min(max, parseInt(r.progress, 10) || 0));
+    return `<div class="camp-milestone-row">
+      <span class="camp-ms-circle ${has && prog > 0 ? 'on' : ''}">${idx + 1}</span>
+      <span class="camp-ms-line">${escapeHtml(r.label ? `${r.label} (${prog}/${max})` : '')}</span>
+    </div>`;
+  }).join('');
+
+  const centerImgStyle = `object-position:${iconX}% ${iconY}%;transform:scale(${iconScale});`;
+
+  return `
+  <section class="${pageCls}">
+    ${bgUrl ? `<img src="${escapeHtml(bgUrl)}" class="sheet-bg-img" style="opacity:${overlayOpacity}" alt="" />` : ''}
+    ${!isLight ? buildWatermarkImgHtml(branding, 0.55) : ''}
+    ${buildPageBorderHtml(borderId)}
+    <div class="sheet-content">
+      <header class="camp-header">
+        <div class="camp-title">${escapeHtml(campaignTitle)}</div>
+        <div class="camp-subtitle-row"><span></span><em>${escapeHtml(subtitle)}</em><span></span></div>
+        <div class="camp-char-meta">${escapeHtml(data.name)}${data.characterClass ? ` · ${escapeHtml(data.characterClass)} Nv.${data.level}` : ''}</div>
+      </header>
+
+      <div class="camp-core-grid">
+        <div class="camp-side-col">
+          <div class="scroll-panel orn-hosted">
+            ${SVG_CARTOUCHE_FRAME}
+            <div class="orn-inner">
+              <div class="panel-hdr">${escapeHtml(branding.campaignLeftTopTitle || 'MANIFESTACIÓN / ORIGEN')}</div>
+              ${ruled(7)}
+            </div>
+          </div>
+          <div class="scroll-panel orn-hosted">
+            ${SVG_CARTOUCHE_FRAME}
+            <div class="orn-inner">
+              <div class="panel-hdr">${escapeHtml(branding.campaignLeftBottomTitle || 'DONES Y BENEFICIOS')}</div>
+              <div class="camp-table-hdr"><span>DON</span><span>RANGO</span><span>DESCRIPCIÓN</span></div>
+              ${ruled(6)}
+            </div>
+          </div>
+        </div>
+
+        <div class="camp-center-col">
+          <div class="camp-medallion-wrap">
+            ${SVG_CAMPAIGN_CENTER_FRAME}
+            ${centerImgUrl
+              ? `<div class="camp-center-clip"><img src="${escapeHtml(centerImgUrl)}" class="camp-center-img${iconBlend ? ' is-blend' : ''}" style="${centerImgStyle}" alt="" /></div>`
+              : SVG_DEFAULT_COMPASS}
+          </div>
+          <div class="camp-motto-banner">${escapeHtml(motto)}</div>
+        </div>
+
+        <div class="camp-side-col">
+          <div class="scroll-panel orn-hosted">
+            ${SVG_CARTOUCHE_FRAME}
+            <div class="orn-inner">
+              <div class="panel-hdr">${escapeHtml(branding.campaignRightTopTitle || 'AFINIDAD Y RESONANCIA')}</div>
+              ${ruled(7)}
+            </div>
+          </div>
+          <div class="scroll-panel orn-hosted">
+            ${SVG_CARTOUCHE_FRAME}
+            <div class="orn-inner">
+              <div class="panel-hdr">${escapeHtml(branding.campaignRightBottomTitle || 'TÉCNICAS Y CONJUROS')}</div>
+              <div class="camp-table-hdr"><span>RANGO</span><span>TIPO</span><span>DESCRIPCIÓN</span></div>
+              ${ruled(6)}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="scroll-panel orn-hosted camp-arts-panel">
+        ${SVG_CARTOUCHE_FRAME}
+        <div class="orn-inner">
+          <div class="panel-hdr">${escapeHtml(branding.campaignArtsTitle || 'TÉCNICAS O ARTES')}</div>
+          <div class="camp-arts-row">${artsHtml}</div>
+        </div>
+      </div>
+
+      <div class="scroll-panel orn-hosted camp-bond-panel">
+        ${SVG_CARTOUCHE_FRAME}
+        <div class="orn-inner">
+          <div class="panel-hdr">${escapeHtml(branding.campaignBondTitle || 'VÍNCULO CON LA CAMPAÑA')}</div>
+          ${ruled(4)}
+        </div>
+      </div>
+
+      <div class="camp-bottom-grid">
+        <div class="scroll-panel orn-hosted">
+          ${SVG_CARTOUCHE_FRAME}
+          <div class="orn-inner">
+            <div class="panel-hdr">${escapeHtml(branding.campaignMilestonesTitle || 'HITOS DE DESARROLLO')}</div>
+            <div class="camp-milestones-list">${milestonesHtml}</div>
+          </div>
+        </div>
+        <div class="scroll-panel orn-hosted has-spot">
+          ${SVG_CARTOUCHE_FRAME}
+          <div class="orn-inner">
+            <div class="panel-hdr">${escapeHtml(branding.campaignNotesTitle || 'NOTAS DE CAMPAÑA')}</div>
+            ${branding.moduleNotes ? `<div class="camp-notes-pre">${escapeHtml(String(branding.moduleNotes).trim())}</div>` : ''}
+            ${ruled(branding.moduleNotes ? 4 : 6)}
+          </div>
+          <img src="${escapeHtml(getAssetAbsoluteUrl(SHEET_ORNAMENT_PATHS.quill))}" class="panel-spot etching-spot" alt="" />
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
 export function buildCharacterSheetPagesHtml(creature, options = {}) {
   const data = extractSheetData(creature);
   const {
     includeSpells = data.isCaster,
     includeEquipmentPage = false,
     includeNotesPage = false,
+    includeCampaignPage = false,
     customBgUrl = '',
     customSpellsBgUrl = '',
     overlayOpacity = 1,
     theme = 'parchment',
+    paperStyle = '',
+    borderStyle = '',
     includePortrait = true,
     includeEquipment = true,
     includeNotes = true,
     branding = loadSheetBranding(),
   } = options;
 
-  const mainPage = renderMainPageHtml(data, { theme, customBgUrl, overlayOpacity, includePortrait, includeEquipment, includeNotes, branding });
-  const overflowPage = renderOverflowPageHtml(data, { theme, customBgUrl, overlayOpacity, branding });
+  const effectivePaper = paperStyle || branding.paperStyle || (theme === 'bw' ? 'bw' : 'parchment');
+  const effectiveBorder = borderStyle || branding.borderStyle || 'classic';
+  const sharedStyleOpts = { theme: effectivePaper === 'bw' ? 'bw' : 'parchment', paperStyle: effectivePaper, borderStyle: effectiveBorder, overlayOpacity, branding };
+
+  const mainPage = renderMainPageHtml(data, { ...sharedStyleOpts, customBgUrl, includePortrait, includeEquipment, includeNotes });
+  const overflowPage = renderOverflowPageHtml(data, { ...sharedStyleOpts, customBgUrl });
+  const campaignPage = includeCampaignPage
+    ? renderCampaignPageHtml(data, { ...sharedStyleOpts, customBgUrl })
+    : '';
   const equipmentPage = includeEquipmentPage
-    ? renderEquipmentPageHtml(data, { theme, customBgUrl, overlayOpacity, branding })
+    ? renderEquipmentPageHtml(data, { ...sharedStyleOpts, customBgUrl })
     : '';
   const notesPage = includeNotesPage
-    ? renderNotesPageHtml(data, { theme, customBgUrl, overlayOpacity, branding, printNotesText: includeNotes })
+    ? renderNotesPageHtml(data, { ...sharedStyleOpts, customBgUrl, printNotesText: includeNotes })
     : '';
   const spellPages = includeSpells && data.isCaster
-    ? renderSpellPagesHtml(data, { theme, customSpellsBgUrl, overlayOpacity, branding })
+    ? renderSpellPagesHtml(data, { ...sharedStyleOpts, customSpellsBgUrl })
     : '';
 
-  return mainPage + overflowPage + spellPages + equipmentPage + notesPage;
+  return mainPage + overflowPage + spellPages + equipmentPage + campaignPage + notesPage;
 }
 
 export function openCharacterSheetPrintWindow(creatureOrList, options = {}) {
   const list = Array.isArray(creatureOrList) ? creatureOrList.filter(Boolean) : [creatureOrList].filter(Boolean);
   if (list.length === 0) return { ok: false, error: 'No hay personajes para exportar.' };
 
-  const pagesHtml = list.map(c => buildCharacterSheetPagesHtml(c, options)).join('');
+  const pagesHtml = list.map(c => {
+    const perCharBranding = options.resolvePerChar !== false
+      ? resolveEffectiveBranding(options.branding || loadSheetBranding(), c.id)
+      : (options.branding || loadSheetBranding());
+    return buildCharacterSheetPagesHtml(c, { ...options, branding: perCharBranding });
+  }).join('');
   const title = list.length === 1
     ? `Hoja de Personaje — ${list[0].name || 'Personaje'}`
     : `Hojas del Grupo (${list.length} personajes)`;
+
+  const activePaperId = options.paperStyle || options.branding?.paperStyle || (options.theme === 'bw' ? 'bw' : 'parchment');
+  const activePaperLabel = SHEET_PAPER_STYLES.find(p => p.id === activePaperId)?.label || 'Pergamino';
+  const activeSizeId = options.pageSize || options.branding?.pageSize || 'letter';
+  const activeSizeLabel = activeSizeId === 'a4' ? 'A4' : 'Carta';
 
   const html = `<!doctype html>
 <html lang="es">
@@ -1589,11 +2304,12 @@ export function openCharacterSheetPrintWindow(creatureOrList, options = {}) {
   <meta charset="utf-8" />
   <title>${escapeHtml(title)}</title>
   ${SHEET_FONTS_LINK}
-  <style>${CHARACTER_SHEET_CSS}</style>
+  <style>${CHARACTER_SHEET_CSS}
+${buildPageSizeCss(activeSizeId)}</style>
 </head>
 <body>
   <div class="print-toolbar">
-    <div><strong>${escapeHtml(title)}</strong>${options.theme === 'bw' ? ' · Tinta ligera (B/N)' : ' · Pergamino'}</div>
+    <div><strong>${escapeHtml(title)}</strong> · ${escapeHtml(activePaperLabel)} · ${activeSizeLabel}</div>
     <div>
       <button onclick="window.print()">Imprimir / Guardar PDF</button>
       <button class="secondary" onclick="window.close()">Cerrar</button>

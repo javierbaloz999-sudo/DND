@@ -85,7 +85,6 @@ import VttOnMapTab from './vtt/VttOnMapTab.jsx';
 import VttTokensTab from './vtt/VttTokensTab.jsx';
 import VttScenesTab from './vtt/VttScenesTab.jsx';
 
-const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 import {
   VttPinEditorModal,
   VttPinPlayPopover,
@@ -1723,7 +1722,6 @@ export default function TacticalMapModal({
   const [ruler, setRuler] = useState(null); // { kind, p1, p2 }
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
   const [combatDrawerId, setCombatDrawerId] = useState(null);
-  const [exportSheetCreature, setExportSheetCreature] = useState(null);
   const [actionMenuCreatureId, setActionMenuCreatureId] = useState(null);
   const [placingCreatureId, setPlacingCreatureId] = useState(null);
   const [pendingSpellAoe, setPendingSpellAoe] = useState(null); // { spellName, areaKind, sizeFt, areaLabel, saveAbility, dc, dice, damageType }
@@ -7091,15 +7089,6 @@ export default function TacticalMapModal({
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setExportSheetCreature(drawerCreature)}
-                    title="Exportar / imprimir hoja de personaje (PDF A4)"
-                    aria-label="Exportar hoja de personaje a PDF"
-                    className="p-1 rounded-lg text-[#5c3317] hover:bg-[#d8c290] transition-colors"
-                  >
-                    <i className="ph-bold ph-file-pdf text-sm"></i>
-                  </button>
                   <button
                     type="button"
                     onClick={() => setCombatDrawerId(null)}
@@ -13110,14 +13099,6 @@ export default function TacticalMapModal({
           onSendLogEntry={onSendLogEntry}
           onClose={() => setWeaponAttackModalState(null)}
         />
-      )}
-      {exportSheetCreature && (
-        <Suspense fallback={null}>
-          <CharacterSheetExportModal
-            creature={exportSheetCreature}
-            onClose={() => setExportSheetCreature(null)}
-          />
-        </Suspense>
       )}
     </div>
   );

@@ -1619,10 +1619,10 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           onClose={() => setMerchantShopOpen(false)}
         />
       )}
-      {exportSheetOpen && viewedCreature && (
+      {exportSheetOpen && myCreature && (
         <Suspense fallback={null}>
           <CharacterSheetExportModal
-            creature={viewedCreature}
+            creature={myCreature}
             onClose={() => setExportSheetOpen(false)}
           />
         </Suspense>

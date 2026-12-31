@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   CHARACTER_CLASSES,
   SUBCLASSES,
@@ -35,6 +35,8 @@ import {
 } from '../utils/homebrewStore.js';
 import { getAllSpellsMap } from '../utils/customSpells.js';
 import FeatPickerModal from './FeatPickerModal.jsx';
+
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 
 const STAT_KEYS = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const STAT_FULL_ES = {
@@ -889,6 +891,54 @@ export default function CharacterCreatorModal({
   const resolvedHp = hpOverride !== '' ? Math.max(1, parseInt(hpOverride, 10) || computedHp) : computedHp;
   const resolvedAc = acOverride !== '' ? Math.max(1, parseInt(acOverride, 10) || computedAc) : computedAc;
   const resolvedGold = goldOverride !== '' ? Math.max(0, parseInt(goldOverride, 10) || 0) : (includeStarterPack ? starterPack.gold : 0);
+
+  const [exportSheetOpen, setExportSheetOpen] = useState(false);
+
+  // Full draft creature object for the Character Sheet PDF Exporter
+  const exportDraftCreature = useMemo(() => {
+    const dexMod = Math.floor(((finalStats.dex ?? 10) - 10) / 2);
+    const strMod = Math.floor(((finalStats.str ?? 10) - 10) / 2);
+    const pb = PROF_BONUS[Math.min(20, Math.max(1, level))] ?? 2;
+    const weapons = includeStarterPack
+      ? (starterPack.weapons || []).map(w => {
+          const statMod = w.ability === 'dex' ? dexMod : w.ability === 'str' ? strMod : Math.max(strMod, dexMod);
+          const atk = statMod + (w.proficient !== false ? pb : 0);
+          return { name: w.name, hit: `${atk >= 0 ? '+' : ''}${atk}`, dmg: w.dmg, ability: w.ability || 'str', proficient: w.proficient !== false };
+        })
+      : [];
+    const items = includeStarterPack
+      ? (starterPack.items || []).map((itemName, idx) => ({ id: `starter-${idx}`, name: itemName, description: 'Equipo inicial de clase', qty: 1, quantity: 1 }))
+      : [];
+    return {
+      id: 'creator-draft',
+      name: name.trim() || 'Nuevo Aventurero',
+      type: 'player',
+      initiative: 0,
+      maxHp: resolvedHp,
+      currentHp: resolvedHp,
+      ac: resolvedAc,
+      speed: raceData?.speed ?? 30,
+      characterLevel: level,
+      level,
+      race: raceData.isHomebrew ? raceData.name : raceId,
+      background: bgData?.name || backgroundId,
+      characterClass,
+      characterSubclass: level >= SUBCLASS_UNLOCK_LEVEL ? subclass : '',
+      subclass: level >= SUBCLASS_UNLOCK_LEVEL ? subclass : '',
+      stats: { ...finalStats },
+      skillProfs,
+      feats: allSelectedFeats,
+      fightingStyle: selectedFightingStyleObj?.name || '',
+      resistances: Array.isArray(raceData?.resistances) ? [...raceData.resistances] : [],
+      armorProf: activeHomebrewClass ? classArmorProfs : (CLASS_PROF_DEFAULTS[characterClass]?.armor || []),
+      weaponProf: activeHomebrewClass ? classWeaponProfs : (CLASS_PROF_DEFAULTS[characterClass]?.weapons || []),
+      spellcastingAbility: classSpellAbility,
+      weapons,
+      items,
+      gold: resolvedGold,
+      notes: backgroundLore.trim(),
+    };
+  }, [name, resolvedHp, resolvedAc, raceData, raceId, bgData, backgroundId, level, characterClass, subclass, finalStats, skillProfs, allSelectedFeats, selectedFightingStyleObj, activeHomebrewClass, classArmorProfs, classWeaponProfs, classSpellAbility, includeStarterPack, starterPack, resolvedGold, backgroundLore]);
 
   // Preview creature object for FeatPickerModal prerequisite checks
   const previewCreature = useMemo(() => {
@@ -2817,6 +2867,15 @@ export default function CharacterCreatorModal({
           </button>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setExportSheetOpen(true)}
+              className="px-3.5 py-2 rounded-lg text-xs font-bold bg-[#3b2a1c] hover:bg-[#523926] border border-[#8b6914]/60 text-[#f2e0b6] shadow-sm transition-colors flex items-center gap-1.5"
+              title="Exportar / imprimir hoja de personaje (Carta / A4)"
+            >
+              <i className="ph-bold ph-file-pdf text-sm text-[#d4a84b]"></i>
+              Exportar PDF
+            </button>
             {step < 5 ? (
               <button
                 type="button"
@@ -2858,6 +2917,15 @@ export default function CharacterCreatorModal({
           onSelect={handleFeatPicked}
           onClose={() => setFeatPickerTarget(null)}
         />
+      )}
+
+      {exportSheetOpen && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={exportDraftCreature}
+            onClose={() => setExportSheetOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <g fill="none" stroke="#2d1d0f" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-35 60 60)">
+    <!-- Curved recurve bow limb -->
+    <path d="M40 16 C64 18 76 36 76 60 C76 84 64 102 40 104" stroke-width="4.4" stroke="#8f6c3a"/>
+    <path d="M40 16 C64 18 76 36 76 60 C76 84 64 102 40 104" stroke-width="2.1" stroke="#2d1d0f"/>
+    <!-- Grip wrap -->
+    <path d="M72 51 L78 51 L78 69 L72 69 Z" fill="#b79662" stroke-width="1.6"/>
+    <path d="M72 55 H78 M72 60 H78 M72 65 H78" stroke="#2d1d0f" stroke-width="1"/>
+    <!-- Bowstring -->
+    <line x1="40" y1="16" x2="40" y2="104" stroke="#4a3119" stroke-width="1.2"/>
+    <!-- Nocked arrow -->
+    <line x1="20" y1="60" x2="98" y2="60" stroke="#2d1d0f" stroke-width="2.2"/>
+    <!-- Arrowhead -->
+    <path d="M92 54 L106 60 L92 66 L95 60 Z" fill="#cfc3a8" stroke-width="1.8"/>
+    <!-- Fletching feathers -->
+    <path d="M22 60 L14 53 L28 53 L34 60 L28 67 L14 67 Z" fill="#dcd3be" stroke-width="1.5"/>
+    <line x1="20" y1="53" x2="26" y2="60" stroke="#5c4024" stroke-width="0.9"/>
+    <line x1="20" y1="67" x2="26" y2="60" stroke="#5c4024" stroke-width="0.9"/>
+    <!-- Brass limb tips -->
+    <circle cx="40" cy="16" r="2.6" fill="#c9a862" stroke-width="1.4"/>
+    <circle cx="40" cy="104" r="2.6" fill="#c9a862" stroke-width="1.4"/>
+  </g>
+</svg>

@@ -748,8 +748,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
       {sheetExportOpen && (
         <Suspense fallback={null}>
           <CharacterSheetExportModal
-            creature={combat.creatures.find(c => c.type === 'player') || combat.creatures[0] || null}
-            creatures={combat.creatures}
+            creature={combat.creatures.find(c => c.type === 'player') || null}
+            creatures={combat.creatures.filter(c => c.type === 'player')}
             onClose={() => setSheetExportOpen(false)}
           />
         </Suspense>
