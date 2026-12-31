@@ -1,4 +1,5 @@
 import { ConditionIcon } from '../RpgStatusIcons.jsx';
+import { CONDITION_DESCRIPTIONS } from '../../constants/index.js';
 
 const TIER_STYLES = {
   'Caído':      { label: 'Caído',      color: '#94a3b8', bg: 'rgba(51,65,85,0.85)' },
@@ -161,18 +162,29 @@ export default function VttExamineTooltip({
         </div>
       )}
 
-      {/* Active Conditions */}
+      {/* Active Conditions with compact mechanical summaries */}
       {conds.length > 0 && (
-        <div className="flex flex-wrap gap-1 pt-0.5">
-          {conds.slice(0, 6).map(cond => (
-            <span
-              key={cond}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#2c1a0e] border border-[#f59e0b]/40 text-[9px] font-bold text-[#fde68a]"
-            >
-              <ConditionIcon condition={cond} size={11} useThemeColor />
-              <span>{cond}</span>
-            </span>
-          ))}
+        <div className="space-y-1 pt-0.5">
+          <div className="flex flex-wrap gap-1">
+            {conds.slice(0, 6).map(cond => (
+              <span
+                key={cond}
+                title={CONDITION_DESCRIPTIONS[cond] || cond}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#2c1a0e] border border-[#f59e0b]/40 text-[9px] font-bold text-[#fde68a]"
+              >
+                <ConditionIcon condition={cond} size={11} useThemeColor />
+                <span>{cond}</span>
+              </span>
+            ))}
+          </div>
+          {conds.slice(0, 2).map(cond => CONDITION_DESCRIPTIONS[cond] ? (
+            <div key={`desc-${cond}`} className="text-[8.5px] leading-snug text-[#cbb187]/90 px-1">
+              <strong className="text-[#fde68a]">{cond}:</strong>{' '}
+              {CONDITION_DESCRIPTIONS[cond].length > 95
+                ? `${CONDITION_DESCRIPTIONS[cond].slice(0, 92)}…`
+                : CONDITION_DESCRIPTIONS[cond]}
+            </div>
+          ) : null)}
         </div>
       )}
 

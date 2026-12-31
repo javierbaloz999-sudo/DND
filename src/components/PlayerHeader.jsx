@@ -1,7 +1,7 @@
 import { useDistanceUnit } from '../utils/distanceUnits.js';
 import { useAutoDice } from '../utils/dice.js';
 
-export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDark = false, onToggleTheme = null }) {
+export default function PlayerHeader({ characterName, combatInfo, onPopOut, onExportSheet = null, isDark = false, onToggleTheme = null }) {
   const { round, activeCreatureName } = combatInfo || {};
   const [distanceUnit, , toggleDistanceUnit] = useDistanceUnit();
   const [autoDice, , toggleAutoDice] = useAutoDice();
@@ -59,6 +59,18 @@ export default function PlayerHeader({ characterName, combatInfo, onPopOut, isDa
         >
           {distanceUnit}
         </button>
+        {onExportSheet && (
+          <button
+            type="button"
+            onClick={onExportSheet}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg transition-colors text-[#f2d08b] bg-[#5c3317]/45 hover:bg-[#5c3317] border border-[#d4a84b]/35 text-[10px] font-bold"
+            title="Exportar / imprimir hoja de personaje (PDF A4)"
+            aria-label="Exportar hoja de personaje a PDF"
+          >
+            <i className="ph-bold ph-file-pdf text-xs"></i>
+            <span className="hidden sm:inline">PDF</span>
+          </button>
+        )}
         {onToggleTheme && (
           <button
             type="button"

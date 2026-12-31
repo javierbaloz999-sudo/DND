@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { normalizeMapConfig, getOccupiedCellKeys } from '../utils/mapGrid.js';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import PlayerHeader from './PlayerHeader.jsx';
@@ -12,19 +12,22 @@ import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
 import VttInventoryModal from './vtt/VttInventoryModal.jsx';
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
+import { rollDice } from '../utils/dice.js';
+
+const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 
 const PLAYER_VIEW_MODE_KEY = 'dndTracker_PlayerViewMode';
 
 const DETAIL_TABS = [
-  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'            },
-  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'       },
-  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'   },
-  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'             },
-  { id: 'especial', label: 'Especial', icon: 'ph-sparkle'          },
-  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text'   },
-  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'      },
-  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'           },
-  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text' },
+  { id: 'general',  label: 'General',  icon: 'ph-identification-card' },
+  { id: 'combate',  label: 'Combate',  icon: 'ph-sword'               },
+  { id: 'magia',    label: 'Magia',    icon: 'ph-magic-wand'          },
+  { id: 'clase',    label: 'Clase',    icon: 'ph-graduation-cap'      },
+  { id: 'perfil',   label: 'Perfil',   icon: 'ph-user'                },
+  { id: 'diario',   label: 'Diario',   icon: 'ph-book-open-text'      },
+  { id: 'mapa',     label: 'Mapa',     icon: 'ph-map-trifold'         },
+  { id: 'recursos', label: 'Recursos', icon: 'ph-scroll'              },
+  { id: 'chat',     label: 'Chat',     icon: 'ph-chat-circle-text'    },
 ];
 
 function LoadingScreen() {
@@ -110,8 +113,13 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const [requestModal, setRequestModal] = useState(null); // null | { kind, data }
   const [requestToast, setRequestToast] = useState(null); // { tone, text }
   const [turnBanner, setTurnBanner] = useState(null); // { name, isSelf }
+  const [dmChangeToast, setDmChangeToast] = useState(null); // { tone, icon, text }
+  const [concPrompt, setConcPrompt] = useState(null); // { spellName, dc, damage }
+  const [slotUndo, setSlotUndo] = useState(null); // { key, label, prevCurrent }
+  const slotUndoTimerRef = useRef(null);
   const [merchantShopOpen, setMerchantShopOpen] = useState(false);
   const [bagModalOpen, setBagModalOpen] = useState(false);
+  const [exportSheetOpen, setExportSheetOpen] = useState(false);
   const lastMerchantOpenedAtRef = useRef(0);
   const seenResourceIdsRef = useRef(null);
   const resourceToastTimerRef = useRef(null);
@@ -122,6 +130,8 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   const prevBoardKeyRef = useRef('');
   const prevMyTurnKeyRef = useRef('');
   const turnBannerTimerRef = useRef(null);
+  const prevVitalsRef = useRef(null);
+  const dmChangeToastTimerRef = useRef(null);
 
   // Auto-open the BG3 merchant shop when the DM opens a new shop session
   useEffect(() => {
@@ -433,6 +443,65 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myCreature?.gold, myCreature?.silver, myCreature?.electrum, myCreature?.copper]);
 
+  // Unified real-time feedback toast when HP, conditions, or inventory change
+  useEffect(() => {
+    if (!myCreature) return;
+    const curHp = Number(myCreature.currentHp ?? 0);
+    const curConds = Array.isArray(myCreature.conditions) ? myCreature.conditions.filter(Boolean) : [];
+    const curItemIds = new Set((Array.isArray(myCreature.items) ? myCreature.items : []).map(it => it?.id || it?.name).filter(Boolean));
+    const prev = prevVitalsRef.current;
+
+    if (prev) {
+      const showToast = (tone, icon, text) => {
+        clearTimeout(dmChangeToastTimerRef.current);
+        setDmChangeToast({ tone, icon, text });
+        dmChangeToastTimerRef.current = setTimeout(() => setDmChangeToast(null), 4000);
+      };
+
+      const hpDelta = curHp - prev.hp;
+      const addedConds = curConds.filter(c => !prev.conds.includes(c));
+      const removedConds = prev.conds.filter(c => !curConds.includes(c));
+      const newItems = (Array.isArray(myCreature.items) ? myCreature.items : [])
+        .filter(it => {
+          const k = it?.id || it?.name;
+          return k && !prev.itemIds.has(k);
+        })
+        .map(it => it.name || it.title || 'Objeto');
+
+      if (newItems.length > 0) {
+        showToast('item', 'ph-backpack', `Nuevo objeto: ${newItems[0]}${newItems.length > 1 ? ` (+${newItems.length - 1})` : ''}`);
+      } else if (addedConds.length > 0) {
+        showToast('cond', 'ph-warning-circle', `Nuevo estado: ${addedConds.join(', ')}`);
+      } else if (removedConds.length > 0) {
+        showToast('heal', 'ph-check-circle', `Estado retirado: ${removedConds.join(', ')}`);
+      } else if (hpDelta > 0) {
+        showToast('heal', 'ph-heart', `+${hpDelta} PG (${curHp}/${myCreature.maxHp ?? 0})`);
+      } else if (hpDelta < 0) {
+        showToast('dmg', 'ph-drop', `${hpDelta} PG (${curHp}/${myCreature.maxHp ?? 0})`);
+        const isConc = curConds.includes('Concentración') || Boolean(myCreature.concentrationSpell);
+        if (isConc && curHp > 0) {
+          const dmg = Math.abs(hpDelta);
+          const dc = Math.max(10, Math.floor(dmg / 2));
+          setConcPrompt({
+            spellName: myCreature.concentrationSpell || 'Concentración',
+            dc,
+            damage: dmg,
+          });
+        } else if (curHp <= 0) {
+          setConcPrompt(null);
+        }
+      }
+    }
+
+    prevVitalsRef.current = { hp: curHp, conds: curConds, itemIds: curItemIds };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myCreature?.currentHp, myCreature?.conditions, myCreature?.items]);
+
+  useEffect(() => () => {
+    clearTimeout(dmChangeToastTimerRef.current);
+    clearTimeout(slotUndoTimerRef.current);
+  }, []);
+
   // Trigger a prominent "¡Es tu turno!" banner whenever the active turn switches to the player or a controlled creature
   const myControlledList = [myCreature, ...(controlledCreatures || [])].filter(Boolean);
   const activeTurnId = combatInfo?.activeCreatureId || null;
@@ -563,9 +632,21 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
         onRemoveSpell={allowEditTarget ? ((id, name) => upd({ spells: (myCreature.spells || []).filter(s => s !== name) })) : (() => {})}
         onSetCharacterClass={() => {}}
         onSetCreatureLevel={() => {}}
-        onUpdateClassResource={allowEditTarget ? ((id, name, current) =>
-          upd({ classResources: { ...myCreature.classResources, [name]: { ...myCreature.classResources?.[name], current } } })
-        ) : (() => {})}
+        onUpdateClassResource={allowEditTarget ? ((id, name, current) => {
+          const prevRes = myCreature.classResources?.[name];
+          const prevCur = prevRes?.current;
+          if (typeof prevCur === 'number' && prevCur !== current) {
+            clearTimeout(slotUndoTimerRef.current);
+            const niceLabel = /^slot(\d+)$/.test(name)
+              ? `Ranura Nv.${name.slice(4)}`
+              : name === 'pactSlots'
+                ? 'Ranura de Pacto'
+                : (prevRes?.label || name);
+            setSlotUndo({ key: name, label: niceLabel, prevCurrent: prevCur });
+            slotUndoTimerRef.current = setTimeout(() => setSlotUndo(null), 6500);
+          }
+          upd({ classResources: { ...myCreature.classResources, [name]: { ...prevRes, current } } });
+        }) : (() => {})}
         onUpdateClassResourceMax={() => {}}
         onApplyRest={() => {}}
         onAddNote={allowEditTarget ? (() => {
@@ -597,9 +678,149 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           characterName={myCreature.name}
           combatInfo={visibleCombatInfo}
           onPopOut={handlePopOut}
+          onExportSheet={() => setExportSheetOpen(true)}
           isDark={isDark}
           onToggleTheme={onToggleTheme}
         />
+      )}
+
+      {/* Subtle pulsing edge glow so the player always feels when it is THEIR turn */}
+      {isMyTurnNow && <div className="pv-turn-vignette" aria-hidden="true" />}
+
+      {/* Unified DM/Combat change toast (HP, conditions, new items) */}
+      {dmChangeToast && (
+        <div
+          className={`fixed top-14 right-4 z-[62] flex items-center gap-2 px-3.5 py-2 rounded-xl border shadow-2xl text-xs font-bold backdrop-blur-md transition-all max-w-[85vw] ${
+            dmChangeToast.tone === 'heal'
+              ? 'bg-[#0f3322]/95 border-[#4ade80] text-[#dcfce7]'
+              : dmChangeToast.tone === 'dmg'
+                ? 'bg-[#3a1212]/95 border-[#f87171] text-[#fecaca]'
+                : dmChangeToast.tone === 'cond'
+                  ? 'bg-[#3b1d5a]/95 border-[#c084fc] text-[#f3e8ff]'
+                  : 'bg-[#2c1a0e]/95 border-[#d4a84b] text-[#fde68a]'
+          }`}
+        >
+          <i className={`ph-bold ${dmChangeToast.icon} text-sm flex-shrink-0`}></i>
+          <span className="truncate">{dmChangeToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setDmChangeToast(null)}
+            className="ml-1 opacity-70 hover:opacity-100"
+            title="Cerrar"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Quick Undo toast after spending/changing a spell slot or class resource */}
+      {slotUndo && canEdit && (
+        <div className="fixed bottom-4 left-4 z-[56] flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#24160b]/95 border border-[#d4a84b]/60 text-[#fde68a] shadow-xl backdrop-blur-md text-[11px] font-bold">
+          <i className="ph-bold ph-clock-counter-clockwise text-[#f5d07a]"></i>
+          <span className="max-w-[160px] truncate">{slotUndo.label} ajustado</span>
+          <button
+            type="button"
+            onClick={() => {
+              const cur = myCreature.classResources?.[slotUndo.key] || {};
+              upd({ classResources: { ...myCreature.classResources, [slotUndo.key]: { ...cur, current: slotUndo.prevCurrent } } });
+              clearTimeout(slotUndoTimerRef.current);
+              setSlotUndo(null);
+            }}
+            className="px-2 py-0.5 rounded bg-[#d4a84b] hover:bg-[#f5d07a] text-[#1a0e05] font-extrabold text-[10px] transition-colors"
+          >
+            Deshacer
+          </button>
+          <button
+            type="button"
+            onClick={() => { clearTimeout(slotUndoTimerRef.current); setSlotUndo(null); }}
+            className="opacity-70 hover:opacity-100 leading-none px-0.5"
+            title="Cerrar"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* Quick Concentration Save prompt when taking damage while concentrating */}
+      {concPrompt && (
+        <div className="fixed bottom-16 right-4 z-[58] w-[280px] max-w-[90vw] rounded-2xl bg-[#2b1806]/95 border-2 border-[#f59e0b]/85 text-[#fef3c7] shadow-2xl backdrop-blur-md p-3">
+          <div className="flex items-start justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <i className="ph-fill ph-sparkle text-[#fbbf24] animate-pulse flex-shrink-0"></i>
+              <span className="font-cinzel font-bold text-xs truncate">Salvación de Concentración</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConcPrompt(null)}
+              className="text-[#fde68a]/70 hover:text-white leading-none px-1"
+              title="Cerrar aviso"
+            >
+              ×
+            </button>
+          </div>
+          <p className="text-[11px] text-[#fde68a]/90 leading-snug mb-2">
+            Recibiste <strong>{concPrompt.damage}</strong> de daño con <strong>{concPrompt.spellName}</strong>.
+            {' '}CD: <strong className="text-[#fbbf24]">{concPrompt.dc}</strong>
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const conScore = parseInt(myCreature.stats?.con);
+                const conMod = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
+                const pb = myCreature.profBonus || 2;
+                const saveMod = myCreature.savingThrowProfs?.con ? conMod + pb : conMod;
+                const notation = saveMod === 0 ? '1d20' : `1d20${saveMod > 0 ? '+' : ''}${saveMod}`;
+                rollDice(notation, `Concentración · ${concPrompt.spellName} (CD ${concPrompt.dc})`);
+                setConcPrompt(null);
+              }}
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#d97706] hover:bg-[#f59e0b] text-white font-bold text-[11px] transition-colors"
+            >
+              <i className="ph-bold ph-dice-twenty"></i>
+              Tirar CON
+            </button>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  upd({
+                    conditions: (myCreature.conditions || []).filter(c => c !== 'Concentración'),
+                    concentrationSpell: '',
+                  });
+                  setConcPrompt(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-[#7a1c1c]/80 hover:bg-[#991b1b] text-[#fee2e2] font-bold text-[11px] transition-colors"
+              >
+                Soltar
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Persistent active Concentration badge with 1-click drop button */}
+      {((myCreature.conditions || []).includes('Concentración') || Boolean(myCreature.concentrationSpell)) && (
+        <div className="fixed bottom-4 right-4 z-[55] flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#3b1f06]/95 border border-[#f59e0b]/80 text-[#fde68a] shadow-xl backdrop-blur-md text-[11px] font-bold">
+          <i className="ph-fill ph-sparkle text-xs text-[#fbbf24] animate-pulse"></i>
+          <span className="max-w-[170px] truncate">
+            {myCreature.concentrationSpell ? `Conc.: ${myCreature.concentrationSpell}` : 'Concentración activa'}
+          </span>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                upd({
+                  conditions: (myCreature.conditions || []).filter(c => c !== 'Concentración'),
+                  concentrationSpell: '',
+                });
+              }}
+              title="Soltar concentración"
+              className="w-4 h-4 rounded-full bg-black/35 hover:bg-[#991b1b] text-[#fde68a] hover:text-white flex items-center justify-center text-[10px] leading-none transition-colors"
+            >
+              ×
+            </button>
+          )}
+        </div>
       )}
 
       {/* "¡ES TU TURNO!" prominent floating banner */}
@@ -621,6 +842,103 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             title="Cerrar aviso"
           >
             <i className="ph-bold ph-x text-xs"></i>
+          </button>
+        </div>
+      )}
+
+      {/* Quick 1-click Death Save prompt when it's this player's turn at 0 HP */}
+      {isMyTurnNow && (myCreature.currentHp ?? 1) <= 0 && canEdit && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[58] flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-[#2a0c0c]/95 border-2 border-[#ef4444] text-[#fecaca] shadow-2xl max-w-[92vw]">
+          <i className="ph-fill ph-skull text-lg text-[#f87171] animate-pulse flex-shrink-0"></i>
+          <div className="text-xs leading-tight">
+            <div className="font-cinzel font-black text-[#fee2e2]">Estás a 0 PG</div>
+            <div className="text-[10px] text-[#fca5a5]/90">
+              Éxitos: {myCreature.deathSaves?.successes || 0}/3 · Fallos: {myCreature.deathSaves?.failures || 0}/3
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const d20 = Math.floor(Math.random() * 20) + 1;
+              const ds = myCreature.deathSaves || { successes: 0, failures: 0 };
+              if (d20 === 20) {
+                upd({ currentHp: 1, deathSaves: { successes: 0, failures: 0 } });
+                appendRoll?.({
+                  id: `pds_${Date.now()}`,
+                  kind: 'chat',
+                  name: myCreature.name,
+                  text: `💀 **Salvación de Muerte (20 Natural)**: ¡${myCreature.name} recupera **1 PG** y vuelve consciente!`,
+                  ts: Date.now(),
+                });
+              } else if (d20 === 1) {
+                const nf = Math.min(3, (ds.failures || 0) + 2);
+                upd({ deathSaves: { ...ds, failures: nf } });
+                appendRoll?.({
+                  id: `pds_${Date.now()}`,
+                  kind: 'chat',
+                  name: myCreature.name,
+                  text: `💀 **Salvación de Muerte (1 Natural)**: ${myCreature.name} acumula **2 fallos** (${nf}/3).`,
+                  ts: Date.now(),
+                });
+              } else if (d20 >= 10) {
+                const ns = Math.min(3, (ds.successes || 0) + 1);
+                upd({ deathSaves: { ...ds, successes: ns } });
+                appendRoll?.({
+                  id: `pds_${Date.now()}`,
+                  kind: 'chat',
+                  name: myCreature.name,
+                  text: `💀 **Salvación de Muerte (${d20})**: Éxito para ${myCreature.name} (${ns}/3).`,
+                  ts: Date.now(),
+                });
+              } else {
+                const nf = Math.min(3, (ds.failures || 0) + 1);
+                upd({ deathSaves: { ...ds, failures: nf } });
+                appendRoll?.({
+                  id: `pds_${Date.now()}`,
+                  kind: 'chat',
+                  name: myCreature.name,
+                  text: `💀 **Salvación de Muerte (${d20})**: Fallo para ${myCreature.name} (${nf}/3).`,
+                  ts: Date.now(),
+                });
+              }
+            }}
+            className="px-3 py-1.5 rounded-xl bg-[#b91c1c] hover:bg-[#dc2626] border border-[#fca5a5]/70 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors flex-shrink-0"
+          >
+            <i className="ph-bold ph-dice-twenty text-sm"></i>
+            <span>Tirar (1d20)</span>
+          </button>
+        </div>
+      )}
+
+      {/* Quick 1-click Initiative roll prompt when combat starts and this PC has no initiative yet */}
+      {(combatInfo?.turnIndex ?? -1) >= 0 && !isMyTurnNow && (!myCreature.initiative || Number(myCreature.initiative) === 0) && appendRoll && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[57] flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[#16100a]/95 border border-[#d4a84b]/75 text-[#f2e0b6] shadow-2xl max-w-[92vw]">
+          <i className="ph-bold ph-swords text-base text-[#facc15] flex-shrink-0"></i>
+          <span className="text-xs font-bold">¡Combate iniciado!</span>
+          <button
+            type="button"
+            onClick={() => {
+              const dexMod = Math.floor(((Number(myCreature.stats?.dex) || 10) - 10) / 2);
+              const d20 = Math.floor(Math.random() * 20) + 1;
+              const total = d20 + dexMod;
+              const modStr = dexMod >= 0 ? `+${dexMod}` : `${dexMod}`;
+              appendRoll({
+                id: `pinit_${Date.now()}`,
+                kind: 'roll',
+                name: myCreature.name,
+                label: `Iniciativa — ${myCreature.name}`,
+                rolls: [d20],
+                mod: dexMod,
+                total,
+                dieSides: 20,
+                text: `⚔️ Iniciativa de ${myCreature.name}: **${total}** (${d20}${modStr})`,
+                ts: Date.now(),
+              });
+            }}
+            className="px-2.5 py-1 rounded-xl bg-[#d4a84b] hover:bg-[#e5bd62] text-[#1a0e05] text-xs font-extrabold inline-flex items-center gap-1 transition-colors flex-shrink-0"
+          >
+            <i className="ph-bold ph-dice-twenty text-sm"></i>
+            <span>Tirar Iniciativa</span>
           </button>
         </div>
       )}
@@ -801,6 +1119,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   canEdit={isViewingSelf && canEdit}
                   onUpdate={isViewingSelf ? updateMyCreature : undefined}
                   onOpenSpecial={() => setDrawerTab('especial')}
+                  onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
                 />
 
                 {/* Compact Sheet Tabs inside Drawer */}
@@ -1070,6 +1389,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
             canEdit={canEdit}
             onUpdate={updateMyCreature}
             onOpenSpecial={() => setActiveTab('especial')}
+            onRequestDM={(kind, data = {}) => setRequestModal({ kind, data })}
           />
           <PlayerCombatPanel
             combatInfo={visibleCombatInfo}
@@ -1298,6 +1618,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           onExecutePurchase={handlePlayerMerchantPurchase}
           onClose={() => setMerchantShopOpen(false)}
         />
+      )}
+      {exportSheetOpen && viewedCreature && (
+        <Suspense fallback={null}>
+          <CharacterSheetExportModal
+            creature={viewedCreature}
+            onClose={() => setExportSheetOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

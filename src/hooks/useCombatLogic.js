@@ -1313,6 +1313,12 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     setRound(1);
   };
 
+  const resumeCombat = (savedRound = 1, savedTurnIndex = 0) => {
+    setViewMode('combat');
+    setRound(Math.max(1, Number(savedRound) || 1));
+    setTurnIndex(Math.max(0, Number(savedTurnIndex) || 0));
+  };
+
   const toggleInCombat = (id) =>
     setCreatures(prev => prev.map(c => c.id === id ? { ...c, inCombat: !c.inCombat } : c));
 
@@ -2005,7 +2011,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     // Turn handlers
     nextTurn, prevTurn,
     // View mode handlers
-    enterCombat, exitCombat, toggleInCombat, startCombatFromMap,
+    enterCombat, exitCombat, resumeCombat, toggleInCombat, startCombatFromMap,
     // Utility handlers
     summonCompanion, dismissCompanion,
     sortInitiative, startOrReorderCombat, reorderPrepItems, linkCreaturesIntoGroup, unlinkGroup, unlinkCreatureFromGroup, clearNPCs, resetCombat, exportCombat, handleFileUpload, importEncounterCreatures,

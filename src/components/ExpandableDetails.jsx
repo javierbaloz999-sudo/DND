@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
-import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, SUBCLASS_UNLOCK_LEVEL, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES, FULL_CASTER_SLOTS } from '../constants/index.js';
+import { ARMOR_PROFS, WEAPON_PROFS, CHARACTER_CLASSES, SUBCLASSES, SUBCLASS_SOURCES, SUBCLASS_UNLOCK_LEVEL, RACES, BACKGROUNDS, PROF_ABBR, PROF_BONUS, DAMAGE_TYPE_STYLES, FULL_CASTER_SLOTS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
 import { CLASS_FEATURES } from '../data/classFeatures.js';
 import { SUBCLASS_FEATURES } from '../data/subclassFeatures.js';
 import { SUBCLASS_SPELLS } from '../data/subclassSpells.js';
@@ -543,6 +543,202 @@ export default function ExpandableDetails({
 
   return (
     <div className={`${inInspector ? '' : 'col-span-4 mt-2 pt-3 border-t border-[#8b6914]/30 '}animate-in fade-in duration-200${readOnly ? ' pointer-events-none select-none opacity-90' : ''}`}>
+
+      {/* ── GENERAL TAB (Atributos, Salvaciones, Habilidades, Pasivas y Competencias) ── */}
+      {activeTab === 'general' && (() => {
+        const STAT_LIST = [
+          { key: 'str', label: 'FUE', full: 'Fuerza' },
+          { key: 'dex', label: 'DES', full: 'Destreza' },
+          { key: 'con', label: 'CON', full: 'Constitución' },
+          { key: 'int', label: 'INT', full: 'Inteligencia' },
+          { key: 'wis', label: 'SAB', full: 'Sabiduría' },
+          { key: 'cha', label: 'CAR', full: 'Carisma' },
+        ];
+        const pb = creature.profBonus !== undefined && creature.profBonus !== ''
+          ? (parseInt(creature.profBonus, 10) || 2)
+          : (PROF_BONUS[Math.max(1, Math.min(20, parseInt(creature.characterLevel, 10) || 1)) - 1] ?? 2);
+        const classPool = CLASS_SKILL_POOL[creature.characterClass] || [];
+        const getMod = (k) => {
+          const v = parseInt(creature.stats?.[k], 10);
+          return Number.isNaN(v) ? 0 : Math.floor((v - 10) / 2);
+        };
+        const fmtS = (n) => (n >= 0 ? `+${n}` : `${n}`);
+        const rollCheck = (mod, label) => {
+          const notation = mod === 0 ? '1d20' : `1d20${mod > 0 ? '+' : ''}${mod}`;
+          rollDice(notation, `${label} (${creature.name})`);
+        };
+        const toggleSaveProf = (statKey) => {
+          if (readOnly) return;
+          const cur = creature.saveProfs || {};
+          onUpdate?.(creature.id, { saveProfs: { ...cur, [statKey]: !cur[statKey] } });
+        };
+        const toggleSkillProf = (skillKey) => {
+          if (readOnly) return;
+          const cur = creature.skillProfs || {};
+          onUpdate?.(creature.id, { skillProfs: { ...cur, [skillKey]: !cur[skillKey] } });
+        };
+        const passivePerc = 10 + getMod('wis') + (creature.skillProfs?.percepcion === 'expertise' ? pb * 2 : creature.skillProfs?.percepcion ? pb : 0);
+        const passiveIns  = 10 + getMod('wis') + (creature.skillProfs?.perspicacia === 'expertise' ? pb * 2 : creature.skillProfs?.perspicacia ? pb : 0);
+        const passiveInv  = 10 + getMod('int') + (creature.skillProfs?.investigacion === 'expertise' ? pb * 2 : creature.skillProfs?.investigacion ? pb : 0);
+        const initMod = creature.initiativeBonus !== undefined && creature.initiativeBonus !== ''
+          ? Number(creature.initiativeBonus)
+          : getMod('dex');
+
+        return (
+          <div className="space-y-3">
+            {/* Passive senses & quick derived strip */}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+              {[
+                { label: 'BC', val: `+${pb}`, title: 'Bono de Competencia' },
+                { label: 'Iniciativa', val: fmtS(initMod), title: 'Tirar iniciativa', onClick: () => rollCheck(initMod, 'Iniciativa') },
+                { label: 'Velocidad', val: `${creature.speed ?? 30} ft`, title: 'Velocidad base' },
+                { label: 'Perc. Pas.', val: passivePerc, title: 'Percepción Pasiva' },
+                { label: 'Persp. Pas.', val: passiveIns, title: 'Perspicacia Pasiva' },
+                { label: 'Inv. Pas.', val: passiveInv, title: 'Investigación Pasiva' },
+              ].map(item => (
+                <div
+                  key={item.label}
+                  onClick={item.onClick}
+                  title={item.title}
+                  className={`rounded-lg border border-[#8b6914]/35 bg-[#faf4e8]/90 px-2 py-1.5 text-center ${item.onClick ? 'cursor-pointer hover:bg-[#e8d4a8] transition-colors' : ''}`}
+                >
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-[#6b4c2a] truncate">{item.label}</div>
+                  <div className="font-mono font-black text-sm text-[#2c1a0e] leading-tight">{item.val}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* 6 Ability Scores + Saving Throws + 18 Skills */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {STAT_LIST.map(st => {
+                const score = parseInt(creature.stats?.[st.key], 10);
+                const safeScore = Number.isNaN(score) ? 10 : score;
+                const mod = getMod(st.key);
+                const saveProf = Boolean(creature.saveProfs?.[st.key]);
+                const saveMod = mod + (saveProf ? pb : 0);
+                const statSkills = SKILLS.filter(s => s.ability === st.key);
+                return (
+                  <div
+                    key={st.key}
+                    className="rounded-xl border border-[#8b6914]/35 bg-[#faf4e8]/85 p-2.5 flex flex-col gap-1.5 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#8b6914]/20">
+                      <button
+                        type="button"
+                        onClick={() => rollCheck(mod, `Prueba de ${st.full}`)}
+                        title={`Tirar 1d20${fmtS(mod)} (${st.full})`}
+                        className="flex items-center gap-2 text-left hover:text-[#1a3a6b] transition-colors"
+                      >
+                        <span className="font-cinzel font-black text-xs text-[#2c1a0e]">{st.full}</span>
+                        <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#e8d4a8] border border-[#8b6914]/35 text-[#2c1a0e]">
+                          {safeScore} ({fmtS(mod)})
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleSaveProf(st.key)}
+                          title={readOnly ? 'Competencia en salvación' : 'Clic para marcar/quitar competencia en salvación'}
+                          className={`w-3.5 h-3.5 rotate-45 border flex items-center justify-center transition-colors ${saveProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : 'bg-white border-[#8b6914]/50 hover:border-[#1a3a6b]'}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => rollCheck(saveMod, `Salvación de ${st.full}`)}
+                          title={`Tirar salvación de ${st.full}`}
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border transition-colors ${saveProf ? 'bg-[#1a3a6b]/12 border-[#1a3a6b]/40 text-[#1a3a6b]' : 'border-transparent text-[#6b4c2a] hover:bg-[#e8d4a8]'}`}
+                        >
+                          Salv. <span className="font-mono font-black">{fmtS(saveMod)}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-0.5">
+                      {statSkills.length === 0 ? (
+                        <span className="text-[10px] italic text-[#8a6d50] px-1">Sin habilidades asociadas</span>
+                      ) : statSkills.map(sk => {
+                        const rawProf = creature.skillProfs?.[sk.key];
+                        const isExp = rawProf === 'expertise';
+                        const isProf = Boolean(rawProf);
+                        const skMod = mod + (isExp ? pb * 2 : isProf ? pb : 0);
+                        const inClass = classPool.includes(sk.key);
+                        return (
+                          <div key={sk.key} className="flex items-center justify-between gap-1.5 px-1 py-0.5 rounded hover:bg-[#e8d4a8]/60 transition-colors">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => toggleSkillProf(sk.key)}
+                                title={readOnly ? (isProf ? 'Competente' : 'Sin competencia') : (isProf ? 'Quitar competencia' : 'Marcar competencia')}
+                                className={`w-3 h-3 rounded-full border flex-shrink-0 transition-colors ${isExp ? 'bg-[#8b6914] border-[#5c3317]' : isProf ? 'bg-[#1a3a6b] border-[#1a3a6b]' : inClass ? 'bg-white border-[#1a3a6b]/60' : 'bg-white border-[#8b6914]/45'}`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => rollCheck(skMod, sk.label)}
+                                className={`text-[11.5px] truncate text-left hover:text-[#1a3a6b] ${isProf ? 'font-bold text-[#1a3a6b]' : 'text-[#2c1a0e]'}`}
+                                title={`Tirar ${sk.label} (1d20${fmtS(skMod)})`}
+                              >
+                                {sk.label}
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => rollCheck(skMod, sk.label)}
+                              className="font-mono text-[11px] font-black text-[#2c1a0e] hover:text-[#1a3a6b] flex-shrink-0"
+                            >
+                              {fmtS(skMod)}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Proficiencies summary */}
+            {((creature.armorProf?.length || 0) > 0 || (creature.weaponProf?.length || 0) > 0 || !readOnly) && (
+              <div className="rounded-xl border border-[#8b6914]/35 bg-[#faf4e8]/85 p-2.5 flex flex-wrap gap-3 text-[11px]">
+                <div className="flex-1 min-w-[140px]">
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-[#6b4c2a] mb-1">Armaduras</div>
+                  <div className="flex flex-wrap gap-1">
+                    {ARMOR_PROFS.map(a => {
+                      const on = (creature.armorProf || []).includes(a);
+                      return (
+                        <button
+                          key={a}
+                          type="button"
+                          onClick={() => !readOnly && onToggleArmorProf?.(creature.id, a)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors ${on ? 'bg-[#1a3a6b]/15 border-[#1a3a6b]/45 text-[#1a3a6b]' : 'bg-white/60 border-[#8b6914]/25 text-[#8a6d50]'} ${readOnly ? 'cursor-default' : 'hover:border-[#1a3a6b]'}`}
+                        >
+                          {PROF_ABBR[a] || a}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="flex-1 min-w-[140px]">
+                  <div className="text-[9px] font-bold uppercase tracking-wider text-[#6b4c2a] mb-1">Armas</div>
+                  <div className="flex flex-wrap gap-1">
+                    {WEAPON_PROFS.map(w => {
+                      const on = (creature.weaponProf || []).includes(w);
+                      return (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => !readOnly && onToggleWeaponProf?.(creature.id, w)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition-colors ${on ? 'bg-[#1a3a6b]/15 border-[#1a3a6b]/45 text-[#1a3a6b]' : 'bg-white/60 border-[#8b6914]/25 text-[#8a6d50]'} ${readOnly ? 'cursor-default' : 'hover:border-[#1a3a6b]'}`}
+                        >
+                          {PROF_ABBR[w] || w}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ── COMBATE TAB ── */}
       {activeTab === 'combate' && (() => {
@@ -4614,6 +4810,23 @@ export default function ExpandableDetails({
               </div>
             </div>
           )}
+
+          {/* ── ESPECIAL (Sellos, facciones y mecánicas custom integradas en Perfil) ── */}
+          <div className="mt-3 pt-3 border-t-2 border-[#8b6914]/30">
+            <div className="flex items-center gap-1.5 mb-2">
+              <i className="ph-bold ph-sparkle text-[#8b6914] text-sm"></i>
+              <span className="font-cinzel font-bold text-xs uppercase tracking-wider text-[#5c3317]">
+                Especial · Sellos, Facciones y Mecánicas
+              </span>
+            </div>
+            <CustomMechanicsPanel
+              creature={creature}
+              onUpdate={onUpdate}
+              onApplyRest={onApplyRest}
+              readOnly={readOnly}
+              isPlayerView={isPlayerView}
+            />
+          </div>
         </div>
       )}
 

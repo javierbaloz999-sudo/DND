@@ -784,7 +784,7 @@ export default function Bg3HotbarIcon({
       <Icon
         aria-hidden="true"
         className="w-[25px] h-[25px] flex-shrink-0"
-        style={{ color: engravingColor, filter: `drop-shadow(0 1px 5px ${accent.glow})` }}
+        style={{ color: engravingColor, filter: 'drop-shadow(0 1px 4px rgba(212,168,75,0.34))' }}
       />
     );
   }

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72">
+  <g fill="none" stroke="#2d1d0f" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left laurel branch -->
+    <path d="M148 48 C118 46 92 38 66 26 C52 20 40 24 22 30" stroke-width="1.8"/>
+    <g fill="#b59452" fill-opacity="0.55" stroke-width="1.2">
+      <path d="M132 45 C126 35 114 34 112 42 C118 47 126 48 132 45 Z"/>
+      <path d="M126 45 C121 55 109 56 108 48 C114 44 121 43 126 45 Z"/>
+      <path d="M108 39 C102 29 90 29 89 37 C95 42 102 42 108 39 Z"/>
+      <path d="M102 40 C97 50 85 50 84 42 C90 38 97 38 102 40 Z"/>
+      <path d="M84 32 C78 22 67 22 66 30 C72 34 78 35 84 32 Z"/>
+      <path d="M76 31 C71 41 60 40 60 32 C66 29 71 29 76 31 Z"/>
+      <path d="M56 24 C50 15 40 16 40 24 C45 27 51 27 56 24 Z"/>
+      <path d="M40 26 C35 34 26 33 26 26 C31 23 36 24 40 26 Z"/>
+    </g>
+    <!-- Right laurel branch (mirrored) -->
+    <g transform="translate(360,0) scale(-1,1)">
+      <path d="M148 48 C118 46 92 38 66 26 C52 20 40 24 22 30" stroke-width="1.8"/>
+      <g fill="#b59452" fill-opacity="0.55" stroke-width="1.2">
+        <path d="M132 45 C126 35 114 34 112 42 C118 47 126 48 132 45 Z"/>
+        <path d="M126 45 C121 55 109 56 108 48 C114 44 121 43 126 45 Z"/>
+        <path d="M108 39 C102 29 90 29 89 37 C95 42 102 42 108 39 Z"/>
+        <path d="M102 40 C97 50 85 50 84 42 C90 38 97 38 102 40 Z"/>
+        <path d="M84 32 C78 22 67 22 66 30 C72 34 78 35 84 32 Z"/>
+        <path d="M76 31 C71 41 60 40 60 32 C66 29 71 29 76 31 Z"/>
+        <path d="M56 24 C50 15 40 16 40 24 C45 27 51 27 56 24 Z"/>
+        <path d="M40 26 C35 34 26 33 26 26 C31 23 36 24 40 26 Z"/>
+      </g>
+    </g>
+    <!-- Open book centerpiece -->
+    <path d="M144 26 L142 54 Q162 60 180 54 Q198 60 218 54 L216 26" stroke-width="2" fill="#d8c39b"/>
+    <path d="M180 20 Q162 14 147 22 L145 49 Q162 44 180 52 Z" stroke-width="1.8" fill="#fbf5e6"/>
+    <path d="M180 20 Q198 14 213 22 L215 49 Q198 44 180 52 Z" stroke-width="1.8" fill="#f2e5c8"/>
+    <path d="M180 20 L180 52" stroke-width="1.8"/>
+    <g stroke="#5c4024" stroke-width="0.9" opacity="0.72">
+      <path d="M153 28 Q163 25 173 28"/><path d="M152 34 Q163 31 173 34"/><path d="M152 40 Q162 37 172 40"/>
+      <path d="M187 28 Q197 25 207 28"/><path d="M187 34 Q197 31 208 34"/><path d="M188 40 Q198 37 208 40"/>
+    </g>
+    <circle cx="180" cy="56" r="2.2" fill="#8b6914" stroke-width="1"/>
+  </g>
+</svg>
