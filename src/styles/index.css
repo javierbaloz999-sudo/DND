@@ -2261,4 +2261,147 @@ html[data-theme="dark"] body::after {
   animation: pv-turn-vignette-pulse 2.4s ease-in-out infinite;
 }
 
+/* ── VTT Combat Drawer — Layered RPG surface & depth polish ── */
+.vtt-combat-drawer {
+  background: linear-gradient(180deg, #f6eedc 0%, #efe2c6 55%, #e5d2aa 100%);
+  box-shadow: 8px 0 30px rgba(20, 12, 6, 0.35), inset -1px 0 0 rgba(139, 105, 20, 0.25);
+}
+.vtt-drawer-hp-track {
+  border: 1px solid rgba(92, 51, 23, 0.25);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.vtt-drawer-tabs {
+  background: rgba(44, 26, 14, 0.08);
+  border: 1px solid rgba(139, 105, 20, 0.22);
+}
+
+/* Dark theme layered leather / candlelight hierarchy for VTT Combat Drawer */
+html[data-theme="dark"] .vtt-combat-drawer {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(212, 168, 75, 0.075) 0%, transparent 48%),
+    linear-gradient(180deg, #1b130d 0%, #140e09 62%, #100b07 100%) !important;
+  border-right-color: rgba(212, 168, 75, 0.42) !important;
+  box-shadow: 10px 0 36px rgba(0, 0, 0, 0.68), inset -1px 0 0 rgba(212, 168, 75, 0.14);
+}
+html[data-theme="dark"] .vtt-drawer-header {
+  border-bottom-color: rgba(212, 168, 75, 0.32) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="dark"] .vtt-drawer-hp-track {
+  background: rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid rgba(212, 168, 75, 0.28);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+html[data-theme="dark"] .vtt-drawer-tabs {
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(212, 168, 75, 0.22);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+html[data-theme="dark"] .vtt-drawer-tab.is-active {
+  background: linear-gradient(180deg, #54371c 0%, #3a2411 100%) !important;
+  color: #f8e4a8 !important;
+  border: 1px solid rgba(212, 168, 75, 0.68) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 232, 175, 0.22) !important;
+}
+html[data-theme="dark"] .vtt-drawer-body {
+  background:
+    radial-gradient(ellipse at 50% 100%, rgba(212, 168, 75, 0.04) 0%, transparent 55%),
+    transparent;
+}
+/* Elevate inner weapon / section cards so they stand out cleanly off the dark backdrop */
+html[data-theme="dark"] .vtt-drawer-body > div [class*="rounded-xl"][class*="border"] {
+  background: linear-gradient(165deg, rgba(46, 33, 22, 0.92) 0%, rgba(28, 20, 14, 0.95) 100%) !important;
+  border-color: rgba(212, 168, 75, 0.30) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 228, 170, 0.07);
+}
+/* Better contrast for weapon name inputs and muted action links inside the drawer */
+html[data-theme="dark"] .vtt-drawer-body input[type="text"] {
+  background: rgba(0, 0, 0, 0.26);
+  border-radius: 6px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+html[data-theme="dark"] .vtt-drawer-body button[class*="text-[#7a1c1c]"] {
+  color: #f5b96b !important;
+}
+html[data-theme="dark"] .vtt-drawer-body button[class*="text-[#7a1c1c]"]:hover {
+  color: #fde3a7 !important;
+}
+
+/* Preserve full-color custom VTT prop SVG icons in dark mode */
+html[data-theme="dark"] img.vtt-prop-icon {
+  filter: none !important;
+}
+
+/* ── VTT Parchment Scroll Handout Popover (for Notes / Scrolls / Signs / Altars) ── */
+.vtt-parchment-note {
+  position: relative;
+  background-color: #f3e6c8;
+  background-image:
+    radial-gradient(ellipse at 50% 35%, rgba(255, 250, 236, 0.72) 0%, rgba(226, 204, 158, 0.45) 75%, rgba(168, 132, 74, 0.38) 100%),
+    url('/assets/sheet-parchment.jpg');
+  background-size: cover;
+  background-position: center;
+  color: #2b1a0c !important;
+  border: 2px solid #5c3a18 !important;
+  outline: 1px solid rgba(139, 105, 20, 0.55);
+  outline-offset: -4px;
+  border-radius: 6px;
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.78),
+    inset 0 0 18px rgba(92, 54, 18, 0.28);
+}
+.vtt-parchment-note::before,
+.vtt-parchment-note::after {
+  content: '';
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #b89158 0%, #6e4720 45%, #3d240d 100%);
+  border: 1px solid #2b1a0c;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+.vtt-parchment-note::before { top: -6px; }
+.vtt-parchment-note::after  { bottom: -6px; }
+.vtt-parchment-title {
+  font-family: 'Cinzel', Georgia, serif;
+  color: #2b1a0c !important;
+  border-bottom: 1px solid rgba(92, 54, 18, 0.35);
+}
+.vtt-parchment-body {
+  font-family: 'EB Garamond', Georgia, serif;
+  font-size: 13px;
+  line-height: 1.38;
+  color: #2d1b0e !important;
+  font-style: italic;
+}
+.vtt-wax-seal {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #c83232 0%, #8a1515 62%, #4a0909 100%);
+  border: 1px solid #3d0606;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45), inset 0 1px 2px rgba(255, 190, 190, 0.4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fde8c8;
+  font-size: 9px;
+  flex-shrink: 0;
+}
+
+/* ── Auto fade-out for VTT quick-draw annotations (~4.5s) ── */
+@keyframes vtt-quickdraw-fadeout {
+  0%   { opacity: 0.92; }
+  62%  { opacity: 0.92; }
+  100% { opacity: 0; }
+}
+.vtt-quickdraw-fade {
+  animation: vtt-quickdraw-fadeout 4.5s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+}
+
+
 

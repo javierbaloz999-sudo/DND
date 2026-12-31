@@ -84,8 +84,17 @@ import VttInitiativeBar from './vtt/VttInitiativeBar.jsx';
 import VttOnMapTab from './vtt/VttOnMapTab.jsx';
 import VttTokensTab from './vtt/VttTokensTab.jsx';
 import VttScenesTab from './vtt/VttScenesTab.jsx';
+import VttCombatDrawer from './vtt/VttCombatDrawer.jsx';
+import { VttQuickDrawSvg, VttQuickDrawBar } from './vtt/VttQuickDrawLayer.jsx';
+import { VttMultiSelectSvg, VttMultiSelectBar } from './vtt/VttMultiSelectLayer.jsx';
+import { VttLightingSvg, VttLightingBar } from './vtt/VttLightingLayer.jsx';
+import { VttPropsPicker, VttPropEditModal } from './vtt/VttPropsPicker.jsx';
+import VttContainerModal from './vtt/VttContainerModal.jsx';
+import VttMapEventsPanel from './vtt/VttMapEventsPanel.jsx';
+import VttMapStateOverlay, { VttMapStateImageLayer } from './vtt/VttMapStateOverlay.jsx';
+import { getMapState, saveMapState } from '../utils/vttMapStates.js';
+import { loadVttShortcuts } from '../utils/vttShortcuts.js';
 
-const CharacterSheetExportModal = lazy(() => import('./CharacterSheetExportModal.jsx'));
 import {
   VttPinEditorModal,
   VttPinPlayPopover,
@@ -488,6 +497,7 @@ export default function TacticalMapModal({
   onSwitchToCombat = null,
   onClose,
   partyTreasury = null,
+  onAddPartyCoins = null,
   onOpenTreasury = null,
   onOpenDmScreen = null,
   onOpenAoeModal = null,
@@ -660,6 +670,9 @@ export default function TacticalMapModal({
   const [activePlayPin, setActivePlayPin] = useState(null); // pin open in VttPinPlayPopover
   const [previewInspectedPin, setPreviewInspectedPin] = useState(null); // pin inspected in Vista PJ
   const [draggingPin, setDraggingPin] = useState(null); // { id, startClientX, startClientY, curX, curY, moved }
+  const [draggingProp, setDraggingProp] = useState(null); // { id, startClientX, startClientY, curX, curY, moved }
+  const draggingPropRef = useRef(null);
+  draggingPropRef.current = draggingProp;
   const [pickingSpawnForPin, setPickingSpawnForPin] = useState(null); // { sourceMapId, pinDraft }
   const [portalToast, setPortalToast] = useState('');
   const [portalPrompt, setPortalPrompt] = useState(null); // { pin, isReturnJump }
@@ -1723,7 +1736,82 @@ export default function TacticalMapModal({
   const [ruler, setRuler] = useState(null); // { kind, p1, p2 }
   const [selectedCreatureId, setSelectedCreatureId] = useState(null);
   const [combatDrawerId, setCombatDrawerId] = useState(null);
-  const [exportSheetCreature, setExportSheetCreature] = useState(null);
+  const [quickDrawOpen, setQuickDrawOpen] = useState(false);
+  const [quickDrawStrokes, setQuickDrawStrokes] = useState([]);
+  const [quickDrawMode, setQuickDrawMode] = useState('freehand');
+  const [quickDrawColor, setQuickDrawColor] = useState('#f5d07a');
+  const [quickDrawSize, setQuickDrawSize] = useState(5.5);
+  const [multiSelectOpen, setMultiSelectOpen] = useState(false);
+  const [multiSelectedIds, setMultiSelectedIds] = useState([]);
+  const [marqueeBox, setMarqueeBox] = useState(null);
+  const [lightingOpen, setLightingOpen] = useState(false);
+  const [ambientLightLevel, setAmbientLightLevel] = useState('day');
+  const [extraLights, setExtraLights] = useState([]);
+  const [placingLight, setPlacingLight] = useState(false);
+  const [newLightRadiusFt, setNewLightRadiusFt] = useState(30);
+  const [editingPropId, setEditingPropId] = useState(null);
+  const [openContainerPropId, setOpenContainerPropId] = useState(null);
+  const [mapEventsOpen, setMapEventsOpen] = useState(false);
+  const [mapState, setMapState] = useState({ layers: [], events: [] });
+  const [layerDataUrls, setLayerDataUrls] = useState({});
+  const [paintingEventId, setPaintingEventId] = useState(null);
+  const [highlightedEventId, setHighlightedEventId] = useState(null);
+  const [previewLayerId, setPreviewLayerId] = useState(null);
+  const [stateBPreviewOpacity, setStateBPreviewOpacity] = useState(0);
+  useEffect(() => {
+    const id = activeMap?.id;
+    setPaintingEventId(null);
+    setHighlightedEventId(null);
+    setPreviewLayerId(null);
+    setStateBPreviewOpacity(0);
+    if (!id) {
+      setMapState({ layers: [], events: [] });
+      setLayerDataUrls({});
+      return;
+    }
+    const st = getMapState(id);
+    setMapState(st);
+    let alive = true;
+    Promise.all(
+      (st.layers || []).map(async (layer) => {
+        if (!layer.imageId) return [layer.id, ''];
+        try {
+          const rec = await getLocalImage(layer.imageId);
+          return [layer.id, rec?.dataUrl || ''];
+        } catch {
+          return [layer.id, ''];
+        }
+      })
+    ).then((entries) => {
+      if (!alive) return;
+      const nextMap = {};
+      for (const [lid, url] of entries) {
+        if (url) nextMap[lid] = url;
+      }
+      setLayerDataUrls(nextMap);
+    });
+    return () => { alive = false; };
+  }, [activeMap?.id]);
+  const handleChangeMapState = useCallback((next) => {
+    setMapState(next);
+    if (activeMap?.id) saveMapState(activeMap.id, next);
+  }, [activeMap?.id]);
+  const handleUpdateLayerDataUrl = useCallback((layerId, url) => {
+    setLayerDataUrls(prev => {
+      const next = { ...prev };
+      if (url) next[layerId] = url;
+      else delete next[layerId];
+      return next;
+    });
+  }, []);
+  const [vttShortcuts, setVttShortcuts] = useState(() => loadVttShortcuts());
+  useEffect(() => {
+    const onUpdate = (e) => {
+      setVttShortcuts(e?.detail || loadVttShortcuts());
+    };
+    window.addEventListener('dnd-vtt-shortcuts-updated', onUpdate);
+    return () => window.removeEventListener('dnd-vtt-shortcuts-updated', onUpdate);
+  }, []);
   const [actionMenuCreatureId, setActionMenuCreatureId] = useState(null);
   const [placingCreatureId, setPlacingCreatureId] = useState(null);
   const [pendingSpellAoe, setPendingSpellAoe] = useState(null); // { spellName, areaKind, sizeFt, areaLabel, saveAbility, dc, dice, damageType }
@@ -2683,14 +2771,40 @@ export default function TacticalMapModal({
           return;
         }
 
-        if (k === 'v') {
+        if (k === vttShortcuts.move) {
           e.preventDefault();
           if (e.shiftKey && vttMode !== 'structure') {
             handleTogglePlayerPreview();
           } else {
+            setQuickDrawOpen(false);
+            setPlacingLight(false);
+            setPropsMenuOpen(false);
             selectTool('move');
           }
-        } else if (k === 'r') {
+        } else if (k === vttShortcuts.draw) {
+          e.preventDefault();
+          setMultiSelectOpen(false);
+          setLightingOpen(false);
+          setPlacingLight(false);
+          setPropsMenuOpen(false);
+          setQuickDrawOpen(o => !o);
+        } else if (k === vttShortcuts.light) {
+          e.preventDefault();
+          setQuickDrawOpen(false);
+          setMultiSelectOpen(false);
+          setPropsMenuOpen(false);
+          setLightingOpen(o => {
+            if (o) setPlacingLight(false);
+            return !o;
+          });
+        } else if (k === vttShortcuts.objects && vttMode === 'design') {
+          e.preventDefault();
+          setQuickDrawOpen(false);
+          setMultiSelectOpen(false);
+          setLightingOpen(false);
+          setPlacingLight(false);
+          setPropsMenuOpen(o => !o);
+        } else if (k === vttShortcuts.measure) {
           e.preventDefault();
           if (e.shiftKey) {
             const cur = AREA_IDS.indexOf(tool);
@@ -2701,14 +2815,14 @@ export default function TacticalMapModal({
           } else {
             selectTool(lastAreaTool);
           }
-        } else if (k === 'f' && cfg.grid.type !== 'none') {
+        } else if (k === vttShortcuts.fog && cfg.grid.type !== 'none') {
           e.preventDefault();
           if (tool === 'fog') {
             setOpenFlyout(f => (f === 'fog' ? null : 'fog'));
           } else {
             selectTool('fog');
           }
-        } else if (k === 't' && cfg.grid.type !== 'none') {
+        } else if (k === vttShortcuts.terrain && cfg.grid.type !== 'none') {
           e.preventDefault();
           if (e.shiftKey) {
             const cur = TERRAIN_IDS.indexOf(tool);
@@ -2719,7 +2833,7 @@ export default function TacticalMapModal({
           } else {
             selectTool(lastTerrainTool);
           }
-        } else if (k === 'b' && vttMode === 'design') {
+        } else if (k === vttShortcuts.walls && vttMode === 'design') {
           e.preventDefault();
           if (e.shiftKey) {
             const cur = WALL_IDS.indexOf(tool);
@@ -2730,19 +2844,19 @@ export default function TacticalMapModal({
           } else {
             selectTool(lastWallTool);
           }
-        } else if (k === 'p' && vttMode === 'design') {
+        } else if (k === vttShortcuts.pin && vttMode === 'design') {
           e.preventDefault();
           selectTool(tool === 'pin' ? 'move' : 'pin');
-        } else if (k === 'g' && vttMode === 'design' && imageSrc) {
+        } else if (k === vttShortcuts.grid && vttMode === 'design' && imageSrc) {
           e.preventDefault();
           setGridEditorOpen(v => !v);
-        } else if (k === 'l') {
+        } else if (k === vttShortcuts.lock) {
           e.preventDefault();
           setMapLocked(v => !v);
-        } else if (k === 'c' && cfg.grid.type !== 'none') {
+        } else if (k === vttShortcuts.toggleTerrain && cfg.grid.type !== 'none') {
           e.preventDefault();
           setShowTerrainLayers(v => !v);
-        } else if (k === 'o') {
+        } else if (k === vttShortcuts.toggleWalls) {
           e.preventDefault();
           setShowWallsDm(v => !v);
         } else if (k === 'm') {
@@ -2752,7 +2866,7 @@ export default function TacticalMapModal({
           } else {
             handleSwitchVttMode('structure');
           }
-        } else if (k === 'h' && vttMode !== 'structure') {
+        } else if (k === vttShortcuts.centerParty && vttMode !== 'structure') {
           e.preventDefault();
           handleCenterOnParty();
         } else if (e.key === 'ArrowRight' && onNextTurn) {
@@ -2782,7 +2896,7 @@ export default function TacticalMapModal({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [isVisible, vttMode, playerPreview, tool, openFlyout, brushSize, brushShape, selectTool, handleDmUndo, draggingToken, lastAreaTool, lastTerrainTool, lastWallTool, cfg.grid.type, onNextTurn, onPrevTurn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isVisible, vttMode, playerPreview, tool, openFlyout, brushSize, brushShape, selectTool, handleDmUndo, draggingToken, lastAreaTool, lastTerrainTool, lastWallTool, cfg.grid.type, onNextTurn, onPrevTurn, vttShortcuts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Non-passive wheel zoom centered on cursor position (clamped to map bounds when locked)
   const zoomPanRef = useRef({ zoom: 1, pan: { x: 0, y: 0 }, mapLocked: true, clampLockedPan: null });
@@ -2790,6 +2904,8 @@ export default function TacticalMapModal({
     const el = viewportRef.current;
     if (!el) return undefined;
     const onWheel = (e) => {
+      // Allow scrollable overlays (e.g. Orden de Iniciativa) to scroll normally instead of zooming
+      if (e.target instanceof Element && e.target.closest('[data-vtt-no-zoom]')) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const cx = e.clientX - (rect.left + rect.width / 2);
@@ -3422,6 +3538,41 @@ export default function TacticalMapModal({
       window.removeEventListener('pointerup', onUp);
     };
   }, [draggingPin, clientToNorm, updateMapPins, mapPins]);
+
+  // Drag-to-reposition VTT objects/notes in Design mode
+  const isDraggingProp = Boolean(draggingProp);
+  useEffect(() => {
+    if (!isDraggingProp) return;
+    const onMove = (ev) => {
+      const cur = draggingPropRef.current;
+      if (!cur) return;
+      const p = clientToNorm(ev.clientX, ev.clientY);
+      if (!p) return;
+      const dist = Math.hypot(ev.clientX - cur.startClientX, ev.clientY - cur.startClientY);
+      const next = { ...cur, curX: p.x, curY: p.y, moved: cur.moved || dist > 8 };
+      draggingPropRef.current = next;
+      setDraggingProp(next);
+    };
+    const onUp = () => {
+      const cur = draggingPropRef.current;
+      draggingPropRef.current = null;
+      setDraggingProp(null);
+      if (!cur) return;
+      if (cur.moved) {
+        updateMapProps(list => list.map(item => (
+          item.id === cur.id ? { ...item, x: cur.curX, y: cur.curY } : item
+        )));
+      } else {
+        setActivePropId(prevId => (prevId === cur.id ? null : cur.id));
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [isDraggingProp, clientToNorm, updateMapProps]);
 
   // Cancel Check Zone drawing with Escape
   useEffect(() => {
@@ -4855,6 +5006,35 @@ export default function TacticalMapModal({
         return;
       }
     }
+    // Map State B Event cell painting (Design mode)
+    if (paintingEventId && activeMap) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 2) {
+        setPaintingEventId(null);
+        return;
+      }
+      if (e.button === 0 && cfg.grid?.type !== 'none') {
+        const rawPt = clientToNorm(e.clientX, e.clientY);
+        if (!rawPt) return;
+        const keys = getOccupiedCellKeys(rawPt.x, rawPt.y, 1, cfg.grid, refW, refH);
+        if (keys.length === 0) return;
+        handleChangeMapState({
+          ...mapState,
+          events: (mapState.events || []).map(ev => {
+            if (ev.id !== paintingEventId) return ev;
+            const set = new Set(ev.cells || []);
+            const allPresent = keys.every(k => set.has(k));
+            for (const k of keys) {
+              if (allPresent) set.delete(k);
+              else set.add(k);
+            }
+            return { ...ev, cells: Array.from(set) };
+          }),
+        });
+      }
+      return;
+    }
     // Barrelmancy: click on map to place selected interactive barrel/prop
     if (placingPropKind && activeMap) {
       e.preventDefault();
@@ -5137,6 +5317,14 @@ export default function TacticalMapModal({
         panDragRef.current = { kind: 'brush', paintMode, lastNorm: p };
         applyBrushAtNorm(p, paintMode, false);
       }
+    } else if (tool === 'move' && !playerPreview && !quickDrawOpen && !placingLight) {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (p) {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        panDragRef.current = { kind: 'marquee', startNorm: p, additive: e.shiftKey };
+        setMarqueeBox({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
+        if (!e.shiftKey) setSelectedCreatureId(null);
+      }
     } else if (!mapLocked) {
       e.currentTarget.setPointerCapture?.(e.pointerId);
       panDragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, origPan: { ...pan } };
@@ -5256,7 +5444,10 @@ export default function TacticalMapModal({
     }
     const d = panDragRef.current;
     if (!d) return;
-    if (d.kind === 'pan') {
+    if (d.kind === 'marquee') {
+      const p = clientToNorm(e.clientX, e.clientY);
+      if (p) setMarqueeBox(prev => (prev ? { ...prev, x2: p.x, y2: p.y } : null));
+    } else if (d.kind === 'pan') {
       const nextPan = {
         x: d.origPan.x + (e.clientX - d.startX),
         y: d.origPan.y + (e.clientY - d.startY),
@@ -5406,17 +5597,36 @@ export default function TacticalMapModal({
             effectivePts = detour.path;
           }
         }
+        const origLead = placementsRef.current?.[creatureId];
+        const moveSquad = multiSelectedIds.length > 1 && multiSelectedIds.includes(creatureId) && origLead;
+        const dx = moveSquad ? curX - origLead.x : 0;
+        const dy = moveSquad ? curY - origLead.y : 0;
+        const touched = moveSquad ? [...multiSelectedIds] : [creatureId];
         pushDmUndo({
           kind: 'placements',
           prevPlacements: { ...(placementsRef.current || {}) },
           prevTurnEconomy: cloneTurnEconomy(turnEconomyRef.current),
-          touchedIds: [creatureId],
+          touchedIds: touched,
         });
         updatePlacements(cur => {
-          const entry = cur[creatureId];
-          if (!entry) return cur;
-          return { ...cur, [creatureId]: { ...entry, x: curX, y: curY } };
-        }, { touchedIds: [creatureId] });
+          const next = { ...cur };
+          if (moveSquad) {
+            for (const sid of multiSelectedIds) {
+              const entry = next[sid];
+              if (!entry) continue;
+              next[sid] = {
+                ...entry,
+                x: Math.max(0.02, Math.min(0.98, entry.x + dx)),
+                y: Math.max(0.02, Math.min(0.98, entry.y + dy)),
+              };
+            }
+          } else {
+            const entry = next[creatureId];
+            if (!entry) return cur;
+            next[creatureId] = { ...entry, x: curX, y: curY };
+          }
+          return next;
+        }, { touchedIds: touched });
         // Deduct moved distance & check AoO ONLY during active turn-based combat (free exploration otherwise!)
         if (vttMode === 'play' || playerPreview) {
           emitVttVfx({ kind: 'move_trail', points: effectivePts, color: '#facc15' });
@@ -5455,6 +5665,27 @@ export default function TacticalMapModal({
     }
     if (panDragRef.current?.kind === 'brush' && isThisMapLive && onSyncBoardLayers) {
       onSyncBoardLayers(cellLayersRef.current);
+    }
+    if (panDragRef.current?.kind === 'marquee' && marqueeBox) {
+      const minX = Math.min(marqueeBox.x1, marqueeBox.x2);
+      const maxX = Math.max(marqueeBox.x1, marqueeBox.x2);
+      const minY = Math.min(marqueeBox.y1, marqueeBox.y2);
+      const maxY = Math.max(marqueeBox.y1, marqueeBox.y2);
+      const isTiny = Math.hypot((maxX - minX) * refW, (maxY - minY) * refH) < 6;
+      if (!isTiny) {
+        const hit = [];
+        const curPlacements = placementsRef.current || {};
+        for (const c of creaturesRef.current || []) {
+          const pl = curPlacements[c.id];
+          if (!pl || typeof pl.x !== 'number' || typeof pl.y !== 'number') continue;
+          if (pl.x >= minX && pl.x <= maxX && pl.y >= minY && pl.y <= maxY) hit.push(c.id);
+        }
+        setMultiSelectedIds(prev => (panDragRef.current?.additive ? Array.from(new Set([...prev, ...hit])) : hit));
+        if (hit.length > 0) setMultiSelectOpen(true);
+      } else if (!panDragRef.current?.additive) {
+        setMultiSelectedIds([]);
+      }
+      setMarqueeBox(null);
     }
     if (panDragRef.current?.kind === 'brush-rect' && brushRect) {
       const keys = getRectCellKeys(brushRect.p1, brushRect.p2, cfg.grid, refW, refH);
@@ -6570,68 +6801,7 @@ export default function TacticalMapModal({
               )}
             </button>
           )}
-          {/* Barrelmancy Props Placement Dropdown */}
-          {!playerPreview && activeMap && vttMode !== 'structure' && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setPropsMenuOpen(v => !v)}
-                title="Colocar barriles explosivos, aceite, agua o braseros interactivos en el mapa (DOS2 / BG3)"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border transition-colors text-[11px] font-bold ${
-                  placingPropKind || propsMenuOpen
-                    ? 'bg-[#7c2d12] border-[#fb923c] text-[#ffedd5]'
-                    : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#8b6914]/45 text-[#f2e0b6]'
-                }`}
-              >
-                <i className="ph-bold ph-fire text-[#fb923c] text-xs"></i>
-                <span className="hidden xl:inline">Barriles</span>
-                {mapProps.length > 0 && (
-                  <span className="px-1 rounded-full bg-black/40 text-[9px] font-mono text-[#fde68a]">
-                    {mapProps.length}
-                  </span>
-                )}
-              </button>
-              {propsMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-xl bg-[#160e07]/96 border border-[#d4a84b]/60 shadow-2xl p-1.5 space-y-1">
-                  <div className="text-[9.5px] uppercase tracking-wider font-bold text-[#a08060] px-2 pt-0.5">
-                    Colocar en el mapa
-                  </div>
-                  {VTT_PROP_TYPES.map(pt => (
-                    <button
-                      key={pt.id}
-                      type="button"
-                      onClick={() => {
-                        setPlacingPropKind(pt.id);
-                        setPropsMenuOpen(false);
-                        setPendingPhysicalAction(null);
-                        setPendingWeaponAttack(null);
-                        setPendingSpellAoe(null);
-                        setPendingSpellTarget(null);
-                        setPortalToast(`Haz clic en el mapa para colocar ${pt.name} (clic der. cancela)`);
-                        setTimeout(() => setPortalToast(''), 2400);
-                      }}
-                      className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[#2c1a0e] flex items-center gap-2 transition-colors"
-                    >
-                      <span className="text-sm leading-none">{pt.emoji}</span>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-bold text-[#f2e0b6]">{pt.name}</div>
-                        <div className="text-[9px] text-[#a08060] truncate">{pt.desc}</div>
-                      </div>
-                    </button>
-                  ))}
-                  {mapProps.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => { updateMapProps([]); setPropsMenuOpen(false); }}
-                      className="w-full text-left px-2 py-1 rounded-lg text-[10px] font-bold text-[#f87171] hover:bg-[#450a0a]/60 border-t border-[#8b6914]/25 mt-1 pt-1.5"
-                    >
-                      Limpiar barriles del mapa ({mapProps.length})
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          {/* (Objetos moved to the left VTT tool rail in Design mode) */}
 
           {/* Tactical Web Audio SFX Mute/Unmute toggle */}
           <button
@@ -6998,392 +7168,29 @@ export default function TacticalMapModal({
 
       {/* ── Main Workspace: Left Combat Drawer + Canvas + Right Token Drawer ── */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Slide-in Combat Drawer (matches CreatureInspector visual richness) */}
-        {drawerCreature && combatActions && (() => {
-          const isDrawerTurn = drawerCreature.id === activeCreatureId || (Boolean(activeGroupId) && drawerCreature.groupId === activeGroupId);
-          const isDrawerDead = (drawerCreature.currentHp ?? 1) <= 0;
-          const cardClass = isDrawerTurn
-            ? `card-active-${drawerCreature.type || 'neutral'}`
-            : `card-${drawerCreature.type || 'neutral'}`;
-          const drawerPb = drawerCreature.profBonus !== undefined && drawerCreature.profBonus !== ''
-            ? (parseInt(drawerCreature.profBonus, 10) || 2)
-            : (PROF_BONUS[Math.max(1, Math.min(20, parseInt(drawerCreature.characterLevel, 10) || 1)) - 1] ?? 2);
-          const wisScore = parseInt(drawerCreature.stats?.wis, 10);
-          const wisMod = Number.isNaN(wisScore) ? null : Math.floor((wisScore - 10) / 2);
-          const percProf = drawerCreature.skillProfs?.percepcion ?? drawerCreature.skillProfs?.perception;
-          const passivePerc = wisMod === null
-            ? null
-            : 10 + wisMod + (percProf === 'expertise' ? drawerPb * 2 : percProf ? drawerPb : 0);
-          const speedText = formatDistances(`${drawerCreature.speed ?? 30} ft`, distanceUnit);
-          const hpPct = Math.max(0, Math.min(100, ((drawerCreature.currentHp || 0) / Math.max(drawerCreature.maxHp || 1, 1)) * 100));
-          const hpBarCls = hpPct > 60 ? 'hp-high' : hpPct > 30 ? 'hp-mid' : hpPct > 10 ? 'hp-low' : 'hp-crit';
-
-          return (
-          <aside
-            onPointerDown={e => e.stopPropagation()}
-            className="w-[390px] max-w-[94vw] flex-shrink-0 bg-[#f2e8d5] text-[#2c1a0e] border-r-2 border-[#8b6914]/60 flex flex-col overflow-hidden shadow-2xl z-30 select-text"
-          >
-            {/* Rich Drawer Header with card-{type} gradient, HealthOrb, chips, saves & conditions */}
-            <div className={`${cardClass} p-3 border-b border-[#8b6914]/45 space-y-2.5`}>
-              {/* Row 1: TokenAvatar + Name/Class + HealthOrb + Close */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  {drawerCreature.token ? (
-                    <TokenAvatar
-                      token={drawerCreature.token}
-                      tokenFrame={drawerCreature.tokenFrame || 'auto'}
-                      tokenMode={drawerCreature.tokenMode || 'circle'}
-                      creatureType={drawerCreature.type}
-                      name={drawerCreature.name}
-                      size="sm"
-                      isDead={isDrawerDead}
-                    />
-                  ) : (() => {
-                    const st = TYPE_RING[drawerCreature.type] || TYPE_RING.neutral;
-                    return (
-                      <div
-                        className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center flex-shrink-0 shadow"
-                        style={{ border: `2px solid ${st.border}`, backgroundColor: st.bg }}
-                      >
-                        <span className="text-[10px] font-cinzel font-black" style={{ color: st.text }}>
-                          {getInitials(drawerCreature.name)}
-                        </span>
-                      </div>
-                    );
-                  })()}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-cinzel font-bold text-sm text-[#2c1a0e] truncate leading-tight">
-                        {drawerCreature.name}
-                      </span>
-                      {isDrawerTurn && (
-                        <span className="text-[8.5px] font-black px-1.5 py-px rounded bg-[#d4a84b] text-[#1a0e05] flex-shrink-0">
-                          TURNO
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[10px] text-[#6b4c2a] truncate">
-                      {drawerCreature.characterClass
-                        ? `${drawerCreature.characterClass}${drawerCreature.characterLevel ? ` Nv.${drawerCreature.characterLevel}` : ''}`
-                        : (TYPE_RING[drawerCreature.type]?.label || 'Criatura')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <div className="flex items-center gap-1.5">
-                    <HealthOrb
-                      currentHp={drawerCreature.currentHp ?? 0}
-                      maxHp={drawerCreature.maxHp ?? 0}
-                      tempHp={drawerCreature.tempHp || 0}
-                      size="md"
-                      isTurn={isDrawerTurn}
-                    />
-                    <div className="leading-none">
-                      <div className="font-mono font-black text-xs text-[#2c1a0e]">
-                        {drawerCreature.currentHp ?? 0}
-                        <span className="text-[10px] font-bold text-[#8a6d50]">/{drawerCreature.maxHp ?? 0}</span>
-                      </div>
-                      {(drawerCreature.tempHp || 0) > 0 && (
-                        <div className="font-mono text-[9.5px] font-bold text-[#1a3a6b]">
-                          +{drawerCreature.tempHp} temp
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setExportSheetCreature(drawerCreature)}
-                    title="Exportar / imprimir hoja de personaje (PDF A4)"
-                    aria-label="Exportar hoja de personaje a PDF"
-                    className="p-1 rounded-lg text-[#5c3317] hover:bg-[#d8c290] transition-colors"
-                  >
-                    <i className="ph-bold ph-file-pdf text-sm"></i>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCombatDrawerId(null)}
-                    title="Cerrar panel de combate (Esc)"
-                    className="p-1 rounded-lg text-[#5c3317] hover:bg-[#d8c290] transition-colors"
-                  >
-                    <i className="ph-bold ph-x text-sm"></i>
-                  </button>
-                </div>
-              </div>
-
-              {/* Slim HP Bar */}
-              <div className="h-1.5 w-full rounded-full bg-[#2c1a0e]/20 overflow-hidden">
-                <div className={`hp-bar-fill ${hpBarCls} h-full rounded-full transition-all duration-300`} style={{ width: `${hpPct}%` }} />
-              </div>
-
-              {/* Row 2: Tactical chips (CA, Speed, Temp HP, PP) + Quick Damage / Heal */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#faf4e8]/90 text-[#2c1a0e] px-2 py-0.5 rounded-lg border border-[#8b6914]/35" title="Clase de Armadura">
-                  <i className="ph-bold ph-shield text-xs text-[#6b4c2a]"></i>
-                  <span className="font-mono">{drawerCreature.ac || '—'}</span>
-                </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#faf4e8]/90 text-[#2c1a0e] px-2 py-0.5 rounded-lg border border-[#8b6914]/35" title="Velocidad de movimiento">
-                  <i className="ph-bold ph-person-simple-run text-xs text-[#6b4c2a]"></i>
-                  <span className="font-mono">{speedText}</span>
-                </span>
-                {passivePerc !== null && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#faf4e8]/90 text-[#5c3317] px-2 py-0.5 rounded-lg border border-[#8b6914]/35" title="Percepción Pasiva">
-                    <i className="ph-bold ph-eye text-xs text-[#8b6914]"></i>
-                    <span className="font-mono">{passivePerc}</span>
-                  </span>
-                )}
-                <div className="flex items-center gap-1 ml-auto">
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="PG"
-                    value={drawerHpInput}
-                    onChange={e => setDrawerHpInput(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') applyDrawerHp(true); }}
-                    className="w-14 text-center bg-white border border-[#8b6914]/45 rounded-lg px-1.5 py-0.5 text-xs font-mono font-bold text-[#2c1a0e] focus:outline-none focus:border-[#7a1c1c]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => applyDrawerHp(true)}
-                    disabled={!drawerHpInput}
-                    title="Aplicar daño"
-                    className="inline-flex items-center gap-0.5 py-0.5 px-2 rounded-lg bg-[#7a1c1c] hover:bg-[#5c1010] text-white text-[10.5px] font-bold disabled:opacity-35 transition-colors"
-                  >
-                    <i className="ph-bold ph-sword text-[11px]"></i>
-                    <span>−</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyDrawerHp(false)}
-                    disabled={!drawerHpInput}
-                    title="Aplicar curación"
-                    className="inline-flex items-center gap-0.5 py-0.5 px-2 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-white text-[10.5px] font-bold disabled:opacity-35 transition-colors"
-                  >
-                    <i className="ph-bold ph-heart text-[11px]"></i>
-                    <span>+</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Row 3: Ultra-compact 1-line Saving Throws strip (1-click d20 save roll!) */}
-              <div className="grid grid-cols-6 gap-1">
-                {SAVE_STATS.map(({ key, label }) => {
-                  const score = parseInt(drawerCreature.stats?.[key], 10);
-                  const hasScore = !Number.isNaN(score);
-                  const mod = hasScore ? Math.floor((score - 10) / 2) : null;
-                  const isProf = Boolean(drawerCreature.savingThrowProfs?.[key]);
-                  const saveVal = mod !== null ? (isProf ? mod + drawerPb : mod) : null;
-                  const saveStr = saveVal === null ? '—' : (saveVal >= 0 ? `+${saveVal}` : `${saveVal}`);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled={saveVal === null}
-                      onClick={() => {
-                        if (saveVal === null) return;
-                        const notation = saveVal >= 0 ? `1d20+${saveVal}` : `1d20${saveVal}`;
-                        rollDice(notation, `Salvación ${label} — ${drawerCreature.name}`);
-                      }}
-                      title={
-                        hasScore
-                          ? `Tirar Salvación de ${label} (${saveStr}) · ${label} ${score}${isProf ? ` · Competente (+${drawerPb})` : ''}`
-                          : `${label} sin puntuar`
-                      }
-                      className={`py-0.5 px-1 rounded border text-center leading-tight transition-colors active:scale-95 disabled:opacity-45 ${
-                        isProf
-                          ? 'bg-[#1a3a6b]/12 hover:bg-[#1a3a6b]/22 border-[#1a3a6b]/45 text-[#1a3a6b]'
-                          : 'bg-[#faf4e8]/80 hover:bg-[#e8d4a8] border-[#8b6914]/30 text-[#5c3317]'
-                      }`}
-                    >
-                      <div className="text-[8px] font-bold uppercase tracking-tight opacity-80">{label}</div>
-                      <div className="text-[10.5px] font-mono font-black">{saveStr}</div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Row 4: Full Conditions strip (with timers, Exhaustion level & Concentration spell) */}
-              <div className="flex items-center gap-1 flex-wrap">
-                {(drawerCreature.conditions || []).filter(c => c !== 'Concentración').map(cond => {
-                  const dur = drawerCreature.conditionDurations?.[cond] || 0;
-                  const isExh = cond === 'Agotado';
-                  const exhLv = Math.max(1, Math.min(6, Number(drawerCreature.exhaustionLevel) || 1));
-                  return (
-                    <div
-                      key={cond}
-                      className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#7a3c10]/12 text-[#7a3c10] border border-[#7a3c10]/35"
-                    >
-                      <ConditionIcon condition={cond} size={11} />
-                      <span>{cond}</span>
-                      {isExh && (
-                        <button
-                          type="button"
-                          onClick={() => combatActions.onUpdate?.(drawerCreature.id, { exhaustionLevel: exhLv >= 6 ? 1 : exhLv + 1 })}
-                          title={`Agotado Nivel ${exhLv} — clic para subir nivel`}
-                          className="px-1 rounded bg-[#7a1c1c]/15 hover:bg-[#7a1c1c]/30 text-[#7a1c1c] font-mono text-[9.5px]"
-                        >
-                          Nv.{exhLv}
-                        </button>
-                      )}
-                      {combatActions.onSetConditionDuration && (
-                        <button
-                          type="button"
-                          onClick={() => combatActions.onSetConditionDuration(drawerCreature.id, cond, dur >= 10 ? 0 : dur + 1)}
-                          onContextMenu={e => { e.preventDefault(); combatActions.onSetConditionDuration(drawerCreature.id, cond, 0); }}
-                          title={dur > 0 ? `Expira en ${dur} turno(s) (clic: +1 · clic der.: quitar)` : 'Añadir duración en turnos'}
-                          className={`px-1 rounded font-mono text-[9.5px] transition-colors ${
-                            dur > 0 ? 'bg-[#3d2512] text-[#f2e0b6]' : 'text-[#8b6914] hover:bg-[#8b6914]/20'
-                          }`}
-                        >
-                          {dur > 0 ? `${dur}t` : <i className="ph-bold ph-timer text-[9.5px]"></i>}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => combatActions.onToggleCondition?.(drawerCreature.id, cond)}
-                        title={`Quitar ${cond}`}
-                        className="opacity-65 hover:opacity-100 hover:text-[#7a1c1c]"
-                      >
-                        <i className="ph-bold ph-x text-[9px]"></i>
-                      </button>
-                    </div>
-                  );
-                })}
-                {(drawerCreature.conditions || []).includes('Concentración') && (
-                  <button
-                    type="button"
-                    onClick={() => combatActions.onUpdate?.(drawerCreature.id, {
-                      conditions: (drawerCreature.conditions || []).filter(c => c !== 'Concentración'),
-                      concentrationSpell: '',
-                    })}
-                    title="Clic para terminar Concentración"
-                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#4a1c6b]/15 hover:bg-[#7a1c1c]/20 text-[#4a1c6b] border border-[#4a1c6b]/40 max-w-[180px]"
-                  >
-                    <i className="ph-bold ph-brain text-[10px] flex-shrink-0"></i>
-                    <span className="truncate">
-                      {drawerCreature.concentrationSpell ? `Conc.: ${drawerCreature.concentrationSpell}` : 'Concentración'}
-                    </span>
-                    <i className="ph-bold ph-x text-[8px] opacity-60 flex-shrink-0"></i>
-                  </button>
-                )}
-                {!playerPreview && (
-                <select
-                  value=""
-                  onChange={e => {
-                    if (e.target.value) combatActions.onToggleCondition?.(drawerCreature.id, e.target.value);
-                  }}
-                  className="bg-[#faf4e8] text-[#6b4c2a] text-[10px] font-bold uppercase rounded border border-[#8b6914]/40 px-1.5 py-0.5 cursor-pointer focus:outline-none"
-                >
-                  <option value="">+ Estado</option>
-                  {CONDITIONS.filter(c => !(drawerCreature.conditions || []).includes(c)).map(c => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-                )}
-
-                {/* Quick Purse & Backpack buttons right next to + Estado */}
-                <div className="flex items-center gap-1 ml-auto">
-                  {drawerCreature.type === 'player' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'purse', isPlayerView: playerPreview } }))}
-                        title="Abrir Monedero"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/55 text-[#f5d07a] text-[10px] font-bold transition-colors"
-                      >
-                        <i className="ph-fill ph-coins text-[11px]"></i>
-                        <span>Monedero</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => window.dispatchEvent(new CustomEvent('dnd-open-vtt-inventory', { detail: { creatureId: drawerCreature.id, tab: 'bag', isPlayerView: playerPreview } }))}
-                        title="Abrir Mochila"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#8b6914]/50 text-[#f2e0b6] text-[10px] font-bold transition-colors"
-                      >
-                        <i className="ph-fill ph-backpack text-[11px] text-[#d4a84b]"></i>
-                        <span>Mochila</span>
-                        {(drawerCreature.items || []).length > 0 && (
-                          <span className="text-[9px] text-[#f5d07a]">({(drawerCreature.items || []).length})</span>
-                        )}
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const simPlayerId = playerPreview ? (previewPlayerId || playerCreatures[0]?.id || null) : null;
-                        window.dispatchEvent(new CustomEvent('dnd-open-merchant-shop', { detail: { creatureId: drawerCreature.id, asPlayerId: simPlayerId } }));
-                      }}
-                      title="Ver mochila / comprar objetos de este PNJ"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#c9a227]/55 text-[#f5d07a] text-[10px] font-bold transition-colors"
-                    >
-                      <i className={`ph-fill ${drawerCreature.isMerchant ? 'ph-storefront' : 'ph-backpack'} text-[11px]`}></i>
-                      <span>{drawerCreature.isMerchant ? 'Tienda / Mochila' : 'Mochila'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Row 5: Drawer tabs (Combate / Magia / Clase / Perfil / Especial / Diario) */}
-              <div className="grid grid-cols-3 gap-1 pt-0.5">
-                {DRAWER_TABS.map(t => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setDrawerTab(t.id)}
-                    title={t.label}
-                    className={`inline-flex items-center justify-center gap-0.5 py-1 px-1 rounded-lg text-[10px] font-cinzel font-bold transition-colors ${
-                      drawerTab === t.id
-                        ? 'bg-[#3d2512] text-[#f2e0b6] shadow-sm'
-                        : 'bg-[#faf4e8]/75 text-[#5c3317] hover:bg-[#faf4e8]'
-                    }`}
-                  >
-                    <i className={`ph-bold ${t.icon} text-[11px]`}></i>
-                    <span className="truncate">{t.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Drawer Body: Full ExpandableDetails */}
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
-              <ExpandableDetails
-                inInspector
-                narrow
-                isPlayerView={playerPreview}
-                creature={drawerCreature}
-                allCreatures={creatures}
-                activeTab={drawerTab}
-                onUpdate={combatActions.onUpdate}
-                onToggleResistance={combatActions.onToggleResistance}
-                onToggleImmunity={combatActions.onToggleImmunity}
-                onToggleVulnerability={combatActions.onToggleVulnerability}
-                onToggleArmorProf={combatActions.onToggleArmorProf}
-                onToggleWeaponProf={combatActions.onToggleWeaponProf}
-                onUpdateWeapon={combatActions.onUpdateWeapon}
-                onAddWeapon={combatActions.onAddWeapon}
-                onRemoveWeapon={combatActions.onRemoveWeapon}
-                onAddSpell={combatActions.onAddSpell}
-                onAddSpells={combatActions.onAddSpells}
-                onRemoveSpell={combatActions.onRemoveSpell}
-                onSetCharacterClass={combatActions.onSetCharacterClass}
-                onSetCreatureLevel={combatActions.onSetCreatureLevel}
-                onUpdateClassResource={combatActions.onUpdateClassResource}
-                onUpdateClassResourceMax={combatActions.onUpdateClassResourceMax}
-                onSyncClassResources={combatActions.onSyncClassResources}
-                onCleanEmptyWeapons={combatActions.onCleanEmptyWeapons}
-                onApplyRest={combatActions.onApplyRest}
-                onAddItem={combatActions.onAddItem}
-                onRemoveItem={combatActions.onRemoveItem}
-                onUpdateItem={combatActions.onUpdateItem}
-                onAddNote={combatActions.onAddNote}
-                onRemoveNote={combatActions.onRemoveNote}
-                onUpdateNote={combatActions.onUpdateNote}
-              />
-            </div>
-          </aside>
-          );
-        })()}
+        {/* Left Slide-in Combat Drawer (extracted into VttCombatDrawer.jsx) */}
+        <VttCombatDrawer
+          drawerCreature={drawerCreature}
+          combatActions={combatActions}
+          creatures={creatures}
+          activeCreatureId={activeCreatureId}
+          activeGroupId={activeGroupId}
+          distanceUnit={distanceUnit}
+          drawerHpInput={drawerHpInput}
+          setDrawerHpInput={setDrawerHpInput}
+          applyDrawerHp={applyDrawerHp}
+          drawerTab={drawerTab}
+          setDrawerTab={setDrawerTab}
+          drawerTabs={DRAWER_TABS}
+          saveStats={SAVE_STATS}
+          rollDice={rollDice}
+          playerPreview={playerPreview}
+          previewPlayerId={previewPlayerId}
+          playerCreatures={playerCreatures}
+          typeRing={TYPE_RING}
+          getInitials={getInitials}
+          onClose={() => setCombatDrawerId(null)}
+        />
 
         {/* Mode 3: Scene Structure Tree Canvas */}
         {vttMode === 'structure' && (
@@ -7471,14 +7278,246 @@ export default function TacticalMapModal({
                   onClick={() => selectTool('move')}
                   title="Mover y seleccionar peanas (V · o Clic derecho con cualquier herramienta)"
                   className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
-                    tool === 'move'
+                    tool === 'move' && !quickDrawOpen
                       ? 'bg-[#d4a84b] text-[#1a0e05] shadow-md ring-1 ring-[#f2e0b6]/60'
                       : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
                   }`}
                 >
                   <i className="ph-bold ph-cursor text-lg"></i>
-                  <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>V</span>
+                  <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>{(vttShortcuts.move || 'v').toUpperCase()}</span>
                 </button>
+
+                {/* 1b. Quick Annotations (freehand & tactical arrows) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMultiSelectOpen(false);
+                      setLightingOpen(false);
+                      setPlacingLight(false);
+                      setPropsMenuOpen(false);
+                      setQuickDrawOpen(o => !o);
+                    }}
+                    title={`Anotaciones rápidas (${(vttShortcuts.draw || 'd').toUpperCase()} · fade-out 4.5s)`}
+                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                      quickDrawOpen
+                        ? 'bg-[#d4a84b] text-[#1a0e05] shadow-md ring-1 ring-[#f2e0b6]/60'
+                        : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className="ph-bold ph-scribble-loop text-lg"></i>
+                    <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>{(vttShortcuts.draw || 'd').toUpperCase()}</span>
+                    {quickDrawStrokes.length > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#38bdf8] text-[#082f49] text-[9px] font-black flex items-center justify-center">
+                        {quickDrawStrokes.length}
+                      </span>
+                    )}
+                  </button>
+                  {quickDrawOpen && (
+                    <div className="absolute left-full top-0 ml-2.5 z-50">
+                      <VttQuickDrawBar
+                        mode={quickDrawMode}
+                        setMode={setQuickDrawMode}
+                        color={quickDrawColor}
+                        setColor={setQuickDrawColor}
+                        size={quickDrawSize}
+                        setSize={setQuickDrawSize}
+                        count={quickDrawStrokes.length}
+                        onUndo={() => setQuickDrawStrokes(prev => prev.slice(0, -1))}
+                        onClear={() => setQuickDrawStrokes([])}
+                        onClose={() => setQuickDrawOpen(false)}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Contextual squad nudge pill (box-select is native to Move/Select drag!) */}
+                {multiSelectedIds.length > 0 && (
+                  <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[45]">
+                    <VttMultiSelectBar
+                      selectedIds={multiSelectedIds}
+                      onSelectGroupType={(type) => {
+                        const ids = creatures
+                          .filter(c => c.type === type && placements?.[c.id])
+                          .map(c => c.id);
+                        setMultiSelectedIds(ids);
+                      }}
+                      onNudge={(dxCells, dyCells) => {
+                        if (multiSelectedIds.length === 0) return;
+                        const cols = Math.max(1, Number(cfg.grid?.cols) || 20);
+                        const rows = Math.max(1, Number(cfg.grid?.rows) || 14);
+                        const stepX = dxCells / cols;
+                        const stepY = dyCells / rows;
+                        updatePlacements(cur => {
+                          const next = { ...cur };
+                          for (const id of multiSelectedIds) {
+                            const p = next[id];
+                            if (!p) continue;
+                            next[id] = {
+                              ...p,
+                              x: Math.max(0.02, Math.min(0.98, p.x + stepX)),
+                              y: Math.max(0.02, Math.min(0.98, p.y + stepY)),
+                            };
+                          }
+                          return next;
+                        }, { touchedIds: multiSelectedIds });
+                      }}
+                      onClear={() => setMultiSelectedIds([])}
+                      onClose={() => setMultiSelectedIds([])}
+                    />
+                  </div>
+                )}
+
+                {/* 1c. VTT Objects (Design mode only — moved from top bar) */}
+                {vttMode === 'design' && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickDrawOpen(false);
+                        setLightingOpen(false);
+                        setPlacingLight(false);
+                        setPropsMenuOpen(o => !o);
+                      }}
+                      title={`Objetos del mapa (${(vttShortcuts.objects || 'x').toUpperCase()} · Explosivos, Cofres, Notas, Escenario)`}
+                      className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                        placingPropKind || propsMenuOpen
+                          ? 'bg-[#7c2d12] text-[#ffedd5] shadow-md ring-1 ring-[#fb923c]/75'
+                          : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                      }`}
+                    >
+                      <i className="ph-bold ph-package text-lg"></i>
+                      <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>{(vttShortcuts.objects || 'x').toUpperCase()}</span>
+                      {mapProps.length > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#fb923c] text-[#1a0e05] text-[9px] font-black flex items-center justify-center">
+                          {mapProps.length}
+                        </span>
+                      )}
+                    </button>
+                    {propsMenuOpen && (
+                      <VttPropsPicker
+                        align="rail"
+                        mapPropsCount={mapProps.length}
+                        onSelectProp={(pt) => {
+                          setPlacingPropKind(pt.id);
+                          setPropsMenuOpen(false);
+                          setPendingPhysicalAction(null);
+                          setPendingWeaponAttack(null);
+                          setPendingSpellAoe(null);
+                          setPendingSpellTarget(null);
+                          setPortalToast(`Haz clic en el mapa para colocar ${pt.name} (clic der. cancela)`);
+                          setTimeout(() => setPortalToast(''), 2400);
+                        }}
+                        onClearAll={() => { updateMapProps([]); setPropsMenuOpen(false); }}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* 1c-2. Map States / Toggleable Events (Estado A <-> B) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMapEventsOpen(v => !v);
+                      setPropsMenuOpen(false);
+                      setLightingOpen(false);
+                    }}
+                    title="Fases y Eventos del mapa (Estado A ↔ Estado B por celdas)"
+                    className={`relative w-10 h-10 rounded-lg flex items-center justify-center transition-all ${
+                      mapEventsOpen || paintingEventId
+                        ? 'bg-[#7c2d12] text-[#ffedd5] shadow-md ring-1 ring-[#f5d07a]/75'
+                        : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className="ph-bold ph-stack text-lg"></i>
+                    {(mapState.events?.length || 0) > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#d4a84b] text-[#1a0e05] text-[9px] font-black flex items-center justify-center">
+                        {mapState.events.filter(e => e.active).length}
+                      </span>
+                    )}
+                  </button>
+                  {mapEventsOpen && (
+                    <div className="absolute left-full top-0 ml-2 z-[90]">
+                      <VttMapEventsPanel
+                        mapId={activeMap?.id}
+                        mapState={mapState}
+                        layerDataUrls={layerDataUrls}
+                        isDesignMode={vttMode === 'design'}
+                        paintingEventId={paintingEventId}
+                        highlightedEventId={highlightedEventId}
+                        onSetHighlightedEventId={setHighlightedEventId}
+                        previewLayerId={previewLayerId}
+                        previewOpacity={stateBPreviewOpacity}
+                        onChangePreviewLayer={setPreviewLayerId}
+                        onChangePreviewOpacity={setStateBPreviewOpacity}
+                        onSetPaintingEventId={(id) => {
+                          setPaintingEventId(id);
+                          if (id) {
+                            setPlacingPropKind(null);
+                            setPlacingLight(false);
+                            setPortalToast('Haz clic en las celdas del mapa para asignar al evento (clic der. termina)');
+                            setTimeout(() => setPortalToast(''), 2600);
+                          }
+                        }}
+                        onChangeMapState={handleChangeMapState}
+                        onUpdateLayerDataUrl={handleUpdateLayerDataUrl}
+                        onClose={() => {
+                          setMapEventsOpen(false);
+                          setPaintingEventId(null);
+                          setHighlightedEventId(null);
+                          setPreviewLayerId(null);
+                          setStateBPreviewOpacity(0);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 1d. Dynamic Lighting & Darkvision */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickDrawOpen(false);
+                      setMultiSelectOpen(false);
+                      setPropsMenuOpen(false);
+                      setLightingOpen(o => {
+                        if (o) setPlacingLight(false);
+                        return !o;
+                      });
+                    }}
+                    title={`Iluminación ambiental, antorchas y visión nocturna (${(vttShortcuts.light || 'i').toUpperCase()})`}
+                    className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                      lightingOpen || ambientLightLevel !== 'day'
+                        ? 'bg-[#b45309] text-[#fef3c7] shadow-md ring-1 ring-[#fbbf24]/70'
+                        : 'text-[#d4b895] hover:text-[#f2e0b6] hover:bg-[#2c1a0e]'
+                    }`}
+                  >
+                    <i className={`ph-bold ${ambientLightLevel === 'day' ? 'ph-sun' : 'ph-moon-stars'} text-lg`}></i>
+                    <span className={`absolute top-0.5 left-1 font-mono leading-none pointer-events-none transition-all ${keyBadgeCls}`}>{(vttShortcuts.light || 'i').toUpperCase()}</span>
+                    {extraLights.length > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#f59e0b] text-[#1a0e05] text-[9px] font-black flex items-center justify-center">
+                        {extraLights.length}
+                      </span>
+                    )}
+                  </button>
+                  {lightingOpen && (
+                    <div className="absolute left-full top-0 ml-2.5 z-50">
+                      <VttLightingBar
+                        ambientLevel={ambientLightLevel}
+                        setAmbientLevel={setAmbientLightLevel}
+                        placingLight={placingLight}
+                        setPlacingLight={setPlacingLight}
+                        lightRadiusFt={newLightRadiusFt}
+                        setLightRadiusFt={setNewLightRadiusFt}
+                        extraLightsCount={extraLights.length}
+                        onClearLights={() => setExtraLights([])}
+                        onClose={() => { setLightingOpen(false); setPlacingLight(false); }}
+                      />
+                    </div>
+                  )}
+                </div>
 
                 {/* 2. Measure & Spell AoE group (R) */}
                 <div className="relative">
@@ -9047,6 +9086,19 @@ export default function TacticalMapModal({
                   </div>
                 )}
 
+                {/* Map State B image layer (sits directly above Map A and strictly BELOW the grid overlay) */}
+                <VttMapStateImageLayer
+                  mapState={mapState}
+                  layerDataUrls={layerDataUrls}
+                  previewLayerId={mapEventsOpen ? previewLayerId : null}
+                  previewOpacity={mapEventsOpen ? stateBPreviewOpacity : 0}
+                  stageStyle={metrics.stageStyle}
+                  imgStyle={metrics.imgStyle}
+                  grid={cfg.grid}
+                  refW={refW}
+                  refH={refH}
+                />
+
                 {/* SVG Grid overlay */}
                 {gridGeom && (
                   <svg
@@ -10011,8 +10063,11 @@ export default function TacticalMapModal({
                   );
                 })()}
 
-                {/* Barrelmancy Interactive Props Layer (Powder/Oil/Water Barrels & Braziers) */}
+                {/* Interactive VTT Objects Layer (Explosives, Containers, Notes, Scenery) */}
                 {mapProps.filter(prop => {
+                  const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+                  const isHidden = prop.hidden ?? Boolean(meta.hiddenForPlayers);
+                  if (playerPreview && isHidden) return false;
                   if (!playerPreview || cfg.grid.type === 'none') return true;
                   const pk = getOccupiedCellKeys(prop.x, prop.y, 1, cfg.grid, refW, refH);
                   if (previewLiveVisibleCells && pk.length > 0) return pk.some(k => previewLiveVisibleCells.has(k));
@@ -10021,62 +10076,220 @@ export default function TacticalMapModal({
                 }).map(prop => {
                   const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
                   const propOpen = activePropId === prop.id;
+                  const isHidden = prop.hidden ?? Boolean(meta.hiddenForPlayers);
+                  const displayTitle = prop.title || meta.name;
+                  const displayMsg = prop.message ?? meta.defaultMessage ?? '';
+                  const lockDc = prop.lockedDc ?? meta.lockedDc;
+                  const kind = meta.interactionKind || 'explosive';
+                  const isDraggingThis = draggingProp?.id === prop.id;
+                  const px = isDraggingThis ? draggingProp.curX : prop.x;
+                  const py = isDraggingThis ? draggingProp.curY : prop.y;
+                  const canDragProp = vttMode === 'design' && !playerPreview;
                   return (
                     <div
                       key={prop.id}
                       onPointerDown={e => {
                         e.stopPropagation();
-                        setActivePropId(prev => (prev === prop.id ? null : prop.id));
+                        if (e.button !== 0) return;
+                        if (canDragProp) {
+                          setDraggingProp({
+                            id: prop.id,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            curX: prop.x,
+                            curY: prop.y,
+                            moved: false,
+                          });
+                        } else {
+                          setActivePropId(prev => (prev === prop.id ? null : prop.id));
+                        }
                       }}
-                      title={playerPreview ? `${meta.name} · Clic para interactuar` : `${meta.name} (${prop.hp}/${prop.maxHp} PV) · Clic para detonar o eliminar`}
-                      className="absolute cursor-pointer select-none group"
+                      title={`${displayTitle}${isHidden ? ' (Oculto para PJ)' : ''} · ${canDragProp ? 'Arrastra para mover o clic para interactuar' : 'Clic para interactuar'}`}
+                      className={`absolute select-none group ${canDragProp ? (isDraggingThis ? 'cursor-grabbing scale-110' : 'cursor-grab') : 'cursor-pointer'} ${isHidden && !playerPreview ? 'opacity-70' : ''} ${prop.opened ? 'opacity-65 grayscale-[0.4]' : ''}`}
                       style={{
-                        left: `${prop.x * 100}%`,
-                        top: `${prop.y * 100}%`,
+                        left: `${px * 100}%`,
+                        top: `${py * 100}%`,
                         transform: 'translate(-50%, -50%)',
-                        zIndex: propOpen ? 46 : 22,
+                        zIndex: isDraggingThis ? 55 : (propOpen ? 46 : 22),
                       }}
                     >
-                      <div
-                        className="relative w-8 h-8 rounded-lg border-2 flex items-center justify-center shadow-[0_4px_12px_rgba(0,0,0,0.85)] transition-transform group-hover:scale-110"
-                        style={{ backgroundColor: meta.bg, borderColor: meta.color }}
-                      >
-                        {prop.kind === 'brazier' && (
+                      <div className="relative w-11 h-11 flex items-center justify-center transition-transform group-hover:scale-110">
+                        {(prop.kind === 'brazier' || prop.kind === 'campfire') && (
                           <div
                             className="vtt-torch-glow absolute left-1/2 top-1/2 w-28 h-28 rounded-full -z-10"
                             aria-hidden="true"
                           />
                         )}
-                        <span className="text-base leading-none">{meta.emoji}</span>
+                        <img
+                          src={meta.iconUrl}
+                          alt={displayTitle}
+                          className="vtt-prop-icon w-11 h-11 object-contain drop-shadow-[0_5px_10px_rgba(0,0,0,0.85)]"
+                          draggable={false}
+                        />
+                        {prop.opened && kind === 'container' && (
+                          <span className="absolute -bottom-1 -right-1 px-1 rounded bg-[#140d07] border border-[#8b6914]/60 text-[7px] font-bold text-[#c9a96e]">VAC</span>
+                        )}
+                        {prop.activated && prop.kind === 'lever' && (
+                          <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#4ade80] border border-[#052e16]" />
+                        )}
                       </div>
-                      {propOpen && (
+                      {propOpen && kind !== 'note' && (() => {
+                        const hAlign = prop.x < 0.24 ? 'left-0' : (prop.x > 0.76 ? 'right-0' : 'left-1/2 -translate-x-1/2');
+                        const vAlign = prop.y < 0.28 ? 'top-full mt-3' : 'bottom-full mb-3';
+                        return (
                         <div
+                          data-vtt-no-zoom="true"
                           onPointerDown={e => e.stopPropagation()}
-                          className="vtt-pop-in absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1.5 rounded-xl bg-[#160d07]/96 border border-[#d4a84b]/70 shadow-2xl flex items-center gap-1.5 whitespace-nowrap"
+                          onWheel={e => e.stopPropagation()}
+                          className={`vtt-pop-in absolute ${vAlign} ${hAlign} min-w-[200px] max-w-[260px] p-2.5 rounded-xl bg-[#160d07]/95 backdrop-blur-md border border-[#d4a84b]/70 shadow-2xl space-y-2 text-[#f2e0b6]`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => detonateVttProp(prop)}
-                            className="px-2 py-1 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] text-white text-[10px] font-black inline-flex items-center gap-1"
-                          >
-                            <span>💥</span>
-                            <span>{meta.diceExpr ? `Detonar (${meta.diceExpr})` : 'Romper'}</span>
-                          </button>
-                          {!playerPreview && (
-                            <button
-                              type="button"
-                              onClick={() => { updateMapProps(cur => cur.filter(p => p.id !== prop.id)); setActivePropId(null); }}
-                              className="px-1.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f87171] text-[10px] font-bold"
-                              title="Quitar del mapa"
-                            >
-                              <i className="ph-bold ph-trash"></i>
-                            </button>
+                          <div className="flex items-center gap-2 border-b border-[#8b6914]/30 pb-1.5">
+                            <img src={meta.iconUrl} alt="" className="vtt-prop-icon w-6 h-6 flex-shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="font-cinzel font-bold text-[11px] truncate">{displayTitle}</div>
+                              {lockDc > 0 && kind === 'container' && !prop.opened && (
+                                <div className="text-[9px] text-[#fbbf24] font-mono">Cerradura CD {lockDc}</div>
+                              )}
+                              {meta.coverBonus && (
+                                <div className="text-[9px] text-[#7dd3fc] font-bold">Cobertura: {meta.coverBonus}</div>
+                              )}
+                            </div>
+                          </div>
+
+                          {displayMsg && (kind === 'note' || kind === 'container' || kind === 'scenery') && (
+                            <div className="text-[10.5px] text-[#e8d9be] leading-snug whitespace-pre-wrap max-h-28 overflow-y-auto custom-scrollbar">
+                              {displayMsg}
+                            </div>
                           )}
+
+                          <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                            {kind === 'explosive' && (
+                              <button
+                                type="button"
+                                onClick={() => detonateVttProp(prop)}
+                                className="px-2 py-1 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] border border-[#f87171] text-white text-[10px] font-black inline-flex items-center gap-1"
+                              >
+                                <i className="ph-bold ph-fire"></i>
+                                <span>{meta.diceExpr ? `Detonar (${meta.diceExpr})` : 'Romper'}</span>
+                              </button>
+                            )}
+                            {kind === 'container' && (
+                              <button
+                                type="button"
+                                onClick={() => { setOpenContainerPropId(prop.id); setActivePropId(null); }}
+                                className="px-2 py-1 rounded-lg bg-[#d4a84b] hover:bg-[#e5be66] text-[#1a0e05] text-[10px] font-black inline-flex items-center gap-1"
+                              >
+                                <i className="ph-bold ph-backpack"></i>
+                                <span>Abrir</span>
+                              </button>
+                            )}
+                            {kind === 'container' && !playerPreview && (
+                              <button
+                                type="button"
+                                onClick={() => updateMapProps(cur => cur.map(p => p.id === prop.id ? { ...p, opened: !p.opened } : p))}
+                                className="px-2 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] border border-[#d4a84b]/50 text-[#f5d07a] text-[10px] font-bold"
+                              >
+                                {prop.opened ? 'Marcar lleno' : 'Marcar vacío'}
+                              </button>
+                            )}
+                            {prop.kind === 'lever' && !playerPreview && (
+                              <button
+                                type="button"
+                                onClick={() => updateMapProps(cur => cur.map(p => p.id === prop.id ? { ...p, activated: !p.activated } : p))}
+                                className="px-2 py-1 rounded-lg bg-[#4c1d95] hover:bg-[#5b21b6] border border-[#c084fc]/60 text-[#f3e8ff] text-[10px] font-bold"
+                              >
+                                {prop.activated ? 'Desactivar' : 'Activar'}
+                              </button>
+                            )}
+                            {!playerPreview && isHidden && (
+                              <button
+                                type="button"
+                                onClick={() => updateMapProps(cur => cur.map(p => p.id === prop.id ? { ...p, hidden: false } : p))}
+                                className="px-2 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#14532d] text-white text-[10px] font-bold"
+                              >
+                                Revelar
+                              </button>
+                            )}
+                            {!playerPreview && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => { setEditingPropId(prop.id); setActivePropId(null); }}
+                                  className="px-1.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] text-[#e2c27f] text-[10px] font-bold"
+                                  title="Editar título, mensaje o visibilidad"
+                                >
+                                  <i className="ph-bold ph-pencil-simple"></i>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { updateMapProps(cur => cur.filter(p => p.id !== prop.id)); setActivePropId(null); }}
+                                  className="px-1.5 py-1 rounded-lg bg-[#2c1a0e] hover:bg-[#3d2512] text-[#f87171] text-[10px] font-bold ml-auto"
+                                  title="Quitar del mapa"
+                                >
+                                  <i className="ph-bold ph-trash"></i>
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })}
+
+                {/* Map State B painted-cell outlines (above grid while painting in Design mode) */}
+                <VttMapStateOverlay
+                  mapState={mapState}
+                  paintingEventId={vttMode === 'design' ? paintingEventId : null}
+                  highlightedEventId={mapEventsOpen ? highlightedEventId : null}
+                  grid={cfg.grid}
+                  refW={refW}
+                  refH={refH}
+                />
+
+                {/* Ambient Lighting, Torches & Darkvision Mask Layer */}
+                <VttLightingSvg
+                  refW={refW}
+                  refH={refH}
+                  grid={cfg.grid}
+                  creatures={creatures}
+                  placements={placements}
+                  explorationCfg={explorationCfg}
+                  ambientLevel={ambientLightLevel}
+                  extraLights={extraLights}
+                  mapProps={mapProps}
+                  isDmView={!playerPreview}
+                  placingLight={placingLight}
+                  onPlaceLight={({ x, y }) => {
+                    setExtraLights(prev => [
+                      ...prev,
+                      { id: `lt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, x, y, radiusFt: newLightRadiusFt },
+                    ]);
+                    setPlacingLight(false);
+                  }}
+                />
+
+                {/* Multi-Select Squad Box & Selection Rings (native to Move/Select drag) */}
+                <VttMultiSelectSvg
+                  refW={refW}
+                  refH={refH}
+                  marqueeBox={marqueeBox}
+                  placements={placements}
+                  selectedIds={multiSelectedIds}
+                />
+
+                {/* Ephemeral Quick Tactical Drawing Layer (freehand & arrows locked to map zoom/pan) */}
+                <VttQuickDrawSvg
+                  refW={refW}
+                  refH={refH}
+                  strokes={quickDrawStrokes}
+                  setStrokes={setQuickDrawStrokes}
+                  active={quickDrawOpen}
+                  mode={quickDrawMode}
+                  color={quickDrawColor}
+                  size={quickDrawSize}
+                />
 
                 {/* BG3 / Foundry-style 60fps SVG Visual Effects Layer (slash, projectiles, AoE bursts, heal, shield, move trails) */}
                 <VttEffectsOverlay
@@ -13111,14 +13324,123 @@ export default function TacticalMapModal({
           onClose={() => setWeaponAttackModalState(null)}
         />
       )}
-      {exportSheetCreature && (
-        <Suspense fallback={null}>
-          <CharacterSheetExportModal
-            creature={exportSheetCreature}
-            onClose={() => setExportSheetCreature(null)}
+      {editingPropId && (() => {
+        const targetProp = mapProps.find(p => p.id === editingPropId);
+        if (!targetProp) return null;
+        const meta = VTT_PROP_MAP.get(targetProp.kind) || VTT_PROP_TYPES[0];
+        return (
+          <VttPropEditModal
+            prop={targetProp}
+            meta={meta}
+            onSave={(patch) => {
+              updateMapProps(cur => cur.map(p => (p.id === targetProp.id ? { ...p, ...patch } : p)));
+              setEditingPropId(null);
+            }}
+            onClose={() => setEditingPropId(null)}
           />
-        </Suspense>
-      )}
+        );
+      })()}
+      {activePropId && (() => {
+        const prop = mapProps.find(p => p.id === activePropId);
+        if (!prop) return null;
+        const meta = VTT_PROP_MAP.get(prop.kind) || VTT_PROP_TYPES[0];
+        if ((meta.interactionKind || 'explosive') !== 'note') return null;
+        const displayTitle = prop.title || meta.name;
+        const displayMsg = prop.message ?? meta.defaultMessage ?? '';
+        const isHidden = !!prop.hidden;
+        return (
+          <div
+            data-vtt-no-zoom="true"
+            onPointerDown={e => { e.stopPropagation(); setActivePropId(null); }}
+            onWheel={e => e.stopPropagation()}
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          >
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => e.stopPropagation()}
+              className="vtt-pop-in vtt-parchment-note w-full max-w-[440px] px-6 py-5 space-y-3"
+            >
+              <div className="vtt-parchment-title flex items-center gap-2.5 pb-2">
+                <span className="vtt-wax-seal flex-shrink-0" aria-hidden="true">✦</span>
+                <div className="font-bold text-[14px] leading-tight truncate flex-1">{displayTitle}</div>
+                <img src={meta.iconUrl} alt="" className="vtt-prop-icon w-7 h-7 flex-shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setActivePropId(null)}
+                  className="w-7 h-7 rounded-full flex items-center justify-center bg-[#3d240d]/15 hover:bg-[#3d240d]/30 text-[#3d240d] transition-colors flex-shrink-0"
+                  title="Cerrar"
+                  aria-label="Cerrar"
+                >
+                  <i className="ph-bold ph-x text-sm"></i>
+                </button>
+              </div>
+
+              <div className="vtt-parchment-body text-[15px] leading-relaxed whitespace-pre-wrap max-h-[55vh] overflow-y-auto custom-scrollbar pr-1">
+                {displayMsg || 'El pergamino está en blanco…'}
+              </div>
+
+              {!playerPreview && (
+                <div className="flex items-center gap-1.5 pt-2 border-t border-[#5c3a18]/25">
+                  {prop.kind === 'lever' && (
+                    <button
+                      type="button"
+                      onClick={() => updateMapProps(cur => cur.map(p => p.id === prop.id ? { ...p, activated: !p.activated } : p))}
+                      className="px-2.5 py-1 rounded bg-[#4c1d95] hover:bg-[#5b21b6] text-[#f3e8ff] text-[11px] font-bold"
+                    >
+                      {prop.activated ? 'Desactivar' : 'Activar'}
+                    </button>
+                  )}
+                  {isHidden && (
+                    <button
+                      type="button"
+                      onClick={() => updateMapProps(cur => cur.map(p => p.id === prop.id ? { ...p, hidden: false } : p))}
+                      className="px-2.5 py-1 rounded bg-[#1a5c2a] hover:bg-[#14532d] text-white text-[11px] font-bold"
+                    >
+                      Revelar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setEditingPropId(prop.id); setActivePropId(null); }}
+                    className="px-2.5 py-1 rounded bg-[#3d240d]/15 hover:bg-[#3d240d]/30 text-[#3d240d] text-[11px] font-bold inline-flex items-center gap-1"
+                    title="Editar título, mensaje o visibilidad"
+                  >
+                    <i className="ph-bold ph-pencil-simple"></i> Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { updateMapProps(cur => cur.filter(p => p.id !== prop.id)); setActivePropId(null); }}
+                    className="px-2.5 py-1 rounded bg-[#7f1d1d]/15 hover:bg-[#7f1d1d]/30 text-[#7f1d1d] text-[11px] font-bold ml-auto inline-flex items-center gap-1"
+                    title="Quitar del mapa"
+                  >
+                    <i className="ph-bold ph-trash"></i> Quitar
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+      {openContainerPropId && (() => {
+        const targetProp = mapProps.find(p => p.id === openContainerPropId);
+        if (!targetProp) return null;
+        const meta = VTT_PROP_MAP.get(targetProp.kind) || VTT_PROP_TYPES[0];
+        return (
+          <VttContainerModal
+            prop={targetProp}
+            meta={meta}
+            isDm={!playerPreview}
+            activeCreature={playerPreview ? (playerCreatures.find(p => p.id === previewPlayerId) || playerCreatures[0] || null) : null}
+            playerCreatures={playerCreatures}
+            onUpdateCreature={onUpdateCreature}
+            onAddPartyCoins={onAddPartyCoins}
+            onSaveContents={(patch) => {
+              updateMapProps(cur => cur.map(p => (p.id === targetProp.id ? { ...p, ...patch } : p)));
+            }}
+            onClose={() => setOpenContainerPropId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="ao" cx="50%" cy="55%" r="45%">
+      <stop offset="0%" stop-color="#000" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lid" cx="42%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#9e6d36"/>
+      <stop offset="55%" stop-color="#69421c"/>
+      <stop offset="100%" stop-color="#2e1908"/>
+    </radialGradient>
+    <radialGradient id="oil" cx="45%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="60%" stop-color="#92400e"/>
+      <stop offset="100%" stop-color="#451a03"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="32" cy="40" rx="24" ry="18" fill="url(#ao)"/>
+  <circle cx="32" cy="31" r="22" fill="#3b2f24" stroke="#18120c" stroke-width="1.8"/>
+  <circle cx="32" cy="31" r="18.5" fill="url(#lid)" stroke="#241307" stroke-width="1.2"/>
+  <path d="M22 15v32M32 13v36M42 15v32" stroke="#241307" stroke-width="1.2" opacity="0.65"/>
+  <path d="M32 20c4 5.5 7 8.4 7 12.6a7 7 0 0 1-14 0c0-4.2 3-7.1 7-12.6z" fill="url(#oil)" stroke="#291202" stroke-width="1.1"/>
+  <ellipse cx="29.5" cy="31" rx="1.6" ry="3" fill="#fef3c7" opacity="0.65"/>
+</svg>

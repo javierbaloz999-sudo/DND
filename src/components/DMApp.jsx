@@ -748,8 +748,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
       {sheetExportOpen && (
         <Suspense fallback={null}>
           <CharacterSheetExportModal
-            creature={combat.creatures.find(c => c.type === 'player') || combat.creatures[0] || null}
-            creatures={combat.creatures}
+            creature={combat.creatures.find(c => c.type === 'player') || null}
+            creatures={combat.creatures.filter(c => c.type === 'player')}
             onClose={() => setSheetExportOpen(false)}
           />
         </Suspense>
@@ -955,6 +955,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onSwitchToCombat={() => setActiveView('modules')}
               onClose={() => setActiveView('modules')}
               partyTreasury={party.treasury}
+              onAddPartyCoins={party.addPartyCoins}
               onOpenTreasury={() => setTreasuryOpen(true)}
               onOpenDmScreen={() => setDmScreenOpen(true)}
               onOpenAoeModal={(list, cfg = null) => setAoeModalState({ creatures: list || combat.creatures.filter(c => c.inCombat !== false), initialSelectedIds: list ? list.map(c => c.id) : null, initialConfig: cfg, isPlayerView: Boolean(cfg?.isPlayerView) })}
