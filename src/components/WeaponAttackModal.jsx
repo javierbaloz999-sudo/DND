@@ -11,6 +11,7 @@ import {
   isAmmoItem,
   parseAmmoEffect,
   applyAmmoToWeaponCalc,
+  getExhaustionPenalty,
 } from '../utils/combatHelpers.js';
 import { computeWeaponRolls } from '../utils/weaponMath.js';
 import {
@@ -23,6 +24,7 @@ import {
   computeAttackAdvantageFromConditions,
   computeHitProbabilityPct,
   getMaxAttacksPerAction,
+  resolveWeaponMastery,
 } from '../utils/vttWeaponAttack.js';
 
 function getRivRelation(creature, damageType) {
@@ -77,13 +79,22 @@ export default function WeaponAttackModal({
   maxAttacks = 0,
   isPlayerView = false,
   helpBuff = null,
+  targetDodging = false,
+  vexActive = false,
+  sapActive = false,
+  spellSlotSpentThisTurn = false,
+  hasBonusAction = true,
+  onConsumeHeroicInspiration = null,
   onConsumeHelp = null,
+  onAttackResolved = null,
+  onApplyMasteryEffect = null,
   onApplyHpChange,
   onUpdateClassResource = null,
   onUpdateItem = null,
   onSendLogEntry = null,
   onClose,
 }) {
+  const [usedInspiration, setUsedInspiration] = useState(false);
   const condEval = useMemo(() => {
     const rInfo = parseWeaponRangeFt(weapon);
     return computeAttackAdvantageFromConditions(attacker, target, {
@@ -92,8 +103,14 @@ export default function WeaponAttackModal({
       longRangeDisadvantage,
       hostileWithin5ft,
       helpedBy: helpBuff?.helperName || '',
+      targetDodging,
+      vexActive,
+      sapActive,
     });
-  }, [attacker, target, weapon, distFt, longRangeDisadvantage, hostileWithin5ft, helpBuff?.helperName]);
+  }, [attacker, target, weapon, distFt, longRangeDisadvantage, hostileWithin5ft, helpBuff?.helperName, targetDodging, vexActive, sapActive]);
+  const weaponMastery = useMemo(() => resolveWeaponMastery(weapon), [weapon]);
+  const [masteryEnabled, setMasteryEnabled] = useState(true);
+  const exhaustionPenalty = useMemo(() => getExhaustionPenalty(attacker), [attacker]);
 
   const [advMode, setAdvMode] = useState(() =>
     condEval.rollMode === 'advantage' ? 'adv' : condEval.rollMode === 'disadvantage' ? 'dis' : 'normal'
@@ -159,7 +176,14 @@ export default function WeaponAttackModal({
 
   const hitBonus = (fullCalc.hitTotal != null
     ? fullCalc.hitTotal
-    : (parseWeaponHitBonus(weapon) + (ammoEffect?.magicBonus || 0))) + (Number(highGroundBonus) || 0);
+    : (parseWeaponHitBonus(weapon) + (ammoEffect?.magicBonus || 0))) + (Number(highGroundBonus) || 0) - exhaustionPenalty;
+  const attackAbilityMod = useMemo(() => {
+    const statKey = fullCalc?.statKey || 'str';
+    const score = parseInt(attacker?.stats?.[statKey], 10);
+    return Number.isNaN(score) ? 0 : Math.floor((score - 10) / 2);
+  }, [fullCalc?.statKey, attacker?.stats]);
+  const masterySaveDc = 8 + attackAbilityMod + (Number(attacker?.profBonus) || 2);
+  const grazeDamage = Math.max(1, attackAbilityMod);
   const { diceExpr: fallbackDiceExpr, damageType: fallbackDamageType } = useMemo(
     () => parseWeaponDamage(weapon),
     [weapon]
@@ -309,6 +333,7 @@ export default function WeaponAttackModal({
       helpConsumedRef.current = true;
       onConsumeHelp?.();
     }
+    onAttackResolved?.({ attackerId: attacker?.id, targetId: target?.id, usedVex: vexActive, usedSap: sapActive });
     // Spend Action / Extra Attack strike in BG3 Turn Economy (unless triggered as a Reaction like Opportunity Attack)
     if (attacker?.id && !isReaction && !attackSpentRef.current) {
       attackSpentRef.current = true;
@@ -431,6 +456,75 @@ export default function WeaponAttackModal({
     });
   };
 
+  const handleApplyGrazeMiss = () => {
+    if (!weaponMastery || weaponMastery.id !== 'rozar' || !masteryEnabled) return;
+    if (onApplyHpChange && grazeDamage > 0) {
+      onApplyHpChange(target.id, true, grazeDamage);
+    }
+    if (target?.id) {
+      window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+        detail: { creatureId: target.id, text: `ROZAR -${grazeDamage}`, tone: 'dmg' },
+      }));
+    }
+    if (onSendLogEntry) {
+      const moveNote = movedFt > 0 ? ` (avanza ${movedFt} ft)` : '';
+      const ammoNote = activeAmmo ? ` [${activeAmmo.name}]` : '';
+      onSendLogEntry({
+        id: `wpn_graze_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        kind: 'chat',
+        name: attacker.name || 'DM',
+        text: `⚔️ ${attacker.name}${moveNote} falla contra ${target.name} con **${weapon.name}**${ammoNote} ${formatAttackLogDetail()}, pero aplica **Rozar (Graze)** -> **-${grazeDamage} PG**${damageType ? ` (${damageType})` : ''}.`,
+        ts: Date.now(),
+      });
+    }
+    onClose?.();
+  };
+
+  const handleUseHeroicInspiration = () => {
+    if (!attackRoll || usedInspiration || !attacker?.heroicInspiration || rollingKind !== null) return;
+    setUsedInspiration(true);
+    onConsumeHeroicInspiration?.();
+    setRollingKind('attack');
+    rollDice(
+      '1d20',
+      `Inspiración Heroica · ${attacker.name}: ${weapon.name}`,
+      (_total, rolls) => {
+        const arr = Array.isArray(rolls) ? rolls : [];
+        const newD20 = typeof arr[0] === 'number' ? arr[0] : (Math.floor(Math.random() * 20) + 1);
+        const total = newD20 + hitBonus;
+        let outcome;
+        if (newD20 === 20) outcome = 'crit';
+        else if (newD20 === 1) outcome = 'miss';
+        else if (total >= targetAc) outcome = condEval.autoCrit ? 'crit' : 'hit';
+        else outcome = 'miss';
+        if (attacker?.id) {
+          window.dispatchEvent(new CustomEvent('dnd-vtt-float-text', {
+            detail: { creatureId: attacker.id, text: '★ INSPIRACIÓN', tone: 'reaction' },
+          }));
+        }
+        onSendLogEntry?.({
+          id: `insp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          kind: 'chat',
+          name: attacker.name || 'DM',
+          text: `★ **Inspiración Heroica (2024)**: ${attacker.name} repite su ataque con **${weapon.name}** -> d20 **${newD20}** ${hitBonusSigned} = **${total}** (${outcome === 'crit' ? 'CRÍTICO' : outcome === 'hit' ? 'IMPACTO' : 'FALLO'}).`,
+          ts: Date.now(),
+        });
+        setAttackRoll({
+          d20: newD20,
+          d20Alt: attackRoll.d20,
+          bonus: hitBonus,
+          total,
+          outcome,
+          usedAdvMode: 'normal',
+          helpedByName: '',
+        });
+        setRollingKind(null);
+      },
+      null,
+      { force: true, skipLog: true }
+    );
+  };
+
   const handleCloseMiss = () => {
     if (onSendLogEntry) {
       const moveNote = movedFt > 0 ? ` (avanza ${movedFt} ft)` : '';
@@ -551,6 +645,12 @@ export default function WeaponAttackModal({
         }
 
         // Spend any consumed Smite spell slot or Maneuver superiority die
+        const usedSmite = activeRidersList.some(r => r.id === 'divine_smite');
+        if (usedSmite && attacker?.id) {
+          window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
+            detail: { creatureId: attacker.id, kind: 'bonus', spentSpellSlot: true },
+          }));
+        }
         if (onUpdateClassResource) {
           activeRidersList.forEach(r => {
             if (r.slotKey && r.slotCurrent > 0) {
@@ -564,6 +664,18 @@ export default function WeaponAttackModal({
         // Apply final HP damage immediately (no 3rd click!)
         if (onApplyHpChange && finalTotalDamage > 0) {
           onApplyHpChange(target.id, true, finalTotalDamage);
+        }
+
+        // Trigger D&D 2024 Weapon Mastery on-hit effect
+        if (weaponMastery && masteryEnabled && weaponMastery.id !== 'rozar') {
+          onApplyMasteryEffect?.({
+            mastery: weaponMastery,
+            attacker,
+            target,
+            weapon,
+            saveDc: masterySaveDc,
+            abilityMod: attackAbilityMod,
+          });
         }
 
         if (onSendLogEntry) {
@@ -725,8 +837,32 @@ export default function WeaponAttackModal({
                       🛡 Escudo (+5 CA)
                     </span>
                   )}
+                  {exhaustionPenalty > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#78350f]/80 border border-[#fbbf24]/60 text-[#fde68a] font-bold text-[9.5px]">
+                      Agotado -{exhaustionPenalty}
+                    </span>
+                  )}
                 </div>
               </div>
+              {weaponMastery && (
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setMasteryEnabled(v => !v)}
+                    className={`px-2 py-0.5 rounded-full border text-[9.5px] font-bold inline-flex items-center gap-1 transition-all ${
+                      masteryEnabled
+                        ? 'bg-[#2a1d10] border-[#d4a84b]/75 text-[#fde68a]'
+                        : 'bg-[#140d07] border-[#8b6914]/30 text-[#a08060] opacity-70'
+                    }`}
+                    title={weaponMastery.shortRule}
+                  >
+                    <i className={`ph-bold ${weaponMastery.icon}`} style={{ color: masteryEnabled ? weaponMastery.color : '#a08060' }}></i>
+                    <span>Maestría 2024: {weaponMastery.name} ({weaponMastery.enName})</span>
+                    <span className="text-[8.5px] opacity-80">{masteryEnabled ? '· Activa' : '· Inactiva'}</span>
+                  </button>
+                  <span className="text-[9.5px] text-[#c9a96e] truncate">{weaponMastery.shortRule}</span>
+                </div>
+              )}
               {(condEval.advReasons.length > 0 || condEval.disadvReasons.length > 0 || condEval.autoCrit) && (
                 <div className="flex items-center gap-1 flex-wrap">
                   {condEval.advReasons.map(r => (
@@ -1007,6 +1143,20 @@ export default function WeaponAttackModal({
             </div>
           </div>
 
+          {attackRoll && !usedInspiration && Boolean(attacker?.heroicInspiration) && (
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                disabled={rollingKind !== null}
+                onClick={handleUseHeroicInspiration}
+                className="px-3 py-1 rounded-full bg-gradient-to-r from-[#78350f] to-[#b45309] hover:brightness-110 disabled:opacity-50 border border-[#fde68a]/75 text-[#fef3c7] text-[10.5px] font-extrabold inline-flex items-center gap-1.5 shadow"
+              >
+                <i className="ph-fill ph-star text-[#fde047]"></i>
+                <span>Inspiración Heroica (Repetir d20)</span>
+              </button>
+            </div>
+          )}
+
           {/* BG3 Defensive Reactions on Target (Shield +5 AC, Uncanny Dodge, Absorb Elements) */}
           {isHit && defensiveReactions.length > 0 && (!isPlayerView || target?.type === 'player') && (
             <div className="rounded-xl border border-[#c084fc]/55 bg-[#22122d]/85 p-2.5 space-y-1.5">
@@ -1067,6 +1217,39 @@ export default function WeaponAttackModal({
           )}
 
           {/* BG3-Style On-Hit Riders Prompt (appears ONLY after Hit/Crit & BEFORE rolling damage!) */}
+          {isHit && !isPlayerView && target?.type === 'player' && weaponMastery?.id === 'derribar' && onSendLogEntry && (
+            <div className="rounded-xl border border-[#f59e0b]/55 bg-[#2a1c0c]/85 p-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-[11px] font-bold text-[#fde68a] flex items-center gap-1.5">
+                <i className="ph-bold ph-arrow-fat-down text-sm text-[#fbbf24]"></i>
+                <span>Maestría Derribar: Salvación CON CD {masterySaveDc}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const reqId = `savereq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                  onSendLogEntry({
+                    id: reqId,
+                    kind: 'save_request',
+                    requestId: reqId,
+                    name: attacker.name || 'DM',
+                    saveType: 'con',
+                    abilityLabel: 'Constitución',
+                    sourceTitle: 'Derribar (Maestría)',
+                    dc: masterySaveDc,
+                    allowedCreatureIds: [target.id],
+                    allowedCreatureNames: [target.name],
+                    text: `💥 **${attacker.name}** golpea con **${weapon.name}** (Maestría **Derribar**). ${target.name} debe superar una Salvación de Constitución.`,
+                    ts: Date.now(),
+                  });
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#b45309] hover:bg-[#d97706] border border-[#fbbf24]/60 text-white text-[10.5px] font-bold inline-flex items-center gap-1"
+              >
+                <i className="ph-bold ph-paper-plane-tilt text-xs"></i>
+                <span>Pedir Salv. CON al PJ (CD {masterySaveDc})</span>
+              </button>
+            </div>
+          )}
+
           {isHit && riders.length > 0 && (
             <div className="rounded-xl border border-[#d4a84b]/50 bg-[#140d07] p-3 space-y-2">
               <div className="flex items-center justify-between">
@@ -1105,6 +1288,18 @@ export default function WeaponAttackModal({
                           {r.isUndeadBonus && (
                             <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-[#78350f]/70 text-[#fde68a] font-bold">
                               +1d8 No-muerto/Inf.
+                            </span>
+                          )}
+                          {r.id === 'divine_smite' && (
+                            <span
+                              className={`text-[8.5px] px-1.5 py-0.2 rounded-full font-bold border ${
+                                !hasBonusAction || spellSlotSpentThisTurn
+                                  ? 'bg-[#7f1d1d]/70 text-[#fecaca] border-[#f87171]/60'
+                                  : 'bg-[#1c120a] text-[#fde68a] border-[#d4a84b]/45'
+                              }`}
+                              title="Regla 2024: Castigo Divino consume Acción Adicional y cuenta como espacio de conjuro del turno"
+                            >
+                              {!hasBonusAction || spellSlotSpentThisTurn ? 'Aviso 2024: Adic./Ranura usada' : 'Adic. + 1 ranura (2024)'}
                             </span>
                           )}
                         </button>
@@ -1177,9 +1372,27 @@ export default function WeaponAttackModal({
                 <span>
                   {rollingKind === 'damage'
                     ? 'Aplicando…'
-                    : `Lanzar daño (${combinedFormulaPreview})`}
+                    : (combinedFormulaPreview ? `Lanzar daño (${combinedFormulaPreview})` : 'Lanzar daño')}
                 </span>
               </button>
+            ) : weaponMastery?.id === 'rozar' && masteryEnabled && !attackRoll?.blockedByShield ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCloseMiss}
+                  className="px-3 py-1.5 rounded-lg bg-[#3d2a1b] hover:brightness-110 border border-[#8b6914]/60 text-[#f2d08b] text-xs font-bold"
+                >
+                  Cerrar (Fallo)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyGrazeMiss}
+                  className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-[#7a1c1c] to-[#b91c1c] hover:brightness-110 border border-[#f87171]/65 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg"
+                >
+                  <i className="ph-bold ph-wind text-sm"></i>
+                  <span>Aplicar Rozar ({grazeDamage} {damageType || 'daño'})</span>
+                </button>
+              </div>
             ) : (
               <button
                 type="button"

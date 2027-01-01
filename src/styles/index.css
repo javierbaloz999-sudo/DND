@@ -1573,6 +1573,29 @@ html[data-theme="dark"] .conc-modal {
   box-shadow: 0 0 0 4px rgba(212,168,75,0.12), 0 24px 64px rgba(0,0,0,0.75);
 }
 
+.conc-mode-idle { color: #5c3317; }
+.conc-mode-idle:hover { background: rgba(139,105,20,0.14); }
+html[data-theme="dark"] .conc-mode-group {
+  background: rgba(15,10,6,0.65);
+  border-color: rgba(212,168,75,0.45);
+}
+html[data-theme="dark"] .conc-mode-idle { color: #f2e0b6; }
+html[data-theme="dark"] .conc-mode-idle:hover { background: rgba(212,168,75,0.2); }
+
+html[data-theme="dark"] .btn-grimoire {
+  background: linear-gradient(135deg, rgba(168,42,42,0.28) 0%, rgba(122,28,28,0.42) 100%);
+  border-color: rgba(248,113,113,0.5);
+  color: #fecaca;
+}
+html[data-theme="dark"] .btn-grimoire:hover {
+  background: linear-gradient(135deg, rgba(185,28,28,0.42) 0%, rgba(153,27,27,0.55) 100%);
+  border-color: rgba(248,113,113,0.75);
+  color: #ffffff;
+}
+
+.faction-chip-idle { color: #2c1a0e; }
+html[data-theme="dark"] .faction-chip-idle { color: #f2e0b6; }
+
 /* ── Creature card gradients in Dark Grimoire ── */
 html[data-theme="dark"] .card-player  { background: linear-gradient(135deg, rgba(38,84,158,0.28)  0%, rgba(32,24,18,0.94) 65%); }
 html[data-theme="dark"] .card-enemy   { background: linear-gradient(135deg, rgba(168,42,42,0.28)  0%, rgba(32,24,18,0.94) 65%); }

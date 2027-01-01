@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
-import { normalizeMapConfig, getOccupiedCellKeys } from '../utils/mapGrid.js';
+import { computePlayerVisibleCombatInfo } from '../utils/playerPrivacy.js';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
 import PlayerHeader from './PlayerHeader.jsx';
 import PlayerCharacterPanel from './PlayerCharacterPanel.jsx';
@@ -7,10 +7,10 @@ import PlayerCombatPanel from './PlayerCombatPanel.jsx';
 import PlayerSharedResourcesPanel, { SharedResourceModal } from './PlayerSharedResourcesPanel.jsx';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
-import { PlayerRequestModal } from './PlayerRequestModal.jsx';
-import PlayerTacticalMapPanel from './PlayerTacticalMapPanel.jsx';
+const PlayerRequestModal = lazy(() => import('./PlayerRequestModal.jsx').then(m => ({ default: m.PlayerRequestModal })));
+const PlayerTacticalMapPanel = lazy(() => import('./PlayerTacticalMapPanel.jsx'));
 import VttGameLogTab from './vtt/VttGameLogTab.jsx';
-import VttInventoryModal from './vtt/VttInventoryModal.jsx';
+const VttInventoryModal = lazy(() => import('./vtt/VttInventoryModal.jsx'));
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
 import { rollDice } from '../utils/dice.js';
 
@@ -293,13 +293,16 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
     return () => window.removeEventListener('dnd-open-vtt-inventory', onOpenInv);
   }, [myCreature?.id]);
 
+  const lastEndTurnTsRef = useRef(0);
   const handleEndMyTurn = useCallback(() => {
     if (!myCreature || !appendRoll) return;
+    if (Date.now() - lastEndTurnTsRef.current < 1500) return;
     const isTurnNow = (combatInfo?.turnIndex ?? -1) >= 0 && (
       combatInfo?.activeCreatureId === myCreature.id
       || (Boolean(combatInfo?.activeGroupId) && myCreature.groupId === combatInfo.activeGroupId)
     );
     if (!isTurnNow) return;
+    lastEndTurnTsRef.current = Date.now();
     appendRoll({
       id: `et_msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'end_turn',
@@ -311,54 +314,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
     });
   }, [myCreature, appendRoll, combatInfo?.turnIndex, combatInfo?.activeCreatureId, combatInfo?.activeGroupId]);
 
-  // Fog-of-War & scene-presence sanitized combat info (never leaks hidden/unplaced/fogged enemies in initiative)
-  const visibleCombatInfo = useMemo(() => {
-    const base = combatInfo || {
-      round: 1,
-      turnIndex: -1,
-      activeCreatureId: null,
-      activeGroupId: null,
-      activeCreatureName: null,
-      sortedCreatures: [],
-    };
-    if (!tacticalBoard?.active) return base;
-    const tokens = tacticalBoard.tokens || {};
-    const controlledIds = new Set((controlledCreatures || []).map(c => c.id));
-    const isPresentOnBoard = Boolean(
-      tacticalBoard.showMapToAbsentPlayers
-      || (myCreature?.id && tokens[myCreature.id])
-      || (controlledCreatures || []).some(c => Boolean(tokens[c.id]))
-    );
-    const layers = tacticalBoard.cellLayers || {};
-    const hasFog = Object.keys(layers).length > 0;
-    const boardCfg = normalizeMapConfig(tacticalBoard.mapConfig);
-    const refW = 1000;
-    const refH = 1000 / ((boardCfg.aspect && boardCfg.aspect > 0) ? boardCfg.aspect : (16 / 9));
-
-    const safeSorted = (base.sortedCreatures || []).filter(c => {
-      if (!c) return false;
-      if (c.type === 'player' || controlledIds.has(c.id)) return true;
-      if (!isPresentOnBoard) return false;
-      const pos = tokens[c.id];
-      if (!pos) return false;
-      if (hasFog && boardCfg.grid?.type !== 'none') {
-        const occ = getOccupiedCellKeys(pos.x, pos.y, pos.size || 1, boardCfg.grid, refW, refH);
-        if (occ.length > 0 && occ.every(k => Boolean(layers[k]?.fog))) return false;
-      }
-      return true;
-    });
-
-    const activeId = base.activeCreatureId;
-    const activeIsHidden = Boolean(
-      activeId && (base.sortedCreatures || []).some(c => c.id === activeId && c.type !== 'player' && !controlledIds.has(c.id))
-      && !safeSorted.some(c => c.id === activeId)
-    );
-    return {
-      ...base,
-      sortedCreatures: safeSorted,
-      activeCreatureName: activeIsHidden ? 'Enemigo oculto' : base.activeCreatureName,
-    };
-  }, [combatInfo, tacticalBoard, myCreature?.id, controlledCreatures]);
+  // Fog-of-War, dynamic vision & scene-presence sanitized combat info
+  const visibleCombatInfo = useMemo(() => computePlayerVisibleCombatInfo({
+    combatInfo,
+    tacticalBoard,
+    myCreature,
+    partyInfo,
+    controlledCreatures,
+  }), [combatInfo, tacticalBoard, myCreature, partyInfo, controlledCreatures]);
 
   const COIN_LABELS = { gold: 'Oro', electrum: 'Electrum', silver: 'Plata', copper: 'Cobre' };
   const COIN_KEYS = ['gold', 'electrum', 'silver', 'copper'];
@@ -530,7 +493,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
 
   useEffect(() => () => clearTimeout(turnBannerTimerRef.current), []);
 
-  // Track unread chat messages & auto-open Chat when DM asks THIS player for a haggle or skill check roll
+  // Track unread chat messages & auto-open Chat when DM asks THIS player for any interactive roll
   const pendingHaggleReq = (rollLog || []).find(
     e => (
       e?.kind === 'haggle_request'
@@ -540,6 +503,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       e?.kind === 'check_request'
       && (!(Array.isArray(e.allowedCreatureIds) && e.allowedCreatureIds.length > 0) || e.allowedCreatureIds.includes(myCreature?.id))
       && !(rollLog || []).some(r => r?.kind === 'check_result' && r.requestId === e.requestId && r.playerCreatureId === myCreature?.id)
+    ) || (
+      e?.kind === 'save_request'
+      && (!(Array.isArray(e.allowedCreatureIds) && e.allowedCreatureIds.length > 0) || e.allowedCreatureIds.includes(myCreature?.id))
+      && !(rollLog || []).some(r => r?.kind === 'save_result' && r.requestId === e.requestId && r.playerCreatureId === myCreature?.id)
+    ) || (
+      e?.kind === 'initiative_request'
+      && (!(Array.isArray(e.allowedCreatureIds) && e.allowedCreatureIds.length > 0) || e.allowedCreatureIds.includes(myCreature?.id))
+      && !(rollLog || []).some(r => r?.kind === 'initiative_result' && r.requestId === e.requestId && r.playerCreatureId === myCreature?.id)
     )
   ) || null;
   const unreadChatCount = Math.max(0, (rollLog || []).length - lastSeenChatCount);
@@ -1027,21 +998,23 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
       )}
 
       {requestModal && (
-        <PlayerRequestModal
-          initialKind={requestModal.kind}
-          initialData={requestModal.data || {}}
-          myRequests={myRequests}
-          onSubmit={async (req) => {
-            const res = await submitRequest(req);
-            if (res) {
-              clearTimeout(requestToastTimerRef.current);
-              setRequestToast({ tone: 'ok', text: `Solicitud enviada al DM: ${req.title}` });
-              requestToastTimerRef.current = setTimeout(() => setRequestToast(null), 4000);
-            }
-          }}
-          onCancelRequest={cancelRequest}
-          onClose={() => setRequestModal(null)}
-        />
+        <Suspense fallback={null}>
+          <PlayerRequestModal
+            initialKind={requestModal.kind}
+            initialData={requestModal.data || {}}
+            myRequests={myRequests}
+            onSubmit={async (req) => {
+              const res = await submitRequest(req);
+              if (res) {
+                clearTimeout(requestToastTimerRef.current);
+                setRequestToast({ tone: 'ok', text: `Solicitud enviada al DM: ${req.title}` });
+                requestToastTimerRef.current = setTimeout(() => setRequestToast(null), 4000);
+              }
+            }}
+            onCancelRequest={cancelRequest}
+            onClose={() => setRequestModal(null)}
+          />
+        </Suspense>
       )}
 
       {isMapProjectedMode ? (
@@ -1209,6 +1182,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           )}
 
           {/* Full-viewport Interactive Tactical Map */}
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center bg-[#0d0805] text-[#d4a84b] gap-2 text-xs font-cinzel">
+                <i className="ph-bold ph-circle-notch animate-spin text-base"></i>
+                <span>Cargando mapa táctico...</span>
+              </div>
+            }
+          >
           <PlayerTacticalMapPanel
             fullViewportMode={true}
             tacticalBoard={tacticalBoard}
@@ -1361,6 +1342,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
               ) : null
             }
           />
+          </Suspense>
         </div>
       ) : (
       <main className="flex-1 flex flex-col gap-4 p-4 max-w-3xl mx-auto w-full">
@@ -1510,6 +1492,14 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   />
                 </div>
               ) : activeTab === 'mapa' ? (
+                <Suspense
+                  fallback={
+                    <div className="flex items-center justify-center py-12 text-[#8b6914] gap-2 text-xs font-cinzel">
+                      <i className="ph-bold ph-circle-notch animate-spin text-base"></i>
+                      <span>Cargando mapa táctico...</span>
+                    </div>
+                  }
+                >
                 <PlayerTacticalMapPanel
                   tacticalBoard={tacticalBoard}
                   myCreatureId={myCreature.id}
@@ -1526,12 +1516,19 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
                   onMoveMyToken={moveMyToken}
                   onSendPing={sendBoardPing}
                   onUsePortal={handlePlayerUsePortal}
+                  myCreature={myCreature}
+                  canEdit={canEdit}
+                  onUpdateMyCreature={upd}
+                  onSendLogEntry={appendRoll}
+                  onEndMyTurn={handleEndMyTurn}
+                  onOpenBackpack={() => setBagModalOpen(true)}
                   onClickMyToken={(cid) => {
                     if (cid) setSelectedSheetId(cid);
                     setPreferClassicView(false);
                     setSheetDrawerOpen(true);
                   }}
                 />
+                </Suspense>
               ) : (
                 renderExpandable(activeTab, false)
               )}
@@ -1562,6 +1559,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
 
       {/* Quick BG3 Backpack Modal for online player */}
       {bagModalOpen && myCreature && (
+        <Suspense fallback={null}>
         <VttInventoryModal
           creature={myCreature}
           initialTab="bag"
@@ -1598,6 +1596,7 @@ export default function PlayerView({ sessionId, shareToken, isDark = false, onTo
           onSendLogEntry={appendRoll}
           onClose={() => setBagModalOpen(false)}
         />
+        </Suspense>
       )}
 
       {/* BG3-style Merchant Shop Modal projected by DM */}

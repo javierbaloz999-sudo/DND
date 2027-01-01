@@ -378,7 +378,7 @@ export default function CheckConsequencesEditor({
   const nonPlayers = (creatures || []).filter(c => c.type !== 'player');
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1.5">
+    <div className="grid grid-cols-1 gap-2 pt-1.5">
       <BranchEditor
         branchKey="onSuccess"
         title="Si supera la CD"

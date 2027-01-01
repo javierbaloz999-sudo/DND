@@ -822,6 +822,26 @@ export function buildBuyerPurchasePatch(buyer, item, qty, totalCp) {
   const existingMatch = existingItems.find(
     it => (it.name || '').toLowerCase() === itemName.toLowerCase() && (it.rarity || '') === (item.rarity || '')
   );
+  const newItemId = existingMatch ? existingMatch.id : generateId();
+
+  const preservedMeta = {
+    ...(item.isWeapon ? {
+      isWeapon: true,
+      weaponDmg: item.weaponDmg || '',
+      weaponExtraDmg: item.weaponExtraDmg || '',
+      weaponCategory: item.weaponCategory || 'melee',
+      weaponProficiency: item.weaponProficiency || 'martial',
+      weaponHitStat: item.weaponHitStat || '',
+      weaponMastery: item.weaponMastery || null,
+      weaponRange: item.weaponRange || '',
+      weaponMagicBonus: Number(item.weaponMagicBonus) || 0,
+    } : {}),
+    ...(item.isContainer ? {
+      isContainer: true,
+      containerMaxSlots: item.containerMaxSlots ?? '',
+      containerMaxWeight: item.containerMaxWeight ?? '',
+    } : {}),
+  };
 
   const nextItems = existingMatch
     ? existingItems.map(it =>
@@ -832,7 +852,7 @@ export function buildBuyerPurchasePatch(buyer, item, qty, totalCp) {
     : [
         ...existingItems,
         {
-          id: generateId(),
+          id: newItemId,
           name: itemName,
           quantity: qty,
           value: priceStringToGold(item.price || item.value),
@@ -842,6 +862,7 @@ export function buildBuyerPurchasePatch(buyer, item, qty, totalCp) {
           itemCategory: item.itemCategory || item.category || '',
           rarity: item.rarity || '',
           icon: item.icon || '',
+          ...preservedMeta,
         },
       ];
 
@@ -855,7 +876,7 @@ export function buildBuyerPurchasePatch(buyer, item, qty, totalCp) {
   if (weaponEntry) {
     const existingWeapons = Array.isArray(buyer.weapons) ? buyer.weapons : [];
     if (!existingWeapons.some(w => (w.name || '').toLowerCase() === (weaponEntry.name || '').toLowerCase())) {
-      patch.weapons = [...existingWeapons, weaponEntry];
+      patch.weapons = [...existingWeapons, { ...weaponEntry, id: generateId(), sourceItemId: newItemId }];
       equippedWeapon = true;
     }
   }

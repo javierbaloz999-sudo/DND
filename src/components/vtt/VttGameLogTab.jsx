@@ -242,8 +242,10 @@ export default function VttGameLogTab({
   isPlayer = false,
   currentCreature = null,
   recipients = [],
+  creatures = [],
   onSendEntry,
   onExecuteCheckEffect = null,
+  onResolvePlayerAction = null,
   autoAppliedResultIds = null,
   onClear = null,
 }) {
@@ -252,8 +254,52 @@ export default function VttGameLogTab({
   const [dmOnly, setDmOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   const [rollingReqId, setRollingReqId] = useState(null);
+  const [reqRollModes, setReqRollModes] = useState({}); // { [requestId]: 'normal' | 'advantage' | 'disadvantage' }
   const [appliedEffects, setAppliedEffects] = useState({});
   const bottomRef = useRef(null);
+
+  const getReqMode = (reqId) => reqRollModes[reqId] || 'normal';
+  const setReqMode = (reqId, mode) => setReqRollModes(prev => ({ ...prev, [reqId]: mode }));
+
+  const SAVE_TYPE_TO_CHECK_NAME = {
+    str: 'Salvación de Fuerza',
+    dex: 'Salvación de Destreza',
+    con: 'Salvación de Constitución',
+    int: 'Salvación de Inteligencia',
+    wis: 'Salvación de Sabiduría',
+    cha: 'Salvación de Carisma',
+    concentration: 'Salvación de Constitución',
+  };
+
+  const renderRollModeSelector = (reqId) => {
+    const cur = getReqMode(reqId);
+    return (
+      <div className="inline-flex rounded-lg bg-black/25 border border-white/15 p-0.5 text-[9.5px] font-bold">
+        {[
+          { id: 'normal', label: 'Normal' },
+          { id: 'advantage', label: 'Vent.' },
+          { id: 'disadvantage', label: 'Desv.' },
+        ].map(opt => (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => setReqMode(reqId, opt.id)}
+            className={`px-2 py-0.5 rounded transition-colors ${
+              cur === opt.id
+                ? (opt.id === 'advantage'
+                    ? 'bg-[#16a34a] text-white'
+                    : opt.id === 'disadvantage'
+                      ? 'bg-[#b91c1c] text-white'
+                      : 'bg-[#d4a84b] text-[#1a0e05]')
+                : (isPlayer ? 'text-[#5c4328] hover:text-[#1c120a]' : 'text-[#c9a96e] hover:text-white')
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    );
+  };
 
   const toggleRecipient = (id) => {
     setDmOnly(false);
@@ -385,7 +431,9 @@ export default function VttGameLogTab({
 
     const details = getCheckModifierDetails(currentCreature, entry.skill);
     const mod = details.totalMod;
-    const notation = mod === 0 ? '1d20' : `1d20${mod > 0 ? '+' : ''}${mod}`;
+    const rollMode = getReqMode(entry.requestId);
+    const diceExpr = rollMode === 'normal' ? '1d20' : '2d20';
+    const notation = mod === 0 ? diceExpr : `${diceExpr}${mod > 0 ? '+' : ''}${mod}`;
     setRollingReqId(entry.requestId);
 
     let resolved = false;
@@ -399,9 +447,24 @@ export default function VttGameLogTab({
         fallbackTimer = null;
       }
 
-      const d20Val = Array.isArray(rolls) && rolls.length > 0
-        ? Number(rolls[0]?.value ?? rolls[0] ?? (total - mod))
-        : (total - mod);
+      const arr = Array.isArray(rolls) ? rolls.map(r => Number(r?.value ?? r)) : [];
+      let d20Val;
+      let d20Alt = null;
+      if (rollMode === 'advantage' && arr.length >= 2) {
+        d20Val = Math.max(arr[0], arr[1]);
+        d20Alt = Math.min(arr[0], arr[1]);
+      } else if (rollMode === 'disadvantage' && arr.length >= 2) {
+        d20Val = Math.min(arr[0], arr[1]);
+        d20Alt = Math.max(arr[0], arr[1]);
+      } else {
+        d20Val = arr.length > 0 ? arr[0] : (total - mod);
+      }
+      const finalTotal = d20Val + mod;
+      const modeNote = rollMode === 'advantage'
+        ? `Ventaja 2d20 [${d20Val}, ${d20Alt}] -> ${d20Val}`
+        : rollMode === 'disadvantage'
+          ? `Desventaja 2d20 [${d20Alt}, ${d20Val}] -> ${d20Val}`
+          : `d20(${d20Val})`;
 
       onSendEntry({
         id: `cres_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -413,8 +476,10 @@ export default function VttGameLogTab({
         senderCreatureId: currentCreature.id,
         skill: entry.skill,
         d20: d20Val,
+        d20Alt,
+        rollMode,
         totalMod: mod,
-        total,
+        total: finalTotal,
         breakdown: details.breakdown,
         dc: Number(entry.dc) || 0,
         dmEffects: entry.dmEffects || null,
@@ -426,7 +491,7 @@ export default function VttGameLogTab({
         isPrivate: Boolean(entry.isPrivate),
         ...(entry.isPrivate ? { toDmOnly: true, toLabel: 'DM' } : {}),
         label: `Prueba de ${entry.skill} (${currentCreature.name})`,
-        text: `${currentCreature.name} tiró ${entry.skill}: d20(${d20Val}) ${formatMod(mod)} = ${total} (${details.breakdown}).`,
+        text: `${currentCreature.name} tiró ${entry.skill}: ${modeNote} ${formatMod(mod)} = ${finalTotal} (${details.breakdown}).`,
         ts: Date.now(),
       });
       setRollingReqId(null);
@@ -437,14 +502,123 @@ export default function VttGameLogTab({
         finishRoll(total, rolls);
       }, null, { force: true, skipLog: true });
     } catch {
-      const d20 = Math.floor(Math.random() * 20) + 1;
-      finishRoll(d20 + mod, [d20]);
+      const r1 = Math.floor(Math.random() * 20) + 1;
+      const r2 = Math.floor(Math.random() * 20) + 1;
+      finishRoll(r1 + mod, rollMode === 'normal' ? [r1] : [r1, r2]);
     }
 
     fallbackTimer = setTimeout(() => {
       if (!resolved) {
-        const d20 = Math.floor(Math.random() * 20) + 1;
-        finishRoll(d20 + mod, [d20]);
+        const r1 = Math.floor(Math.random() * 20) + 1;
+        const r2 = Math.floor(Math.random() * 20) + 1;
+        finishRoll(r1 + mod, rollMode === 'normal' ? [r1] : [r1, r2]);
+      }
+    }, 6000);
+  };
+
+  const handlePlayerSaveRoll = (entry) => {
+    if (!isPlayer || !currentCreature || !onSendEntry || rollingReqId) return;
+    const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
+    if (allowed.length > 0 && !allowed.includes(currentCreature.id)) return;
+
+    const alreadyRolled = entries.some(
+      x => x?.kind === 'save_result'
+        && x.requestId === entry.requestId
+        && x.playerCreatureId === currentCreature.id
+    );
+    if (alreadyRolled) return;
+
+    const isDeath = entry.saveType === 'death';
+    const checkName = SAVE_TYPE_TO_CHECK_NAME[entry.saveType] || 'Salvación de Constitución';
+    const details = isDeath
+      ? { totalMod: 0, breakdown: 'Salvación de Muerte (CD 10)' }
+      : getCheckModifierDetails(currentCreature, checkName);
+    const mod = isDeath ? 0 : details.totalMod;
+    const rollMode = getReqMode(entry.requestId);
+    const diceExpr = rollMode === 'normal' ? '1d20' : '2d20';
+    const notation = mod === 0 ? diceExpr : `${diceExpr}${mod > 0 ? '+' : ''}${mod}`;
+    setRollingReqId(entry.requestId);
+
+    let resolved = false;
+    let fallbackTimer = null;
+
+    const finishRoll = (total, rolls) => {
+      if (resolved) return;
+      resolved = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      const arr = Array.isArray(rolls) ? rolls.map(r => Number(r?.value ?? r)) : [];
+      let d20Val;
+      let d20Alt = null;
+      if (rollMode === 'advantage' && arr.length >= 2) {
+        d20Val = Math.max(arr[0], arr[1]);
+        d20Alt = Math.min(arr[0], arr[1]);
+      } else if (rollMode === 'disadvantage' && arr.length >= 2) {
+        d20Val = Math.min(arr[0], arr[1]);
+        d20Alt = Math.max(arr[0], arr[1]);
+      } else {
+        d20Val = arr.length > 0 ? arr[0] : (total - mod);
+      }
+      const finalTotal = d20Val + mod;
+      const modeNote = rollMode === 'advantage'
+        ? `Ventaja 2d20 [${d20Val}, ${d20Alt}] -> ${d20Val}`
+        : rollMode === 'disadvantage'
+          ? `Desventaja 2d20 [${d20Alt}, ${d20Val}] -> ${d20Val}`
+          : `d20(${d20Val})`;
+      const saveLabel = isDeath
+        ? 'Salvación de Muerte'
+        : entry.saveType === 'concentration'
+          ? 'Salvación de Concentración (CON)'
+          : (entry.abilityLabel ? `Salvación de ${entry.abilityLabel}` : checkName);
+
+      onSendEntry({
+        id: `sres_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'save_result',
+        requestId: entry.requestId,
+        saveType: entry.saveType || 'con',
+        sourceTitle: entry.sourceTitle || '',
+        name: `${currentCreature.name} · ${saveLabel}`,
+        playerCreatureId: currentCreature.id,
+        playerName: currentCreature.name,
+        senderCreatureId: currentCreature.id,
+        d20: d20Val,
+        d20Alt,
+        rollMode,
+        totalMod: mod,
+        total: finalTotal,
+        breakdown: details.breakdown,
+        dc: isDeath ? 10 : (Number(entry.dc) || 0),
+        isNat20: isDeath && d20Val === 20,
+        isNat1: isDeath && d20Val === 1,
+        passed: isDeath ? d20Val >= 10 : undefined,
+        label: saveLabel,
+        isPrivate: Boolean(entry.isPrivate),
+        ...(entry.isPrivate ? { toDmOnly: true, toLabel: 'DM' } : {}),
+        text: isDeath
+          ? `💀 ${currentCreature.name} tiró Salvación de Muerte: ${modeNote} = ${finalTotal}.`
+          : `🛡️ ${currentCreature.name} tiró ${saveLabel}: ${modeNote} ${formatMod(mod)} = ${finalTotal} (${details.breakdown}).`,
+        ts: Date.now(),
+      });
+      setRollingReqId(null);
+    };
+
+    try {
+      rollDice(notation, `${isDeath ? 'Salvación de Muerte' : checkName} (${currentCreature.name})`, (total, rolls) => {
+        finishRoll(total, rolls);
+      }, null, { force: true, skipLog: true });
+    } catch {
+      const r1 = Math.floor(Math.random() * 20) + 1;
+      const r2 = Math.floor(Math.random() * 20) + 1;
+      finishRoll(r1 + mod, rollMode === 'normal' ? [r1] : [r1, r2]);
+    }
+
+    fallbackTimer = setTimeout(() => {
+      if (!resolved) {
+        const r1 = Math.floor(Math.random() * 20) + 1;
+        const r2 = Math.floor(Math.random() * 20) + 1;
+        finishRoll(r1 + mod, rollMode === 'normal' ? [r1] : [r1, r2]);
       }
     }, 6000);
   };
@@ -463,7 +637,9 @@ export default function VttGameLogTab({
 
     const details = getCreatureInitiativeDetails(currentCreature);
     const mod = details.totalMod;
-    const notation = mod === 0 ? '1d20' : `1d20${mod > 0 ? '+' : ''}${mod}`;
+    const rollMode = details.rollMode || 'normal';
+    const diceExpr = rollMode === 'normal' ? '1d20' : '2d20';
+    const notation = mod === 0 ? diceExpr : `${diceExpr}${mod > 0 ? '+' : ''}${mod}`;
     setRollingReqId(entry.requestId);
 
     let resolved = false;
@@ -476,9 +652,24 @@ export default function VttGameLogTab({
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
       }
-      const d20Val = Array.isArray(rolls) && rolls.length > 0
-        ? Number(rolls[0]?.value ?? rolls[0] ?? (total - mod))
-        : (total - mod);
+      const arr = Array.isArray(rolls) ? rolls.map(r => Number(r?.value ?? r)) : [];
+      let d20Val;
+      let d20Alt = null;
+      if (rollMode === 'advantage' && arr.length >= 2) {
+        d20Val = Math.max(arr[0], arr[1]);
+        d20Alt = Math.min(arr[0], arr[1]);
+      } else if (rollMode === 'disadvantage' && arr.length >= 2) {
+        d20Val = Math.min(arr[0], arr[1]);
+        d20Alt = Math.max(arr[0], arr[1]);
+      } else {
+        d20Val = arr.length > 0 ? arr[0] : (total - mod);
+      }
+      const finalTotal = d20Val + mod;
+      const modeNote = rollMode === 'advantage'
+        ? `Ventaja (${details.advReasons.join(', ')}) 2d20 [${d20Val}, ${d20Alt}] -> **${d20Val}**`
+        : rollMode === 'disadvantage'
+          ? `Desventaja (${details.disadvReasons.join(', ')}) 2d20 [${d20Alt}, ${d20Val}] -> **${d20Val}**`
+          : `d20 (**${d20Val}**)`;
 
       onSendEntry({
         id: `ires_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -490,10 +681,12 @@ export default function VttGameLogTab({
         playerName: currentCreature.name,
         senderCreatureId: currentCreature.id,
         d20: d20Val,
+        d20Alt,
+        rollMode,
         totalMod: mod,
-        total,
+        total: finalTotal,
         breakdown: details.breakdown,
-        text: `🎲 **${currentCreature.name}** tira Iniciativa: d20 (**${d20Val}**) ${formatMod(mod)} = **${total}** (${details.breakdown}).`,
+        text: `🎲 **${currentCreature.name}** tira Iniciativa: ${modeNote} ${formatMod(mod)} = **${finalTotal}** (${details.breakdown}).`,
         ts: Date.now(),
       });
       setRollingReqId(null);
@@ -504,14 +697,16 @@ export default function VttGameLogTab({
         finishRoll(total, rolls);
       }, null, { force: true, skipLog: true });
     } catch {
-      const d20 = Math.floor(Math.random() * 20) + 1;
-      finishRoll(d20 + mod, [d20]);
+      const r1 = Math.floor(Math.random() * 20) + 1;
+      const r2 = Math.floor(Math.random() * 20) + 1;
+      finishRoll(r1 + mod, rollMode === 'normal' ? [r1] : [r1, r2]);
     }
 
     fallbackTimer = setTimeout(() => {
       if (!resolved) {
-        const d20 = Math.floor(Math.random() * 20) + 1;
-        finishRoll(d20 + mod, [d20]);
+        const r1 = Math.floor(Math.random() * 20) + 1;
+        const r2 = Math.floor(Math.random() * 20) + 1;
+        finishRoll(r1 + mod, rollMode === 'normal' ? [r1] : [r1, r2]);
       }
     }, 6000);
   };
@@ -629,10 +824,12 @@ export default function VttGameLogTab({
             const isHaggleResult = entry.kind === 'haggle_result';
             const isCheckRequest = entry.kind === 'check_request';
             const isCheckResult = entry.kind === 'check_result';
+            const isSaveRequest = entry.kind === 'save_request';
+            const isSaveResult = entry.kind === 'save_result';
             const isInitRequest = entry.kind === 'initiative_request';
             const isInitResult = entry.kind === 'initiative_result';
             const isPortalUse = entry.kind === 'portal_use';
-            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && !isInitRequest && !isInitResult && !isPortalUse && (entry.kind === 'chat' || (entry.text && entry.total == null));
+            const isChat = !isHaggleRequest && !isHaggleResult && !isCheckRequest && !isCheckResult && !isSaveRequest && !isSaveResult && !isInitRequest && !isInitResult && !isPortalUse && (entry.kind === 'chat' || (entry.text && entry.total == null));
             const displayName = entry.name || entry.sender || 'Jugador';
             const isDmSender = String(displayName).toUpperCase().startsWith('DM');
             const isPrivate = Boolean(entry.dmOnly || entry.secret);
@@ -720,7 +917,11 @@ export default function VttGameLogTab({
                       <span>
                         {isRollingThis
                           ? 'Tirando iniciativa...'
-                          : `Tirar Iniciativa (1d20 ${formatMod(myInitDetails?.totalMod || 0)})`}
+                          : myInitDetails?.rollMode === 'advantage'
+                            ? `Tirar Iniciativa (2d20 Vent. ${formatMod(myInitDetails?.totalMod || 0)})`
+                            : myInitDetails?.rollMode === 'disadvantage'
+                              ? `Tirar Iniciativa (2d20 Desv. ${formatMod(myInitDetails?.totalMod || 0)})`
+                              : `Tirar Iniciativa (1d20 ${formatMod(myInitDetails?.totalMod || 0)})`}
                       </span>
                     </button>
                   ) : null}
@@ -829,19 +1030,31 @@ export default function VttGameLogTab({
                       </span>
                     </div>
                   ) : canRoll ? (
-                    <button
-                      type="button"
-                      onClick={() => handlePlayerCheckRoll(entry)}
-                      disabled={isRollingThis}
-                      className="w-full py-2 px-3 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
-                    >
-                      <i className="ph-bold ph-dice-twenty text-sm"></i>
-                      <span>
-                        {isRollingThis
-                          ? 'Tirando dado...'
-                          : `Tirar ${entry.skill} (1d20 ${formatMod(myCheckDetails?.totalMod || 0)})`}
-                      </span>
-                    </button>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[9.5px] font-bold uppercase ${isPlayer ? 'text-[#5c4328]' : 'text-[#7dd3fc]/85'}`}>
+                          Dado:
+                        </span>
+                        {renderRollModeSelector(entry.requestId)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handlePlayerCheckRoll(entry)}
+                        disabled={isRollingThis}
+                        className="w-full py-2 px-3 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                      >
+                        <i className="ph-bold ph-dice-twenty text-sm"></i>
+                        <span>
+                          {isRollingThis
+                            ? 'Tirando dado...'
+                            : getReqMode(entry.requestId) === 'advantage'
+                              ? `Tirar ${entry.skill} (2d20 Vent. ${formatMod(myCheckDetails?.totalMod || 0)})`
+                              : getReqMode(entry.requestId) === 'disadvantage'
+                                ? `Tirar ${entry.skill} (2d20 Desv. ${formatMod(myCheckDetails?.totalMod || 0)})`
+                                : `Tirar ${entry.skill} (1d20 ${formatMod(myCheckDetails?.totalMod || 0)})`}
+                        </span>
+                      </button>
+                    </div>
                   ) : (
                     <div className={`text-[10px] italic flex items-center gap-1 ${isPlayer ? 'text-[#6b4c2a]' : 'text-[#7dd3fc]/80'}`}>
                       <i className="ph-bold ph-hourglass-medium"></i>
@@ -961,6 +1174,157 @@ export default function VttGameLogTab({
                       </div>
                     );
                   })()}
+                </div>
+              );
+            }
+
+            if (isSaveRequest) {
+              const allowed = Array.isArray(entry.allowedCreatureIds) ? entry.allowedCreatureIds : [];
+              const canRoll = isPlayer && currentCreature?.id && (allowed.length === 0 || allowed.includes(currentCreature.id));
+              const myResult = canRoll
+                ? entries.find(x => x?.kind === 'save_result' && x.requestId === entry.requestId && x.playerCreatureId === currentCreature.id)
+                : null;
+              const allResults = entries.filter(x => x?.kind === 'save_result' && x.requestId === entry.requestId);
+              const isDeath = entry.saveType === 'death';
+              const isConc = entry.saveType === 'concentration';
+              const checkName = SAVE_TYPE_TO_CHECK_NAME[entry.saveType] || 'Salvación de Constitución';
+              const mySaveDetails = canRoll && !isDeath ? getCheckModifierDetails(currentCreature, checkName) : null;
+              const isRollingThis = rollingReqId === entry.requestId;
+              const saveTitle = isDeath
+                ? 'Salvación de Muerte'
+                : isConc
+                  ? 'Salvación de Concentración'
+                  : (entry.abilityLabel ? `Salvación de ${entry.abilityLabel}` : checkName);
+              const mode = getReqMode(entry.requestId);
+
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border-2 p-2.5 text-xs space-y-2 ${
+                    isPlayer
+                      ? 'bg-[#faf4e8] border-[#f59e0b] text-[#2c1a0e] shadow-sm'
+                      : isDeath
+                        ? 'bg-[#2a1212] border-[#ef4444]/75 text-[#fecaca]'
+                        : 'bg-[#2a1c0c] border-[#f59e0b]/75 text-[#fef3c7]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`w-5 h-5 rounded-full text-white flex items-center justify-center text-[10px] font-bold flex-shrink-0 ${isDeath ? 'bg-[#991b1b]' : 'bg-[#b45309]'}`}>
+                        <i className={`ph-bold ${isDeath ? 'ph-skull' : 'ph-shield-check'}`}></i>
+                      </span>
+                      <span className="font-cinzel font-bold text-[11px] truncate">
+                        {saveTitle}
+                      </span>
+                      {(!isPlayer || isDeath) && Number(entry.dc) > 0 && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-black/30 text-[#fde68a] border border-[#f59e0b]/45 flex-shrink-0">
+                          CD {entry.dc}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[9px] opacity-75 flex-shrink-0">
+                      {formatTime(entry.ts)}
+                    </span>
+                  </div>
+
+                  <p className="text-xs leading-relaxed">
+                    {entry.text}
+                  </p>
+
+                  {myResult ? (
+                    <div className="px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1.5 bg-[#1a5c2a]/20 text-[#1a5c2a] border border-[#1a5c2a]/40">
+                      <i className="ph-bold ph-check-circle"></i>
+                      <span>
+                        Salvación enviada: {myResult.total} (d20: {myResult.d20}{isDeath ? '' : ` ${formatMod(myResult.totalMod || 0)}`})
+                      </span>
+                    </div>
+                  ) : canRoll ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[9.5px] font-bold uppercase ${isPlayer ? 'text-[#5c4328]' : 'text-[#fde68a]'}`}>
+                          Dado:
+                        </span>
+                        {renderRollModeSelector(entry.requestId)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handlePlayerSaveRoll(entry)}
+                        disabled={isRollingThis}
+                        className={`w-full py-2 px-3 rounded-lg disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors ${isDeath ? 'bg-[#991b1b] hover:bg-[#b91c1c]' : 'bg-[#b45309] hover:bg-[#d97706]'}`}
+                      >
+                        <i className={`ph-bold ${isDeath ? 'ph-skull' : 'ph-shield-check'} text-sm`}></i>
+                        <span>
+                          {isRollingThis
+                            ? 'Tirando dado...'
+                            : mode === 'advantage'
+                              ? `Tirar ${isDeath ? 'Muerte' : 'Salvación'} (2d20 Vent.${isDeath ? '' : ` ${formatMod(mySaveDetails?.totalMod || 0)}`})`
+                              : mode === 'disadvantage'
+                                ? `Tirar ${isDeath ? 'Muerte' : 'Salvación'} (2d20 Desv.${isDeath ? '' : ` ${formatMod(mySaveDetails?.totalMod || 0)}`})`
+                                : `Tirar ${isDeath ? 'Muerte' : 'Salvación'} (1d20${isDeath ? '' : ` ${formatMod(mySaveDetails?.totalMod || 0)}`})`}
+                        </span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {allResults.length > 0 && (
+                    <div className={`text-[10px] flex items-center gap-1 flex-wrap ${isPlayer ? 'text-[#6b4c2a]' : 'text-[#fde68a]/90'}`}>
+                      <i className="ph-bold ph-check text-[10px]"></i>
+                      <span>
+                        Recibidas: {allResults.map(r => `${r.playerName} (${r.total})`).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            if (isSaveResult) {
+              const isDeath = entry.saveType === 'death';
+              const dcNum = isDeath ? 10 : (Number(entry.dc) || 0);
+              const passed = dcNum > 0 && Number(entry.total) >= dcNum;
+              return (
+                <div
+                  key={`${entry.id || entry.ts || idx}_${idx}`}
+                  className={`rounded-xl border p-2.5 text-xs space-y-1 ${
+                    (!isPlayer || isDeath) && dcNum > 0
+                      ? (passed
+                          ? 'bg-[#112418] border-[#2e6b3e]/60 text-[#dcfce7]'
+                          : 'bg-[#2a1212]/90 border-[#9b1c1c]/55 text-[#fecaca]')
+                      : (isPlayer ? 'bg-[#faf4e8] border-[#f59e0b]/45 text-[#2c1a0e]' : 'bg-[#2a1c0c]/85 border-[#f59e0b]/45 text-[#fef3c7]')
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`w-5 h-5 rounded-full text-white flex items-center justify-center text-[9px] font-bold flex-shrink-0 ${isDeath ? 'bg-[#991b1b]' : 'bg-[#b45309]'}`}>
+                        {String(entry.playerName || entry.name || '?').slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="font-bold text-[11px] truncate">
+                        {entry.playerName || entry.name} · {entry.label || 'Salvación'}
+                      </span>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-lg font-mono font-black text-sm flex-shrink-0 ${
+                      (!isPlayer || isDeath) && dcNum > 0
+                        ? (passed ? 'bg-[#1a5c2a] text-white' : 'bg-[#7a1c1c] text-white')
+                        : 'bg-[#b45309] text-white'
+                    }`}>
+                      {entry.total}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] opacity-90">
+                    <span>
+                      d20 ({entry.d20}){isDeath ? '' : ` ${formatMod(entry.totalMod || 0)}`} = <strong>{entry.total}</strong>
+                      {entry.breakdown ? ` (${entry.breakdown})` : ''}
+                    </span>
+                    {(!isPlayer || isDeath) && dcNum > 0 && (
+                      <span className={`font-bold flex-shrink-0 ${passed ? 'text-[#86efac]' : 'text-[#fca5a5]'}`}>
+                        {isDeath && entry.isNat20
+                          ? '✦ 20 NAT (+1 PG)'
+                          : isDeath && entry.isNat1
+                            ? '✦ 1 NAT (2 fallos)'
+                            : (passed ? `✓ Supera CD ${dcNum}` : `✗ Falla CD ${dcNum}`)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               );
             }
@@ -1157,13 +1521,89 @@ export default function VttGameLogTab({
                 </div>
 
                 {isChat ? (
-                  <p className={`text-xs leading-relaxed whitespace-pre-wrap pl-6 ${isPlayer && !isPrivate ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]/95'}`}>
-                    {renderFormattedText(
-                      entry.text,
-                      isPlayer && !isPrivate ? 'vtt-log-strong font-bold text-[#1c120a]' : 'font-bold text-[#f5d07a]',
-                      isPlayer && !isPrivate
-                    )}
-                  </p>
+                  <div className="space-y-1.5">
+                    <p className={`text-xs leading-relaxed whitespace-pre-wrap pl-6 ${isPlayer && !isPrivate ? 'text-[#2c1a0e]' : 'text-[#f2e0b6]/95'}`}>
+                      {renderFormattedText(
+                        entry.text,
+                        isPlayer && !isPrivate ? 'vtt-log-strong font-bold text-[#1c120a]' : 'font-bold text-[#f5d07a]',
+                        isPlayer && !isPrivate
+                      )}
+                    </p>
+                    {!isPlayer && onResolvePlayerAction && entry.kind === 'player_combat_action' && (() => {
+                      const targetObj = entry.targetId ? (creatures || []).find(c => c.id === entry.targetId) : null;
+                      if (entry.actionKind === 'weapon' && Number(entry.damageTotal) > 0 && entry.targetId) {
+                        const targetAc = Number(targetObj?.ac) || 0;
+                        const atkTot = Number(entry.attackTotal) || 0;
+                        const hitCheck = targetAc > 0 ? (entry.isCrit || (!entry.isFumble && atkTot >= targetAc)) : null;
+                        const fullKey = `${entry.id || idx}_full`;
+                        const halfKey = `${entry.id || idx}_half`;
+                        const dmgFull = Number(entry.damageTotal) || 0;
+                        const dmgHalf = Math.floor(dmgFull / 2);
+                        const doneFull = Boolean(appliedEffects[fullKey]);
+                        const doneHalf = Boolean(appliedEffects[halfKey]);
+                        return (
+                          <div className="pl-6 pt-1 flex items-center flex-wrap gap-1.5">
+                            {hitCheck !== null && (
+                              <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                                hitCheck
+                                  ? 'bg-[#14532d]/80 text-[#bbf7d0] border-[#4ade80]/50'
+                                  : 'bg-[#7f1d1d]/75 text-[#fecaca] border-[#f87171]/50'
+                              }`}>
+                                vs CA {targetAc} · {hitCheck ? 'Impacto' : 'Fallo'}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={doneFull || doneHalf}
+                              onClick={() => {
+                                onResolvePlayerAction('apply_damage', entry);
+                                setAppliedEffects(prev => ({ ...prev, [fullKey]: true }));
+                              }}
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                                doneFull
+                                  ? 'bg-[#14532d]/80 border-[#4ade80]/60 text-[#dcfce7]'
+                                  : 'bg-[#991b1b] hover:bg-[#b91c1c] border-[#f87171]/55 text-white disabled:opacity-45'
+                              }`}
+                            >
+                              {doneFull ? `Aplicado −${dmgFull} PG` : `Aplicar −${dmgFull} PG`}
+                            </button>
+                            {dmgHalf > 0 && (
+                              <button
+                                type="button"
+                                disabled={doneFull || doneHalf}
+                                onClick={() => {
+                                  onResolvePlayerAction('apply_half', entry);
+                                  setAppliedEffects(prev => ({ ...prev, [halfKey]: true }));
+                                }}
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                                  doneHalf
+                                    ? 'bg-[#14532d]/80 border-[#4ade80]/60 text-[#dcfce7]'
+                                    : 'bg-[#2c1a0e] hover:bg-[#3d2512] border-[#d4a84b]/50 text-[#f2d08b] disabled:opacity-45'
+                                }`}
+                              >
+                                {doneHalf ? `Aplicado ½ (−${dmgHalf})` : `Mitad (−${dmgHalf})`}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (entry.actionKind === 'shove' && entry.targetId) {
+                        return (
+                          <div className="pl-6 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => onResolvePlayerAction('open_shove', entry)}
+                              className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#b45309] hover:bg-[#d97706] border border-[#fbbf24]/55 text-white inline-flex items-center gap-1"
+                            >
+                              <i className="ph-bold ph-hand-palm text-[10px]"></i>
+                              <span>Resolver Empujón / Presa</span>
+                            </button>
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
+                  </div>
                 ) : (
                   <div className="flex items-center justify-between gap-2 pl-6">
                     <div className="min-w-0">

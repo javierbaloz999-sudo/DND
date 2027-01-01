@@ -157,7 +157,7 @@ export default function VttExamineTooltip({
         <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#451a03]/85 border border-[#f59e0b]/55 text-[#fde68a] text-[9.5px] font-bold">
           <i className="ph-bold ph-sparkle text-[10px]"></i>
           <span className="truncate">
-            Concentración{concSpellName ? `: ${concSpellName}` : ''}
+            Concentración{concSpellName && (!isPlayerView || creature.type === 'player') ? `: ${concSpellName}` : ''}
           </span>
         </div>
       )}

@@ -130,6 +130,18 @@ export function isUnarmedStrike(name) {
   return UNARMED_RE.test(normalize(name));
 }
 
+export function isMonkClass(creature) {
+  return /monje|monk/i.test(String(creature?.characterClass || ''));
+}
+
+export function getMonkMartialArtsDie(level = 1) {
+  const lv = Math.max(1, parseInt(level, 10) || 1);
+  if (lv >= 17) return '1d12';
+  if (lv >= 11) return '1d10';
+  if (lv >= 5) return '1d8';
+  return '1d6';
+}
+
 export function getStatMod(creature, statKey) {
   if (!creature?.stats || !statKey) return null;
   const raw = creature.stats[statKey];
@@ -156,7 +168,10 @@ export function inferWeaponHitStat(weapon, creature, fallbackCategory = 'melee')
   if (weapon?.hitStat) return weapon.hitStat;
   const cat = weapon?.category || fallbackCategory || 'melee';
   if (cat === 'ranged') return 'dex';
-  if (isFinesseWeapon(weapon?.name)) {
+  const isMonkWeapon = isMonkClass(creature) && (
+    isUnarmedStrike(weapon?.name) || normalize(weapon?.proficiency) === 'simple'
+  );
+  if (isFinesseWeapon(weapon?.name) || isMonkWeapon) {
     const strMod = getStatMod(creature, 'str');
     const dexMod = getStatMod(creature, 'dex');
     if (strMod !== null && dexMod !== null) return dexMod >= strMod ? 'dex' : 'str';
@@ -226,8 +241,13 @@ export function computeWeaponRolls(weapon, creature, { fallbackCategory = null, 
     styleDmgBonus += 2;
     activeStyleBadges.push('Arrojadizas +2 Daño');
   }
-  const boostUnarmedDie = styles.includes('unarmed') && unarmed;
-  if (boostUnarmedDie) {
+  const monkUnarmedDie = (isMonkClass(creature) && unarmed)
+    ? getMonkMartialArtsDie(creature?.characterLevel)
+    : null;
+  const boostUnarmedDie = !monkUnarmedDie && styles.includes('unarmed') && unarmed;
+  if (monkUnarmedDie) {
+    activeStyleBadges.push(`Artes Marciales ${monkUnarmedDie}`);
+  } else if (boostUnarmedDie) {
     activeStyleBadges.push('Desarmado 1d6');
   }
 
@@ -239,8 +259,10 @@ export function computeWeaponRolls(weapon, creature, { fallbackCategory = null, 
   if (hasManualHit) {
     const parsedManual = parseInt(String(weapon.hit).trim().replace('+', ''), 10);
     if (!Number.isNaN(parsedManual)) {
-      hitTotal = parsedManual + magicBonus + extraAtk;
+      const applyStyleOnManual = creature?.type === 'player' ? styleAtkBonus : 0;
+      hitTotal = parsedManual + magicBonus + extraAtk + applyStyleOnManual;
       const parts = [`Manual ${formatSigned(parsedManual)}`];
+      if (applyStyleOnManual !== 0) parts.push(`Arquería ${formatSigned(applyStyleOnManual)}`);
       if (magicBonus !== 0) parts.push(`Arma ${formatSigned(magicBonus)}`);
       if (extraAtk !== 0) parts.push(`Extra ${formatSigned(extraAtk)}`);
       hitBreakdown = parts.join(' · ');
@@ -264,13 +286,16 @@ export function computeWeaponRolls(weapon, creature, { fallbackCategory = null, 
     hitBreakdown = parts.join(' · ');
   }
 
-  const hitDisplay = hasManualHit && magicBonus === 0 && extraAtk === 0
+  const applyStyleOnManual = hasManualHit && creature?.type === 'player' ? styleAtkBonus : 0;
+  const hitDisplay = hasManualHit && magicBonus === 0 && extraAtk === 0 && applyStyleOnManual === 0
     ? String(weapon.hit).trim()
     : (hitTotal !== null ? formatSigned(hitTotal) : '');
 
   // ── Damage Formula ────────────────────────────────────────────────────────
   let rawDmg = String(weapon?.dmg || '').trim();
-  if (boostUnarmedDie && /^1(\s*\+\s*MOD)?\b/i.test(rawDmg)) {
+  if (monkUnarmedDie && /^(?:1|1d4)(\s*\+\s*MOD)?\b/i.test(rawDmg)) {
+    rawDmg = rawDmg.replace(/^(?:1d4|1)\b/i, monkUnarmedDie);
+  } else if (boostUnarmedDie && /^1(\s*\+\s*MOD)?\b/i.test(rawDmg)) {
     rawDmg = rawDmg.replace(/^1\b/, '1d6');
   }
 

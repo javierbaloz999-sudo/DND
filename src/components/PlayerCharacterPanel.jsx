@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { getTypeIcon } from '../utils/index.jsx';
 import { getClassIconUrl } from '../icons/index.js';
 import { rollDice } from '../utils/dice.js';
-import { DAMAGE_TYPE_STYLES, CONDITIONS, CONDITION_DESCRIPTIONS, SKILLS, CLASS_SKILL_POOL } from '../constants/index.js';
+import { DAMAGE_TYPE_STYLES, CONDITIONS, CONDITION_DESCRIPTIONS, SKILLS, CLASS_SKILL_POOL, PROF_BONUS, CLASS_SAVE_PROFS, RACES } from '../constants/index.js';
+import { getCreatureHitDiceInfo, isCreatureBloodied, getExhaustionPenalty } from '../utils/combatHelpers.js';
 import { ConditionIcon, DamageTypeIcon } from './RpgStatusIcons.jsx';
 import TokenAvatar from './TokenAvatar.jsx';
 import { getSpecialFacetBadges, SpecialEmblem } from './CustomMechanicsPanel.jsx';
@@ -37,10 +38,15 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
 
   if (!creature) return null;
 
-  const pb     = creature.profBonus || 2;
+  const parsedPb = parseInt(creature.profBonus, 10);
+  const lv = Math.max(1, Math.min(20, parseInt(creature.characterLevel, 10) || 1));
+  const pb = !Number.isNaN(parsedPb) && parsedPb > 0 ? parsedPb : (PROF_BONUS[lv - 1] ?? 2);
+  const exhPen = getExhaustionPenalty(creature);
+  const raceDisplayName = RACES.find(r => r.id === creature.race)?.name || creature.race;
   const hpPct  = ((creature.currentHp || 0) / Math.max(creature.maxHp || 1, 1)) * 100;
   const isDead = (creature.currentHp || 0) <= 0;
   const classPool = CLASS_SKILL_POOL[creature.characterClass] || [];
+  const classSaveProfs = CLASS_SAVE_PROFS[creature.characterClass] || [];
 
   const rollCheck = (modNum, label) => {
     if (Number.isNaN(modNum)) return;
@@ -76,6 +82,7 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
       const nextConds = curConds.filter(c => c !== 'Concentración');
       if (!nextConds.includes('Inconsciente')) nextConds.push('Inconsciente');
       patch.conditions = nextConds;
+      if (curConds.includes('Concentración')) patch.concentrationSpell = '';
     } else if (prevHp <= 0 && newHp > 0) {
       patch.conditions = curConds.filter(c => c !== 'Inconsciente');
       patch.deathSaves = { successes: 0, failures: 0 };
@@ -89,8 +96,18 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
   const toggleCondition = (cond) => {
     if (!canEdit) return;
     const current = creature.conditions || [];
-    const next = current.includes(cond) ? current.filter(c => c !== cond) : [...current, cond];
-    upd({ conditions: next });
+    const removing = current.includes(cond);
+    const next = removing ? current.filter(c => c !== cond) : [...current, cond];
+    const patch = { conditions: next };
+    if (removing && cond === 'Concentración') {
+      patch.concentrationSpell = '';
+    }
+    if (removing && creature.conditionDurations && creature.conditionDurations[cond] !== undefined) {
+      const nextDurations = { ...creature.conditionDurations };
+      delete nextDurations[cond];
+      patch.conditionDurations = nextDurations;
+    }
+    upd(patch);
   };
 
   return (
@@ -159,7 +176,7 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                       <span className="text-[#4a1c6b] font-semibold">· {creature.characterSubclass || creature.subclass}</span>
                     )}
                     {creature.characterLevel > 0 && <span className="font-cinzel font-bold text-[#5c3317]">Nv. {creature.characterLevel}</span>}
-                    {creature.race && <span>• {creature.race}</span>}
+                    {raceDisplayName && <span>• {raceDisplayName}</span>}
                   </div>
                 </div>
               </div>
@@ -226,6 +243,56 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
               ))}
             </select>
           )}
+          {isCreatureBloodied(creature) && (
+            <span className="inline-flex items-center gap-1 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#7f1d1d]/20 text-[#991b1b] border border-[#ef4444]/40" title="Ensangrentado (≤50% PG)">
+              <i className="ph-fill ph-drop text-[10px]"></i>
+              Ensangrentado
+            </span>
+          )}
+          {(() => {
+            const hd = getCreatureHitDiceInfo(creature);
+            const conScore = parseInt(creature?.stats?.con, 10);
+            const conMod = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
+            const spendHitDie = () => {
+              if (!canEdit || hd.current <= 0) return;
+              const modStr = conMod === 0 ? '' : (conMod > 0 ? `+${conMod}` : `${conMod}`);
+              rollDice(`1d${hd.sides}${modStr}`, `Dado de Golpe (${creature.name})`, (tot) => {
+                const healed = Math.max(1, Number(tot) || 1);
+                const nextHp = Math.min(Number(creature.maxHp) || 0, (Number(creature.currentHp) || 0) + healed);
+                upd({ hitDiceCurrent: Math.max(0, hd.current - 1), currentHp: nextHp });
+              }, null, { force: true });
+            };
+            return (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => upd({ heroicInspiration: !creature.heroicInspiration })}
+                  title={creature.heroicInspiration ? 'Inspiración Heroica activa (clic para usar)' : 'Activar Inspiración Heroica (2024)'}
+                  className={`inline-flex items-center gap-0.5 text-[9.5px] font-bold px-1.5 py-0.5 rounded border transition-colors ${
+                    creature.heroicInspiration
+                      ? 'bg-[#78350f] text-[#fde047] border-[#fbbf24]'
+                      : 'bg-[#faf4e8] text-[#8b6914] border-[#8b6914]/35'
+                  }`}
+                >
+                  <i className={`${creature.heroicInspiration ? 'ph-fill' : 'ph-bold'} ph-star text-[10px]`}></i>
+                  <span>Insp.</span>
+                </button>
+                {creature.characterClass && (
+                  <button
+                    type="button"
+                    disabled={!canEdit || hd.current <= 0}
+                    onClick={spendHitDie}
+                    title={`Gastar 1 Dado de Golpe (1d${hd.sides}${conMod >= 0 ? `+${conMod}` : conMod})`}
+                    className="inline-flex items-center gap-0.5 text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded border bg-[#1a5c2a]/12 text-[#1a5c2a] border-[#1a5c2a]/35 disabled:opacity-40"
+                  >
+                    <i className="ph-bold ph-heart text-[10px]"></i>
+                    <span>d{hd.sides} {hd.current}/{hd.max}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           {onRequestDM && (
             <div className="relative ml-auto">
               <button
@@ -244,7 +311,7 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                     type="button"
                     onClick={() => {
                       setRestMenuOpen(false);
-                      onRequestDM('rest', { suggested: 'short' });
+                      onRequestDM('rest', { restType: 'short' });
                     }}
                     className="px-2.5 py-1.5 text-left text-[11px] font-bold text-[#2c1a0e] hover:bg-[#e8d4a8] flex items-center gap-1.5"
                   >
@@ -255,7 +322,7 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                     type="button"
                     onClick={() => {
                       setRestMenuOpen(false);
-                      onRequestDM('rest', { suggested: 'long' });
+                      onRequestDM('rest', { restType: 'long' });
                     }}
                     className="px-2.5 py-1.5 text-left text-[11px] font-bold text-[#2c1a0e] hover:bg-[#e8d4a8] flex items-center gap-1.5"
                   >
@@ -269,6 +336,12 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
         </div>
 
         {/* ── Full stat block (matching DM view) ── */}
+        {exhPen > 0 && (
+          <div className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold px-2 py-0.5 rounded bg-[#7f1d1d]/15 text-[#991b1b] border border-[#ef4444]/40">
+            <i className="ph-bold ph-warning text-[10px]"></i>
+            Agotado Nv.{creature.exhaustionLevel || 1}: −{exhPen} a pruebas d20 y salvaciones (2024)
+          </div>
+        )}
         <div className="mt-1.5 bg-[#faf4e8]/80 rounded border border-[#8b6914]/30">
           {/* Compact row: 6 stats + save profs + expand toggle */}
           <div className="flex items-center px-2 py-1 gap-1">
@@ -276,9 +349,11 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
               {STAT_DEFS.map(stat => {
                 const v        = parseInt(creature.stats?.[stat.key]);
                 const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
-                const modStr   = isNaN(v) ? '—' : (mod >= 0 ? `+${mod}` : `${mod}`);
-                const saveProf = creature.savingThrowProfs?.[stat.key] || false;
-                const saveNum  = isNaN(v) ? NaN : (saveProf ? mod + pb : mod);
+                const checkMod = mod - exhPen;
+                const modStr   = isNaN(v) ? '—' : (checkMod >= 0 ? `+${checkMod}` : `${checkMod}`);
+                const explicitSave = creature.savingThrowProfs?.[stat.key];
+                const saveProf = explicitSave !== undefined ? Boolean(explicitSave) : classSaveProfs.includes(stat.key);
+                const saveNum  = isNaN(v) ? NaN : ((saveProf ? mod + pb : mod) - exhPen);
                 const save     = isNaN(v) ? '—' : (saveNum >= 0 ? `+${saveNum}` : `${saveNum}`);
                 return (
                   <div
@@ -287,14 +362,14 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                     title={isNaN(v)
                       ? stat.label
                       : saveProf
-                        ? `${stat.label} (${v}): Modificador (${modStr}) + Competencia (+${pb}) = ${save}`
+                        ? `${stat.label} (${v}): Modificador (${mod >= 0 ? `+${mod}` : mod}) + Competencia (+${pb})${exhPen > 0 ? ` - Agotamiento (${exhPen})` : ''} = ${save}`
                         : `${stat.label} (${v}): Modificador (${modStr})`}
                   >
                     <span className="text-[8px] font-bold text-[#6b4c2a] uppercase leading-tight">{stat.label}</span>
                     <button
                       type="button"
                       disabled={isNaN(v)}
-                      onClick={() => rollCheck(mod, STAT_FULL_NAMES[stat.key])}
+                      onClick={() => rollCheck(checkMod, STAT_FULL_NAMES[stat.key])}
                       title={isNaN(v) ? stat.label : `Tirar prueba de ${STAT_FULL_NAMES[stat.key]} (1d20${modStr})`}
                       className="w-6 h-5 flex items-center justify-center rounded font-bold text-[10px] text-[#2c1a0e] hover:bg-[#d4a84b]/30 transition-colors cursor-pointer disabled:cursor-default"
                     >
@@ -338,8 +413,9 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
               {STAT_DEFS.map(stat => {
                 const v        = parseInt(creature.stats?.[stat.key]);
                 const mod      = isNaN(v) ? 0 : Math.floor((v - 10) / 2);
-                const saveProf = creature.savingThrowProfs?.[stat.key] || false;
-                const saveNum  = isNaN(v) ? NaN : (saveProf ? mod + pb : mod);
+                const explicitSave = creature.savingThrowProfs?.[stat.key];
+                const saveProf = explicitSave !== undefined ? Boolean(explicitSave) : classSaveProfs.includes(stat.key);
+                const saveNum  = isNaN(v) ? NaN : ((saveProf ? mod + pb : mod) - exhPen);
                 const saveStr  = isNaN(v) ? '—' : (saveNum >= 0 ? `+${saveNum}` : `${saveNum}`);
                 const statSkills = SKILLS.filter(s => s.ability === stat.key);
                 return (
@@ -362,9 +438,9 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
                     <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                       {statSkills.map(skill => {
                         const skillProf    = creature.skillProfs?.[skill.key] || false;
-                        const profMult     = skillProf === 'expert' || skillProf === 2 ? 2 : (skillProf ? 1 : 0);
+                        const profMult     = skillProf === 'expert' || skillProf === 'expertise' || skillProf === 2 ? 2 : (skillProf ? 1 : 0);
                         const isClassSkill = classPool.includes(skill.key);
-                        const skillModNum  = isNaN(v) ? NaN : (mod + profMult * pb);
+                        const skillModNum  = isNaN(v) ? NaN : (mod + profMult * pb - exhPen);
                         const skillMod     = isNaN(v) ? '—' : (skillModNum >= 0 ? `+${skillModNum}` : `${skillModNum}`);
                         return (
                           <button
@@ -490,9 +566,40 @@ export default function PlayerCharacterPanel({ creature, canEdit, onUpdate, onOp
           {/* Death saves — shown when at 0 HP */}
           {isDead && creature.type === 'player' && (
             <div className="death-saves-panel mt-1">
-              <div className="font-cinzel text-[8px] uppercase tracking-wider font-bold text-[#7a1c1c] mb-2 flex items-center gap-1.5">
-                <i className="ph-bold ph-skull text-xs"></i>
-                Salvaciones contra Muerte
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="font-cinzel text-[8px] uppercase tracking-wider font-bold text-[#7a1c1c] flex items-center gap-1.5">
+                  <i className="ph-bold ph-skull text-xs"></i>
+                  Salvaciones contra Muerte
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      rollDice('1d20', `Salvación de Muerte (${creature.name})`, (tot, rolls) => {
+                        const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number' ? rolls[0] : (Number(tot) || 10);
+                        const ds = creature.deathSaves || { successes: 0, failures: 0 };
+                        if (d20 === 20) {
+                          const curConds = Array.isArray(creature.conditions) ? creature.conditions : [];
+                          upd({
+                            currentHp: 1,
+                            deathSaves: { successes: 0, failures: 0 },
+                            conditions: curConds.filter(c => c !== 'Inconsciente'),
+                          });
+                        } else if (d20 === 1) {
+                          upd({ deathSaves: { ...ds, failures: Math.min(3, (ds.failures || 0) + 2) } });
+                        } else if (d20 >= 10) {
+                          upd({ deathSaves: { ...ds, successes: Math.min(3, (ds.successes || 0) + 1) } });
+                        } else {
+                          upd({ deathSaves: { ...ds, failures: Math.min(3, (ds.failures || 0) + 1) } });
+                        }
+                      }, null, { force: true });
+                    }}
+                    className="px-2 py-0.5 rounded bg-[#7a1c1c] hover:bg-[#991b1b] text-white text-[9.5px] font-bold inline-flex items-center gap-1 transition-colors"
+                  >
+                    <i className="ph-bold ph-dice-twenty text-xs"></i>
+                    <span>Tirar (1d20)</span>
+                  </button>
+                )}
               </div>
               <div className="flex justify-between items-center gap-2">
                 {[

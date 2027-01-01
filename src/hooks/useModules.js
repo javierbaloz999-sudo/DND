@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { generateId } from '../utils/index.jsx';
+import { cleanupStagingForResource } from '../utils/vttStagingStore.js';
 import {
   compressImageFile,
   storeOriginalImageFile,
@@ -294,13 +295,15 @@ export async function restoreModuleFromBundle(bundle) {
   const src = bundle.module;
   const srcImages = bundle.images || {};
 
-  // Clean up previous active module's local images if replacing
+  // Preserve all other modules; only replace images of a module sharing the same ID
+  const targetId = src.id || generateId();
   const existing = readStoredModules();
-  existing.forEach(m => {
-    (m.resources || []).forEach(r => {
+  const replaced = existing.find(m => m.id === targetId);
+  if (replaced) {
+    (replaced.resources || []).forEach(r => {
       if (r.localImageId) deleteLocalImage(r.localImageId).catch(() => {});
     });
-  });
+  }
 
   const imageIdMap = {};
   const remappedImages = {};
@@ -315,7 +318,7 @@ export async function restoreModuleFromBundle(bundle) {
   const now = Date.now();
   const importedMod = {
     ...src,
-    id: src.id || generateId(),
+    id: targetId,
     resources: (src.resources || []).map(r => {
       const normalized = normalizeResource(r);
       return {
@@ -329,7 +332,10 @@ export async function restoreModuleFromBundle(bundle) {
     updatedAt: now,
   };
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify([importedMod]));
+  const nextModules = replaced
+    ? existing.map(m => (m.id === targetId ? importedMod : m))
+    : [importedMod, ...existing];
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(nextModules));
   localStorage.setItem(ACTIVE_MODULE_KEY, importedMod.id);
   window.dispatchEvent(new CustomEvent(MODULES_UPDATED_EVENT));
 
@@ -349,9 +355,13 @@ export function useModules() {
     return [createEmptyModule('Mi Módulo')];
   });
 
-  // Refresh state if a module was imported from Combate's Importar/Exportar modal
+  const instanceIdRef = useRef(generateId());
+  const didMountRef = useRef(false);
+
+  // Refresh state if a module was updated externally (e.g. from VTT or Importar/Exportar)
   useEffect(() => {
-    const onUpdated = () => {
+    const onUpdated = (e) => {
+      if (e?.detail?.sourceId === instanceIdRef.current) return;
       const loaded = readStoredModules();
       setModules(loaded.length > 0 ? loaded : [createEmptyModule('Mi Módulo')]);
     };
@@ -362,9 +372,15 @@ export function useModules() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(modules));
+      if (didMountRef.current) {
+        window.dispatchEvent(new CustomEvent(MODULES_UPDATED_EVENT, {
+          detail: { sourceId: instanceIdRef.current },
+        }));
+      }
     } catch (err) {
       console.error('Error saving modules to localStorage:', err);
     }
+    didMountRef.current = true;
   }, [modules]);
 
   const mutateModule = useCallback((moduleId, updater) => {
@@ -597,8 +613,11 @@ export function useModules() {
   }, [mutateModule]);
 
   const removeResource = useCallback((moduleId, resourceId) => {
-    mutateModule(moduleId, m => {
+    let removedType = '';
+    setModules(prev => prev.map(m => {
+      if (m.id !== moduleId) return m;
       const target = (m.resources || []).find(r => r.id === resourceId);
+      if (target) removedType = target.type || '';
       if (target?.localImageId) {
         deleteLocalImage(target.localImageId).catch(() => {});
       }
@@ -613,9 +632,13 @@ export function useModules() {
             resourceIds: (sc.resourceIds || []).filter(id => id !== resourceId),
           })),
         })),
+        updatedAt: Date.now(),
       };
+    }));
+    queueMicrotask(() => {
+      cleanupStagingForResource(resourceId, removedType);
     });
-  }, [mutateModule]);
+  }, []);
 
   const setResourceLocalImage = useCallback(async (moduleId, resourceId, file, { compress = false } = {}) => {
     const processed = compress

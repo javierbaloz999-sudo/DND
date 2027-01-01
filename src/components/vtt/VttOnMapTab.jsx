@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import TokenAvatar from '../TokenAvatar.jsx';
 import { getUnifiedCreatureItems } from '../../utils/merchantInventory.js';
 import { formatCoinsSummary } from '../../hooks/usePartyTreasury.js';
+import { isCreatureBloodied } from '../../utils/combatHelpers.js';
 
 const ROLE_META = {
   player:  { label: 'Grupo (PJ)', icon: 'ph-shield-star',   border: 'border-l-[#38bdf8]', iconCls: 'text-[#38bdf8]', badgeCls: 'bg-[#0c4a6e]/60 text-[#bae6fd] border-[#38bdf8]/35', fallbackCls: 'bg-[#0c4a6e] border-[#38bdf8] text-[#e0f2fe]' },
@@ -378,6 +379,11 @@ export default function VttOnMapTab({
               {isActive && (
                 <span className="text-[8.5px] font-bold uppercase tracking-wide px-1.5 py-0.2 rounded bg-[#14532d]/80 text-[#86efac] border border-[#4ade80]/40">
                   Turno
+                </span>
+              )}
+              {isCreatureBloodied(c) && (
+                <span className="text-[8.5px] font-bold uppercase tracking-wide px-1.5 py-0.2 rounded bg-[#7f1d1d]/80 text-[#fecaca] border border-[#f87171]/45" title="Ensangrentado (≤50% PG)">
+                  Ensangrentado
                 </span>
               )}
               {isDrawerOpen && (

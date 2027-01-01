@@ -4,6 +4,7 @@ import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 import { DND_CHECK_GROUPS, getCheckModifierDetails } from '../../constants/dndChecks.js';
 import CheckConsequencesEditor from '../modules/CheckConsequencesEditor.jsx';
 import { PinRpgIcon } from '../RpgStatusIcons.jsx';
+import { stripObsidianWikilinks } from '../../utils/obsidianImport.js';
 
 export const MAP_PINS_STORAGE_KEY = 'dndTracker_TacticalMapPins';
 
@@ -1091,7 +1092,7 @@ export function VttPinPlayPopover({
 
           {pin.description && !containerItems ? (
             <p className="text-xs text-[#f2e0b6] whitespace-pre-wrap leading-relaxed bg-[#120b05]/70 border border-[#8b6914]/30 rounded-xl p-3">
-              {pin.description}
+              {stripObsidianWikilinks(pin.description)}
             </p>
           ) : !containerItems ? (
             <p className="text-[11px] text-[#a08060] italic">Sin descripción añadida.</p>

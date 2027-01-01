@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { exportFullBackup, importFullBackup } from '../utils/fullBackup.js';
+import {
+  exportFullBackup,
+  importFullBackup,
+  getStorageDiagnostics,
+  cleanupOrphanedStorageImages,
+} from '../utils/fullBackup.js';
+import { formatBytes } from '../utils/moduleImageStore.js';
 import {
   VTT_SHORTCUT_DEFS,
   loadVttShortcuts,
@@ -18,10 +24,22 @@ export default function SettingsModal({
 }) {
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupStatus, setBackupStatus] = useState('');
+  const [backupIsError, setBackupIsError] = useState(false);
+  const [storageInfo, setStorageInfo] = useState(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [vttShortcuts, setVttShortcuts] = useState(() => loadVttShortcuts());
   const [capturingShortcutId, setCapturingShortcutId] = useState(null);
   const fileInputRef = useRef(null);
+
+  const refreshStorageInfo = () => {
+    getStorageDiagnostics()
+      .then(info => setStorageInfo(info))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshStorageInfo();
+  }, []);
 
   useEffect(() => {
     if (!capturingShortcutId) return undefined;
@@ -45,10 +63,12 @@ export default function SettingsModal({
   const handleExport = async () => {
     setBackupBusy(true);
     setBackupStatus('');
+    setBackupIsError(false);
     try {
       const info = await exportFullBackup();
       setBackupStatus(`Respaldo exportado (${info?.keyCount ?? 0} bloques, ${info?.imageCount ?? 0} imágenes · ${info?.sizeLabel || ''}).`);
     } catch (err) {
+      setBackupIsError(true);
       setBackupStatus(`Error al exportar: ${err?.message || 'desconocido'}`);
     } finally {
       setBackupBusy(false);
@@ -65,12 +85,34 @@ export default function SettingsModal({
     if (!ok) return;
     setBackupBusy(true);
     setBackupStatus('');
+    setBackupIsError(false);
     try {
       const info = await importFullBackup(file, { preserveExistingSpotify: true });
       setBackupStatus(`Respaldo importado (${info?.keyCount ?? 0} bloques, ${info?.imageCount ?? 0} imágenes). Recargando…`);
       setTimeout(() => window.location.reload(), 900);
     } catch (err) {
+      setBackupIsError(true);
       setBackupStatus(`Error al importar: ${err?.message || 'archivo inválido'}`);
+      setBackupBusy(false);
+    }
+  };
+
+  const handlePruneOrphans = async () => {
+    setBackupBusy(true);
+    setBackupStatus('');
+    setBackupIsError(false);
+    try {
+      const res = await cleanupOrphanedStorageImages();
+      setBackupStatus(
+        res.removedCount > 0
+          ? `Se limpiaron ${res.removedCount} imágenes huérfanas (${res.freedLabel} liberados).`
+          : 'No había imágenes huérfanas por limpiar.'
+      );
+      refreshStorageInfo();
+    } catch (err) {
+      setBackupIsError(true);
+      setBackupStatus(`Error al limpiar imágenes: ${err?.message || 'desconocido'}`);
+    } finally {
       setBackupBusy(false);
     }
   };
@@ -86,7 +128,7 @@ export default function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[9500] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -246,11 +288,56 @@ export default function SettingsModal({
                 onChange={handleImport}
               />
             </div>
+            {storageInfo && (
+              <div className={`rounded-lg border p-2.5 space-y-1.5 text-[10.5px] ${
+                isDark
+                  ? 'bg-[#1c130c]/80 border-[#8b6914]/35 text-[#e8d4a8]'
+                  : 'bg-[#faf4e8]/90 border-[#8b6914]/30 text-[#5c3317]'
+              }`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">Almacenamiento local</span>
+                  <span className="font-mono font-bold">
+                    {formatBytes(storageInfo.localStorageBytes)} / 5 MB ({storageInfo.localStoragePercent}%)
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full overflow-hidden bg-black/20">
+                  <div
+                    className={`h-full transition-all ${
+                      storageInfo.localStoragePercent >= 90
+                        ? 'bg-[#dc2626]'
+                        : storageInfo.localStoragePercent >= 75
+                          ? 'bg-[#d97706]'
+                          : 'bg-[#16a34a]'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(2, storageInfo.localStoragePercent))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                  <span className={subText}>
+                    Imágenes locales (IndexedDB): <strong>{storageInfo.imageCount}</strong> ({formatBytes(storageInfo.imagesBytes)})
+                  </span>
+                  {storageInfo.orphanImageCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={backupBusy}
+                      onClick={handlePruneOrphans}
+                      className="px-2 py-0.5 rounded bg-[#92400e] hover:bg-[#b45309] disabled:opacity-50 text-white text-[10px] font-bold transition-colors"
+                    >
+                      Limpiar {storageInfo.orphanImageCount} huérfana{storageInfo.orphanImageCount !== 1 ? 's' : ''}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {backupStatus && (
               <div className={`text-[11px] font-semibold border rounded-lg px-2.5 py-1.5 ${
-                isDark
-                  ? 'text-[#86efac] bg-[#14532d]/40 border-[#4ade80]/40'
-                  : 'text-[#14532d] bg-[#dcfce7] border-[#16a34a]/45'
+                backupIsError
+                  ? (isDark
+                      ? 'text-[#fecaca] bg-[#7f1d1d]/45 border-[#f87171]/45'
+                      : 'text-[#7f1d1d] bg-[#fee2e2] border-[#dc2626]/45')
+                  : (isDark
+                      ? 'text-[#86efac] bg-[#14532d]/40 border-[#4ade80]/40'
+                      : 'text-[#14532d] bg-[#dcfce7] border-[#16a34a]/45')
               }`}>
                 {backupStatus}
               </div>

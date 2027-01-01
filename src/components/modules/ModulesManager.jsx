@@ -400,8 +400,8 @@ export default function ModulesManager({
               onUpdateCreature={onUpdateCreature}
               onSendLogEntry={onSendLogEntry}
               rollLog={rollLog}
-              onOpenTacticalSession={(sessionObj, firstMap) =>
-                onOpenTacticalMap?.(firstMap || null, sessionObj?.id || null)
+              onOpenTacticalSession={(sessionObj, firstMap, sceneId = null) =>
+                onOpenTacticalMap?.(firstMap || null, sessionObj?.id || null, sceneId || null)
               }
             />
           )}

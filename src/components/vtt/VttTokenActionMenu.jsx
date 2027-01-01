@@ -10,13 +10,19 @@ import {
 import { rollDice } from '../../utils/dice.js';
 import { computeWeaponRolls } from '../../utils/weaponMath.js';
 import { hasConfiguredSpellSlots } from '../../utils/vttWeaponAttack.js';
+import { detectEmanationRadiusFt } from '../../utils/combatHelpers.js';
 
 const TACTICAL_ACTIONS = [
   { id: 'dash', label: 'Correr (Dash)', icon: 'ph-person-simple-run', note: 'Duplica su velocidad este turno' },
   { id: 'dodge', label: 'Esquivar', icon: 'ph-shield', note: 'Ataques contra él con desventaja; ventaja en salv. DES' },
   { id: 'disengage', label: 'Destrabarse', icon: 'ph-footprints', note: 'Su movimiento no provoca ataques de oportunidad' },
   { id: 'help', label: 'Ayudar', icon: 'ph-handshake', note: '5 ft · Elige un aliado para reanimar (0 PV) o darle Ventaja' },
-  { id: 'hide', label: 'Esconderse', icon: 'ph-eye-slash', note: 'Realiza una prueba de Sigilo para ocultarse' },
+  { id: 'hide', label: 'Esconderse', icon: 'ph-eye-slash', note: 'Sigilo CD 15 (2024) para quedar Invisible' },
+  { id: 'search', label: 'Buscar (Search)', icon: 'ph-magnifying-glass', note: 'Prueba de Percepción o Investigación (ocultos/trampas)' },
+  { id: 'study', label: 'Estudiar (Study)', icon: 'ph-book-open-text', note: 'Prueba de Arcano, Historia, Investigación, Nat. o Religión' },
+  { id: 'influence', label: 'Influenciar', icon: 'ph-chats-circle', note: 'Persuasión, Engaño, Intimidación, Interpr. o Trato Animal' },
+  { id: 'utilize', label: 'Utilizar (Utilize)', icon: 'ph-wrench', note: 'Usar un objeto no mágico o activar un mecanismo' },
+  { id: 'ready', label: 'Preparar (Ready)', icon: 'ph-hourglass-medium', note: 'Prepara una acción con disparador para usar como Reacción' },
 ];
 
 const LEVEL_SHORT = ['Truco', 'Nv.1', 'Nv.2', 'Nv.3', 'Nv.4', 'Nv.5', 'Nv.6', 'Nv.7', 'Nv.8', 'Nv.9'];
@@ -204,6 +210,12 @@ export default function VttTokenActionMenu({
           detail: { creatureId: creature.id, spellName: data.name || name },
         }));
       }
+      const emRadius = detectEmanationRadiusFt(data.name || name, data);
+      if (emRadius > 0 && creature.id) {
+        window.dispatchEvent(new CustomEvent('dnd-set-token-aura', {
+          detail: { creatureId: creature.id, radiusFt: emRadius, label: data.name || name, color: '#f5d07a' },
+        }));
+      }
       const ct = String(data.castingTime || data.casting_time || '')
         .toLowerCase()
         .normalize('NFD')
@@ -214,7 +226,11 @@ export default function VttTokenActionMenu({
           ? 'reaction'
           : 'action';
       window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
-        detail: { creatureId: creature.id, kind: ecoKind },
+        detail: {
+          creatureId: creature.id,
+          kind: ecoKind,
+          spentSpellSlot: Boolean(slot && level > 0),
+        },
       }));
     };
 
@@ -317,6 +333,8 @@ export default function VttTokenActionMenu({
         kind: 'action',
         dash: act.id === 'dash',
         disengage: act.id === 'disengage',
+        dodge: act.id === 'dodge',
+        ready: act.id === 'ready',
       },
     }));
     onSendLogEntry?.({
@@ -655,6 +673,12 @@ function SubmenuPanel({
             </button>
           </div>
           <div className="overflow-y-auto custom-scrollbar p-1.5 space-y-1">
+            {economy?.spellSlotSpent && (
+              <div className="px-2 py-1 rounded-lg bg-[#78350f]/60 border border-[#fbbf24]/50 text-[9.5px] font-bold text-[#fde68a] flex items-center gap-1.5">
+                <i className="ph-bold ph-warning text-xs flex-shrink-0"></i>
+                <span>Regla 2024: ya gastaste 1 espacio de conjuro este turno (trucos o conjuros sin ranura siguen libres).</span>
+              </div>
+            )}
             {spellEntries.map(entry => {
               const sc = SCHOOL_COLORS[entry.data?.school] || { color: '#c084fc', icon: 'ph-sparkle' };
               const spellSpec = resolveSpellIconSpec(entry.name, entry.data?.damageType || '', entry.data?.school || '', entry.data?.description || '');
@@ -736,8 +760,8 @@ function SubmenuPanel({
                   <Bg3HotbarIcon kind="tactical" subkind="shove" size="sm" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-[#ffedd5]">Empujar (Shove)</div>
-                  <div className="text-[9.5px] text-[#c9a96e] truncate">Empuja 5–10 ft o derriba (Adic.)</div>
+                  <div className="text-xs font-bold text-[#ffedd5]">Empujar / Agarrar</div>
+                  <div className="text-[9.5px] text-[#c9a96e] truncate">D&D 2024 · CD 8+FUE+Comp. (1 ataque)</div>
                 </div>
               </button>
 
@@ -754,8 +778,8 @@ function SubmenuPanel({
                         <Bg3HotbarIcon kind="potion" item={pot} size="sm" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#dcfce7] truncate">Lanzar {pot.name}</div>
-                        <div className="text-[9.5px] text-[#86efac]/80 truncate">20 ft · cura al aliado al impactar</div>
+                        <div className="text-xs font-bold text-[#dcfce7] truncate">Beber / Lanzar {pot.name}</div>
+                        <div className="text-[9.5px] text-[#86efac]/80 truncate">Acción Adicional (2024) · 20 ft</div>
                       </div>
                     </div>
                     <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#071a10] text-[#86efac] flex-shrink-0">
@@ -771,8 +795,8 @@ function SubmenuPanel({
                 >
                   <i className="ph-bold ph-flask text-sm text-[#4ade80] flex-shrink-0"></i>
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#bbf7d0]">Lanzar poción (2d4+2)</div>
-                    <div className="text-[9.5px] text-[#86efac]/75 truncate">20 ft · cura rápida a un aliado</div>
+                    <div className="text-xs font-bold text-[#bbf7d0]">Beber / Lanzar poción (2d4+2)</div>
+                    <div className="text-[9.5px] text-[#86efac]/75 truncate">Acción Adicional (2024) · 20 ft</div>
                   </div>
                 </button>
               )}

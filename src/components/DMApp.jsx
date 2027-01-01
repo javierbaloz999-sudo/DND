@@ -15,6 +15,8 @@ import RollLog from './RollLog.jsx';
 import MerchantShopModal, { buildBuyerPurchasePatch } from './MerchantShopModal.jsx';
 import VttInventoryModal from './vtt/VttInventoryModal.jsx';
 import { getCreatureForSaleItems, getUnifiedCreatureItems, buildDecrementStockPatch } from '../utils/merchantInventory.js';
+import { recordShopSale } from '../utils/shopSalesLog.js';
+import { parseCopperPrice } from '../utils/haggleUtils.js';
 
 // Lazy-loaded tabs, inspector & heavy modals (loaded on demand)
 const CreatureInspector  = lazy(() => import('./CreatureInspector.jsx'));
@@ -74,7 +76,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
   });
   const [requestsOpen, setRequestsOpen] = useState(false);
   const [tacticalMapMounted, setTacticalMapMounted] = useState(false);
-  const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null });
+  const [tacticalMapState, setTacticalMapState] = useState({ mapId: null, resource: null, sessionId: null, sceneId: null, autoPlaceNonce: 0, openNonce: 0 });
   const [shopState, setShopState] = useState({ open: false, attitude: 2, merchantName: '' });
   const [merchantShopState, setMerchantShopState] = useState(null); // { creatureId, asPlayerId?: string }
   const [vttInventoryState, setVttInventoryState] = useState(null); // { creatureId, tab: 'bag' | 'purse', isPlayerView?: bool }
@@ -89,12 +91,14 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
   const openTacticalMap = useCallback((opts = null) => {
     setTacticalMapMounted(true);
-    if (opts && (opts.mapId || opts.resource || opts.autoPlaceNonce || opts.sessionId)) {
+    if (opts && (opts.mapId || opts.resource || opts.autoPlaceNonce || opts.sessionId || opts.sceneId)) {
       setTacticalMapState(prev => ({
         mapId: opts.mapId || opts.resource?.id || prev.mapId || null,
         resource: opts.resource || null,
         sessionId: opts.sessionId || prev.sessionId || null,
+        sceneId: opts.sceneId || null,
         autoPlaceNonce: opts.autoPlaceNonce || 0,
+        openNonce: Date.now(),
       }));
     }
     setActiveView('map');
@@ -165,6 +169,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
   const nextTurnRef = useRef(combat.nextTurn);
   nextTurnRef.current = combat.nextTurn;
   const syncRef = useRef(null);
+  const handleCreatureUpdateRef = useRef(null);
+  const queueAllEditablePlayersSyncRef = useRef(null);
 
   const sync = useSyncSession(
     combat.creatures,
@@ -182,6 +188,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
         const matchesTurn = activeC.id === entry.creatureId
           || (Boolean(activeC.groupId) && actorC?.groupId === activeC.groupId);
         if (matchesTurn) {
+          queueAllEditablePlayersSyncRef.current?.(['conditions', 'conditionDurations', 'concentrationSpell', 'classResources']);
           nextTurnRef.current?.();
         }
       },
@@ -190,6 +197,20 @@ export default function DMApp({ isDark, onToggleTheme }) {
         const merchant = combatCreaturesRef.current.find(c => c.id === entry.merchantId);
         if (!merchant) return;
         const patch = buildDecrementStockPatch(merchant, entry.itemId, entry.qty || 1);
+        const qtyNum = Math.max(1, Number(entry.qty) || 1);
+        const totalCp = parseCopperPrice(entry.priceStr || '');
+        recordShopSale({
+          itemName: entry.itemName || 'Objeto',
+          qty: qtyNum,
+          unitCp: Math.round(totalCp / qtyNum),
+          totalCp,
+          buyerName: entry.name || 'PJ',
+          merchantName: entry.merchantName || merchant.name || 'Mercader',
+          category: '',
+          isFree: totalCp === 0,
+          isCustomPrice: false,
+          source: 'merchant',
+        });
         if (patch) {
           combat.updateCreature(merchant.id, patch);
           const curSync = syncRef.current;
@@ -232,7 +253,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
       if (!target) return;
       const conds = Array.isArray(target.conditions) ? target.conditions : [];
       const nextConds = conds.includes('Concentración') ? conds : [...conds, 'Concentración'];
-      handleCreatureUpdate(cid, { conditions: nextConds, concentrationSpell: sName });
+      handleCreatureUpdateRef.current?.(cid, { conditions: nextConds, concentrationSpell: sName });
     };
     window.addEventListener('dnd-open-merchant-shop', onOpenMerchant);
     window.addEventListener('dnd-open-vtt-inventory', onOpenVttInv);
@@ -303,7 +324,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
       : localRollLog;
     const metaMap = dmCheckMetaRef.current || {};
     return combined.map(item => {
-      if (!item || (item.kind !== 'check_request' && item.kind !== 'check_result')) return item;
+      if (!item || (item.kind !== 'check_request' && item.kind !== 'check_result' && item.kind !== 'save_request' && item.kind !== 'save_result')) return item;
       const meta = item.requestId ? metaMap[item.requestId] : null;
       if (!meta) return item;
       return {
@@ -322,7 +343,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
       dmOnly: Boolean(entry.dmOnly || entry.secret),
       ts: entry.ts || Date.now(),
     };
-    if (normalized.kind === 'check_request' && normalized.requestId) {
+    if ((normalized.kind === 'check_request' || normalized.kind === 'save_request') && normalized.requestId) {
       dmCheckMetaRef.current[normalized.requestId] = {
         dc: Number(normalized.dc) || 0,
         dmEffects: normalized.dmEffects || null,
@@ -335,6 +356,11 @@ export default function DMApp({ isDark, onToggleTheme }) {
       if (normalized.kind === 'check_request' || normalized.kind === 'check_result') {
         const publicCopy = { ...normalized };
         delete publicCopy.dc;
+        delete publicCopy.dmEffects;
+        sync.appendRoll(publicCopy);
+      } else if (normalized.kind === 'save_request' || normalized.kind === 'save_result') {
+        const publicCopy = { ...normalized };
+        if (publicCopy.saveType !== 'death') delete publicCopy.dc;
         delete publicCopy.dmEffects;
         sync.appendRoll(publicCopy);
       } else {
@@ -381,9 +407,16 @@ export default function DMApp({ isDark, onToggleTheme }) {
       if (canEd) queuePlayerSync(id, fields);
     });
   };
+  queueAllEditablePlayersSyncRef.current = queueAllEditablePlayersSync;
+
+  const REST_SYNC_FIELDS = [
+    'currentHp', 'tempHp', 'deathSaves', 'conditions', 'concentrationSpell',
+    'conditionDurations', 'exhaustionLevel', 'classResources', 'spellSlotsUsed',
+    'hitDiceCurrent', 'heroicInspiration',
+  ];
 
   historySyncCallbackRef.current = () => {
-    queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
+    queueAllEditablePlayersSync(REST_SYNC_FIELDS);
   };
 
   useEffect(() => {
@@ -417,6 +450,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
       }
     }
   };
+  handleCreatureUpdateRef.current = handleCreatureUpdate;
 
   // For editable player creatures, DM condition changes must bypass the bulk sync
   const handleToggleCondition = (id, cond) => {
@@ -424,9 +458,31 @@ export default function DMApp({ isDark, onToggleTheme }) {
     if (sync.active && sync.permissions[id]) {
       const creature = combat.creatures.find(c => c.id === id);
       if (creature) {
+        const INCAP_CONDS = ['Incapacitado', 'Aturdido', 'Paralizado', 'Petrificado', 'Inconsciente'];
         const a = creature.conditions || [];
-        const next = a.includes(cond) ? a.filter(x => x !== cond) : [...a, cond];
-        sync.immediateHpSync(id, { conditions: next });
+        const removing = a.includes(cond);
+        let next = removing ? a.filter(x => x !== cond) : [...a, cond];
+        const patch = { conditions: next };
+        let nextDurations = creature.conditionDurations ? { ...creature.conditionDurations } : null;
+        let durationsChanged = false;
+        if (removing && cond === 'Concentración') {
+          patch.concentrationSpell = '';
+        }
+        if (removing && nextDurations && Object.prototype.hasOwnProperty.call(nextDurations, cond)) {
+          delete nextDurations[cond];
+          durationsChanged = true;
+        }
+        if (!removing && INCAP_CONDS.includes(cond) && next.includes('Concentración')) {
+          next = next.filter(x => x !== 'Concentración');
+          patch.conditions = next;
+          patch.concentrationSpell = '';
+          if (nextDurations && Object.prototype.hasOwnProperty.call(nextDurations, 'Concentración')) {
+            delete nextDurations['Concentración'];
+            durationsChanged = true;
+          }
+        }
+        if (durationsChanged) patch.conditionDurations = nextDurations;
+        sync.immediateHpSync(id, patch);
       }
     }
   };
@@ -449,8 +505,10 @@ export default function DMApp({ isDark, onToggleTheme }) {
         }
         const ds = (hp > 0 && c.type === 'player') ? { successes: 0, failures: 0 } : c.deathSaves;
         let newConditions = [...(c.conditions || [])];
+        let brokeConc = false;
         if (isDamage && hp === 0 && newConditions.includes('Concentración')) {
           newConditions = newConditions.filter(cond => cond !== 'Concentración');
+          brokeConc = true;
         }
         if (c.type === 'player') {
           if (c.currentHp > 0 && hp === 0 && !newConditions.includes('Inconsciente')) {
@@ -459,7 +517,13 @@ export default function DMApp({ isDark, onToggleTheme }) {
             newConditions = newConditions.filter(cond => cond !== 'Inconsciente');
           }
         }
-        sync.immediateHpSync(id, { currentHp: hp, tempHp: tmp, deathSaves: ds, conditions: newConditions });
+        sync.immediateHpSync(id, {
+          currentHp: hp,
+          tempHp: tmp,
+          deathSaves: ds,
+          conditions: newConditions,
+          ...(brokeConc ? { concentrationSpell: '' } : {}),
+        });
       }
     }
     combat.applyHpChange(id, isDamage, parsed);
@@ -544,15 +608,37 @@ export default function DMApp({ isDark, onToggleTheme }) {
       queuePlayerSync(req.creatureId, ['spells']);
       combat.addSpell(req.creatureId, req.payload.spellName);
     } else if (req.kind === 'rest') {
-      queuePlayerSync(req.creatureId, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']);
+      queuePlayerSync(req.creatureId, REST_SYNC_FIELDS);
       combat.applyRest(req.creatureId, req.payload?.restType || 'short');
     }
     await sync.resolveRequest(req.id, 'approved');
+    if (req.creatureId) {
+      handleSendLogEntry({
+        id: `reqres_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'chat',
+        name: 'DM',
+        targetCreatureIds: [req.creatureId],
+        targetNames: [req.creatureName || 'Jugador'],
+        text: `✅ Solicitud aprobada: **${req.title || req.kind}**.`,
+        ts: Date.now(),
+      });
+    }
   };
 
   const handleRejectPlayerRequest = async (req) => {
     if (!req) return;
     await sync.resolveRequest(req.id, 'rejected');
+    if (req.creatureId) {
+      handleSendLogEntry({
+        id: `reqres_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'chat',
+        name: 'DM',
+        targetCreatureIds: [req.creatureId],
+        targetNames: [req.creatureName || 'Jugador'],
+        text: `❌ Solicitud rechazada: **${req.title || req.kind}**.`,
+        ts: Date.now(),
+      });
+    }
   };
 
   const prepRosterView = (
@@ -585,7 +671,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
           combat.restoreAllHp();
         }}
         onPartyRest={(restType) => {
-          queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'exhaustionLevel', 'classResources', 'spellSlotsUsed']);
+          queueAllEditablePlayersSync(REST_SYNC_FIELDS);
           combat.applyPartyRest(restType);
         }}
         skipDefeated={combat.skipDefeated}
@@ -639,8 +725,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
             allCreatures={combat.creatures}
             onSummonCompanion={combat.summonCompanion}
             onDismissCompanion={combat.dismissCompanion}
-            onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
-            onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
+            onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions', 'conditionDurations']); combat.setConditionDuration(id, cond, rounds); }}
+            onApplyRest={(id, restType) => { queuePlayerSync(id, REST_SYNC_FIELDS); combat.applyRest(id, restType); }}
             onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
             onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
             onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
@@ -670,7 +756,15 @@ export default function DMApp({ isDark, onToggleTheme }) {
 
       <ConcentrationModal
         concCheck={combat.concCheck}
-        onBreakConcentration={(creatureId) => handleToggleCondition(creatureId, 'Concentración')}
+        queueCount={(combat.concCheckQueue || []).length}
+        rollLog={rollLog}
+        onSendLogEntry={handleSendLogEntry}
+        onBreakConcentration={(creatureId) => {
+          const target = combat.creatures.find(c => c.id === creatureId);
+          if (target && (target.conditions || []).includes('Concentración')) {
+            handleToggleCondition(creatureId, 'Concentración');
+          }
+        }}
         onClose={() => combat.setConcCheck(null)}
       />
 
@@ -778,6 +872,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onToggleCondition={handleToggleCondition}
             onToggleBossStat={combat.toggleBossStat}
             onUpdateClassResource={(id, name, val) => { queuePlayerSync(id, ['classResources']); combat.updateClassResource(id, name, val); }}
+            rollLog={rollLog}
             onSendLogEntry={handleSendLogEntry}
             onClose={() => setAoeModalState(null)}
           />
@@ -789,7 +884,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
           <DmScreenModal
             players={players}
             onPartyRest={(restType) => {
-              queueAllEditablePlayersSync(['currentHp', 'tempHp', 'deathSaves', 'conditions', 'exhaustionLevel', 'classResources', 'spellSlotsUsed']);
+              queueAllEditablePlayersSync(REST_SYNC_FIELDS);
               combat.applyPartyRest(restType);
             }}
             onOpenCreature={(cid) => {
@@ -845,8 +940,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
                   allCreatures={combat.creatures}
                   onSummonCompanion={combat.summonCompanion}
                   onDismissCompanion={combat.dismissCompanion}
-                  onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); }}
-                  onApplyRest={(id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); }}
+                  onSetConditionDuration={(id, cond, rounds) => { queuePlayerSync(id, ['conditions', 'conditionDurations']); combat.setConditionDuration(id, cond, rounds); }}
+                  onApplyRest={(id, restType) => { queuePlayerSync(id, REST_SYNC_FIELDS); combat.applyRest(id, restType); }}
                   onToggleSavingThrowProf={(id, stat) => { queuePlayerSync(id, ['savingThrowProfs']); combat.toggleSavingThrowProf(id, stat); }}
                   onToggleSkillProf={(id, skill) => { queuePlayerSync(id, ['skillProfs']); combat.toggleSkillProf(id, skill); }}
                   onAddItem={(id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); }}
@@ -888,7 +983,9 @@ export default function DMApp({ isDark, onToggleTheme }) {
               initialMapId={tacticalMapState.mapId || null}
               initialResource={tacticalMapState.resource || null}
               initialSessionId={tacticalMapState.sessionId || null}
+              initialSceneBlockId={tacticalMapState.sceneId || null}
               autoPlaceNonce={tacticalMapState.autoPlaceNonce || 0}
+              openNonce={tacticalMapState.openNonce || 0}
               sessionActive={sync.active}
               sessionId={sync.sessionId}
               sessionPlayerUrls={sync.playerUrls}
@@ -912,7 +1009,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               combatActions={{
                 onApplyHpChange: handleApplyHpChange,
                 onToggleCondition: handleToggleCondition,
-                onSetConditionDuration: (id, cond, rounds) => { queuePlayerSync(id, ['conditions']); combat.setConditionDuration(id, cond, rounds); },
+                onSetConditionDuration: (id, cond, rounds) => { queuePlayerSync(id, ['conditions', 'conditionDurations']); combat.setConditionDuration(id, cond, rounds); },
                 onUpdate: handleCreatureUpdate,
                 onRemoveCreature: combat.removeCreature,
                 onToggleResistance: combat.toggleResistance,
@@ -935,7 +1032,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 allCreatures: combat.creatures,
                 onSummonCompanion: combat.summonCompanion,
                 onDismissCompanion: combat.dismissCompanion,
-                onApplyRest: (id, restType) => { queuePlayerSync(id, ['currentHp', 'tempHp', 'deathSaves', 'conditions', 'classResources', 'spellSlotsUsed']); combat.applyRest(id, restType); },
+                onApplyRest: (id, restType) => { queuePlayerSync(id, REST_SYNC_FIELDS); combat.applyRest(id, restType); },
                 onAddItem: (id, item) => { queuePlayerSync(id, ['items']); combat.addItem(id, item); },
                 onRemoveItem: (id, itemId) => { queuePlayerSync(id, ['items']); combat.removeItem(id, itemId); },
                 onUpdateItem: (id, itemId, f, v) => { queuePlayerSync(id, ['items']); combat.updateItem(id, itemId, f, v); },
@@ -1035,6 +1132,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
             onStartSession={sync.startSession}
             onStopSession={sync.stopSession}
             onSetPlayerPermission={sync.setPermission}
+            onAddPlayerToSession={sync.addPlayerLink}
             onOpenShop={() => openShop(2, '')}
             onOpenMusic={() => setMusicOpen(v => !v)}
             onOpenTokenPrint={() => setTokenPrintOpen(true)}
@@ -1158,6 +1256,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
                 {tabletopScriptOpen && (
                   <Suspense fallback={<PanelFallback label="Cargando guion…" />}>
                     <TabletopSessionDrawer
+                      creatures={creatures}
                       onLaunchEncounter={handleLaunchEncounterToCombat}
                       onOpenMapInVtt={(res, sesId) => openTacticalMap({ mapId: res?.id || null, resource: res || null, sessionId: sesId })}
                       onGoToModules={() => setActiveView('modules')}
@@ -1211,7 +1310,7 @@ export default function DMApp({ isDark, onToggleTheme }) {
               sessionId={sync.sessionId}
               sessionPlayerUrls={sync.playerUrls}
               sessionSharedResources={sync.sharedResources}
-              onOpenTacticalMap={(resource, sessionId = null) => openTacticalMap({ mapId: resource?.id || null, resource: resource || null, sessionId })}
+              onOpenTacticalMap={(resource, sessionId = null, sceneId = null) => openTacticalMap({ mapId: resource?.id || null, resource: resource || null, sessionId, sceneId })}
               onLaunchEncounterToCombat={handleLaunchEncounterToCombat}
               entityRosterView={prepRosterView}
               onOpenShop={() => openShop(2, '')}
@@ -1223,8 +1322,8 @@ export default function DMApp({ isDark, onToggleTheme }) {
               onRemoveCreature={combat.removeCreature}
               onSendLogEntry={handleSendLogEntry}
               rollLog={rollLog}
-              onOpenPlayerSheet={(creatureId) => {
-                setPlayerSheetTab('combate');
+              onOpenPlayerSheet={(creatureId, tab = 'combate') => {
+                setPlayerSheetTab(tab || 'combate');
                 setPlayerSheetCreatureId(creatureId);
               }}
             />

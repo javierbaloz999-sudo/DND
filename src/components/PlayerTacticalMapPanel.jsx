@@ -17,6 +17,9 @@ import {
   getOccupiedCellKeys,
   computeCreatureVisionCells,
   computeVisibleCellKeys,
+  collectMapLightSources,
+  computeIlluminatedCellMap,
+  computeCreatureEffectiveVisibleCells,
 } from '../utils/mapGrid.js';
 import { computeCroppedStageMetrics } from './modules/MapCanvasView.jsx';
 import VttViewBoundsOverlay, { clampViewBounds } from './vtt/VttViewBoundsOverlay.jsx';
@@ -41,6 +44,7 @@ import {
   spendAttackActionEconomy,
 } from '../utils/vttWeaponAttack.js';
 import { useDistanceUnit, formatDistances } from '../utils/distanceUnits.js';
+import { stripObsidianWikilinks } from '../utils/obsidianImport.js';
 import {
   AREA_TOOLS,
   TacticalCellLayersSvg,
@@ -53,6 +57,7 @@ import {
 } from './TacticalOverlaysSvg.jsx';
 import { ConditionIcon, PinRpgIcon } from './RpgStatusIcons.jsx';
 import { VttCheckZonesOverlaySvg } from './vtt/VttCheckZonesOverlay.jsx';
+import { VttLightingSvg } from './vtt/VttLightingLayer.jsx';
 import { PIN_KIND_MAP } from './vtt/VttPinEditorModal.jsx';
 
 const ZERO_SPEED_CONDS = ['Apresado', 'Inmovilizado', 'Paralizado', 'Aturdido', 'Petrificado', 'Inconsciente'];
@@ -282,6 +287,7 @@ export default function PlayerTacticalMapPanel({
   }, [tacticalBoard?.tokens]);
 
   const [inspectedElement, setInspectedElement] = useState(null);
+  const [openPinId, setOpenPinId] = useState(null);
   const [localContainerOverrides, setLocalContainerOverrides] = useState({});
 
   // Clear each optimistic position only once Firestore echoes the matching coords (or token vanishes)
@@ -424,25 +430,74 @@ export default function PlayerTacticalMapPanel({
 
   // Per-PJ Dynamic Vision & Memory Penumbra (when DM enables dynamic vision in tacticalBoard.visionConfig)
   const visionConfig = tacticalBoard?.visionConfig?.dynamic ? tacticalBoard.visionConfig : null;
+  const lightingConfig = useMemo(() => {
+    const raw = tacticalBoard?.lightingConfig || null;
+    return {
+      ambientLevel: ['day', 'dim', 'night', 'darkness'].includes(raw?.ambientLevel) ? raw.ambientLevel : 'day',
+      extraLights: Array.isArray(raw?.extraLights) ? raw.extraLights : [],
+      torches: raw?.torches && typeof raw.torches === 'object'
+        ? raw.torches
+        : (tacticalBoard?.visionConfig?.torches || {}),
+    };
+  }, [tacticalBoard?.lightingConfig, tacticalBoard?.visionConfig?.torches]);
+
+  const effectiveTokensMap = useMemo(() => {
+    const raw = tacticalBoard?.tokens || {};
+    const out = {};
+    for (const [id, pos] of Object.entries(raw)) {
+      if (!pos) continue;
+      out[id] = optimisticPositions[id]
+        ? { ...pos, x: optimisticPositions[id].x, y: optimisticPositions[id].y }
+        : pos;
+    }
+    return out;
+  }, [tacticalBoard?.tokens, optimisticPositions]);
+
+  const playerLightSources = useMemo(
+    () => collectMapLightSources({
+      placements: effectiveTokensMap,
+      torches: lightingConfig.torches,
+      extraLights: lightingConfig.extraLights,
+      mapProps: Array.isArray(tacticalBoard?.props) ? tacticalBoard.props : [],
+      propCatalogMap: VTT_PROP_MAP,
+    }),
+    [effectiveTokensMap, lightingConfig.torches, lightingConfig.extraLights, tacticalBoard?.props]
+  );
+
+  const illuminatedCellMap = useMemo(() => {
+    if (!visionConfig || visionConfig.lighting !== 'dark' || cfg.grid.type === 'none' || playerLightSources.length === 0) {
+      return null;
+    }
+    return computeIlluminatedCellMap(playerLightSources, cfg.grid, refW, refH, boardWalls);
+  }, [visionConfig, cfg.grid, playerLightSources, refW, refH, boardWalls]);
+
+  const myViewerIds = useMemo(() => {
+    if (!myCreatureId) return [];
+    const ids = [myCreatureId];
+    for (const [id, pos] of Object.entries(effectiveTokensMap)) {
+      if (id !== myCreatureId && pos?.controlledBy === myCreatureId) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  }, [myCreatureId, effectiveTokensMap]);
+
+  const lightingCreatures = useMemo(() => Array.from(entityLookup.values()), [entityLookup]);
+
   const exploredMemoryRef = useRef({ key: '', set: new Set() });
 
   const { myLiveVisibleCells, myExploredCells } = useMemo(() => {
     if (!visionConfig || !myCreatureId || cfg.grid.type === 'none') {
       return { myLiveVisibleCells: null, myExploredCells: null };
     }
-    const rawTokens = tacticalBoard?.tokens || {};
     const vis = new Set();
 
-    // Compute live LOS/vision ONLY from this player's own token + any summons/creatures they control
-    for (const [id, rawPos] of Object.entries(rawTokens)) {
-      if (!rawPos) continue;
-      if (id !== myCreatureId && rawPos.controlledBy !== myCreatureId) continue;
+    // Compute live LOS/vision from this player's own token + controlled summons + lit map sources
+    for (const [id, pos] of Object.entries(effectiveTokensMap)) {
+      if (!pos) continue;
+      if (id !== myCreatureId && pos.controlledBy !== myCreatureId) continue;
       const entity = entityLookup.get(id) || { id, type: 'player' };
-      const pos = optimisticPositions[id]
-        ? { ...rawPos, x: optimisticPositions[id].x, y: optimisticPositions[id].y }
-        : rawPos;
-      const rad = computeCreatureVisionCells(entity, visionConfig, cfg.grid);
-      const cells = computeVisibleCellKeys(pos, rad, cfg.grid, refW, refH, boardWalls);
+      const cells = computeCreatureEffectiveVisibleCells(pos, entity, visionConfig, cfg.grid, refW, refH, boardWalls, illuminatedCellMap);
       cells.forEach(k => vis.add(k));
     }
 
@@ -480,7 +535,7 @@ export default function PlayerTacticalMapPanel({
       myLiveVisibleCells: vis,
       myExploredCells: new Set(exploredMemoryRef.current.set),
     };
-  }, [visionConfig, myCreatureId, cfg.grid, tacticalBoard?.tokens, tacticalBoard?.mapId, entityLookup, optimisticPositions, refW, refH, boardWalls]);
+  }, [visionConfig, myCreatureId, cfg.grid, effectiveTokensMap, tacticalBoard?.mapId, entityLookup, refW, refH, boardWalls, illuminatedCellMap]);
 
   const isNormPointFogged = useCallback((nx, ny) => {
     if (cfg.grid.type === 'none') return false;
@@ -714,15 +769,29 @@ export default function PlayerTacticalMapPanel({
         const stealthProfVal = Array.isArray(sp)
           ? sp.some(s => /sigilo|stealth/i.test(String(s)))
           : (sp?.stealth || sp?.sigilo || false);
-        const mod = dexMod + (stealthProfVal === 'expertise' ? pb * 2 : (stealthProfVal ? pb : 0));
+        const mod = dexMod + (stealthProfVal === 'expertise' || stealthProfVal === 'expert' || stealthProfVal === 2 ? pb * 2 : (stealthProfVal ? pb : 0));
         const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
-        rollDice(`1d20${modStr}`, `Sigilo — ${me.name}`, (tot) => {
+        rollDice(`1d20${modStr}`, `Sigilo (CD 15 · 2024) · ${me.name}`, (tot) => {
+          const totalNum = Number(tot) || 0;
+          const succeeded = totalNum >= 15;
+          if (succeeded && canEdit && onUpdateMyCreature) {
+            const curConds = Array.isArray(me.conditions) ? me.conditions : [];
+            if (!curConds.includes('Invisible')) {
+              onUpdateMyCreature({ conditions: [...curConds, 'Invisible'] });
+            }
+          }
           playVttSfx('stealth');
           onSendLogEntry?.({
-            id: `phide_${Date.now()}`,
+            id: `phide_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             kind: 'player_combat_action',
+            actionKind: 'hide',
+            creatureId: myCreatureId,
+            total: totalNum,
+            succeeded,
             name: me.name,
-            text: `🥷 **${me.name}** intenta **Esconderse** → Tirada de Sigilo **${tot}**.`,
+            text: succeeded
+              ? `🥷 **${me.name}** intenta **Esconderse** (CD 15 · 2024): Sigilo **${totalNum}** -> **¡Éxito!** (queda **Invisible**, CD para detectar: **${totalNum}**).`
+              : `👁️ **${me.name}** intenta **Esconderse** (CD 15 · 2024): Sigilo **${totalNum}** -> **Fallo** (no logra ocultarse).`,
             ts: Date.now(),
           });
         }, null, { force: true, skipLog: true });
@@ -739,17 +808,38 @@ export default function PlayerTacticalMapPanel({
       setTool('move');
     };
 
+    const onSetTokenAura = (e) => {
+      const detail = e?.detail;
+      const me = myCreatureRef.current;
+      if (!detail || detail.creatureId !== myCreatureId || !me) return;
+      const aura = detail.aura || null;
+      onSendLogEntry?.({
+        id: `paura_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        kind: 'player_combat_action',
+        actionKind: 'set_aura',
+        creatureId: myCreatureId,
+        aura,
+        name: me.name,
+        text: aura
+          ? `✨ **${me.name}** activa un aura de **${aura.radiusFt || 15} ft**${aura.label ? ` (${aura.label})` : ''}.`
+          : `✨ **${me.name}** desactiva su aura.`,
+        ts: Date.now(),
+      });
+    };
+
     window.addEventListener('dnd-spend-turn-economy', onSpendEco);
     window.addEventListener('dnd-attack-weapon-target', onAttackWeapon);
     window.addEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
     window.addEventListener('dnd-cast-spell-target', onCastSpellTarget);
     window.addEventListener('dnd-physical-action', onPhysical);
+    window.addEventListener('dnd-set-token-aura', onSetTokenAura);
     return () => {
       window.removeEventListener('dnd-spend-turn-economy', onSpendEco);
       window.removeEventListener('dnd-attack-weapon-target', onAttackWeapon);
       window.removeEventListener('dnd-cast-spell-aoe', onCastSpellAoe);
       window.removeEventListener('dnd-cast-spell-target', onCastSpellTarget);
       window.removeEventListener('dnd-physical-action', onPhysical);
+      window.removeEventListener('dnd-set-token-aura', onSetTokenAura);
     };
   }, [myCreatureId, canEdit, onUpdateMyCreature, onSendLogEntry]);
 
@@ -1475,20 +1565,49 @@ export default function PlayerTacticalMapPanel({
           : { kind: 'slash', targetId: tokenId, crit: d20 === 20, damageType: dmgMeta.damageType || '' }
         );
         const coverNote = cover.label ? ` · ${cover.label}` : '';
-        const critNote = d20 === 20 ? ' 💥 **¡CRÍTICO!**' : d20 === 1 ? ' (**1 Nat**)' : '';
+        const isCrit = d20 === 20;
+        const isFumble = d20 === 1;
+        const critNote = isCrit ? ' 💥 **¡CRÍTICO!**' : isFumble ? ' (**1 Nat**)' : '';
         const dmgStr = dmgMeta.diceExpr || dmgMeta.formula || '';
+        let damageTotal = 0;
+        if (dmgStr) {
+          const compactDmg = String(dmgStr).replace(/\s+/g, '');
+          const m = compactDmg.match(/^(\d*)d(\d+)([+-]\d+)?$/i);
+          if (m) {
+            const cnt = Math.max(1, parseInt(m[1] || '1', 10) || 1) * (isCrit ? 2 : 1);
+            const sides = Math.max(2, parseInt(m[2], 10) || 6);
+            const dMod = parseInt(m[3] || '0', 10) || 0;
+            let sum = dMod;
+            for (let i = 0; i < cnt; i += 1) sum += Math.floor(Math.random() * sides) + 1;
+            damageTotal = Math.max(0, sum);
+          } else if (/^\d+$/.test(compactDmg)) {
+            damageTotal = parseInt(compactDmg, 10) || 0;
+          }
+        }
         const rollDetail = hasHelpAdv
           ? `(🤝 Ventaja por Ayuda de ${helpName} · 2d20: **${d20}** y ${d20Alt} -> mejor **${d20}** ${hitStr} = **${atkTotal}**)`
           : `(d20: **${d20}** ${hitStr} = **${atkTotal}**)`;
+        const dmgSummary = damageTotal > 0
+          ? ` · Daño: **${damageTotal}**${dmgMeta.damageType ? ` ${dmgMeta.damageType}` : ''}${dmgStr ? ` (\`${dmgStr}\`${isCrit ? ' ×2' : ''})` : ''}`
+          : (dmgStr ? ` · Daño \`${dmgStr}\`` : '');
         onSendLogEntry?.({
           id: `pwatk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           kind: 'player_combat_action',
           actionKind: 'weapon',
           attackerId: myCreatureId,
           targetId: tokenId,
+          targetName: entity.name,
+          weaponName: wpn.name,
+          weaponMastery: wpn.weaponMastery || '',
+          d20,
+          attackTotal: atkTotal,
+          isCrit,
+          isFumble,
+          damageTotal,
+          damageType: dmgMeta.damageType || '',
           consumedHelpForId: hasHelpAdv ? myCreatureId : undefined,
           name: myCreature.name,
-          text: `⚔️ **${myCreature.name}** ataca a **${entity.name}** con **${wpn.name}** ${rollDetail}${critNote}${dmgStr ? ` · Daño \`${dmgStr}\`` : ''}${coverNote}`,
+          text: `⚔️ **${myCreature.name}** ataca a **${entity.name}** con **${wpn.name}** ${rollDetail}${critNote}${dmgSummary}${coverNote}`,
           ts: Date.now(),
         });
       }, null, { force: true, skipLog: true });
@@ -1588,11 +1707,64 @@ export default function PlayerTacticalMapPanel({
       return;
     }
 
-    if ((pendingPhysicalAction?.kind === 'shove' || pendingPhysicalAction?.kind === 'help') && e.button === 0) {
+    if ((pendingPhysicalAction?.kind === 'shove' || pendingPhysicalAction?.kind === 'help' || pendingPhysicalAction?.kind === 'throw_potion') && e.button === 0) {
       e.stopPropagation();
       e.preventDefault();
-      if (!myCreature || tokenId === myCreatureId) return;
+      if (!myCreature) return;
       const act = pendingPhysicalAction;
+      if (act.kind === 'throw_potion') {
+        const myPos = act.actorPos || tokensPosRef.current[myCreatureId];
+        if (myPos && cfg?.grid?.type !== 'none') {
+          const scaleFt = cfg.grid?.scaleUnit === 'm'
+            ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+            : (Number(cfg.grid?.scaleValue) || 5);
+          const distFt = measureMapDistance(myPos, pos, cfg.grid, refW, refH).cells * scaleFt;
+          if (distFt > 21) {
+            showActionToast(`Demasiado lejos para lanzar poción (${Math.round(distFt)} ft, máx. 20 ft)`);
+            return;
+          }
+        }
+        setPendingPhysicalAction(null);
+        setPlayerEco(prev => ({ ...prev, bonus: false }));
+        const diceExpr = act.diceExpr || '2d4+2';
+        const potionName = act.potionItem?.name || 'Poción de Curación';
+        if (canEdit && onUpdateMyCreature && act.potionItem) {
+          const curItems = Array.isArray(myCreature.items) ? myCreature.items : [];
+          const nextItems = curItems
+            .map(it => {
+              if (it.id !== act.potionItem.id && it.name !== act.potionItem.name) return it;
+              const q = Math.max(0, (Number(it.quantity ?? it.qty) || 1) - 1);
+              return q <= 0 ? null : { ...it, quantity: q, qty: q };
+            })
+            .filter(Boolean);
+          onUpdateMyCreature({ items: nextItems });
+        }
+        rollDice(diceExpr, `${potionName} · ${myCreature.name}`, (tot) => {
+          const amt = Math.max(1, Number(tot) || 0);
+          const healedSelf = tokenId === myCreatureId;
+          if (healedSelf && canEdit && onUpdateMyCreature) {
+            const nextHp = Math.min(Number(myCreature.maxHp) || amt, (Number(myCreature.currentHp) || 0) + amt);
+            onUpdateMyCreature({ currentHp: nextHp });
+          }
+          emitVttVfx({ kind: 'heal', targetId: tokenId });
+          onSendLogEntry?.({
+            id: `ppot_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            kind: 'player_combat_action',
+            actionKind: 'throw_potion',
+            attackerId: myCreatureId,
+            targetId: tokenId,
+            targetName: entity.name,
+            healAmount: amt,
+            potionName,
+            alreadyHealedSelf: healedSelf,
+            name: myCreature.name,
+            text: `🧪 **${myCreature.name}** usa **${potionName}** sobre **${entity.name}** -> **+${amt} PG**.`,
+            ts: Date.now(),
+          });
+        }, null, { force: true, skipLog: true });
+        return;
+      }
+      if (tokenId === myCreatureId) return;
       setPendingPhysicalAction(null);
       if (act.kind === 'help') {
         setPlayerEco(prev => ({ ...prev, action: false, attacksRemaining: 0 }));
@@ -1609,12 +1781,20 @@ export default function PlayerTacticalMapPanel({
           ts: Date.now(),
         });
       } else {
+        const strMod = Math.floor(((Number(myCreature.stats?.str) || 10) - 10) / 2);
+        const pb = Number(myCreature.profBonus) || (Math.floor(((Number(myCreature.characterLevel) || 1) - 1) / 4) + 2);
+        const saveDc = 8 + strMod + pb;
         setPlayerEco(prev => (prev.bonus !== false ? { ...prev, bonus: false } : { ...prev, action: false }));
         onSendLogEntry?.({
-          id: `pshove_${Date.now()}`,
+          id: `pshove_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           kind: 'player_combat_action',
+          actionKind: 'shove',
+          attackerId: myCreatureId,
+          targetId: tokenId,
+          targetName: entity.name,
+          saveDc,
           name: myCreature.name,
-          text: `💪 **${myCreature.name}** intenta **Empujar** a **${entity.name}**.`,
+          text: `💪 **${myCreature.name}** intenta **Empujar / Derribar / Agarrar** a **${entity.name}** (D&D 2024 · Salvación FUE/DES CD ${saveDc}).`,
           ts: Date.now(),
         });
       }
@@ -2157,12 +2337,14 @@ export default function PlayerTacticalMapPanel({
                 : pendingSpellAoe
                   ? `${pendingSpellAoe.spellName} — Arrastra en el mapa para lanzar`
                   : pendingSpellTarget
-                    ? `${pendingSpellTarget.spellName} — Elige objetivo(s)`
+                    ? `${pendingSpellTarget.spellName}: Elige objetivo(s)`
                     : pendingPhysicalAction?.kind === 'jump'
-                      ? `Saltar (máx. ${pendingPhysicalAction.rangeFt} ft) — Haz clic en una casilla`
+                      ? `Saltar (máx. ${pendingPhysicalAction.rangeFt} ft): Haz clic en una casilla`
                       : pendingPhysicalAction?.kind === 'shove'
-                        ? 'Empujar — Haz clic en un objetivo adyacente'
-                        : 'Ayudar — Haz clic en un aliado adyacente'}
+                        ? 'Empujar / Agarrar: Haz clic en un objetivo adyacente'
+                        : pendingPhysicalAction?.kind === 'throw_potion'
+                          ? `Lanzar ${pendingPhysicalAction.potionItem?.name || 'poción'}: Haz clic en un objetivo (máx. 20 ft)`
+                          : 'Ayudar: Haz clic en un aliado adyacente'}
             </span>
             <button
               type="button"
@@ -2576,7 +2758,7 @@ export default function PlayerTacticalMapPanel({
                       pinId: pin.id,
                       kind: pin.kind,
                       title: pin.label || meta.label,
-                      description: pin.description || '',
+                      description: stripObsidianWikilinks(pin.description || ''),
                       icon: pin.icon || meta.icon,
                       color: meta.color,
                       triggered: Boolean(pin.triggered),
@@ -2617,7 +2799,54 @@ export default function PlayerTacticalMapPanel({
               showWallsToPlayers={showWallsToPlayers}
               hitWallIds={dragWallCheck.hitWallIds}
               climbWallIds={dragWallCheck.climbWallIds}
+              onToggleWallOpen={(wallId) => {
+                const w = boardWalls.find(item => item?.id === wallId);
+                if (!w || w.kind !== 'door' || w.locked) return;
+                const myPos = effectiveTokensMap?.[myCreatureId];
+                if (myPos && cfg?.grid?.type !== 'none') {
+                  const mid = { x: (w.x1 + w.x2) / 2, y: (w.y1 + w.y2) / 2 };
+                  const scaleFt = cfg.grid?.scaleUnit === 'm'
+                    ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
+                    : (Number(cfg.grid?.scaleValue) || 5);
+                  const distFt = measureMapDistance(myPos, mid, cfg.grid, refW, refH).cells * scaleFt;
+                  if (distFt > 12.5) {
+                    showActionToast(`Acércate a la puerta para interactuar (${Math.round(distFt)} ft)`);
+                    return;
+                  }
+                }
+                const nextOpen = !w.open;
+                onSendLogEntry?.({
+                  id: `pdoor_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  kind: 'door_toggle',
+                  mapId: tacticalBoard?.mapId || '',
+                  wallId,
+                  nextOpen,
+                  playerCreatureId: myCreatureId,
+                  name: myCreature?.name || 'Jugador',
+                  text: `🚪 **${myCreature?.name || 'Jugador'}** ${nextOpen ? 'abre' : 'cierra'} una puerta.`,
+                  ts: Date.now(),
+                });
+                showActionToast(nextOpen ? 'Abriendo puerta...' : 'Cerrando puerta...');
+              }}
             />
+
+            {/* Ambient Lighting, Torches & Darkvision Mask Layer (synced live from DM) */}
+            {lightingConfig.ambientLevel !== 'day' && (
+              <VttLightingSvg
+                refW={refW}
+                refH={refH}
+                grid={cfg.grid}
+                creatures={lightingCreatures}
+                placements={effectiveTokensMap}
+                explorationCfg={{ torches: lightingConfig.torches }}
+                ambientLevel={lightingConfig.ambientLevel}
+                extraLights={lightingConfig.extraLights}
+                mapProps={Array.isArray(tacticalBoard?.props) ? tacticalBoard.props : []}
+                walls={boardWalls}
+                isDmView={false}
+                viewerCreatureIds={myViewerIds}
+              />
+            )}
 
             {/* Opaque Fog of War + Dynamic Per-PJ Memory Penumbra (above tokens) */}
             <TacticalCellLayersSvg
@@ -2782,7 +3011,7 @@ export default function PlayerTacticalMapPanel({
               const handlePropClick = (e) => {
                 e.stopPropagation();
                 if (!isInteractive) return;
-                const myPos = tokens?.[myCreatureId];
+                const myPos = effectiveTokensMap?.[myCreatureId];
                 if (myPos && cfg?.grid?.type !== 'none') {
                   const scaleFt = cfg.grid?.scaleUnit === 'm'
                     ? (Number(cfg.grid.scaleValue) || 1.5) * 3.28084
@@ -2815,13 +3044,13 @@ export default function PlayerTacticalMapPanel({
                   }}
                 >
                   <div className={`relative ${Number(prop.scale) >= 2 ? 'w-16 h-16' : 'w-10 h-10'} flex items-center justify-center transition-transform group-hover:scale-110`}>
-                    {(prop.kind === 'brazier' || prop.kind === 'campfire' || prop.kind === 'chandelier') && (
+                    {(prop.kind === 'brazier' || prop.kind === 'campfire' || prop.kind === 'chandelier' || prop.kind === 'torch_sconce') && (
                       <div
                         className="vtt-torch-glow absolute left-1/2 top-1/2 w-24 h-24 rounded-full -z-10"
                         aria-hidden="true"
                       />
                     )}
-                    {prop.kind === 'arcane_crystal' && (
+                    {(prop.kind === 'arcane_crystal' || prop.kind === 'magic_circle') && (
                       <div
                         className="vtt-arcane-glow absolute left-1/2 top-1/2 w-24 h-24 rounded-full -z-10"
                         aria-hidden="true"
@@ -2894,7 +3123,7 @@ export default function PlayerTacticalMapPanel({
               const hpPct = (entity.isParty || entity.isControlledSheet)
                 ? Math.max(0, Math.min(100, ((entity.currentHp || 0) / Math.max(entity.maxHp || 1, 1)) * 100))
                 : null;
-              const isTargeting = Boolean(pendingWeaponAttack || pendingSpellTarget || pendingPhysicalAction?.kind === 'shove' || pendingPhysicalAction?.kind === 'help');
+              const isTargeting = Boolean(pendingWeaponAttack || pendingSpellTarget || pendingPhysicalAction?.kind === 'shove' || pendingPhysicalAction?.kind === 'help' || pendingPhysicalAction?.kind === 'throw_potion');
 
               return (
                 <div
@@ -3185,6 +3414,18 @@ export default function PlayerTacticalMapPanel({
                 ...prev,
                 [pid]: { ...(prev[pid] || {}), ...patch },
               }));
+              onSendLogEntry?.({
+                id: `cupdate_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                kind: 'container_update',
+                mapId: tacticalBoard?.mapId || '',
+                propId: pid,
+                propTitle: targetProp.title || meta.name,
+                patch,
+                playerCreatureId: myCreatureId,
+                name: myCreature?.name || 'Jugador',
+                text: `📦 **${myCreature?.name || 'Jugador'}** interactuó con **${targetProp.title || meta.name}**.`,
+                ts: Date.now(),
+              });
             }}
             onClose={() => setOpenPinId(null)}
           />

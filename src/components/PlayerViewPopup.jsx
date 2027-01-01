@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { usePlayerSession } from '../hooks/usePlayerSession.js';
+import { computePlayerVisibleCombatInfo } from '../utils/playerPrivacy.js';
 import ExpandableDetails from './ExpandableDetails.jsx';
 import DiceTray from './DiceTray.jsx';
 import { PlayerRequestModal } from './PlayerRequestModal.jsx';
@@ -41,6 +42,8 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
     myCreature, canEdit,
     combatInfo,
     partyInfo,
+    controlledCreatures,
+    tacticalBoard,
     rollLog,
     myRequests,
     updateMyCreature,
@@ -176,7 +179,15 @@ export default function PlayerViewPopup({ sessionId, shareToken, isDark = false,
     </div>
   );
 
-  const { round, turnIndex, activeCreatureId, activeGroupId, activeCreatureName, sortedCreatures = [] } = combatInfo || {};
+  const visibleCombatInfo = useMemo(() => computePlayerVisibleCombatInfo({
+    combatInfo,
+    tacticalBoard,
+    myCreature,
+    partyInfo,
+    controlledCreatures,
+  }), [combatInfo, tacticalBoard, myCreature, partyInfo, controlledCreatures]);
+
+  const { round, turnIndex, activeCreatureId, activeGroupId, activeCreatureName, sortedCreatures = [] } = visibleCombatInfo || {};
   const hpPct     = ((myCreature.currentHp || 0) / Math.max(myCreature.maxHp || 1, 1)) * 100;
   const isDead    = (myCreature.currentHp || 0) <= 0;
   const classIcon = getClassIconUrl(myCreature.characterClass);

@@ -3,7 +3,7 @@ import { generateId } from '../utils/index.jsx';
 import { getClassResources, CLASS_PROF_DEFAULTS, CLASS_SAVE_PROFS, CLASS_SPELL_ABILITY, PROF_BONUS, BACKGROUND_SKILL_PROFS, RACE_SKILL_PROFS, RACES } from '../constants/index.js';
 import { getHomebrewClassByName, getHomebrewClassResources } from '../utils/homebrewStore.js';
 import { buildCompanionCreaturePayload } from '../data/companions.js';
-import { findZeroHpPassiveTrait, computeSyncedClassResources, isWeaponEntryEmpty } from '../utils/combatHelpers.js';
+import { findZeroHpPassiveTrait, computeSyncedClassResources, isWeaponEntryEmpty, getExhaustionPenalty, getInitiativeRollMode, computeConSaveMod } from '../utils/combatHelpers.js';
 import { resolveTokenForCreature } from '../utils/tokenGalleryMatcher.js';
 
 const load = (key, fallback) => {
@@ -27,9 +27,22 @@ export const getCreatureInitiativeDetails = (creature) => {
   const dexVal = parseInt(creature?.stats?.dex, 10);
   const dexMod = Number.isNaN(dexVal) ? 0 : Math.floor((dexVal - 10) / 2);
   const fmt = (n) => (n >= 0 ? `+${n}` : `${n}`);
+  const exhPen = getExhaustionPenalty(creature);
+  const initMode = getInitiativeRollMode(creature);
   if (creature?.initiativeBonus !== undefined && creature?.initiativeBonus !== '' && Number.isFinite(Number(creature.initiativeBonus))) {
-    const totalMod = Number(creature.initiativeBonus);
-    return { totalMod, dexMod, breakdown: `Bono inic. ${fmt(totalMod)}` };
+    const baseMod = Number(creature.initiativeBonus);
+    const totalMod = baseMod - exhPen;
+    const parts = [`Bono inic. ${fmt(baseMod)}`];
+    if (exhPen > 0) parts.push(`Agotado -${exhPen}`);
+    return {
+      totalMod,
+      dexMod,
+      breakdown: parts.join(', '),
+      exhaustionPenalty: exhPen,
+      rollMode: initMode.rollMode,
+      advReasons: initMode.advReasons,
+      disadvReasons: initMode.disadvReasons,
+    };
   }
   const hasAlert = Array.isArray(creature?.feats) && creature.feats.some(f => {
     const fid = typeof f === 'string' ? f : (f?.featId || f?.id || f?.name || '');
@@ -38,15 +51,34 @@ export const getCreatureInitiativeDetails = (creature) => {
   const level = Math.max(1, Number(creature?.characterLevel) || 1);
   const pb = Number(creature?.profBonus) || (Math.floor((level - 1) / 4) + 2);
   const alertBonus = hasAlert ? pb : 0;
-  const totalMod = dexMod + alertBonus;
+  const totalMod = dexMod + alertBonus - exhPen;
   const parts = [`DES ${fmt(dexMod)}`];
   if (alertBonus > 0) parts.push(`Alerta ${fmt(alertBonus)}`);
-  return { totalMod, dexMod, breakdown: parts.join(', ') };
+  if (exhPen > 0) parts.push(`Agotado -${exhPen}`);
+  return {
+    totalMod,
+    dexMod,
+    breakdown: parts.join(', '),
+    exhaustionPenalty: exhPen,
+    rollMode: initMode.rollMode,
+    advReasons: initMode.advReasons,
+    disadvReasons: initMode.disadvReasons,
+  };
 };
 
 export const rollQuickInitiative = (stats, creature = null) => {
   if (creature) {
-    return Math.floor(Math.random() * 20) + 1 + getCreatureInitiativeDetails(creature).totalMod;
+    const details = getCreatureInitiativeDetails(creature);
+    const r1 = Math.floor(Math.random() * 20) + 1;
+    let d20 = r1;
+    if (details.rollMode === 'advantage') {
+      const r2 = Math.floor(Math.random() * 20) + 1;
+      d20 = Math.max(r1, r2);
+    } else if (details.rollMode === 'disadvantage') {
+      const r2 = Math.floor(Math.random() * 20) + 1;
+      d20 = Math.min(r1, r2);
+    }
+    return d20 + details.totalMod;
   }
   const dexVal = parseInt(stats?.dex, 10);
   const dexMod = Number.isNaN(dexVal) ? 0 : Math.floor((dexVal - 10) / 2);
@@ -82,7 +114,16 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
   const [viewMode,      setViewMode]     = useState(() => load('dndTracker_ViewMode', 'module'));
   const [skipDefeated,  setSkipDefeated] = useState(() => load('dndTracker_SkipDefeated', true));
   const [hpFlash,       setHpFlash]      = useState({});
-  const [concCheck,     setConcCheck]    = useState(null);
+  const [concCheckQueue, setConcCheckQueue] = useState([]);
+  const concCheck = concCheckQueue[0] || null;
+  const setConcCheck = useCallback((val) => {
+    if (val == null) {
+      setConcCheckQueue(prev => prev.slice(1));
+    } else {
+      setConcCheckQueue(prev => [...prev, val]);
+    }
+  }, []);
+  const clearConcChecks = useCallback(() => setConcCheckQueue([]), []);
 
   const fileInputRef = useRef(null);
   const flashTimersRef = useRef({});
@@ -163,7 +204,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     setRound(prevSnap.round);
     setTurnIndex(prevSnap.turnIndex);
     setViewMode(prevSnap.viewMode);
-    setConcCheck(null);
+    setConcCheckQueue([]);
     syncHistoryMeta();
     onHistoryRestored?.(prevSnap);
     setActionToast({ id: generateId(), text: `Deshecho: ${prevSnap.label}`, kind: 'ok', canUndo: false });
@@ -246,6 +287,51 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     return () => {
       Object.values(flashTimersRef.current).forEach(clearTimeout);
     };
+  }, []);
+
+  // One-time repair for legacy non-player creatures persisted with 0/0 HP
+  useEffect(() => {
+    const needsRepair = latestStateRef.current.creatures.some(
+      c => c.type !== 'player' && (Number(c.maxHp) || 0) <= 0
+    );
+    if (!needsRepair) return;
+    let cancelled = false;
+    (async () => {
+      let monsters = [];
+      try {
+        const mod = await import('../data/monsters.json');
+        monsters = Array.isArray(mod?.default) ? mod.default : (Array.isArray(mod) ? mod : []);
+      } catch {
+        // Ignore if bestiary fails to load; template HP repair can still run
+      }
+      if (cancelled) return;
+      const hpByName = new Map();
+      for (const m of monsters) {
+        const key = String(m?.name || '').trim().toLowerCase();
+        const hp = Number(m?.hp || m?.maxHp) || 0;
+        if (key && hp > 0 && !hpByName.has(key)) {
+          hpByName.set(key, hp);
+        }
+      }
+      setCreatures(prev => {
+        let changed = false;
+        const next = prev.map(c => {
+          if (c.type === 'player' || (Number(c.maxHp) || 0) > 0) return c;
+          const templateHp = Number(c.template?.hp || c.template?.maxHp) || 0;
+          const nameKey = String(c.name || '').trim().toLowerCase();
+          const repairedHp = templateHp > 0 ? templateHp : (hpByName.get(nameKey) || 0);
+          if (repairedHp <= 0) return c;
+          changed = true;
+          return {
+            ...c,
+            maxHp: repairedHp,
+            currentHp: (Number(c.currentHp) || 0) > 0 ? c.currentHp : repairedHp,
+          };
+        });
+        return changed ? next : prev;
+      });
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   // ── Creature management ──────────────────────────────────────────────────
@@ -822,17 +908,18 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
         // In 5e, damage absorbed by temp HP still triggers a concentration save on full damage,
         // unless the creature drops to 0 HP (unconscious automatically breaks concentration).
         if (c.conditions.includes('Concentración') && remainingHp > 0) {
-          const conScore = parseInt(c.stats?.con, 10);
-          const conBaseMod = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
-          const pb = c.profBonus ?? 2;
-          const conSaveMod = conBaseMod + (c.savingThrowProfs?.con ? pb : 0);
-          setConcCheck({
+          const conInfo = computeConSaveMod(c);
+          setConcCheckQueue(prev => [...prev, {
+            id: generateId(),
             creatureId: c.id,
             name: c.name,
+            isPlayer: c.type === 'player',
             spellName: c.concentrationSpell || '',
+            damageAmount: parsed,
             dc: Math.max(10, Math.floor(parsed / 2)),
-            conSaveMod,
-          });
+            conSaveMod: conInfo.total,
+            exhaustionPenalty: conInfo.exhaustionPenalty,
+          }]);
         }
       }
     }
@@ -887,16 +974,26 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
   const toggleCondition = (id, v) => {
     const target = creatures.find(c => c.id === id);
     if (target) pushHistory(`Estado "${v}" en ${target.name}`);
+    const INCAP_CONDS = ['Incapacitado', 'Aturdido', 'Paralizado', 'Petrificado', 'Inconsciente'];
     setCreatures(prev => prev.map(c => {
       if (c.id !== id) return c;
       const a = c.conditions;
       const removing = a.includes(v);
-      const nextConditions = removing ? a.filter(x => x !== v) : [...a, v];
-      const nextConcSpell = (v === 'Concentración' && removing) ? '' : (c.concentrationSpell || '');
+      let nextConditions = removing ? a.filter(x => x !== v) : [...a, v];
+      let nextConcSpell = (v === 'Concentración' && removing) ? '' : (c.concentrationSpell || '');
       let nextDurations = c.conditionDurations;
       if (removing && nextDurations && Object.prototype.hasOwnProperty.call(nextDurations, v)) {
         nextDurations = { ...nextDurations };
         delete nextDurations[v];
+      }
+      // D&D 2024: gaining any Incapacitated condition automatically breaks Concentration
+      if (!removing && INCAP_CONDS.includes(v) && nextConditions.includes('Concentración')) {
+        nextConditions = nextConditions.filter(x => x !== 'Concentración');
+        nextConcSpell = '';
+        if (nextDurations && Object.prototype.hasOwnProperty.call(nextDurations, 'Concentración')) {
+          nextDurations = { ...nextDurations };
+          delete nextDurations['Concentración'];
+        }
       }
       return { ...c, conditions: nextConditions, concentrationSpell: nextConcSpell, ...(nextDurations !== undefined ? { conditionDurations: nextDurations } : {}) };
     }));
@@ -984,9 +1081,15 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
   const setCreatureLevel = (id, level) =>
     setCreatures(prev => prev.map(c => {
       if (c.id !== id) return c;
-      const lv = Math.max(1, Math.min(20, parseInt(level) || 1));
+      const oldLv = Math.max(1, Math.min(20, parseInt(c.characterLevel, 10) || 1));
+      const lv = Math.max(1, Math.min(20, parseInt(level, 10) || 1));
+      const pb = PROF_BONUS[lv - 1];
+      const curHd = c.hitDiceCurrent != null ? Number(c.hitDiceCurrent) : oldLv;
+      const nextHd = lv > oldLv
+        ? Math.min(lv, curHd + (lv - oldLv))
+        : Math.min(lv, Math.max(0, curHd));
       const cls = c.characterClass;
-      if (!cls) return { ...c, characterLevel: lv };
+      if (!cls) return { ...c, characterLevel: lv, profBonus: pb, hitDiceCurrent: nextHd };
       const newDefs = getClassResources(cls, lv);
       const updated = Object.fromEntries(
         Object.entries(newDefs).map(([k, def]) => {
@@ -994,8 +1097,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           return [k, { ...def, current: existing ? Math.min(existing.current, def.max) : def.current }];
         })
       );
-      const pb = PROF_BONUS[lv - 1];
-      return { ...c, characterLevel: lv, classResources: updated, profBonus: pb };
+      return { ...c, characterLevel: lv, classResources: updated, profBonus: pb, hitDiceCurrent: nextHd };
     }));
 
   const updateClassResource = (id, key, newCurrent) =>
@@ -1025,9 +1127,13 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
     }
     setCreatures(prev => prev.map(c => {
       if (c.id !== id) return c;
+      const isBarbarian = /b[aá]rbaro|barbarian/i.test(String(c.characterClass || ''));
       const updatedResources = c.classResources
         ? Object.fromEntries(
             Object.entries(c.classResources).map(([k, v]) => {
+              if (restType === 'short' && isBarbarian && k === 'rages') {
+                return [k, { ...v, current: Math.min(v.max, (v.current ?? 0) + 1) }];
+              }
               const shouldReset = restType === 'long' || (restType === 'short' && (v.restType === 'short' || v.restType === 'turn'));
               return [k, shouldReset ? { ...v, current: v.max } : v];
             })
@@ -1052,18 +1158,22 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       const curExh = Number(c.exhaustionLevel) || 0;
       const nextExh = restType === 'long' && curExh > 0 ? Math.max(0, curExh - 1) : curExh;
       const cleanedConds = (c.conditions || []).filter(cond => {
-        if (restType === 'long' && cond === 'Inconsciente') return false;
+        if (restType === 'long' && (cond === 'Inconsciente' || cond === 'Concentración')) return false;
         if (restType === 'long' && nextExh === 0 && cond === 'Agotado') return false;
         return true;
       });
 
+      const isHuman = /humano|human/i.test(String(c.race || ''));
       const longRestVitals = restType === 'long'
         ? {
             currentHp: c.maxHp,
             tempHp: 0,
             deathSaves: { successes: 0, failures: 0 },
             conditions: cleanedConds,
+            concentrationSpell: '',
             exhaustionLevel: nextExh,
+            hitDiceCurrent: Math.max(1, Number(c.characterLevel) || 1),
+            ...(isHuman ? { heroicInspiration: true } : {}),
           }
         : {};
 
@@ -1080,9 +1190,13 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       const hasMech = Array.isArray(c.customMechanics) && c.customMechanics.some(m => m.hasCharges && m.recharge && m.recharge !== 'none');
       if (c.type !== 'player' && !hasMech) return c;
 
+      const isBarbarian = /b[aá]rbaro|barbarian/i.test(String(c.characterClass || ''));
       const updatedResources = c.classResources
         ? Object.fromEntries(
             Object.entries(c.classResources).map(([k, v]) => {
+              if (restType === 'short' && isBarbarian && k === 'rages') {
+                return [k, { ...v, current: Math.min(v.max, (v.current ?? 0) + 1) }];
+              }
               const shouldReset = restType === 'long' || (restType === 'short' && (v.restType === 'short' || v.restType === 'turn'));
               return [k, shouldReset ? { ...v, current: v.max } : v];
             })
@@ -1107,18 +1221,22 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       const curExh = Number(c.exhaustionLevel) || 0;
       const nextExh = (restType === 'long' && c.type === 'player' && curExh > 0) ? Math.max(0, curExh - 1) : curExh;
       const cleanedConds = (c.conditions || []).filter(cond => {
-        if (restType === 'long' && cond === 'Inconsciente') return false;
+        if (restType === 'long' && (cond === 'Inconsciente' || cond === 'Concentración')) return false;
         if (restType === 'long' && nextExh === 0 && cond === 'Agotado') return false;
         return true;
       });
 
+      const isHuman = /humano|human/i.test(String(c.race || ''));
       const longRestVitals = (restType === 'long' && c.type === 'player')
         ? {
             currentHp: c.maxHp,
             tempHp: 0,
             deathSaves: { successes: 0, failures: 0 },
             conditions: cleanedConds,
+            concentrationSpell: '',
             exhaustionLevel: nextExh,
+            hitDiceCurrent: Math.max(1, Number(c.characterLevel) || 1),
+            ...(isHuman ? { heroicInspiration: true } : {}),
           }
         : {};
 
@@ -1968,6 +2086,8 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
 
       const groupId = owner.groupId || generateId();
       const groupName = owner.groupName || owner.name;
+      const ownerLv = Math.max(1, Math.min(20, Number(owner.characterLevel) || 1));
+      const ownerPb = Number(owner.profBonus) || PROF_BONUS[ownerLv - 1] || 2;
       const companionCreature = {
         id: generateId(),
         name: payload.name,
@@ -2011,7 +2131,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
           ? { str: false, dex: false, con: false, int: false, wis: false, cha: false, ...payload.savingThrowProfs }
           : { str: false, dex: false, con: false, int: false, wis: false, cha: false },
         skillProfs: {},
-        profBonus: owner.profBonus ?? 2,
+        profBonus: ownerPb,
         spellcastingAbility: '',
         race: '',
         background: '',
@@ -2037,16 +2157,30 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
       }
       const next = [...withGroup];
       next.splice(insertIdx + 1, 0, companionCreature);
+      const curTurnIdx = latestStateRef.current.turnIndex;
+      if (curTurnIdx >= 0 && insertIdx + 1 <= curTurnIdx) {
+        setTurnIndex(t => (t >= 0 && insertIdx + 1 <= t ? t + 1 : t));
+      }
       return next;
     });
   };
 
   const dismissCompanion = (ownerId, companionEntryId) => {
     setCreatures(prev => {
-      const target = prev.find(
+      const removedIdx = prev.findIndex(
         c => c.companionOf === ownerId && c.companionEntryId === companionEntryId
       );
-      if (!target) return prev;
+      if (removedIdx < 0) return prev;
+      const target = prev[removedIdx];
+      const curTurnIdx = latestStateRef.current.turnIndex;
+      if (curTurnIdx >= 0) {
+        if (removedIdx < curTurnIdx) {
+          setTurnIndex(t => Math.max(0, t - 1));
+        } else if (removedIdx === curTurnIdx) {
+          const nextLen = prev.length - 1;
+          setTurnIndex(t => Math.min(t, Math.max(-1, nextLen - 1)));
+        }
+      }
       const targetGroupId = target.groupId;
       const filtered = prev.filter(c => c.id !== target.id);
       if (!targetGroupId) return filtered;
@@ -2099,7 +2233,7 @@ export function useCombatLogic({ shortcutsEnabled = true, onHistoryRestored = nu
 
   return {
     // State
-    creatures, round, turnIndex, viewMode, skipDefeated, setSkipDefeated, hpFlash, concCheck, setConcCheck, fileInputRef,
+    creatures, round, turnIndex, viewMode, skipDefeated, setSkipDefeated, hpFlash, concCheck, concCheckQueue, setConcCheck, clearConcChecks, fileInputRef,
     // Undo / Redo & Toast
     canUndo: historyMeta.canUndo,
     canRedo: historyMeta.canRedo,

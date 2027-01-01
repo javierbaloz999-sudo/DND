@@ -4,6 +4,7 @@ import { getCreatureForSaleItems } from '../../utils/merchantInventory.js';
 import { ItemRpgIcon } from '../../utils/itemIcons.jsx';
 import { getLocalImage } from '../../utils/moduleImageStore.js';
 import TacticalPlanBanner from '../modules/TacticalPlanBanner.jsx';
+import { getZoneHazardId } from '../../utils/vttStagingStore.js';
 
 export default function VttScenesTab({
   allMaps = [],
@@ -38,6 +39,7 @@ export default function VttScenesTab({
   onRemoveResourcePin = null,
   onPlaceContainerPin = null,
   onRemoveContainerPin = null,
+  mapProps = [],
   checkZones = [],
   drawingCheckZone = null,
   onStartDrawCheckZone = null,
@@ -86,13 +88,18 @@ export default function VttScenesTab({
   }, [mapThumbKey]);
 
   const getMapThumb = (map) => (map ? (mapThumbs[map.id] || map.imageUrl || '') : '');
-  const placedResourceIds = new Set((mapPins || []).map(p => p.resourceId).filter(Boolean));
+  const placedResourceIds = new Set([
+    ...(mapPins || []).map(p => p.resourceId),
+    ...(mapProps || []).map(pr => pr.resourceId),
+  ].filter(Boolean));
   const placedContainerPinMap = new Map((mapPins || []).filter(p => p.containerId).map(p => [p.containerId, p]));
   const placedCheckZoneMap = new Map(
     (checkZones || []).filter(z => z.zoneType !== 'hazard' && z.checkId).map(z => [z.checkId, z])
   );
   const placedHazardZoneMap = new Map(
-    (checkZones || []).filter(z => z.zoneType === 'hazard' && z.hazardId).map(z => [z.hazardId, z])
+    (checkZones || [])
+      .filter(z => z.zoneType === 'hazard' && getZoneHazardId(z))
+      .map(z => [getZoneHazardId(z), z])
   );
 
   const hasSessionBlocks = Boolean(selectedModuleSession && sessionBlocks.length > 0 && !showAllMapsFallback);

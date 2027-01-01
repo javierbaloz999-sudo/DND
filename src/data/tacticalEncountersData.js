@@ -35,6 +35,120 @@ export function interpolateScale(text, level = 3) {
     .replace(/\{HEAVY\}/g, s.heavy);
 }
 
+/**
+ * Official D&D 2024 Dungeon Master's Guide (DMG 2024) XP Budget per character by level.
+ * No monster-count multipliers are used in 2024.
+ */
+export const DMG_2024_XP_BUDGET_BY_LEVEL = {
+  1:  { low: 50,   moderate: 75,    high: 100 },
+  2:  { low: 100,  moderate: 150,   high: 200 },
+  3:  { low: 150,  moderate: 225,   high: 400 },
+  4:  { low: 250,  moderate: 375,   high: 500 },
+  5:  { low: 500,  moderate: 750,   high: 1100 },
+  6:  { low: 600,  moderate: 1000,  high: 1400 },
+  7:  { low: 750,  moderate: 1300,  high: 1700 },
+  8:  { low: 1000, moderate: 1700,  high: 2100 },
+  9:  { low: 1300, moderate: 2000,  high: 2600 },
+  10: { low: 1600, moderate: 2300,  high: 3100 },
+  11: { low: 1900, moderate: 2900,  high: 4100 },
+  12: { low: 2200, moderate: 3700,  high: 4700 },
+  13: { low: 2600, moderate: 4200,  high: 5400 },
+  14: { low: 2900, moderate: 4900,  high: 6200 },
+  15: { low: 3300, moderate: 5400,  high: 7800 },
+  16: { low: 3800, moderate: 6100,  high: 9800 },
+  17: { low: 4500, moderate: 7200,  high: 11700 },
+  18: { low: 5000, moderate: 8700,  high: 14200 },
+  19: { low: 5500, moderate: 10700, high: 17200 },
+  20: { low: 6400, moderate: 13200, high: 22000 },
+};
+
+export const CR_TO_XP_2024 = {
+  '0': 10, '1/8': 25, '0.125': 25, '1/4': 50, '0.25': 50, '1/2': 100, '0.5': 100,
+  '1': 200, '2': 450, '3': 700, '4': 1100, '5': 1800, '6': 2300, '7': 2900,
+  '8': 3900, '9': 5000, '10': 5900, '11': 7200, '12': 8400, '13': 10000,
+  '14': 11500, '15': 13000, '16': 15000, '17': 18000, '18': 20000, '19': 22000,
+  '20': 25000, '21': 33000, '22': 41000, '23': 50000, '24': 62000, '25': 75000,
+  '26': 90000, '27': 105000, '28': 120000, '29': 135000, '30': 155000,
+};
+
+export function getXpForCr(crRaw) {
+  if (crRaw === null || crRaw === undefined || crRaw === '') return 0;
+  const cleaned = String(crRaw)
+    .replace(/^(?:cr|vd|nd|nc)\s*[:.]?\s*/i, '')
+    .trim();
+  if (!cleaned) return 0;
+  if (Object.prototype.hasOwnProperty.call(CR_TO_XP_2024, cleaned)) {
+    return CR_TO_XP_2024[cleaned];
+  }
+  const num = Number(cleaned);
+  if (Number.isFinite(num) && num >= 0) {
+    if (num === 0) return 10;
+    if (num <= 0.13) return 25;
+    if (num <= 0.26) return 50;
+    if (num <= 0.51) return 100;
+    const key = String(Math.round(num));
+    return CR_TO_XP_2024[key] || 0;
+  }
+  return 0;
+}
+
+export function evaluateEncounterBudget2024({ players = [], partyLevel = 3, partySize = 4, enemies = [] } = {}) {
+  const validPlayers = (Array.isArray(players) ? players : []).filter(Boolean);
+  let partyCount = 0;
+  let avgLevel = Math.max(1, Math.min(20, parseInt(partyLevel, 10) || 3));
+  let budgets = { low: 0, moderate: 0, high: 0 };
+
+  if (validPlayers.length > 0) {
+    partyCount = validPlayers.length;
+    let levelSum = 0;
+    for (const p of validPlayers) {
+      const lv = Math.max(1, Math.min(20, parseInt(p.characterLevel ?? p.level ?? partyLevel, 10) || avgLevel));
+      levelSum += lv;
+      const row = DMG_2024_XP_BUDGET_BY_LEVEL[lv] || DMG_2024_XP_BUDGET_BY_LEVEL[3];
+      budgets.low += row.low;
+      budgets.moderate += row.moderate;
+      budgets.high += row.high;
+    }
+    avgLevel = Math.max(1, Math.min(20, Math.round(levelSum / partyCount)));
+  } else {
+    partyCount = Math.max(1, parseInt(partySize, 10) || 4);
+    const row = DMG_2024_XP_BUDGET_BY_LEVEL[avgLevel] || DMG_2024_XP_BUDGET_BY_LEVEL[3];
+    budgets = {
+      low: row.low * partyCount,
+      moderate: row.moderate * partyCount,
+      high: row.high * partyCount,
+    };
+  }
+
+  let totalXp = 0;
+  let enemyCount = 0;
+  let unknownCrCount = 0;
+  for (const e of Array.isArray(enemies) ? enemies : []) {
+    if (!e) continue;
+    const count = Math.max(1, parseInt(e.count, 10) || 1);
+    const explicitXp = Number(e.xp);
+    const xpEach = Number.isFinite(explicitXp) && explicitXp > 0
+      ? explicitXp
+      : getXpForCr(e.cr ?? e.challengeRating ?? e.vd ?? '');
+    enemyCount += count;
+    if (xpEach > 0) totalXp += xpEach * count;
+    else unknownCrCount += count;
+  }
+
+  let tier = { id: 'none', label: 'Sin enemigos', tone: 'muted' };
+  if (enemyCount > 0 && totalXp > 0) {
+    if (totalXp <= budgets.low) tier = { id: 'low', label: 'Baja', tone: 'emerald' };
+    else if (totalXp <= budgets.moderate) tier = { id: 'moderate', label: 'Moderada', tone: 'amber' };
+    else if (totalXp <= budgets.high) tier = { id: 'high', label: 'Alta', tone: 'orange' };
+    else tier = { id: 'extreme', label: 'Extrema', tone: 'red' };
+  } else if (enemyCount > 0) {
+    tier = { id: 'unknown', label: 'VD s/d', tone: 'muted' };
+  }
+
+  const pctOfHigh = budgets.high > 0 ? Math.min(100, Math.round((totalXp / budgets.high) * 100)) : 0;
+  return { partyCount, avgLevel, budgets, totalXp, enemyCount, unknownCrCount, tier, pctOfHigh };
+}
+
 export const MYSTIC_COMBAT_TYPES = [
   {
     id: 'skirmish',

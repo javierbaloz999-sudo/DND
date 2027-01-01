@@ -63,15 +63,17 @@ export function parseWeaponDataFromCatalog(item) {
  */
 export function buildCreatureWeaponFromResource(res) {
   if (!res) return null;
+  const resName = String(res.title || res.name || '').trim();
+  const resCategory = String(res.itemCategory || res.category || '').trim();
   const hasWeaponStats = Boolean(
     res.isWeapon
     || (res.weaponDmg && String(res.weaponDmg).trim())
-    || (res.itemCategory && /arma|weapon/i.test(res.itemCategory))
+    || (resCategory && /arma|weapon/i.test(resCategory))
   );
   if (!hasWeaponStats) return null;
 
   const parsedFallback = !res.weaponDmg
-    ? parseWeaponDataFromCatalog({ name: res.title, category: res.itemCategory, desc: res.content || res.description })
+    ? parseWeaponDataFromCatalog({ name: resName, category: resCategory, desc: res.content || res.description })
     : {};
 
   const baseDmg = String(res.weaponDmg || parsedFallback.weaponDmg || '').trim();
@@ -88,7 +90,7 @@ export function buildCreatureWeaponFromResource(res) {
 
   return {
     kind: 'weapon',
-    name: res.title || 'Arma',
+    name: resName || 'Arma',
     dmg,
     hit: '',
     hitStat: res.weaponHitStat || parsedFallback.weaponHitStat || '',

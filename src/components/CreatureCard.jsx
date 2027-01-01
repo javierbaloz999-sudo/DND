@@ -513,7 +513,7 @@ export default function CreatureCard({
             )}
 
             {isBloodied && (
-              <span className="inline-flex items-center text-[#7a1c1c] flex-shrink-0" title="Malherido (≤50% PG)">
+              <span className="inline-flex items-center text-[#7a1c1c] flex-shrink-0" title="Ensangrentado (≤50% PG)">
                 <i className="ph-fill ph-drop text-xs"></i>
               </span>
             )}

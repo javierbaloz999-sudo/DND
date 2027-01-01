@@ -6,6 +6,7 @@ import {
   updateSessionCreatures,
   updateSingleCreature,
   setPlayerPermission,
+  addPlayerToSession,
   stopSession as stopSessionService,
   subscribeToSession,
   subscribeToPlayerRequests,
@@ -24,6 +25,7 @@ import {
   stopTacticalBoard,
   appendRollEntry,
   clearRollLog,
+  pruneRollLogEntries,
   updateSessionJournal,
   updateActiveMerchantShop,
   PLAYER_EDITABLE_FIELDS,
@@ -34,6 +36,7 @@ const DM_ID_KEY          = 'dndTracker_DmId';
 const SESSION_KEY        = 'dndTracker_ActiveSession';
 const COMBAT_DEBOUNCE    = 300;  // ms
 const CREATURES_DEBOUNCE = 1200; // ms
+const JOURNAL_DEBOUNCE   = 600;  // ms
 
 function getDmId() {
   let id = localStorage.getItem(DM_ID_KEY);
@@ -42,6 +45,15 @@ function getDmId() {
     localStorage.setItem(DM_ID_KEY, id);
   }
   return id;
+}
+
+function cloneSyncVal(v) {
+  if (v === null || v === undefined || typeof v !== 'object') return v;
+  try {
+    return JSON.parse(JSON.stringify(v));
+  } catch {
+    return v;
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,6 +87,8 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   // Tracks processed merchant_purchase & end_turn log ids so F5 reloads do not double-apply.
   const seenPurchaseIdsRef = useRef(null);
   const seenEndTurnIdsRef = useRef(null);
+  const resumedFromReloadRef = useRef(false);
+  const pruningRollLogRef = useRef(false);
 
   const onRemoteCreatureUpdateRef = useRef(onRemoteCreatureUpdate);
   onRemoteCreatureUpdateRef.current = onRemoteCreatureUpdate;
@@ -85,6 +99,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
 
   const combatDebounce    = useRef(null);
   const creaturesDebounce = useRef(null);
+  const journalDebounce   = useRef(null);
   const unsubscribeRef    = useRef(null);
   const unsubscribeRequestsRef = useRef(null);
   const unsubscribeBoardRef = useRef(null);
@@ -165,18 +180,28 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
           const lastKnown = lastFirestoreValues.current[id];
           if (!lastKnown) {
             const seed = {};
-            PLAYER_EDITABLE_FIELDS.forEach(f => { seed[f] = remoteCreature[f]; });
+            const resumedUpdates = {};
+            PLAYER_EDITABLE_FIELDS.forEach(f => {
+              seed[f] = cloneSyncVal(remoteCreature[f]);
+              if (resumedFromReloadRef.current && remoteCreature[f] !== undefined) {
+                resumedUpdates[f] = cloneSyncVal(remoteCreature[f]);
+              }
+            });
             lastFirestoreValues.current[id] = seed;
+            if (resumedFromReloadRef.current && Object.keys(resumedUpdates).length > 0) {
+              onRemoteCreatureUpdateRef.current(id, resumedUpdates);
+            }
             return;
           }
 
           const updates = {};
           PLAYER_EDITABLE_FIELDS.forEach(field => {
+            if (remoteCreature[field] === lastKnown[field]) return;
             const remoteVal    = JSON.stringify(remoteCreature[field]);
             const lastKnownVal = JSON.stringify(lastKnown[field]);
             if (remoteVal !== lastKnownVal) {
-              updates[field]   = remoteCreature[field];
-              lastKnown[field] = remoteCreature[field];
+              updates[field]   = cloneSyncVal(remoteCreature[field]);
+              lastKnown[field] = cloneSyncVal(remoteCreature[field]);
             }
           });
 
@@ -184,11 +209,25 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
             onRemoteCreatureUpdateRef.current(id, updates);
           }
         });
+        if (resumedFromReloadRef.current) {
+          resumedFromReloadRef.current = false;
+        }
       }
 
-      // Roll log
+      // Roll log (auto-prune oldest entries beyond 160 to keep Firestore doc well under 1 MB)
       if (data.rollLog) {
-        const entries = Object.values(data.rollLog).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        const rawEntries = Object.entries(data.rollLog);
+        if (rawEntries.length > 160 && !pruningRollLogRef.current) {
+          pruningRollLogRef.current = true;
+          const oldestKeys = rawEntries
+            .sort(([, a], [, b]) => (a?.ts || 0) - (b?.ts || 0))
+            .slice(0, rawEntries.length - 140)
+            .map(([k]) => k);
+          pruneRollLogEntries(sid, oldestKeys)
+            .catch(err => console.error('[sync] pruneRollLog error', err))
+            .finally(() => { pruningRollLogRef.current = false; });
+        }
+        const entries = rawEntries.map(([, v]) => v).sort((a, b) => (a?.ts || 0) - (b?.ts || 0));
         setRollLog(entries);
 
         // Detect new direct player merchant purchases and mirror stock deduction on DM side
@@ -257,6 +296,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
         setTacticalBoard(null);
         setActiveMerchantShop(null);
         seenPurchaseIdsRef.current = null;
+        seenEndTurnIdsRef.current = null;
       }
     });
   }, []);
@@ -283,6 +323,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
       setPermissions(res.permissions);
       setRollLog(res.rollLog || []);
       setActive(true);
+      resumedFromReloadRef.current = true;
       attachListener(res.sessionId);
     }).catch(e => {
       console.error('[sync] resumeSession error', e);
@@ -299,11 +340,13 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     scheduleCombatSync(sessionId, round, turnIndex, activeCreatureId, activeGroupId);
   }, [round, turnIndex, activeCreatureId, activeGroupId, active, sessionId, scheduleCombatSync]);
 
+  const editableKey = editableIds.slice().sort().join(',');
+
   useEffect(() => {
     if (!active || !sessionId) return;
     scheduleCreaturesSync(sessionId, creatures, editableIds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [creatures, active, sessionId]);
+  }, [creatures, editableKey, active, sessionId]);
 
   const lastJournalFingerprintRef = useRef('');
   const [journalTick, setJournalTick] = useState(0);
@@ -316,16 +359,21 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
 
   useEffect(() => {
     if (!active || !sessionId) {
+      clearTimeout(journalDebounce.current);
       lastJournalFingerprintRef.current = '';
       return;
     }
-    const map = buildJournalEntriesMap(creatures);
-    const fp = JSON.stringify(map);
-    if (fp === lastJournalFingerprintRef.current) return;
-    lastJournalFingerprintRef.current = fp;
-    updateSessionJournal(sessionId, map).catch(e => {
-      console.error('[sync] updateSessionJournal error', e);
-    });
+    clearTimeout(journalDebounce.current);
+    journalDebounce.current = setTimeout(() => {
+      const map = buildJournalEntriesMap(creatures);
+      const fp = JSON.stringify(map);
+      if (fp === lastJournalFingerprintRef.current) return;
+      lastJournalFingerprintRef.current = fp;
+      updateSessionJournal(sessionId, map).catch(e => {
+        console.error('[sync] updateSessionJournal error', e);
+      });
+    }, JOURNAL_DEBOUNCE);
+    return () => clearTimeout(journalDebounce.current);
   }, [creatures, active, sessionId, journalTick]);
 
   // ── Cleanup on unmount ───────────────────────────────────────────────────
@@ -333,6 +381,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     return () => {
       clearTimeout(combatDebounce.current);
       clearTimeout(creaturesDebounce.current);
+      clearTimeout(journalDebounce.current);
       if (unsubscribeRef.current) unsubscribeRef.current();
       if (unsubscribeRequestsRef.current) unsubscribeRequestsRef.current();
       if (unsubscribeBoardRef.current) unsubscribeBoardRef.current();
@@ -358,6 +407,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
       playerCreatureIds.forEach(id => { perms[id] = true; });
       permissionsRef.current = perms;
       lastFirestoreValues.current = {};
+      resumedFromReloadRef.current = false;
       syncedCreatureIdsRef.current = new Set(creatures.map(c => c.id));
 
       setSessionId(sid);
@@ -380,6 +430,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     if (!sessionId) return;
     clearTimeout(combatDebounce.current);
     clearTimeout(creaturesDebounce.current);
+    clearTimeout(journalDebounce.current);
     try {
       await stopSessionService(sessionId, dmId.current);
     } catch (e) {
@@ -395,6 +446,9 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     permissionsRef.current = {};
     lastFirestoreValues.current = {};
     syncedCreatureIdsRef.current = new Set();
+    seenPurchaseIdsRef.current = null;
+    seenEndTurnIdsRef.current = null;
+    resumedFromReloadRef.current = false;
     localStorage.removeItem(SESSION_KEY);
     if (unsubscribeRef.current) { unsubscribeRef.current(); unsubscribeRef.current = null; }
     if (unsubscribeRequestsRef.current) { unsubscribeRequestsRef.current(); unsubscribeRequestsRef.current = null; }
@@ -404,14 +458,32 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   // ── setPermission ────────────────────────────────────────────────────────
   const setPermission = useCallback(async (creatureId, canEdit) => {
     if (!sessionId) return;
+    const prev = Boolean(permissionsRef.current[creatureId]);
     permissionsRef.current = { ...permissionsRef.current, [creatureId]: canEdit };
-    setPermissions(prev => ({ ...prev, [creatureId]: canEdit }));
+    setPermissions(p => ({ ...p, [creatureId]: canEdit }));
     try {
       await setPlayerPermission(sessionId, dmId.current, creatureId, canEdit);
     } catch (e) {
       console.error('[sync] setPermission error', e);
+      permissionsRef.current = { ...permissionsRef.current, [creatureId]: prev };
+      setPermissions(p => ({ ...p, [creatureId]: prev }));
     }
   }, [sessionId]);
+
+  // ── addPlayerLink (add a late-joining PC to an active session) ───────────
+  const addPlayerLink = useCallback(async (creatureId) => {
+    if (!active || !sessionId || !creatureId) return null;
+    try {
+      const shareToken = await addPlayerToSession(sessionId, creatureId, true);
+      permissionsRef.current = { ...permissionsRef.current, [creatureId]: true };
+      setPermissions(p => ({ ...p, [creatureId]: true }));
+      setPlayerLinks(prev => ({ ...prev, [creatureId]: shareToken }));
+      return shareToken;
+    } catch (e) {
+      console.error('[sync] addPlayerLink error', e);
+      return null;
+    }
+  }, [active, sessionId]);
 
   // ── appendRoll ───────────────────────────────────────────────────────────
   const appendRoll = useCallback(async (entry) => {
@@ -433,11 +505,12 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
   // for debounce, updating lastFirestoreValues so the listener doesn't echo back.
   const immediateHpSync = useCallback(async (creatureId, fields) => {
     if (!active || !sessionId) return;
-    if (lastFirestoreValues.current[creatureId]) {
-      Object.entries(fields).forEach(([k, v]) => {
-        lastFirestoreValues.current[creatureId][k] = v;
-      });
+    if (!lastFirestoreValues.current[creatureId]) {
+      lastFirestoreValues.current[creatureId] = {};
     }
+    Object.entries(fields).forEach(([k, v]) => {
+      lastFirestoreValues.current[creatureId][k] = cloneSyncVal(v);
+    });
     try {
       await updateSingleCreature(sessionId, creatureId, fields);
     } catch (e) {
@@ -560,6 +633,7 @@ export function useSyncSession(creatures, round, turnIndex, { onRemoteCreatureUp
     startSession,
     stopSession,
     setPermission,
+    addPlayerLink,
     appendRoll,
     clearRolls,
     immediateHpSync,

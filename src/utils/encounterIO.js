@@ -616,6 +616,23 @@ function normalizeImportedCreature(raw) {
     ...(raw.groupId ? { groupId: raw.groupId, groupName: raw.groupName || '' } : {}),
     ...(typeof raw.inCombat === 'boolean' ? { inCombat: raw.inCombat } : {}),
     ...(raw.deathSaves && typeof raw.deathSaves === 'object' ? { deathSaves: raw.deathSaves } : {}),
+    ...(raw.hitDiceCurrent !== undefined && raw.hitDiceCurrent !== null ? { hitDiceCurrent: Number(raw.hitDiceCurrent) || 0 } : {}),
+    ...(typeof raw.heroicInspiration === 'boolean' ? { heroicInspiration: raw.heroicInspiration } : {}),
+    ...(raw.exhaustionLevel !== undefined && raw.exhaustionLevel !== null ? { exhaustionLevel: Math.max(0, Math.min(6, parseInt(raw.exhaustionLevel, 10) || 0)) } : {}),
+    ...(raw.conditionDurations && typeof raw.conditionDurations === 'object' ? { conditionDurations: { ...raw.conditionDurations } } : {}),
+    ...(Array.isArray(raw.preparedSpells) ? { preparedSpells: [...raw.preparedSpells] } : {}),
+    ...(Array.isArray(raw.feats) ? { feats: [...raw.feats] } : {}),
+    ...(raw.darkvision !== undefined && raw.darkvision !== '' ? { darkvision: raw.darkvision } : {}),
+    ...(raw.spellSlotsUsed && typeof raw.spellSlotsUsed === 'object' ? { spellSlotsUsed: { ...raw.spellSlotsUsed } } : {}),
+    ...(Array.isArray(raw.companions) ? { companions: raw.companions } : {}),
+    ...(raw.controlledBy ? { controlledBy: raw.controlledBy } : {}),
+    ...(raw.companionOf ? { companionOf: raw.companionOf } : {}),
+    ...(raw.companionEntryId ? { companionEntryId: raw.companionEntryId } : {}),
+    ...(typeof raw.isMerchant === 'boolean' ? { isMerchant: raw.isMerchant } : {}),
+    ...(raw.merchantProfile && typeof raw.merchantProfile === 'object' ? { merchantProfile: { ...raw.merchantProfile } } : {}),
+    ...(raw.xp !== undefined && raw.xp !== '' ? { xp: raw.xp } : {}),
+    ...(raw.languages ? { languages: String(raw.languages) } : {}),
+    ...(raw.alignment ? { alignment: String(raw.alignment) } : {}),
   };
 
   return base;

@@ -9,6 +9,7 @@ import {
   getTierScaling,
   interpolateScale,
   buildInjectedActionPayload,
+  evaluateEncounterBudget2024,
 } from '../data/tacticalEncountersData.js';
 
 function detectPartyLevel(players) {
@@ -33,6 +34,7 @@ export default function EncounterGeneratorModal({
   const defaultLevel = useMemo(() => detectPartyLevel(players), [players]);
 
   const [partyLevel, setPartyLevel] = useState(defaultLevel);
+  const [partySize, setPartySize] = useState(() => Math.max(1, (players || []).length || 4));
   const [activeTab, setActiveTab] = useState('types'); // 'types' | 'themes' | 'hazards' | 'treats'
   const [themeCat, setThemeCat] = useState('all');
   const [hazardCat, setHazardCat] = useState('all');
@@ -71,6 +73,31 @@ export default function EncounterGeneratorModal({
   const [alsoInjectActions, setAlsoInjectActions] = useState(true);
 
   const scaling = useMemo(() => getTierScaling(partyLevel), [partyLevel]);
+
+  const budgetEnemies = useMemo(() => {
+    if (targetCreatureIds.length > 0) {
+      return nonPlayerCreatures.filter(c => targetCreatureIds.includes(c.id));
+    }
+    if (sceneCreatureIdSet.size > 0) {
+      return nonPlayerCreatures.filter(c => sceneCreatureIdSet.has(c.id));
+    }
+    return nonPlayerCreatures;
+  }, [targetCreatureIds, sceneCreatureIdSet, nonPlayerCreatures]);
+
+  const xpBudget2024 = useMemo(
+    () => evaluateEncounterBudget2024({ players, partyLevel, partySize, enemies: budgetEnemies }),
+    [players, partyLevel, partySize, budgetEnemies]
+  );
+
+  const budgetBadgeCls = xpBudget2024.tier.tone === 'emerald'
+    ? 'bg-[#14532d]/80 border-[#4ade80]/55 text-[#bbf7d0]'
+    : xpBudget2024.tier.tone === 'amber'
+      ? 'bg-[#78350f]/80 border-[#fbbf24]/55 text-[#fde68a]'
+      : xpBudget2024.tier.tone === 'orange'
+        ? 'bg-[#7c2d12]/80 border-[#fb923c]/55 text-[#ffedd5]'
+        : xpBudget2024.tier.tone === 'red'
+          ? 'bg-[#7f1d1d]/85 border-[#f87171]/60 text-[#fecaca]'
+          : 'bg-[#1c140c] border-[#8b6914]/35 text-[#c9a96e]';
 
   const selectedCombatType = useMemo(
     () => MYSTIC_COMBAT_TYPES.find(ct => ct.id === selectedTypeId) || null,
@@ -368,6 +395,35 @@ export default function EncounterGeneratorModal({
               >+</button>
               <span className="hidden sm:inline text-[10px] text-[#a68c64] pl-1 border-l border-[#8b6914]/30">
                 CD {scaling.dc} · {scaling.hit} · {scaling.medium}
+              </span>
+            </div>
+
+            {(!players || players.length === 0) && (
+              <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#120e0a] border border-[#8b6914]/40" title="Cantidad de PJs para calcular el Presupuesto XP DMG 2024">
+                <span className="text-[9.5px] uppercase text-[#a68c64] font-bold">PJs</span>
+                <button
+                  type="button"
+                  onClick={() => setPartySize(n => Math.max(1, n - 1))}
+                  className="w-5 h-5 rounded bg-[#2a1f14] hover:bg-[#3d2d1d] border border-[#8b6914]/35 text-[11px] font-bold"
+                >−</button>
+                <span className="text-xs font-black text-[#f3e5c0] min-w-[1.2rem] text-center">{partySize}</span>
+                <button
+                  type="button"
+                  onClick={() => setPartySize(n => Math.min(12, n + 1))}
+                  className="w-5 h-5 rounded bg-[#2a1f14] hover:bg-[#3d2d1d] border border-[#8b6914]/35 text-[11px] font-bold"
+                >+</button>
+              </div>
+            )}
+
+            <div
+              className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[10px] font-bold ${budgetBadgeCls}`}
+              title={`Presupuesto XP DMG 2024 (${xpBudget2024.partyCount} PJs, sin multiplicadores 2014): Baja ${xpBudget2024.budgets.low} · Moderada ${xpBudget2024.budgets.moderate} · Alta ${xpBudget2024.budgets.high} XP`}
+            >
+              <span className="uppercase tracking-wide opacity-90">DMG 2024</span>
+              <span className="font-mono font-black">
+                {xpBudget2024.enemyCount > 0 && xpBudget2024.totalXp > 0
+                  ? `${xpBudget2024.tier.label} · ${xpBudget2024.totalXp.toLocaleString('es-ES')} / ${xpBudget2024.budgets.high.toLocaleString('es-ES')} XP`
+                  : `B:${xpBudget2024.budgets.low} M:${xpBudget2024.budgets.moderate} A:${xpBudget2024.budgets.high} XP`}
               </span>
             </div>
 

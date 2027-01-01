@@ -24,6 +24,7 @@ import {
   saveCheckZonesStore,
   loadVttPropsStore,
   saveVttPropsStore,
+  getZoneHazardId,
   notifyVttStoresUpdated,
   VTT_STORES_UPDATED_EVENT,
 } from '../../utils/vttStagingStore.js';
@@ -591,21 +592,39 @@ function SessionMapPlanner({
         return;
       }
       updateZones(list => {
-        const existing = list.find(z => z.zoneType === 'hazard' && (z.hazardResourceId === res.id || z.resourceId === res.id));
+        const existing = list.find(z => z.zoneType === 'hazard' && getZoneHazardId(z) === res.id);
         if (existing) {
-          return list.map(z => (z.id === existing.id ? { ...z, shape: z.shape || 'circle', cx: pt.x, cy: pt.y, r: z.r || 0.075 } : z));
+          return list.map(z => (z.id === existing.id ? {
+            ...z,
+            hazardId: res.id,
+            hazardResourceId: res.id,
+            resourceId: res.id,
+            title: res.title || z.title || 'Peligro',
+            label: res.title || z.label || 'Peligro',
+            shape: z.shape || 'circle',
+            cx: pt.x,
+            cy: pt.y,
+            r: z.r || 0.075,
+          } : z));
         }
         return [
           ...list,
           {
             id: `hz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             zoneType: 'hazard',
+            hazardId: res.id,
             hazardResourceId: res.id,
             resourceId: res.id,
+            title: res.title || 'Peligro',
             label: res.title || 'Peligro',
+            detectDc: res.detectDc || '',
+            disarmDc: res.disarmDc || '',
             dc: res.detectDc || res.disarmDc || '',
             damageOrEffect: res.damageOrEffect || '',
+            note: res.content || '',
             notes: res.content || '',
+            dmNotes: res.dmNotes || '',
+            triggered: false,
             shape: 'circle',
             cx: pt.x,
             cy: pt.y,
@@ -895,12 +914,19 @@ function SessionMapPlanner({
           visibleTo: [],
           ...(isHazard
             ? {
+                hazardId: hz?.id || '',
                 hazardResourceId: hz?.id || '',
                 resourceId: hz?.id || '',
+                title: hz?.title || 'Peligro',
                 label: hz?.title || 'Peligro',
+                detectDc: hz?.detectDc || '',
+                disarmDc: hz?.disarmDc || '',
                 dc: hz?.detectDc || hz?.disarmDc || '',
                 damageOrEffect: hz?.damageOrEffect || '',
+                note: hz?.content || '',
                 notes: hz?.content || '',
+                dmNotes: hz?.dmNotes || '',
+                triggered: false,
               }
             : {
                 checkId: chk?.id || '',
@@ -918,7 +944,14 @@ function SessionMapPlanner({
           newZone.r = 0.07;
           delete newZone.points;
         }
-        updateZones(list => [...list, newZone]);
+        updateZones(list => {
+          const filtered = isHazard && hz?.id
+            ? list.filter(z => !(z.zoneType === 'hazard' && getZoneHazardId(z) === hz.id))
+            : (!isHazard && chk?.id
+              ? list.filter(z => !(z.zoneType !== 'hazard' && z.checkId === chk.id))
+              : list);
+          return [...filtered, newZone];
+        });
         zoneDrawStartRef.current = null;
         setZoneDrawPreview(null);
         onClearDrawingZoneRequest?.();
@@ -1353,7 +1386,7 @@ function SessionMapPlanner({
       {propsPickerOpen && (
         <div className="absolute left-3 top-[46px] z-50">
           <VttPropsPicker
-            align="toolbar"
+            align="left"
             mapPropsCount={mapProps.length}
             onSelectProp={(meta) => {
               const jx = 0.42 + Math.random() * 0.16;
@@ -1610,8 +1643,8 @@ function SessionMapPlanner({
               const mult = Number(prop.scale) >= 2 ? 1.85 : 1;
               const sz = Math.max(28, Math.min(126, (baseSz ? baseSz * 0.96 : 40) * mult));
               const isHidden = Boolean(prop.hidden ?? meta.hiddenForPlayers);
-              const isTorchLight = prop.kind === 'brazier' || prop.kind === 'campfire' || prop.kind === 'chandelier';
-              const isArcaneLight = prop.kind === 'arcane_crystal';
+              const isTorchLight = prop.kind === 'brazier' || prop.kind === 'campfire' || prop.kind === 'chandelier' || prop.kind === 'torch_sconce';
+              const isArcaneLight = prop.kind === 'arcane_crystal' || prop.kind === 'magic_circle';
               const hl = isHighlighted('prop', prop.id) || (prop.resourceId && isHighlighted('resource', prop.resourceId)) || (prop.resourceId && isHighlighted('hazard', prop.resourceId));
               const isSel = selectedPropId === prop.id;
               return (

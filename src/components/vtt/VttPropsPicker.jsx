@@ -12,50 +12,92 @@ export function VttPropsPicker({
   align = 'rail',
 }) {
   const [cat, setCat] = useState('explosive');
-  const filtered = VTT_PROP_TYPES.filter(p => p.category === cat);
+  const [search, setSearch] = useState('');
+  const q = search.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const filtered = q
+    ? VTT_PROP_TYPES.filter(p => {
+        const hay = `${p.name || ''} ${p.short || ''} ${p.desc || ''}`
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        return hay.includes(q);
+      })
+    : VTT_PROP_TYPES.filter(p => p.category === cat);
   const posCls = align === 'rail'
     ? 'left-full top-0 ml-2.5'
-    : 'right-0 top-full mt-1.5';
+    : align === 'left'
+      ? 'left-0 top-full mt-1.5'
+      : 'right-0 top-full mt-1.5';
 
   return (
     <div
       data-vtt-no-zoom="true"
       onPointerDown={e => e.stopPropagation()}
       onWheel={e => e.stopPropagation()}
-      className={`absolute ${posCls} z-50 w-[348px] rounded-xl bg-[#160e07]/95 backdrop-blur-md border border-[#d4a84b]/65 shadow-2xl p-2 space-y-2`}
+      className={`absolute ${posCls} z-50 w-[372px] max-w-[92vw] rounded-xl bg-[#160e07]/95 backdrop-blur-md border border-[#d4a84b]/65 shadow-2xl p-2 space-y-2`}
     >
       <div className="flex items-center justify-between px-1">
         <span className="text-[9.5px] uppercase tracking-wider font-cinzel font-bold text-[#e2c27f]">
-          Colocar objeto en el mapa
+          Colocar objeto ({VTT_PROP_TYPES.length})
         </span>
         {mapPropsCount > 0 && (
-          <span className="text-[9.5px] font-mono font-bold text-[#a08060]">{mapPropsCount}</span>
+          <span className="text-[9.5px] font-mono font-bold text-[#fde68a]" title="Objetos colocados en este mapa">
+            En mapa: {mapPropsCount}
+          </span>
+        )}
+      </div>
+
+      {/* Instant search */}
+      <div className="relative">
+        <i className="ph-bold ph-magnifying-glass absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-[#a08060] pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Buscar objeto (ej. mesa, trampa, cofre...)"
+          className="w-full rounded-lg bg-black/45 border border-[#8b6914]/35 pl-7 pr-6 py-1 text-[11px] text-[#f2e0b6] placeholder:text-[#8f7a5e] focus:outline-none focus:border-[#d4a84b]"
+        />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#a08060] hover:text-[#f2e0b6]"
+            title="Limpiar búsqueda"
+          >
+            <i className="ph-bold ph-x text-[10px]" />
+          </button>
         )}
       </div>
 
       {/* Category tabs */}
-      <div className="grid grid-cols-5 gap-1 bg-black/40 p-1 rounded-lg border border-[#8b6914]/30">
-        {VTT_PROP_CATEGORIES.map(c => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => setCat(c.id)}
-            title={c.label}
-            className={`py-1 px-0.5 rounded-md flex flex-col items-center gap-0.5 text-[8.5px] font-bold transition-colors ${
-              cat === c.id
-                ? 'bg-[#d4a84b] text-[#1a0e05]'
-                : 'text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-white/5'
-            }`}
-          >
-            <i className={`ph-bold ${c.icon} text-xs`}></i>
-            <span className="leading-tight whitespace-nowrap">{c.label}</span>
-          </button>
-        ))}
-      </div>
+      {!q && (
+        <div className="grid grid-cols-5 gap-1 bg-black/40 p-1 rounded-lg border border-[#8b6914]/30">
+          {VTT_PROP_CATEGORIES.map(c => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setCat(c.id)}
+              title={c.label}
+              className={`py-1 px-0.5 rounded-md flex flex-col items-center gap-0.5 text-[8.5px] font-bold transition-colors ${
+                cat === c.id
+                  ? 'bg-[#d4a84b] text-[#1a0e05]'
+                  : 'text-[#c9a96e] hover:text-[#f2e0b6] hover:bg-white/5'
+              }`}
+            >
+              <i className={`ph-bold ${c.icon} text-xs`}></i>
+              <span className="leading-tight whitespace-nowrap">{c.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Items grid */}
-      <div className="space-y-1 max-h-64 overflow-y-auto custom-scrollbar pr-0.5">
-        {filtered.map(pt => (
+      <div className="space-y-1 max-h-72 overflow-y-auto custom-scrollbar pr-0.5">
+        {filtered.length === 0 ? (
+          <div className="text-center py-5 text-[11px] text-[#a08060]">
+            No hay objetos que coincidan con &ldquo;{search}&rdquo;.
+          </div>
+        ) : filtered.map(pt => (
           <button
             key={pt.id}
             type="button"

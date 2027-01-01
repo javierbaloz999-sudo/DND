@@ -11,8 +11,8 @@ import TokenAvatar from './TokenAvatar.jsx';
 
 const TokenEditorModal = lazy(() => import('./TokenEditorModal.jsx'));
 const MonsterPickerModal = lazy(() => import('./MonsterPickerModal.jsx'));
-import FeatPickerModal from './FeatPickerModal.jsx';
-import CustomMechanicsPanel from './CustomMechanicsPanel.jsx';
+const FeatPickerModal = lazy(() => import('./FeatPickerModal.jsx'));
+const CustomMechanicsPanel = lazy(() => import('./CustomMechanicsPanel.jsx'));
 import CreatureThemeSongEditor from './CreatureThemeSongEditor.jsx';
 import CreatureJournalTab from './CreatureJournalTab.jsx';
 import MerchantProfileSection from './MerchantProfileSection.jsx';
@@ -52,6 +52,7 @@ import {
   isAmmoItem,
   parseAmmoEffect,
   applyAmmoToWeaponCalc,
+  getCreatureHitDiceInfo,
 } from '../utils/combatHelpers.js';
 
 const SpellPanelInline      = lazy(() => import('./SpellPanelInline.jsx'));
@@ -3165,8 +3166,47 @@ export default function ExpandableDetails({
                 {creature.characterClass && (() => {
                   const syncCheck = computeSyncedClassResources(creature);
                   const pendingCount = syncCheck.missingCount + syncCheck.outdatedCount;
+                  const hd = getCreatureHitDiceInfo(creature);
+                  const conScore = parseInt(creature?.stats?.con, 10);
+                  const conMod = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
+                  const spendHitDie = () => {
+                    if (hd.current <= 0) return;
+                    const modStr = conMod === 0 ? '' : (conMod > 0 ? `+${conMod}` : `${conMod}`);
+                    rollDice(`1d${hd.sides}${modStr}`, `Dado de Golpe · ${creature.name}`, (tot) => {
+                      const healed = Math.max(1, Number(tot) || 1);
+                      const nextHp = Math.min(Number(creature.maxHp) || 0, (Number(creature.currentHp) || 0) + healed);
+                      onUpdate(creature.id, {
+                        hitDiceCurrent: Math.max(0, hd.current - 1),
+                        currentHp: nextHp,
+                      });
+                    }, null, { force: true });
+                  };
                   return (
-                    <div className="flex gap-1 self-end mb-0.5">
+                    <div className="flex gap-1 self-end mb-0.5 flex-wrap items-center">
+                      <button
+                        type="button"
+                        onClick={() => onUpdate(creature.id, { heroicInspiration: !creature.heroicInspiration })}
+                        title={creature.heroicInspiration ? 'Inspiración Heroica activa (clic para gastar)' : 'Otorgar Inspiración Heroica (D&D 2024)'}
+                        className={`h-7 px-1.5 inline-flex items-center justify-center gap-0.5 rounded border text-[10px] font-bold transition-colors ${
+                          creature.heroicInspiration
+                            ? 'bg-[#78350f] border-[#fbbf24] text-[#fde047] shadow-sm'
+                            : 'bg-[#1a120a]/10 border-[#8b6914]/35 text-[#8b6914] hover:border-[#d4a84b]'
+                        }`}
+                      >
+                        <i className={`${creature.heroicInspiration ? 'ph-fill' : 'ph-bold'} ph-star text-xs`}></i>
+                      </button>
+                      {!isPlayerView && (
+                        <button
+                          type="button"
+                          disabled={hd.current <= 0}
+                          onClick={spendHitDie}
+                          title={`Gastar 1 Dado de Golpe (1d${hd.sides}${conMod >= 0 ? `+${conMod}` : conMod}) para curarse. Descanso Largo restaura el 100% (regla 2024).`}
+                          className="h-7 px-1.5 inline-flex items-center gap-1 rounded bg-[#1a5c2a]/12 hover:bg-[#1a5c2a]/25 disabled:opacity-40 text-[#1a5c2a] border border-[#1a5c2a]/35 text-[9.5px] font-mono font-bold transition-colors"
+                        >
+                          <i className="ph-bold ph-heart text-[11px]"></i>
+                          <span>d{hd.sides} {hd.current}/{hd.max}</span>
+                        </button>
+                      )}
                       {!isPlayerView ? (
                         <>
                           <button
@@ -3430,14 +3470,16 @@ export default function ExpandableDetails({
               })()}
 
               {featPickerState && (
-                <FeatPickerModal
-                  creature={creature}
-                  title={featPickerState.title}
-                  subtitle={featPickerState.subtitle}
-                  initialCategory={featPickerState.initialCategory}
-                  onSelect={handleAddFeatToCreature}
-                  onClose={() => setFeatPickerState(null)}
-                />
+                <Suspense fallback={null}>
+                  <FeatPickerModal
+                    creature={creature}
+                    title={featPickerState.title}
+                    subtitle={featPickerState.subtitle}
+                    initialCategory={featPickerState.initialCategory}
+                    onSelect={handleAddFeatToCreature}
+                    onClose={() => setFeatPickerState(null)}
+                  />
+                </Suspense>
               )}
 
               {/* Fighting Styles (native for Fighter, Paladin, Ranger, Swords Bard, or opt-in via feat) */}
@@ -4825,26 +4867,30 @@ export default function ExpandableDetails({
                 Especial · Sellos, Facciones y Mecánicas
               </span>
             </div>
-            <CustomMechanicsPanel
-              creature={creature}
-              onUpdate={onUpdate}
-              onApplyRest={onApplyRest}
-              readOnly={readOnly}
-              isPlayerView={isPlayerView}
-            />
+            <Suspense fallback={null}>
+              <CustomMechanicsPanel
+                creature={creature}
+                onUpdate={onUpdate}
+                onApplyRest={onApplyRest}
+                readOnly={readOnly}
+                isPlayerView={isPlayerView}
+              />
+            </Suspense>
           </div>
         </div>
       )}
 
       {/* ── ESPECIAL TAB (Mecánicas de campaña y lore a medida) ── */}
       {activeTab === 'especial' && (
-        <CustomMechanicsPanel
-          creature={creature}
-          onUpdate={onUpdate}
-          onApplyRest={onApplyRest}
-          readOnly={readOnly}
-          isPlayerView={isPlayerView}
-        />
+        <Suspense fallback={null}>
+          <CustomMechanicsPanel
+            creature={creature}
+            onUpdate={onUpdate}
+            onApplyRest={onApplyRest}
+            readOnly={readOnly}
+            isPlayerView={isPlayerView}
+          />
+        </Suspense>
       )}
 
       {/* ── DIARIO TAB (Pistas PNJ / Diario estilo Baldur's Gate 3 + Notas libres) ── */}

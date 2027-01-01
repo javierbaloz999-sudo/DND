@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useModules, RESOURCE_TYPES, ENCOUNTER_DIFFICULTY_MAP } from '../hooks/useModules.js';
+import { isCreatureBloodied } from '../utils/combatHelpers.js';
+import { evaluateEncounterBudget2024 } from '../data/tacticalEncountersData.js';
 
 const ACTIVE_MOD_KEY = 'dndTracker_ActiveModuleId';
 const ACTIVE_SES_KEY = 'dndTracker_TabletopSessionId';
@@ -9,12 +11,24 @@ const ACTIVE_SES_KEY = 'dndTracker_TabletopSessionId';
  * right beside the large Combat tracker.
  */
 export default function TabletopSessionDrawer({
+  creatures = [],
   onLaunchEncounter,
   onOpenMapInVtt,
   onGoToModules,
   onClose,
 }) {
   const { modules, updateScene } = useModules();
+
+  const partyPlayers = useMemo(() => (creatures || []).filter(c => c && c.type === 'player'), [creatures]);
+  const liveAlerts = useMemo(() => {
+    const list = (creatures || []).filter(Boolean);
+    return {
+      bloodied: list.filter(c => isCreatureBloodied(c)),
+      conc: list.filter(c => Array.isArray(c.conditions) && c.conditions.includes('Concentración')),
+      exhausted: list.filter(c => Array.isArray(c.conditions) && c.conditions.includes('Agotado')),
+    };
+  }, [creatures]);
+  const hasLiveAlerts = liveAlerts.bloodied.length > 0 || liveAlerts.conc.length > 0 || liveAlerts.exhausted.length > 0;
 
   const [selectedModId, setSelectedModId] = useState(() => {
     try {
@@ -103,6 +117,9 @@ export default function TabletopSessionDrawer({
     const enemyRows = res.type === 'encounter'
       ? (res.enemies || []).filter(e => (e?.name || '').trim())
       : [];
+    const dmg2024 = (res.type === 'encounter' && enemyRows.length > 0)
+      ? evaluateEncounterBudget2024({ players: partyPlayers, enemies: enemyRows })
+      : null;
 
     return (
       <div
@@ -119,6 +136,14 @@ export default function TabletopSessionDrawer({
               {diffInfo && (
                 <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${diffInfo.cls}`}>
                   {diffInfo.label}
+                </span>
+              )}
+              {dmg2024 && dmg2024.totalXp > 0 && (
+                <span
+                  className="text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded border bg-[#2a1c10] border-[#d4a84b]/50 text-[#fde68a]"
+                  title={`DMG 2024 (${dmg2024.partyCount} PJs): Baja ${dmg2024.budgets.low} · Mod. ${dmg2024.budgets.moderate} · Alta ${dmg2024.budgets.high} XP`}
+                >
+                  2024: {dmg2024.tier.label} ({dmg2024.totalXp} XP)
                 </span>
               )}
             </div>
@@ -285,6 +310,29 @@ export default function TabletopSessionDrawer({
             <div className="mx-3 mt-2 px-2.5 py-1.5 rounded-lg bg-[#1a5c2a] text-[#f2e0b6] text-[11px] font-bold flex items-center gap-1.5 shadow-sm flex-shrink-0">
               <i className="ph-bold ph-check-circle text-sm text-[#4ade80]"></i>
               <span className="truncate">{launchedToast}</span>
+            </div>
+          )}
+
+          {hasLiveAlerts && (
+            <div className="mx-3 mt-2 px-2.5 py-1.5 rounded-lg bg-[#24180d] border border-[#d4a84b]/45 text-[10px] text-[#f2e0b6] space-y-1 flex-shrink-0">
+              <div className="font-bold uppercase tracking-wider text-[9px] text-[#d4a84b]">Alertas 2024 en mesa</div>
+              <div className="flex flex-wrap gap-1">
+                {liveAlerts.bloodied.map(c => (
+                  <span key={`bl-${c.id}`} className="px-1.5 py-0.2 rounded bg-[#7f1d1d]/80 border border-[#f87171]/50 text-[#fecaca] font-bold">
+                    🩸 {c.name}
+                  </span>
+                ))}
+                {liveAlerts.conc.map(c => (
+                  <span key={`cn-${c.id}`} className="px-1.5 py-0.2 rounded bg-[#4c1d95]/80 border border-[#c084fc]/50 text-[#e9d5ff] font-bold">
+                    🧠 {c.name}{c.concentrationSpell ? `: ${c.concentrationSpell}` : ''}
+                  </span>
+                ))}
+                {liveAlerts.exhausted.map(c => (
+                  <span key={`ex-${c.id}`} className="px-1.5 py-0.2 rounded bg-[#78350f]/80 border border-[#fbbf24]/50 text-[#fde68a] font-bold">
+                    ⚡ {c.name} Nv.{Math.max(1, Math.min(6, Number(c.exhaustionLevel) || 1))}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
 

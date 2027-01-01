@@ -898,17 +898,22 @@ export default function CharacterCreatorModal({
   const exportDraftCreature = useMemo(() => {
     const dexMod = Math.floor(((finalStats.dex ?? 10) - 10) / 2);
     const strMod = Math.floor(((finalStats.str ?? 10) - 10) / 2);
-    const pb = PROF_BONUS[Math.min(20, Math.max(1, level))] ?? 2;
+    const pb = PROF_BONUS[Math.max(0, Math.min(19, level - 1))] ?? 2;
     const weapons = includeStarterPack
       ? (starterPack.weapons || []).map(w => {
           const statMod = w.ability === 'dex' ? dexMod : w.ability === 'str' ? strMod : Math.max(strMod, dexMod);
-          const atk = statMod + (w.proficient !== false ? pb : 0);
-          return { name: w.name, hit: `${atk >= 0 ? '+' : ''}${atk}`, dmg: w.dmg, ability: w.ability || 'str', proficient: w.proficient !== false };
+          const isArcheryRanged = hasFightingStyle && fightingStyleId === 'archery' && w.ability === 'dex' && /arco|ballesta|honda|cerbatana|pistola|mosquete/i.test(w.name || '');
+          const atk = statMod + (w.proficient !== false ? pb : 0) + (isArcheryRanged ? 2 : 0);
+          return { name: w.name, hit: `${atk >= 0 ? '+' : ''}${atk}`, dmg: w.dmg, ability: w.ability || 'str', hitStat: w.ability || 'str', hitProficient: w.proficient !== false, proficient: w.proficient !== false };
         })
       : [];
     const items = includeStarterPack
       ? (starterPack.items || []).map((itemName, idx) => ({ id: `starter-${idx}`, name: itemName, description: 'Equipo inicial de clase', qty: 1, quantity: 1 }))
       : [];
+    const draftSkillProfs = {};
+    fixedRaceSkills.forEach(s => { draftSkillProfs[s] = true; });
+    fixedBgSkills.forEach(s => { draftSkillProfs[s] = true; });
+    classSkills.forEach(s => { draftSkillProfs[s] = true; });
     return {
       id: 'creator-draft',
       name: name.trim() || 'Nuevo Aventurero',
@@ -926,7 +931,7 @@ export default function CharacterCreatorModal({
       characterSubclass: level >= SUBCLASS_UNLOCK_LEVEL ? subclass : '',
       subclass: level >= SUBCLASS_UNLOCK_LEVEL ? subclass : '',
       stats: { ...finalStats },
-      skillProfs,
+      skillProfs: draftSkillProfs,
       feats: allSelectedFeats,
       fightingStyle: selectedFightingStyleObj?.name || '',
       resistances: Array.isArray(raceData?.resistances) ? [...raceData.resistances] : [],
@@ -938,7 +943,7 @@ export default function CharacterCreatorModal({
       gold: resolvedGold,
       notes: backgroundLore.trim(),
     };
-  }, [name, resolvedHp, resolvedAc, raceData, raceId, bgData, backgroundId, level, characterClass, subclass, finalStats, skillProfs, allSelectedFeats, selectedFightingStyleObj, activeHomebrewClass, classArmorProfs, classWeaponProfs, classSpellAbility, includeStarterPack, starterPack, resolvedGold, backgroundLore]);
+  }, [name, resolvedHp, resolvedAc, raceData, raceId, bgData, backgroundId, level, characterClass, subclass, finalStats, fixedRaceSkills, fixedBgSkills, classSkills, allSelectedFeats, selectedFightingStyleObj, activeHomebrewClass, classArmorProfs, classWeaponProfs, classSpellAbility, includeStarterPack, starterPack, resolvedGold, backgroundLore]);
 
   // Preview creature object for FeatPickerModal prerequisite checks
   const previewCreature = useMemo(() => {
@@ -979,19 +984,17 @@ export default function CharacterCreatorModal({
     fixedBgSkills.forEach(s => { skillProfs[s] = true; });
     classSkills.forEach(s => { skillProfs[s] = true; });
 
-    // Format starter weapons with computed hit bonus
+    // Format starter weapons reactively (auto-calculated from stats, PB, and Fighting Styles)
     const weapons = includeStarterPack
-      ? (starterPack.weapons || []).map(w => {
-          const abMod = finalMods[w.ability || 'str'] || 0;
-          const hitBonus = abMod + (w.proficient ? profBonus : 0);
-          return {
-            name: w.name,
-            hit: fmtMod(hitBonus),
-            dmg: w.dmg,
-            ability: w.ability || 'str',
-            proficient: w.proficient !== false,
-          };
-        })
+      ? (starterPack.weapons || []).map(w => ({
+          name: w.name,
+          hit: '',
+          dmg: w.dmg,
+          hitStat: w.ability || 'str',
+          hitProficient: w.proficient !== false,
+          ability: w.ability || 'str',
+          proficient: w.proficient !== false,
+        }))
       : [];
 
     const items = includeStarterPack
@@ -1018,6 +1021,9 @@ export default function CharacterCreatorModal({
       speed: raceData?.speed ?? 30,
       quantity: 1,
       level,
+      hitDiceCurrent: level,
+      heroicInspiration: raceId === 'humano',
+      ...(raceData?.darkvision > 0 ? { darkvision: raceData.darkvision } : {}),
       race: raceData.isHomebrew ? raceData.name : raceId,
       background: backgroundId,
       characterClass,

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { emitVttVfx } from './vtt/VttEffectsOverlay.jsx';
 import TokenAvatar from './TokenAvatar.jsx';

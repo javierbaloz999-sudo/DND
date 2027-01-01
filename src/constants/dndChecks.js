@@ -1,4 +1,5 @@
 import { CLASS_SAVE_PROFS, PROF_BONUS } from './index.js';
+import { getExhaustionPenalty } from '../utils/combatHelpers.js';
 
 export const DND_CHECK_GROUPS = [
   {
@@ -129,7 +130,7 @@ export function getCheckModifierDetails(creature, checkName) {
   let profMult = 0;
   if (meta.type === 'skill' && meta.key) {
     const val = creature.skillProfs?.[meta.key];
-    profMult = val === 'expert' || val === 2 ? 2 : (val ? 1 : 0);
+    profMult = val === 'expert' || val === 'expertise' || val === 2 ? 2 : (val ? 1 : 0);
   } else if (meta.type === 'save') {
     const explicitSave = creature.savingThrowProfs?.[ability] ?? creature.saveProfs?.[ability];
     const classSaves = CLASS_SAVE_PROFS[creature.characterClass] || [];
@@ -137,11 +138,13 @@ export function getCheckModifierDetails(creature, checkName) {
     profMult = hasSaveProf ? 1 : 0;
   }
 
-  const totalMod = abilityMod + profMult * profBonus;
+  const exhPen = getExhaustionPenalty(creature);
+  const totalMod = abilityMod + profMult * profBonus - exhPen;
   const fmt = (n) => (n >= 0 ? `+${n}` : `${n}`);
   const parts = [`${abilityLabel} ${fmt(abilityMod)}`];
   if (profMult === 1) parts.push(`Comp. ${fmt(profBonus)}`);
   if (profMult === 2) parts.push(`Pericia ${fmt(profBonus * 2)}`);
+  if (exhPen > 0) parts.push(`Agot. -${exhPen}`);
 
   return {
     ability,
@@ -149,6 +152,7 @@ export function getCheckModifierDetails(creature, checkName) {
     abilityMod,
     profMult,
     profBonus,
+    exhaustionPenalty: exhPen,
     totalMod,
     breakdown: parts.join(', '),
   };

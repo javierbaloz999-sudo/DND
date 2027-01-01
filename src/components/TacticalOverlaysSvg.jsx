@@ -926,7 +926,9 @@ export function TacticalWallsOverlaySvg({
           dash = '9 5';
         }
 
-        const canToggle = isDm && !eraserActive && (kind === 'door' || kind === 'climbable') && Boolean(onToggleWallOpen);
+        const canToggle = !eraserActive && Boolean(onToggleWallOpen) && (
+          isDm ? (kind === 'door' || kind === 'climbable') : (kind === 'door' && !w.locked)
+        );
         const canDelete = isDm && eraserActive && Boolean(onDeleteWall);
 
         return (
@@ -1026,14 +1028,14 @@ export function TacticalWallsOverlaySvg({
                   <title>
                     {kind === 'door'
                       ? (w.open
-                        ? (isDm ? 'Puerta abierta — clic para cerrar' : 'Puerta abierta')
-                        : (isDm ? 'Puerta cerrada — clic para abrir' : 'Puerta cerrada'))
+                        ? (canToggle ? 'Puerta abierta (clic para cerrar)' : 'Puerta abierta')
+                        : (canToggle ? 'Puerta cerrada (clic para abrir)' : (w.locked ? 'Puerta cerrada con llave' : 'Puerta cerrada')))
                       : (w.open
                         ? (isDm
-                          ? `Escalable permitido (×2 mov.)${showDc ? ` · Atletismo CD ${w.dc}` : ''} — clic para bloquear`
+                          ? `Escalable permitido (×2 mov.)${showDc ? ` · Atletismo CD ${w.dc}` : ''} (clic para bloquear)`
                           : 'Escalable permitido (×2 mov.)')
                         : (isDm
-                          ? `Escalable bloqueado${showDc ? ` · Atletismo CD ${w.dc}` : ''} — clic para permitir a PJ`
+                          ? `Escalable bloqueado${showDc ? ` · Atletismo CD ${w.dc}` : ''} (clic para permitir a PJ)`
                           : 'Muro escalable (requiere permiso del DM)'))}
                   </title>
                   {showDc ? (

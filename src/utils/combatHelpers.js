@@ -1,4 +1,4 @@
-import { getClassResources, DAMAGE_TYPE_STYLES } from '../constants/index.js';
+import { getClassResources, DAMAGE_TYPE_STYLES, CLASS_SAVE_PROFS, PROF_BONUS } from '../constants/index.js';
 import { inferWeaponCategory, isThrownWeapon, formatSigned } from './weaponMath.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -34,9 +34,74 @@ export function isQuickCombatItem(item) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. Condition Mechanical Warnings (D&D 2024 / 5e)
 // ─────────────────────────────────────────────────────────────────────────────
-const DISADV_ATTACK_CONDS = ['Envenenado', 'Cegado', 'Asustado', 'Apresado', 'Derribado'];
+const DISADV_ATTACK_CONDS = ['Envenenado', 'Cegado', 'Asustado', 'Apresado', 'Inmovilizado', 'Tumbado', 'Derribado'];
 const DISADV_CHECK_CONDS  = ['Envenenado', 'Asustado'];
 const INCAPACITATED_CONDS = ['Aturdido', 'Paralizado', 'Inconsciente', 'Petrificado', 'Incapacitado'];
+
+/**
+ * D&D 2024 Exhaustion penalty on d20 tests (-2 per exhaustion level, levels 1 to 6).
+ */
+export function getExhaustionPenalty(creature) {
+  const conds = Array.isArray(creature?.conditions) ? creature.conditions : [];
+  if (!conds.includes('Agotado')) return 0;
+  const lv = Math.max(1, Math.min(6, Number(creature?.exhaustionLevel) || 1));
+  return lv * 2;
+}
+
+/**
+ * D&D 2024 Constitution saving throw modifier (includes CLASS_SAVE_PROFS fallback,
+ * level-based proficiency fallback when profBonus is empty, and Exhaustion penalty).
+ */
+export function computeConSaveMod(creature) {
+  if (!creature) return { total: 0, base: 0, pb: 2, hasProf: false, exhaustionPenalty: 0 };
+  const conScore = parseInt(creature.stats?.con, 10);
+  const base = Number.isNaN(conScore) ? 0 : Math.floor((conScore - 10) / 2);
+  const lv = Math.max(1, Math.min(20, Number(creature.characterLevel) || 1));
+  const pb = Number(creature.profBonus) || PROF_BONUS[lv - 1] || 2;
+  const hasProf = creature.savingThrowProfs?.con !== undefined
+    ? Boolean(creature.savingThrowProfs.con)
+    : Boolean(creature.characterClass && CLASS_SAVE_PROFS[creature.characterClass]?.includes('con'));
+  const exhaustionPenalty = getExhaustionPenalty(creature);
+  return {
+    total: base + (hasProf ? pb : 0) - exhaustionPenalty,
+    base,
+    pb,
+    hasProf,
+    exhaustionPenalty,
+  };
+}
+
+/**
+ * D&D 2024 Bloodied (Ensangrentado): active when 0 < HP <= floor(maxHP / 2).
+ */
+export function isCreatureBloodied(creature) {
+  const maxHp = Number(creature?.maxHp) || 0;
+  const curHp = Number(creature?.currentHp) || 0;
+  return maxHp > 0 && curHp > 0 && curHp <= Math.floor(maxHp / 2);
+}
+
+/**
+ * D&D 2024 Initiative roll mode:
+ *  - Invisible => Advantage
+ *  - Sorprendido / Incapacitado (or Aturdido/Paralizado/Petrificado/Inconsciente) => Disadvantage
+ *  - Both cancel out to normal
+ */
+export function getInitiativeRollMode(creature) {
+  const conds = (Array.isArray(creature?.conditions) ? creature.conditions : []).map(c =>
+    String(c || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+  );
+  const advReasons = [];
+  const disadvReasons = [];
+  if (conds.some(k => k.includes('invisible'))) advReasons.push('Invisible');
+  if (conds.some(k => k.includes('sorprendido') || k.includes('surprised'))) disadvReasons.push('Sorprendido');
+  if (conds.some(k => k.includes('incapacitado') || k.includes('aturdido') || k.includes('paralizado') || k.includes('petrificado') || k.includes('inconsciente'))) {
+    disadvReasons.push('Incapacitado');
+  }
+  let rollMode = 'normal';
+  if (advReasons.length > 0 && disadvReasons.length === 0) rollMode = 'advantage';
+  else if (disadvReasons.length > 0 && advReasons.length === 0) rollMode = 'disadvantage';
+  return { rollMode, advReasons, disadvReasons };
+}
 
 export function getConditionCombatWarnings(conditions = [], exhaustionLevel = 1) {
   const list = Array.isArray(conditions) ? conditions : [];
@@ -425,4 +490,56 @@ export function applyAmmoToWeaponCalc(calc, ammoItem) {
     dmgBreakdown: dmgPartsBreakdown.join(' · '),
     ammoEffect,
   };
+}
+
+/**
+ * D&D 2024 Hit Dice helper:
+ *  - Barbarian d12, Fighter/Paladin/Ranger d10, Wizard/Sorcerer d6, others d8.
+ *  - Long Rest restores 100% of spent Hit Dice (D&D 2024 official rule).
+ */
+export function getCreatureHitDiceInfo(creature) {
+  const cls = String(creature?.characterClass || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  let sides = 8;
+  if (/barbar/.test(cls)) sides = 12;
+  else if (/guerrer|fighter|palad|explor|ranger/.test(cls)) sides = 10;
+  else if (/mago|wizard|hechicer|sorcerer/.test(cls)) sides = 6;
+  const max = Math.max(1, Number(creature?.characterLevel) || 1);
+  const current = creature?.hitDiceCurrent != null
+    ? Math.max(0, Math.min(max, Number(creature.hitDiceCurrent)))
+    : max;
+  return { sides, max, current };
+}
+
+/**
+ * Detects whether a D&D 2024 spell creates an Emanation / personal aura centered on the caster
+ * and returns its radius in feet (0 if not an emanation).
+ */
+export function detectEmanationRadiusFt(spellName = '', spellData = null) {
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const hay = norm(`${spellName} ${spellData?.range || ''} ${spellData?.area || ''} ${spellData?.description || ''}`);
+  const nameNorm = norm(spellName);
+  const isEmanation = /emanaci|emanation/.test(hay)
+    || /espiritus guardianes|spirit guardians|aura de|aura of|escudo de fuego|fire shield/.test(nameNorm)
+    || (/personal|self/.test(norm(spellData?.range || '')) && /\b(pies|ft|m)\b/.test(norm(spellData?.range || '')));
+  if (!isEmanation) return 0;
+
+  const rangeTxt = norm(`${spellData?.range || ''} ${spellData?.area || ''}`);
+  const m = rangeTxt.match(/(\d+)\s*(pies|ft|metros|m)\b/);
+  if (m) {
+    let val = parseInt(m[1], 10);
+    if (/metro|\bm\b/.test(m[2])) val = Math.round((val * 3.28084) / 5) * 5;
+    if (Number.isFinite(val) && val >= 5 && val <= 120) return val;
+  }
+  const descMatch = hay.match(/(?:emanaci|aura)[^.]{0,40}?(\d+)\s*(pies|ft|metros|m)\b/);
+  if (descMatch) {
+    let val = parseInt(descMatch[1], 10);
+    if (/metro|\bm\b/.test(descMatch[2])) val = Math.round((val * 3.28084) / 5) * 5;
+    if (Number.isFinite(val) && val >= 5 && val <= 120) return val;
+  }
+  if (/espiritus guardianes|spirit guardians/.test(nameNorm)) return 15;
+  if (/aura de|aura of/.test(nameNorm)) return 10;
+  return 0;
 }

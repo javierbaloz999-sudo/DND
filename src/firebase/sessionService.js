@@ -10,8 +10,8 @@ import { db } from './config.js';
 // class, level, actionDescription) remain strictly DM-controlled.
 export const PLAYER_EDITABLE_FIELDS = [
   'currentHp', 'tempHp', 'conditions', 'deathSaves',
-  'concentrationSpell', 'exhaustionLevel',
-  'classResources', 'notes', 'items',
+  'concentrationSpell', 'conditionDurations', 'exhaustionLevel',
+  'classResources', 'hitDiceCurrent', 'heroicInspiration', 'notes', 'items',
   'gold', 'silver', 'electrum', 'copper',
   'weapons', 'spells', 'preparedSpells', 'spellSlotsUsed',
   'customMechanics',
@@ -54,6 +54,8 @@ export function sanitizeCreatureForSession(creature) {
   if (creature.type === 'player' || Boolean(creature.controlledBy)) {
     const safe = cleanUndefined(creature);
     delete safe.dmSecrets;
+    delete safe.dmNotes;
+    delete safe.secretNotes;
     delete safe.clues;
     if (Array.isArray(safe.customMechanics)) {
       safe.customMechanics = safe.customMechanics.filter(m => !m?.dmOnly);
@@ -228,10 +230,12 @@ export async function updateSessionCreatures(sessionId, creatures, editableIds =
 // Targeted field-level update — used by DM for immediate HP/inspector changes
 // and by the player for their own edits.
 // ─────────────────────────────────────────────────────────────────────────────
+const PRIVATE_DM_FIELDS = new Set(['dmSecrets', 'dmNotes', 'secretNotes', 'clues']);
+
 export async function updateSingleCreature(sessionId, creatureId, fields) {
   const update = {};
   Object.entries(fields || {}).forEach(([k, v]) => {
-    if (v === undefined) return;
+    if (v === undefined || PRIVATE_DM_FIELDS.has(k)) return;
     if (k === 'customMechanics' && Array.isArray(v)) {
       update[`creatures.${creatureId}.${k}`] = v.filter(m => !m?.dmOnly);
     } else {
@@ -252,6 +256,19 @@ export async function setPlayerPermission(sessionId, dmId, creatureId, canEdit) 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// addPlayerToSession
+// Adds a player creature to an already-active Firestore session and returns
+// its newly generated shareToken.
+// ─────────────────────────────────────────────────────────────────────────────
+export async function addPlayerToSession(sessionId, creatureId, canEdit = true) {
+  const shareToken = shortId();
+  await updateDoc(doc(db, 'sessions', sessionId), {
+    [`players.${creatureId}`]: { canEdit: Boolean(canEdit), shareToken },
+  });
+  return shareToken;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // stopSession
 // ─────────────────────────────────────────────────────────────────────────────
 export async function stopSession(sessionId, dmId) {
@@ -262,10 +279,17 @@ export async function stopSession(sessionId, dmId) {
 // subscribeToSession
 // Returns an unsubscribe function.
 // ─────────────────────────────────────────────────────────────────────────────
-export function subscribeToSession(sessionId, callback) {
-  return onSnapshot(doc(db, 'sessions', sessionId), snapshot => {
-    if (snapshot.exists()) callback(snapshot.data());
-  });
+export function subscribeToSession(sessionId, callback, onError = null) {
+  return onSnapshot(
+    doc(db, 'sessions', sessionId),
+    snapshot => {
+      if (snapshot.exists()) callback(snapshot.data());
+    },
+    err => {
+      console.error('[session] listener error', err);
+      onError?.(err);
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -301,6 +325,17 @@ export async function appendRollEntry(sessionId, entry) {
 
 export async function clearRollLog(sessionId) {
   await updateDoc(doc(db, 'sessions', sessionId), { rollLog: {} });
+}
+
+export async function pruneRollLogEntries(sessionId, keysToDelete = []) {
+  if (!sessionId || !Array.isArray(keysToDelete) || keysToDelete.length === 0) return;
+  const update = {};
+  keysToDelete.forEach((k) => {
+    if (k) update[`rollLog.${k}`] = deleteField();
+  });
+  if (Object.keys(update).length > 0) {
+    await updateDoc(doc(db, 'sessions', sessionId), update);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -425,6 +460,7 @@ export async function publishTacticalBoard(sessionId, boardPayload) {
       showMapToAbsentPlayers: Boolean(boardPayload.showMapToAbsentPlayers),
       viewBounds: boardPayload.viewBounds || null,
       visionConfig: boardPayload.visionConfig || null,
+      lightingConfig: boardPayload.lightingConfig || null,
       lastPing: null,
       lastVfx: null,
       updatedAt: now,

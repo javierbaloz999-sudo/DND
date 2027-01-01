@@ -30,6 +30,28 @@ function formatTime(ts) {
   }
 }
 
+function renderInlineBold(raw) {
+  const s = String(raw ?? '');
+  if (!s.includes('**')) return s;
+  const parts = s.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={i} style={{ color: '#f5d07a', fontWeight: 700 }}>{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
+function getKindPrefix(entry) {
+  if (entry?.kind === 'check_request') return '🎲 ';
+  if (entry?.kind === 'save_request') return '🛡️ ';
+  if (entry?.kind === 'initiative_request') return '⚔️ ';
+  if (entry?.kind === 'portal_use') return '🚪 ';
+  if (entry?.kind === 'door_toggle') return '🚪 ';
+  if (entry?.kind === 'container_update') return '📦 ';
+  return '';
+}
+
 export default function RollLog({ entries = [], onClear }) {
   const [open, setOpen] = useState(false);
   const [seenCount, setSeenCount] = useState(0);
@@ -220,9 +242,24 @@ export default function RollLog({ entries = [], onClear }) {
                         color: nat20 ? '#5aaa5a' : nat1 ? '#c05a5a' : '#c8a050',
                         overflow: 'hidden',
                         whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+                        display: 'flex', alignItems: 'center', gap: '.25rem', flexWrap: 'wrap',
                       }}>
-                        {e.name}
-                        {e.secret && ' 🔒'}
+                        <span>{getKindPrefix(e)}{e.name}</span>
+                        {(e.secret || e.dmOnly) && (
+                          <span style={{ fontSize: '.5rem', padding: '0 .25rem', borderRadius: '.25rem', background: '#7a1c1c', color: '#fecaca' }}>
+                            Solo DM
+                          </span>
+                        )}
+                        {e.toDmOnly && (
+                          <span style={{ fontSize: '.5rem', padding: '0 .25rem', borderRadius: '.25rem', background: '#4a1c6b', color: '#f3e8ff' }}>
+                            Privado → DM
+                          </span>
+                        )}
+                        {Array.isArray(e.targetCreatureIds) && e.targetCreatureIds.length > 0 && (
+                          <span style={{ fontSize: '.5rem', padding: '0 .25rem', borderRadius: '.25rem', background: '#4a1c6b', color: '#f3e8ff' }}>
+                            Para: {Array.isArray(e.targetNames) && e.targetNames.length > 0 ? e.targetNames.join(', ') : (e.toLabel || 'Privado')}
+                          </span>
+                        )}
                         {nat20 && ' ✦ ¡20 natural!'}
                         {nat1  && ' ✦ ¡Pifia!'}
                       </div>
@@ -256,10 +293,10 @@ export default function RollLog({ entries = [], onClear }) {
                         </div>
                       ) : e.kind === 'chat' || (e.text && e.total == null) ? (
                         <div style={{
-                          fontSize: '.6rem', color: 'rgba(242,224,182,.85)',
+                          fontSize: '.6rem', color: 'rgba(242,224,182,.88)',
                           whiteSpace: 'pre-wrap',
                         }}>
-                          {e.text}
+                          {renderInlineBold(e.text)}
                         </div>
                       ) : (
                         <div style={{

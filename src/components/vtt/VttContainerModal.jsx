@@ -2,6 +2,7 @@ import { useState, lazy, Suspense } from 'react';
 import { generateId } from '../../utils/index.jsx';
 import { cpToCoins, formatCpSummary } from '../../hooks/usePartyTreasury.js';
 import { ItemRpgIcon, getItemRarityStyle } from '../../utils/itemIcons.jsx';
+import { buildCreatureWeaponFromResource } from '../../utils/generalResourcesStore.js';
 
 const Open5eItemPickerModal = lazy(() => import('../Open5eItemPickerModal.jsx'));
 
@@ -60,7 +61,7 @@ export default function VttContainerModal({
   const sp = Number(contents.silver) || 0;
   const cp = Number(contents.copper) || 0;
   const lockDc = Number(prop.lockedDc ?? meta.lockedDc) || 0;
-  const isLocked = lockDc > 0 && !prop.unlocked;
+  const isLocked = Boolean(!prop.unlocked && (prop.isLocked || lockDc > 0));
 
   const [newItemName, setNewItemName] = useState('');
   const [newItemQty, setNewItemQty] = useState(1);
@@ -134,7 +135,7 @@ export default function VttContainerModal({
     patchContents({ items: items.filter(it => it.id !== id) });
   };
 
-  // Move 1 stack from container -> PJ backpack
+  // Move 1 stack from container -> PJ backpack (and auto-equip weapons into Combat tab)
   const handleTakeToBackpack = (item) => {
     if (!canTransfer) return;
     const qty = getItemQty(item);
@@ -143,26 +144,50 @@ export default function VttContainerModal({
       x => (x.name || '').toLowerCase() === (item.name || '').toLowerCase()
         && (x.rarity || '') === (item.rarity || '')
     );
+    let takenItemId;
     if (matchIdx >= 0) {
+      takenItemId = nextPjItems[matchIdx].id;
       const nextQty = getItemQty(nextPjItems[matchIdx]) + qty;
       nextPjItems[matchIdx] = { ...nextPjItems[matchIdx], quantity: nextQty, qty: nextQty };
     } else {
-      nextPjItems.push(normalizeItemForContainer(item));
+      const normalized = normalizeItemForContainer(item);
+      takenItemId = normalized.id;
+      nextPjItems.push(normalized);
     }
-    onUpdateCreature(targetCreature.id, { items: nextPjItems });
+    const creaturePatch = { items: nextPjItems };
+    const builtWeapon = buildCreatureWeaponFromResource(item);
+    if (builtWeapon) {
+      const curWeapons = Array.isArray(targetCreature.weapons) ? targetCreature.weapons : [];
+      if (!curWeapons.some(w => (w.name || '').toLowerCase() === (builtWeapon.name || '').toLowerCase())) {
+        creaturePatch.weapons = [...curWeapons, { ...builtWeapon, id: generateId(), sourceItemId: takenItemId }];
+      }
+    }
+    onUpdateCreature(targetCreature.id, creaturePatch);
     patchContents({ items: items.filter(it => it.id !== item.id) });
     showToast(`${targetCreature.name} tomó "${item.name}".`);
   };
 
-  // Move 1 stack from PJ backpack -> container
+  // Move 1 stack from PJ backpack -> container (enforcing optional slots/weight limits & clearing ghost weapon)
   const handleDepositFromBackpack = (item, idx) => {
     if (!canTransfer) return;
     const qty = getItemQty(item);
+    const maxSlots = Number(prop.containerMaxSlots) || 0;
+    const maxWeight = Number(prop.containerMaxWeight) || 0;
+    const curWeight = items.reduce((sum, it) => sum + (Number(it.weight) || 0) * getItemQty(it), 0);
     const nextContainer = [...items];
     const matchIdx = nextContainer.findIndex(
       x => (x.name || '').toLowerCase() === (item.name || '').toLowerCase()
         && (x.rarity || '') === (item.rarity || '')
     );
+    if (maxSlots > 0 && matchIdx < 0 && items.length >= maxSlots) {
+      showToast(`Contenedor lleno (${items.length}/${maxSlots} espacios).`);
+      return;
+    }
+    const addedWeight = (Number(item.weight) || 0) * qty;
+    if (maxWeight > 0 && curWeight + addedWeight > maxWeight) {
+      showToast(`Excede el peso máximo del contenedor (${maxWeight} lb).`);
+      return;
+    }
     if (matchIdx >= 0) {
       const nextQty = getItemQty(nextContainer[matchIdx]) + qty;
       nextContainer[matchIdx] = { ...nextContainer[matchIdx], quantity: nextQty, qty: nextQty };
@@ -170,7 +195,14 @@ export default function VttContainerModal({
       nextContainer.push(normalizeItemForContainer(item));
     }
     const nextPjItems = pjItems.filter((_, i) => i !== idx);
-    onUpdateCreature(targetCreature.id, { items: nextPjItems });
+    const creaturePatch = { items: nextPjItems };
+    if (Array.isArray(targetCreature.weapons) && item.id) {
+      const filteredWeapons = targetCreature.weapons.filter(w => w?.sourceItemId !== item.id);
+      if (filteredWeapons.length !== targetCreature.weapons.length) {
+        creaturePatch.weapons = filteredWeapons;
+      }
+    }
+    onUpdateCreature(targetCreature.id, creaturePatch);
     patchContents({ items: nextContainer });
     showToast(`Guardaste "${item.name}" en el contenedor.`);
   };
@@ -231,6 +263,9 @@ export default function VttContainerModal({
   const totalSlots = Math.max(8, Math.ceil((items.length + 1) / 4) * 4);
   const displayTitle = prop.title || meta.name;
   const hasCoins = gp > 0 || sp > 0 || cp > 0;
+  const containerMaxSlots = Number(prop.containerMaxSlots) || 0;
+  const containerMaxWeight = Number(prop.containerMaxWeight) || 0;
+  const containerCurWeight = Math.round(items.reduce((sum, it) => sum + (Number(it.weight) || 0) * getItemQty(it), 0) * 10) / 10;
 
   return (
     <div
@@ -249,9 +284,10 @@ export default function VttContainerModal({
           <img src={meta.iconUrl} alt="" className="vtt-prop-icon w-9 h-9 flex-shrink-0 drop-shadow" />
           <div className="min-w-0 flex-1">
             <div className="font-cinzel font-bold text-sm truncate">{displayTitle}</div>
-            <div className="text-[10px] text-[#c9a96e] flex items-center gap-2">
-              <span>{items.length} {items.length === 1 ? 'objeto' : 'objetos'}</span>
-              {isLocked && <span className="text-[#fbbf24] font-mono">· 🔒 CD {lockDc}</span>}
+            <div className="text-[10px] text-[#c9a96e] flex items-center gap-2 flex-wrap">
+              <span>{items.length}{containerMaxSlots > 0 ? `/${containerMaxSlots}` : ''} {items.length === 1 && !containerMaxSlots ? 'objeto' : (containerMaxSlots > 0 ? 'esp.' : 'objetos')}</span>
+              {containerMaxWeight > 0 && <span className="font-mono text-[#d4a84b]">· {containerCurWeight}/{containerMaxWeight} lb</span>}
+              {isLocked && <span className="text-[#fbbf24] font-mono">· 🔒{lockDc > 0 && isDm ? ` CD ${lockDc}` : ' Cerrado'}</span>}
               {prop.opened && <span className="text-[#a08060]">· Vacío</span>}
             </div>
           </div>
@@ -270,7 +306,7 @@ export default function VttContainerModal({
           <div className="p-6 text-center space-y-2">
             <i className="ph-bold ph-lock text-3xl text-[#fbbf24]"></i>
             <div className="font-cinzel font-bold text-sm">Cerrado con llave</div>
-            <div className="text-xs text-[#c9a96e]">Requiere prueba de Cerradura (CD {lockDc}) o la llave correspondiente.</div>
+            <div className="text-xs text-[#c9a96e]">Requiere prueba de Herramientas de ladrón (o la llave correspondiente) para abrirse.</div>
           </div>
         ) : (
           <div className="p-3.5 space-y-3 overflow-y-auto custom-scrollbar flex-1 min-h-0">

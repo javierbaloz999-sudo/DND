@@ -11,6 +11,7 @@ export default function SessionSharePanel({
   onStartSession,
   onStopSession,
   onSetPermission,
+  onAddPlayerToSession = null,
 }) {
   const [open,        setOpen]        = useState(Boolean(active));
   const [showModal,   setShowModal]   = useState(false);
@@ -24,6 +25,7 @@ export default function SessionSharePanel({
   }, [active]);
 
   const playerCreatures = (creatures || []).filter(c => c.type === 'player' && playerUrls?.[c.id]);
+  const unjoinedPlayers = (creatures || []).filter(c => c.type === 'player' && !playerUrls?.[c.id]);
 
   const copyLink = async (creatureId) => {
     const url = playerUrls[creatureId];
@@ -162,6 +164,29 @@ export default function SessionSharePanel({
                         </div>
                       );
                     })}
+                  </div>
+                )}
+
+                {/* Late-joining players not yet in the active session */}
+                {onAddPlayerToSession && unjoinedPlayers.length > 0 && (
+                  <div className="rounded-lg bg-[#1a120a]/80 border border-[#8b6914]/35 p-2 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#a08060]">
+                      Añadir a la sesión en vivo
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {unjoinedPlayers.map(p => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => onAddPlayerToSession(p.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-[#1a3a1a] hover:bg-[#244e24] text-[#86efac] border border-[#3d7a3d]/60 transition-colors"
+                          title={`Generar enlace en vivo para ${p.name}`}
+                        >
+                          <i className="ph-bold ph-plus text-[10px]"></i>
+                          <span>{p.name}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 

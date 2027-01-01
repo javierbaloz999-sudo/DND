@@ -776,3 +776,18 @@ export async function parseObsidianVaultFiles(fileList) {
     },
   };
 }
+
+/**
+ * Converts Obsidian wikilinks like [[Objetivo|Alias]] -> Alias and [[Objetivo]] -> Objetivo
+ * while leaving image/file embeds (![[...]]) untouched.
+ */
+export function stripObsidianWikilinks(text) {
+  if (!text) return '';
+  return String(text).replace(/(?<!!)\[\[([^[\]]+)\]\]/g, (_, inner) => {
+    const parts = inner.split('|');
+    if (parts.length > 1) return parts.slice(1).join('|').trim();
+    const target = parts[0].split('#')[0].trim();
+    const segments = target.split('/');
+    return segments[segments.length - 1].replace(/\.md$/i, '').trim();
+  });
+}

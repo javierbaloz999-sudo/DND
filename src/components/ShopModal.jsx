@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { SHOP_ITEMS, SERVICES } from '../data/shopItems.js';
 import { generateId } from '../utils/index.jsx';
 import { ItemRpgIcon } from '../utils/itemIcons.jsx';
+import { buildCreatureWeaponFromResource } from '../utils/generalResourcesStore.js';
 import {
   cpToCoins,
   deductFromPurse,
@@ -299,17 +300,28 @@ export default function ShopModal({
         description: item.desc || '',
         quantity: qty * bundle,
         value: parseFloat(((charge ? effectiveUnitCp : recUnitCp) / 100).toFixed(2)),
-        weight: 0,
+        weight: Number(item.weight) || 0,
+        category: item.category || '',
+        itemCategory: item.category || '',
       };
       if (targetIsParty) {
         if (onAddPartyItem) {
           onAddPartyItem(
-            { name: cleanName, quantity: qty * bundle, description: item.desc || '' },
+            itemObj,
             charge ? `Compra en tienda (${formatPrice(totalCp)})` : 'Tienda (gratis)'
           );
         }
       } else if (onGiveItem && targetPlayer) {
         onGiveItem(targetPlayer.id, itemObj);
+        const builtWeapon = buildCreatureWeaponFromResource(itemObj);
+        if (builtWeapon && onUpdateCreature) {
+          const curWeapons = Array.isArray(targetPlayer.weapons) ? targetPlayer.weapons : [];
+          if (!curWeapons.some(w => (w.name || '').toLowerCase() === (builtWeapon.name || '').toLowerCase())) {
+            onUpdateCreature(targetPlayer.id, {
+              weapons: [...curWeapons, { ...builtWeapon, id: generateId(), sourceItemId: itemObj.id }],
+            });
+          }
+        }
         if (!charge && onLogExternalGift) {
           onLogExternalGift(`×${qty * bundle}`, `Tienda → ${targetPlayer.name}: ${cleanName}`, 'item');
         }

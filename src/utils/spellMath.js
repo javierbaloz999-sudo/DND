@@ -1,5 +1,6 @@
 import { PROF_BONUS, DAMAGE_TYPE_STYLES } from '../constants/index.js';
 import { parseDamageFormula } from './dice.js';
+import { getExhaustionPenalty } from './combatHelpers.js';
 
 export const SPELL_ABILITY_LABELS = {
   str: 'FUE',
@@ -100,15 +101,18 @@ export function getSpellcastingProfile(creature) {
   const inferred = Boolean(!explicitAbility && inferredAbility);
   const abilityLabel = SPELL_ABILITY_LABELS[ability] || '';
 
-  const pb = creature.profBonus ?? (PROF_BONUS[(creature.characterLevel || 1) - 1] ?? 2);
+  const parsedPb = parseInt(creature.profBonus, 10);
+  const lv = Math.max(1, Math.min(20, parseInt(creature.characterLevel, 10) || 1));
+  const pb = !Number.isNaN(parsedPb) && parsedPb > 0 ? parsedPb : (PROF_BONUS[lv - 1] ?? 2);
   const rawScore = ability ? parseInt(creature.stats?.[ability], 10) : NaN;
   const mod = !ability ? null : (Number.isNaN(rawScore) ? 0 : Math.floor((rawScore - 10) / 2));
 
   const focusAtk = parseInt(creature.spellFocusAtk, 10) || 0;
   const focusDc = parseInt(creature.spellFocusDc, 10) || 0;
+  const exhPen = getExhaustionPenalty(creature);
 
   const spellDC = mod !== null ? 8 + pb + mod + focusDc : null;
-  const spellAtk = mod !== null ? pb + mod + focusAtk : null;
+  const spellAtk = mod !== null ? pb + mod + focusAtk - exhPen : null;
   const spellAtkDisplay = spellAtk !== null ? formatSignedSpell(spellAtk) : null;
 
   const dcParts = mod !== null ? [`8`, `+${pb} comp`, `${formatSignedSpell(mod)} ${abilityLabel}`] : [];
@@ -116,6 +120,7 @@ export function getSpellcastingProfile(creature) {
 
   const atkParts = mod !== null ? [`+${pb} comp`, `${formatSignedSpell(mod)} ${abilityLabel}`] : [];
   if (mod !== null && focusAtk !== 0) atkParts.push(`${formatSignedSpell(focusAtk)} foco`);
+  if (mod !== null && exhPen > 0) atkParts.push(`-${exhPen} agot`);
 
   return {
     ability,

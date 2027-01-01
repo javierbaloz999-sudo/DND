@@ -14,6 +14,7 @@ import {
   parseSpellTargeting,
   normalizeSaveAbilityKey,
 } from '../../utils/spellMath.js';
+import { detectEmanationRadiusFt } from '../../utils/combatHelpers.js';
 
 const HOTBAR_STORAGE_KEY = 'dndTracker_HotbarSlots_v1';
 
@@ -211,6 +212,12 @@ export default function VttTurnEconomyBar({
           detail: { creatureId: creature.id, spellName: db.name || sp.name },
         }));
       }
+      const emRadius = detectEmanationRadiusFt(db.name || sp.name, db);
+      if (emRadius > 0 && creature.id) {
+        window.dispatchEvent(new CustomEvent('dnd-set-token-aura', {
+          detail: { creatureId: creature.id, radiusFt: emRadius, label: db.name || sp.name, color: '#f5d07a' },
+        }));
+      }
       const ct = String(db.castingTime || db.casting_time || '')
         .toLowerCase()
         .normalize('NFD')
@@ -221,7 +228,11 @@ export default function VttTurnEconomyBar({
           ? 'reaction'
           : 'action';
       window.dispatchEvent(new CustomEvent('dnd-spend-turn-economy', {
-        detail: { creatureId: creature.id, kind: ecoKind },
+        detail: {
+          creatureId: creature.id,
+          kind: ecoKind,
+          spentSpellSlot: Boolean(slot && spellLevel > 0),
+        },
       }));
     };
 
@@ -377,10 +388,10 @@ export default function VttTurnEconomyBar({
         item: it,
         badge: `×${it.quantity}`,
         bg: 'from-[#0f2c1d] to-[#08170f]',
-        cost: 'action',
-        spent: !hasAction,
-        title: `Lanzar ${it.name} (${parsePotionHealDice(it)})`,
-        detail: `Curación ${parsePotionHealDice(it)} · Quedan ${it.quantity} · Arrojar en el mapa`,
+        cost: 'bonus',
+        spent: !hasBonus,
+        title: `Beber / Lanzar ${it.name} (${parsePotionHealDice(it)} · Acción Adicional 2024)`,
+        detail: `Acción Adicional (2024) · Curación ${parsePotionHealDice(it)} · Quedan ${it.quantity}`,
         onRun: () => triggerPhysical('throw_potion', {
           potionItem: it,
           diceExpr: parsePotionHealDice(it),
@@ -397,8 +408,8 @@ export default function VttTurnEconomyBar({
         bg: 'from-[#31180a] to-[#190c05]',
         cost: 'action',
         spent: !hasAction,
-        title: 'Empujar / Derribar (5 ft · Atletismo enfrentado)',
-        detail: '5 ft · Atletismo enfrentado para derribar o empujar 5 ft.',
+        title: 'Empujar / Agarrar (D&D 2024 · CD 8+FUE+Comp.)',
+        detail: 'D&D 2024 · Salvación FUE/DES vs CD 8+FUE+Comp. (o modo 2014).',
         onRun: () => triggerPhysical('shove'),
       },
       {
@@ -701,6 +712,22 @@ export default function VttTurnEconomyBar({
             <i className={`ph-fill ph-sparkle text-[9.5px] ${hasReaction ? 'text-[#e879f9]' : 'text-[#57534e]'}`}></i>
             <span className="hidden lg:inline">Reacc.</span>
           </button>
+          {economy?.spellSlotSpent && (
+            <span
+              className="px-1.5 py-0.5 rounded-full bg-[#4c1d95]/85 border border-[#c084fc]/60 text-[#e9d5ff] text-[8.5px] font-bold leading-none whitespace-nowrap"
+              title="Regla 2024: ya gastaste 1 espacio de conjuro este turno (trucos y conjuros sin ranura siguen libres)"
+            >
+              1 Ranura
+            </span>
+          )}
+          {economy?.readied && (
+            <span
+              className="px-1.5 py-0.5 rounded-full bg-[#78350f]/85 border border-[#fbbf24]/60 text-[#fde68a] text-[8.5px] font-bold leading-none whitespace-nowrap"
+              title="Acción preparada: lista para disparar como Reacción"
+            >
+              Preparado
+            </span>
+          )}
         </div>
 
         {/* Movement Gauge */}

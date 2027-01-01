@@ -251,3 +251,68 @@ export async function saveLocalImagesBatch(imagesMap = {}) {
     tx.onerror = () => reject(tx.error);
   });
 }
+
+export async function clearAllLocalImages() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getLocalImagesStats() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => {
+      const list = Array.isArray(req.result) ? req.result : [];
+      let totalBytes = 0;
+      const ids = [];
+      for (const item of list) {
+        if (!item?.id) continue;
+        ids.push(item.id);
+        totalBytes += Number(item.sizeBytes) || estimateDataUrlBytes(item.dataUrl);
+      }
+      resolve({ count: ids.length, totalBytes, ids });
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function pruneOrphanedLocalImages(referencedIds = []) {
+  const keepSet = referencedIds instanceof Set ? referencedIds : new Set(referencedIds || []);
+  const db = await openDB();
+  const all = await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+    req.onerror = () => reject(req.error);
+  });
+
+  const toDelete = [];
+  let freedBytes = 0;
+  for (const item of all) {
+    if (!item?.id || keepSet.has(item.id)) continue;
+    toDelete.push(item.id);
+    freedBytes += Number(item.sizeBytes) || estimateDataUrlBytes(item.dataUrl);
+  }
+
+  if (toDelete.length > 0) {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      toDelete.forEach(id => store.delete(id));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  return {
+    removedCount: toDelete.length,
+    freedBytes,
+    remainingCount: Math.max(0, all.length - toDelete.length),
+  };
+}

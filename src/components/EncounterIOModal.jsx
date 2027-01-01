@@ -413,7 +413,7 @@ export default function EncounterIOModal({
         const createdBlock = addScene(activeCampMod.id, activeCampSession.id, {
           title: parsed.encounterName || 'Escena importada',
         });
-        blockIdToUse = createdBlock?.id || null;
+        blockIdToUse = typeof createdBlock === 'string' ? createdBlock : (createdBlock?.id || null);
       }
       if (blockIdToUse && createdIds.length > 0) {
         createdIds.forEach(cid => {

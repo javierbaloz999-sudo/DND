@@ -1,4 +1,97 @@
 import { DAMAGE_TYPES, WARLOCK_SLOTS } from '../constants/index.js';
+import WEAPONS_DB from '../data/weapons.json';
+
+export const WEAPON_MASTERY_DEFS = {
+  hostigar: {
+    id: 'hostigar',
+    name: 'Hostigar',
+    enName: 'Vex',
+    trigger: 'hit',
+    icon: 'ph-crosshair',
+    color: '#4ade80',
+    shortRule: 'Ventaja en tu siguiente ataque contra este objetivo.',
+  },
+  debilitar: {
+    id: 'debilitar',
+    name: 'Debilitar',
+    enName: 'Sap',
+    trigger: 'hit',
+    icon: 'ph-shield-slash',
+    color: '#c084fc',
+    shortRule: 'El objetivo tiene Desventaja en su siguiente ataque.',
+  },
+  ralentizar: {
+    id: 'ralentizar',
+    name: 'Ralentizar',
+    enName: 'Slow',
+    trigger: 'hit',
+    icon: 'ph-snowflake',
+    color: '#38bdf8',
+    shortRule: 'Reduce la velocidad del objetivo en 10 ft hasta tu próximo turno.',
+  },
+  empujar: {
+    id: 'empujar',
+    name: 'Empujar',
+    enName: 'Push',
+    trigger: 'hit',
+    icon: 'ph-arrow-right',
+    color: '#fb923c',
+    shortRule: 'Empuja al objetivo hasta 10 ft (tamaño Grande o menor).',
+  },
+  derribar: {
+    id: 'derribar',
+    name: 'Derribar',
+    enName: 'Topple',
+    trigger: 'hit',
+    icon: 'ph-arrow-fat-down',
+    color: '#facc15',
+    shortRule: 'Salvación de CON o queda Tumbado.',
+  },
+  rozar: {
+    id: 'rozar',
+    name: 'Rozar',
+    enName: 'Graze',
+    trigger: 'miss',
+    icon: 'ph-wind',
+    color: '#f87171',
+    shortRule: 'Si fallas el ataque, infliges daño igual al mod. de ataque.',
+  },
+  partir: {
+    id: 'partir',
+    name: 'Partir',
+    enName: 'Cleave',
+    trigger: 'hit',
+    icon: 'ph-axe',
+    color: '#fb7185',
+    shortRule: '1/turno: ataque extra a otra criatura adyacente al objetivo.',
+  },
+  mellar: {
+    id: 'mellar',
+    name: 'Mellar',
+    enName: 'Nick',
+    trigger: 'attack',
+    icon: 'ph-lightning',
+    color: '#2dd4bf',
+    shortRule: 'El ataque extra de arma ligera se hace dentro de la Acción de Ataque.',
+  },
+};
+
+export function resolveWeaponMastery(weapon) {
+  if (!weapon) return null;
+  const rawExplicit = normAttackText(weapon.mastery || '');
+  if (rawExplicit && WEAPON_MASTERY_DEFS[rawExplicit]) {
+    return WEAPON_MASTERY_DEFS[rawExplicit];
+  }
+  const wName = normAttackText(weapon.name || '');
+  if (!wName) return null;
+  const exact = WEAPONS_DB.find(w => normAttackText(w.name) === wName);
+  const match = exact || WEAPONS_DB.find(w => {
+    const dbName = normAttackText(w.name);
+    return dbName && (wName.includes(dbName) || dbName.includes(wName));
+  });
+  if (!match?.mastery) return null;
+  return WEAPON_MASTERY_DEFS[normAttackText(match.mastery)] || null;
+}
 
 const RANGED_NAME_RE = /arco|ballesta|honda|cerbatana|pistola|mosquete|fusil|dardo|jabalina|bow|crossbow|sling|dart|gun|rifle/i;
 const REACH_NAME_RE = /alcance|reach|alabarda|guja|pica|lanza de caballer|l[aá]tigo|glaive|halberd|pike|lance|whip/i;
@@ -516,13 +609,23 @@ export function getTargetDefensiveReactions(target, { hasReaction = true, attack
 }
 
 /**
- * Evaluates D&D 5e Advantage / Disadvantage / Auto-Crit from attacker & target conditions.
+ * Evaluates D&D 2024 / 5e Advantage / Disadvantage / Auto-Crit from attacker & target conditions.
  * Returns { rollMode: 'normal'|'advantage'|'disadvantage', autoCrit: boolean, advReasons: string[], disadvReasons: string[] }
  */
 export function computeAttackAdvantageFromConditions(
   attacker,
   target,
-  { isRanged = false, distFt = 5, longRangeDisadvantage = false, hostileWithin5ft = false, helpedBy = '' } = {}
+  {
+    isRanged = false,
+    distFt = 5,
+    longRangeDisadvantage = false,
+    hostileWithin5ft = false,
+    helpedBy = '',
+    targetDodging = false,
+    vexActive = false,
+    sapActive = false,
+    grappledByTarget = false,
+  } = {}
 ) {
   const advReasons = [];
   const disadvReasons = [];
@@ -530,6 +633,12 @@ export function computeAttackAdvantageFromConditions(
 
   if (helpedBy) {
     advReasons.push(`Ayuda de ${helpedBy}`);
+  }
+  if (vexActive) {
+    advReasons.push('Maestría: Hostigar (Vex)');
+  }
+  if (sapActive) {
+    disadvReasons.push('Maestría: Debilitar (Sap)');
   }
 
   const normConds = (c) =>
@@ -549,11 +658,14 @@ export function computeAttackAdvantageFromConditions(
   if (aConds.some(k => k.includes('asustado') || k.includes('frightened'))) {
     disadvReasons.push('Asustado');
   }
-  if (aConds.some(k => k.includes('derribado') || k.includes('prone'))) {
-    disadvReasons.push('Derribado');
+  if (aConds.some(k => k.includes('derribado') || k.includes('tumbado') || k.includes('prone'))) {
+    disadvReasons.push('Tumbado');
   }
-  if (aConds.some(k => k.includes('inmovilizado') || k.includes('restrained'))) {
-    disadvReasons.push('Inmovilizado');
+  if (aConds.some(k => k.includes('inmovilizado') || k.includes('apresado') || k.includes('restrained'))) {
+    disadvReasons.push('Apresado');
+  }
+  if (aConds.some(k => k.includes('agarrado') || k.includes('grappled')) && !grappledByTarget) {
+    disadvReasons.push('Agarrado (otro objetivo)');
   }
   if (aConds.some(k => k.includes('invisible'))) {
     advReasons.push('Atacante invisible');
@@ -563,8 +675,8 @@ export function computeAttackAdvantageFromConditions(
   if (tConds.some(k => k.includes('cegado') || k.includes('blinded'))) {
     advReasons.push('Objetivo cegado');
   }
-  if (tConds.some(k => k.includes('inmovilizado') || k.includes('restrained'))) {
-    advReasons.push('Objetivo inmovilizado');
+  if (tConds.some(k => k.includes('inmovilizado') || k.includes('apresado') || k.includes('restrained'))) {
+    advReasons.push('Objetivo apresado');
   }
   if (tConds.some(k => k.includes('aturdido') || k.includes('stunned'))) {
     advReasons.push('Objetivo aturdido');
@@ -577,15 +689,25 @@ export function computeAttackAdvantageFromConditions(
     advReasons.push('Objetivo inconsciente');
     if (distFt <= 5.5) autoCrit = true;
   }
-  if (tConds.some(k => k.includes('derribado') || k.includes('prone'))) {
+  if (tConds.some(k => k.includes('derribado') || k.includes('tumbado') || k.includes('prone'))) {
     if (!isRanged && distFt <= 5.5) {
-      advReasons.push('Derribado (cuerpo a cuerpo)');
+      advReasons.push('Tumbado (cuerpo a cuerpo)');
     } else if (distFt > 5.5) {
-      disadvReasons.push('Derribado (a distancia)');
+      disadvReasons.push('Tumbado (a distancia)');
     }
   }
   if (tConds.some(k => k.includes('invisible'))) {
     disadvReasons.push('Objetivo invisible');
+  }
+
+  // D&D 2024 Dodge: attackers have Disadvantage unless target is Incapacitated or speed is 0
+  const targetCantDodge = tConds.some(k =>
+    k.includes('incapacitado') || k.includes('aturdido') || k.includes('paralizado') ||
+    k.includes('petrificado') || k.includes('inconsciente') ||
+    k.includes('agarrado') || k.includes('apresado') || k.includes('inmovilizado')
+  );
+  if (targetDodging && !targetCantDodge) {
+    disadvReasons.push('Objetivo esquivando');
   }
 
   // Range / melee threat
@@ -596,7 +718,7 @@ export function computeAttackAdvantageFromConditions(
     disadvReasons.push('Enemigo cuerpo a cuerpo');
   }
 
-  // 5e cancellation rule: any Adv + any Disadv = normal
+  // 5e / 2024 cancellation rule: any Adv + any Disadv = normal
   let rollMode = 'normal';
   if (advReasons.length > 0 && disadvReasons.length === 0) rollMode = 'advantage';
   else if (disadvReasons.length > 0 && advReasons.length === 0) rollMode = 'disadvantage';

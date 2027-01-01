@@ -352,11 +352,30 @@ export function usePartyTreasury() {
     const cleanName = String(itemObj?.name || '').trim();
     const qty = Math.max(1, parseInt(itemObj?.quantity, 10) || 1);
     if (!cleanName) return;
+    const preserved = {
+      value: Number(itemObj?.value) || 0,
+      weight: Number(itemObj?.weight) || 0,
+      category: itemObj?.category || '',
+      itemCategory: itemObj?.itemCategory || itemObj?.category || '',
+      rarity: itemObj?.rarity || '',
+      icon: itemObj?.icon || '',
+      ...(itemObj?.isWeapon ? {
+        isWeapon: true,
+        weaponDmg: itemObj.weaponDmg || '',
+        weaponExtraDmg: itemObj.weaponExtraDmg || '',
+        weaponCategory: itemObj.weaponCategory || 'melee',
+        weaponProficiency: itemObj.weaponProficiency || 'martial',
+        weaponHitStat: itemObj.weaponHitStat || '',
+        weaponMastery: itemObj.weaponMastery || null,
+        weaponRange: itemObj.weaponRange || '',
+        weaponMagicBonus: Number(itemObj.weaponMagicBonus) || 0,
+      } : {}),
+    };
     setTreasury(prev => {
-      const existing = prev.items.find(it => it.name.toLowerCase() === cleanName.toLowerCase());
+      const existing = prev.items.find(it => it.name.toLowerCase() === cleanName.toLowerCase() && (it.rarity || '') === preserved.rarity);
       const nextItems = existing
         ? prev.items.map(it => it.id === existing.id ? { ...it, quantity: it.quantity + qty } : it)
-        : [{ id: generateId(), name: cleanName, quantity: qty, description: itemObj.description || '' }, ...prev.items];
+        : [{ id: generateId(), name: cleanName, quantity: qty, description: itemObj.description || '', ...preserved }, ...prev.items];
       return {
         ...prev,
         items: nextItems,
@@ -499,8 +518,23 @@ export function usePartyTreasury() {
       name: item.name,
       description: item.description || '',
       quantity: qty,
-      value: 0,
-      weight: 0,
+      value: Number(item.value) || 0,
+      weight: Number(item.weight) || 0,
+      category: item.category || '',
+      itemCategory: item.itemCategory || item.category || '',
+      rarity: item.rarity || '',
+      icon: item.icon || '',
+      ...(item.isWeapon ? {
+        isWeapon: true,
+        weaponDmg: item.weaponDmg || '',
+        weaponExtraDmg: item.weaponExtraDmg || '',
+        weaponCategory: item.weaponCategory || 'melee',
+        weaponProficiency: item.weaponProficiency || 'martial',
+        weaponHitStat: item.weaponHitStat || '',
+        weaponMastery: item.weaponMastery || null,
+        weaponRange: item.weaponRange || '',
+        weaponMagicBonus: Number(item.weaponMagicBonus) || 0,
+      } : {}),
     });
     setTreasury(prev => ({
       ...prev,

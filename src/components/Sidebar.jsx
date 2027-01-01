@@ -106,6 +106,7 @@ export default function Sidebar({
   onStartSession,
   onStopSession,
   onSetPlayerPermission,
+  onAddPlayerToSession = null,
   onOpenShop,
   onOpenMusic,
   onOpenTokenPrint,
@@ -406,10 +407,10 @@ export default function Sidebar({
                         key={f.id}
                         type="button"
                         onClick={() => setFactionFilter(active ? 'all' : f.id)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-colors"
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-colors ${active ? '' : 'faction-chip-idle'}`}
                         style={active
                           ? { backgroundColor: f.color, borderColor: f.color, color: '#fff' }
-                          : { backgroundColor: `${f.color}18`, borderColor: `${f.color}70`, color: '#2c1a0e' }
+                          : { backgroundColor: `${f.color}22`, borderColor: `${f.color}88` }
                         }
                       >
                         {f.iconImage ? (
@@ -703,6 +704,7 @@ export default function Sidebar({
                 onStartSession={onStartSession}
                 onStopSession={onStopSession}
                 onSetPermission={onSetPlayerPermission}
+                onAddPlayerToSession={onAddPlayerToSession}
               />
             </div>
 
@@ -1008,6 +1010,7 @@ export default function Sidebar({
               onStartSession={onStartSession}
               onStopSession={onStopSession}
               onSetPermission={onSetPlayerPermission}
+              onAddPlayerToSession={onAddPlayerToSession}
             />
           </>
         )}

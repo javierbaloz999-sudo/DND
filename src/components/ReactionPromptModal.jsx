@@ -5,6 +5,7 @@ import TokenAvatar from './TokenAvatar.jsx';
 import { WARLOCK_SLOTS } from '../constants/index.js';
 import { getSpellcastingProfile } from '../utils/spellMath.js';
 import { hasConfiguredSpellSlots } from '../utils/vttWeaponAttack.js';
+import { computeConSaveMod, getExhaustionPenalty } from '../utils/combatHelpers.js';
 import { rollDice } from '../utils/dice.js';
 
 export function getCounterspellSlots(creature) {
@@ -37,11 +38,11 @@ export function getCounterspellSlots(creature) {
  * Baldur's Gate 3-style Reaction Prompt Modal:
  *  - kind === 'opportunity_attack': Mover left melee reach of 1+ hostile creatures with Reaction available.
  *  - kind === 'counterspell': Hostile caster within 60 ft is casting a spell and 1+ creatures have Counterspell + Nv.3+ slot + Reaction.
+ *    Supports D&D 2024 rules (default: target CON save vs reactor Spell Save DC) and 2014 classic rules (slot compare / ability check).
  */
 export default function ReactionPromptModal({
   prompt,
-  // Opportunity Attack: { kind: 'opportunity_attack', mover, candidates: [{ creature, weapon }] }
-  // Counterspell: { kind: 'counterspell', caster, spellName, spellLevel, candidates: [{ creature, slots }], onAllowSpell, onCountered }
+  rollLog = [],
   onTriggerOpportunityAttack, // (watcherCreature, weapon, moverCreature) => void
   onUpdateClassResource = null,
   onSpendReaction = null,
@@ -57,13 +58,36 @@ export default function ReactionPromptModal({
     }
     return init;
   });
+  const [csRuleset, setCsRuleset] = useState('2024'); // '2024' | '2014'
+  const [advMode, setAdvMode] = useState('normal'); // 'dis' | 'normal' | 'adv'
+  const [pendingCsReq, setPendingCsReq] = useState(null); // { requestId, dc, reactorName, slotLabel }
   const [rollingId, setRollingId] = useState(null);
   const [rollFeedback, setRollFeedback] = useState(null); // { text, countered }
 
   useEffect(() => {
+    if (!pendingCsReq || !Array.isArray(rollLog)) return;
+    const match = rollLog.find(
+      e => e?.kind === 'save_result' && e.requestId === pendingCsReq.requestId
+    );
+    if (!match) return;
+    const total = Number(match.total) || 0;
+    const countered = total < pendingCsReq.dc;
+    setPendingCsReq(null);
+    if (countered && prompt?.caster?.id) {
+      emitVttVfx({ kind: 'shield', targetId: prompt.caster.id, color: '#c084fc' });
+    }
+    setRollFeedback({
+      countered,
+      text: countered
+        ? `¡Anulado! ${prompt?.caster?.name || 'Lanzador'} falló la salvación de CON (${total} vs CD ${pendingCsReq.dc}). ${prompt?.spellName} se disipa (conserva su ranura).`
+        : `Resistido. ${prompt?.caster?.name || 'Lanzador'} superó la salvación de CON (${total} vs CD ${pendingCsReq.dc}). ${prompt?.spellName} continúa.`,
+    });
+  }, [rollLog, pendingCsReq, prompt]);
+
+  useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        if (prompt?.kind === 'counterspell' && !rollFeedback) {
+        if (prompt?.kind === 'counterspell' && !rollFeedback && !pendingCsReq) {
           prompt.onAllowSpell?.();
         }
         onClose?.();
@@ -71,32 +95,127 @@ export default function ReactionPromptModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [prompt, rollFeedback, onClose]);
+  }, [prompt, rollFeedback, pendingCsReq, onClose]);
 
   if (!prompt) return null;
 
   const isOa = prompt.kind === 'opportunity_attack';
   const isCs = prompt.kind === 'counterspell';
+  const casterConInfo = isCs ? computeConSaveMod(prompt.caster) : null;
+  const casterConMod = casterConInfo?.total ?? 0;
+  const casterConStr = casterConMod >= 0 ? `+${casterConMod}` : `${casterConMod}`;
 
-  const handleCastCounterspell = (cand) => {
+  const spendReactorResources = (cand) => {
     const chosenKey = selectedSlotByReactor[cand.creature.id] || cand.slots?.[0]?.key;
     const slot = cand.slots?.find(s => s.key === chosenKey) || cand.slots?.[0];
-    if (!slot) return;
-
-    // Spend Counterspell slot + Reaction
+    if (!slot) return null;
     if (!slot.freeNpc) {
       onUpdateClassResource?.(cand.creature.id, slot.key, Math.max(0, slot.current - 1));
     }
     onSpendReaction?.(cand.creature.id);
+    return slot;
+  };
+
+  const handleCastCounterspell2024 = (cand) => {
+    const slot = spendReactorResources(cand);
+    if (!slot) return;
+    const dc = Number(getSpellcastingProfile(cand.creature).dc) || 13;
+    const diceExpr = advMode === 'normal' ? '1d20' : '2d20';
+    const modeTag = advMode === 'adv' ? ' (Ventaja)' : advMode === 'dis' ? ' (Desventaja)' : '';
+    setRollingId(cand.creature.id);
+
+    rollDice(
+      diceExpr,
+      `Salv. CON vs Contrahechizo (CD ${dc})${modeTag}: ${prompt.caster?.name || 'Lanzador'}`,
+      (_tot, rawRolls) => {
+        const arr = Array.isArray(rawRolls) ? rawRolls.filter(n => typeof n === 'number') : [];
+        let picked;
+        let rollText;
+        if (advMode === 'adv') {
+          const r1 = arr[0] ?? (Math.floor(Math.random() * 20) + 1);
+          const r2 = arr[1] ?? (Math.floor(Math.random() * 20) + 1);
+          picked = Math.max(r1, r2);
+          rollText = `2d20 [${r1}, ${r2}]`;
+        } else if (advMode === 'dis') {
+          const r1 = arr[0] ?? (Math.floor(Math.random() * 20) + 1);
+          const r2 = arr[1] ?? (Math.floor(Math.random() * 20) + 1);
+          picked = Math.min(r1, r2);
+          rollText = `2d20 [${r1}, ${r2}]`;
+        } else {
+          picked = arr[0] ?? (Math.floor(Math.random() * 20) + 1);
+          rollText = `${picked}`;
+        }
+        const total = picked + casterConMod;
+        const countered = total < dc;
+        setRollingId(null);
+
+        if (countered && prompt.caster?.id) {
+          emitVttVfx({ kind: 'shield', targetId: prompt.caster.id, color: '#c084fc' });
+        }
+
+        onSendLogEntry?.({
+          id: `cs24_${Date.now()}`,
+          kind: 'chat',
+          name: cand.creature.name || 'DM',
+          text: `🛡️ **Contrahechizo 2024 (${slot.label})**: ${cand.creature.name} fuerza salvación de CON (CD ${dc}) a ${prompt.caster?.name || 'lanzador'}: ${rollText}${casterConStr} = **${total}** → ${countered ? `**¡ANULA ${prompt.spellName}!** (conserva ranura).` : `**RESISTIDO** (${prompt.spellName} se lanza).`}`,
+          ts: Date.now(),
+        });
+
+        setRollFeedback({
+          countered,
+          text: countered
+            ? `¡Éxito! Salv. CON ${rollText}${casterConStr} = ${total} vs CD ${dc}. ${prompt.spellName} se disipa (el lanzador conserva su ranura).`
+            : `Resistido. Salv. CON ${rollText}${casterConStr} = ${total} vs CD ${dc}. ${prompt.spellName} continúa.`,
+        });
+      },
+      null,
+      { force: true, skipLog: true }
+    );
+  };
+
+  const handleRequestCounterspellSave2024 = (cand) => {
+    if (!onSendLogEntry || !prompt.caster?.id) return;
+    const slot = spendReactorResources(cand);
+    if (!slot) return;
+    const dc = Number(getSpellcastingProfile(cand.creature).dc) || 13;
+    const requestId = `cs_req_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const modeNote = advMode === 'adv' ? ' (con Ventaja)' : advMode === 'dis' ? ' (con Desventaja)' : '';
+
+    onSendLogEntry({
+      id: requestId,
+      requestId,
+      kind: 'save_request',
+      name: 'DM',
+      saveType: 'con',
+      ability: 'con',
+      abilityLabel: 'CON (Contrahechizo)',
+      sourceTitle: `Contrahechizo de ${cand.creature.name} vs ${prompt.spellName}`,
+      dc,
+      advMode,
+      allowedCreatureIds: [prompt.caster.id],
+      allowedCreatureNames: [prompt.caster.name],
+      text: `🛡️ **Contrahechizo 2024**: ${cand.creature.name} intenta anular **${prompt.spellName}**. ${prompt.caster.name}, realiza una **Salvación de CON**${modeNote}.`,
+      ts: Date.now(),
+    });
+    setPendingCsReq({
+      requestId,
+      dc,
+      reactorName: cand.creature.name,
+      slotLabel: slot.label,
+    });
+  };
+
+  const handleCastCounterspell2014 = (cand) => {
+    const slot = spendReactorResources(cand);
+    if (!slot) return;
 
     const incomingLv = Math.max(0, Number(prompt.spellLevel) || 0);
     if (slot.slotLevel >= incomingLv) {
-      // Automatic counter!
       onSendLogEntry?.({
         id: `cs_ok_${Date.now()}`,
         kind: 'chat',
         name: cand.creature.name || 'DM',
-        text: `🛡️ **Contrahechizo (${slot.label})**: ${cand.creature.name} anula **${prompt.spellName}** de ${prompt.caster?.name || 'lanzador'} automáticamente.`,
+        text: `🛡️ **Contrahechizo 2014 (${slot.label})**: ${cand.creature.name} anula **${prompt.spellName}** de ${prompt.caster?.name || 'lanzador'} automáticamente.`,
         ts: Date.now(),
       });
       if (prompt.caster?.id) {
@@ -110,16 +229,16 @@ export default function ReactionPromptModal({
       return;
     }
 
-    // Higher-level incoming spell: roll ability check (1d20 + spellMod) vs DC (10 + spellLevel)
     const dc = 10 + incomingLv;
     const prof = getSpellcastingProfile(cand.creature);
-    const mod = Number(prof.mod) || 0;
+    const exhPen = getExhaustionPenalty(cand.creature);
+    const mod = (Number(prof.mod) || 0) - exhPen;
     const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
     setRollingId(cand.creature.id);
 
     rollDice(
       '1d20',
-      `Contrahechizo · ${cand.creature.name} (CD ${dc})`,
+      `Contrahechizo 2014: ${cand.creature.name} (CD ${dc})`,
       (_total, rolls) => {
         const d20 = Array.isArray(rolls) && typeof rolls[0] === 'number'
           ? rolls[0]
@@ -132,7 +251,7 @@ export default function ReactionPromptModal({
           id: `cs_chk_${Date.now()}`,
           kind: 'chat',
           name: cand.creature.name || 'DM',
-          text: `🛡️ **Contrahechizo (${slot.label})**: ${cand.creature.name} tira ${d20}${modStr}=${total} vs CD ${dc} → ${ok ? `**¡ANULA ${prompt.spellName}!**` : `**FALLO** (${prompt.spellName} se lanza).`}`,
+          text: `🛡️ **Contrahechizo 2014 (${slot.label})**: ${cand.creature.name} tira ${d20}${modStr}=${total} vs CD ${dc} → ${ok ? `**¡ANULA ${prompt.spellName}!**` : `**FALLO** (${prompt.spellName} se lanza).`}`,
           ts: Date.now(),
         });
 
@@ -201,7 +320,77 @@ export default function ReactionPromptModal({
             )}
           </div>
 
-          {rollFeedback ? (
+          {isCs && !rollFeedback && !pendingCsReq && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex rounded-lg bg-[#120b07] border border-[#c084fc]/35 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setCsRuleset('2024')}
+                    className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
+                      csRuleset === '2024'
+                        ? 'bg-[#9333ea] text-white'
+                        : 'text-[#d8b4fe] hover:text-white'
+                    }`}
+                  >
+                    D&amp;D 2024 (Salv. CON)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCsRuleset('2014')}
+                    className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
+                      csRuleset === '2014'
+                        ? 'bg-[#8b6914] text-[#f2e0b6]'
+                        : 'text-[#c9a96e] hover:text-white'
+                    }`}
+                  >
+                    2014 (Clásico)
+                  </button>
+                </div>
+
+                {csRuleset === '2024' && (
+                  <div className="inline-flex rounded-lg bg-[#120b07] border border-[#8b6914]/40 p-0.5">
+                    {[
+                      { id: 'dis', label: 'Desv.' },
+                      { id: 'normal', label: 'Normal' },
+                      { id: 'adv', label: 'Ventaja' },
+                    ].map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAdvMode(opt.id)}
+                        className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold transition-colors ${
+                          advMode === opt.id
+                            ? opt.id === 'adv'
+                              ? 'bg-[#15803d] text-white'
+                              : opt.id === 'dis'
+                                ? 'bg-[#7f1d1d] text-white'
+                                : 'bg-[#d4a84b] text-[#1a0e05]'
+                            : 'text-[#c9a96e]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {csRuleset === '2024' && (
+                <div className="text-[10.5px] text-[#d8b4fe] bg-[#2a143a]/60 border border-[#c084fc]/30 rounded-lg px-2.5 py-1.5 leading-snug">
+                  El lanzador objetivo hace una Salvación de CON ({casterConStr}
+                  {casterConInfo?.exhaustionPenalty > 0 ? `, incluye -${casterConInfo.exhaustionPenalty} Agot.` : ''}) contra la CD de conjuros del reaccionante. Si falla, el conjuro se disipa (y el lanzador conserva su ranura).
+                </div>
+              )}
+            </div>
+          )}
+
+          {pendingCsReq && !rollFeedback ? (
+            <div className="rounded-xl p-3 text-center text-xs font-bold border bg-[#1e1b4b]/80 border-[#818cf8]/60 text-[#e0e7ff] flex items-center justify-center gap-2">
+              <i className="ph-bold ph-spinner animate-spin text-sm"></i>
+              <span>Esperando Salvación de CON de {prompt.caster?.name || 'PJ'} (CD {pendingCsReq.dc})...</span>
+            </div>
+          ) : rollFeedback ? (
             <div
               className={`rounded-xl p-3 text-center text-xs font-extrabold border ${
                 rollFeedback.countered
@@ -215,6 +404,7 @@ export default function ReactionPromptModal({
             <div className="space-y-2">
               {(prompt.candidates || []).map(cand => {
                 const c = cand.creature;
+                const reactorDc = Number(getSpellcastingProfile(c).dc) || 13;
                 return (
                   <div
                     key={c.id}
@@ -243,6 +433,11 @@ export default function ReactionPromptModal({
                               Arma: {cand.weapon?.name || 'Ataque cuerpo a cuerpo'}
                             </div>
                           )}
+                          {isCs && csRuleset === '2024' && (
+                            <div className="text-[10px] text-[#d8b4fe] font-mono">
+                              CD de conjuros: {reactorDc}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -265,21 +460,35 @@ export default function ReactionPromptModal({
                         <button
                           type="button"
                           disabled={rollingId !== null}
-                          onClick={() => handleCastCounterspell(cand)}
+                          onClick={() => (csRuleset === '2024' ? handleCastCounterspell2024(cand) : handleCastCounterspell2014(cand))}
                           className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#6b21a8] to-[#9333ea] hover:brightness-110 disabled:opacity-45 border border-[#e879f9]/60 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow flex-shrink-0"
                         >
                           <i className={`ph-bold ${rollingId === c.id ? 'ph-spinner animate-spin' : 'ph-shield-slash'} text-xs`}></i>
-                          <span>Anular</span>
+                          <span>{csRuleset === '2024' ? `Anular (CD ${reactorDc})` : 'Anular'}</span>
                         </button>
                       )}
                     </div>
+
+                    {isCs && csRuleset === '2024' && prompt.caster?.type === 'player' && onSendLogEntry && (
+                      <div className="pl-9">
+                        <button
+                          type="button"
+                          disabled={rollingId !== null}
+                          onClick={() => handleRequestCounterspellSave2024(cand)}
+                          className="px-2.5 py-1 rounded-lg bg-[#b45309] hover:bg-[#d97706] disabled:opacity-45 border border-[#fbbf24]/55 text-white text-[10px] font-bold inline-flex items-center gap-1"
+                        >
+                          <i className="ph-bold ph-paper-plane-tilt text-xs"></i>
+                          <span>Pedir Salv. CON al PJ</span>
+                        </button>
+                      </div>
+                    )}
 
                     {isCs && Array.isArray(cand.slots) && cand.slots.length > 0 && (
                       <div className="flex items-center gap-1 flex-wrap pl-9">
                         <span className="text-[9.5px] text-[#c9a96e] mr-1">Ranura:</span>
                         {cand.slots.map(sl => {
                           const active = (selectedSlotByReactor[c.id] || cand.slots[0].key) === sl.key;
-                          const autoOk = sl.slotLevel >= (Number(prompt.spellLevel) || 0);
+                          const autoOk = csRuleset === '2014' && sl.slotLevel >= (Number(prompt.spellLevel) || 0);
                           return (
                             <button
                               key={sl.key}

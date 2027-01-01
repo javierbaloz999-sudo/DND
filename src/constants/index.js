@@ -3,7 +3,7 @@ export const SUBCLASS_UNLOCK_LEVEL = 3;
 export const CONDITIONS = [
   'Cegado', 'Hechizado', 'Sordo', 'Asustado', 'Agarrado',
   'Incapacitado', 'Invisible', 'Paralizado', 'Petrificado',
-  'Envenenado', 'Tumbado', 'Apresado', 'Aturdido', 'Inconsciente', 'Agotado', 'Concentración',
+  'Envenenado', 'Tumbado', 'Apresado', 'Aturdido', 'Inconsciente', 'Agotado', 'Sorprendido', 'Concentración',
 ];
 
 export const CONDITION_DESCRIPTIONS = {
@@ -22,6 +22,7 @@ export const CONDITION_DESCRIPTIONS = {
   'Aturdido':      'Estás incapacitado y no puedes moverte. Fallas automáticamente las salvaciones de FUE y DES. Las tiradas de ataque contra ti tienen ventaja.',
   'Inconsciente':  'Estás incapacitado, no puedes moverte ni hablar, y caes tumbado. Fallas automáticamente las salvaciones de FUE y DES. Los ataques contra ti tienen ventaja y todo ataque a 5 pies es un crítico automático.',
   'Agotado':       'Regla 2024: cada nivel de Agotamiento aplica -2 a todas las pruebas d20 y -5 pies a tu velocidad. Si llegas a nivel 6, mueres. Un descanso largo reduce 1 nivel.',
+  'Sorprendido':   'Regla 2024: no pierdes tu turno; tienes Desventaja en tu tirada de Iniciativa.',
   'Concentración': 'Mantienes concentración en un conjuro. La pierdes si recibes daño y fallas la salvación de CON (CD 10 o la mitad del daño), lanzas otro conjuro de concentración, quedas incapacitado o mueres.',
 };
 
@@ -41,6 +42,7 @@ export const CONDITION_ICONS = {
   'Aturdido':      'ph-spiral',
   'Inconsciente':  'ph-moon',
   'Agotado':       'ph-battery-low',
+  'Sorprendido':   'ph-lightning',
   'Concentración': 'ph-brain',
 };
 

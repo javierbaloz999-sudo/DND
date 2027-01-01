@@ -1,5 +1,9 @@
-import { useId } from 'react';
-import { getCreatureDarkvisionFt } from '../../utils/mapGrid.js';
+import { useId, useMemo } from 'react';
+import {
+  getCreatureVisionProfile,
+  getFeetPerCell,
+  computeVisibilityPolygonPoints,
+} from '../../utils/mapGrid.js';
 import { VTT_PROP_MAP } from '../../utils/vttProps.js';
 
 export const AMBIENT_LIGHT_PRESETS = [
@@ -11,7 +15,9 @@ export const AMBIENT_LIGHT_PRESETS = [
 
 /**
  * Lightweight 60fps SVG <mask> dynamic lighting & darkvision overlay.
- * - Reads existing creature darkvision (getCreatureDarkvisionFt) and torches (explorationCfg.torches).
+ * - Uses accurate grid.columns / grid.scaleValue scaling (ft, m, etc.).
+ * - Clips every light and darkvision circle against solid walls and closed doors.
+ * - Respects D&D 2024 racial darkvision / blindsight / blinded condition.
  * - Supports extra pinned map lights (torches, campfires, braziers) dropped with 1 click.
  * - Keeps DM view comfortably readable (caps max darkness unless previewing as player).
  */
@@ -25,15 +31,18 @@ export function VttLightingSvg({
   ambientLevel = 'day',
   extraLights = [],
   mapProps = [],
+  walls = [],
   isDmView = true,
+  viewerCreatureIds = null,
   placingLight = false,
   onPlaceLight,
+  onRemoveLight = null,
 }) {
   const maskId = useId().replace(/:/g, '');
   const preset = AMBIENT_LIGHT_PRESETS.find(p => p.id === ambientLevel) || AMBIENT_LIGHT_PRESETS[0];
-  const cellFt = Math.max(1, Number(grid?.cellFt) || 5);
-  const cols = Math.max(1, Number(grid?.cols) || 20);
-  const pxPerFt = (refW / cols) / cellFt;
+  const cols = Math.max(4, Math.min(80, Number(grid?.columns) || 20));
+  const feetPerCell = getFeetPerCell(grid);
+  const pxPerFt = (refW / cols) / Math.max(1, feetPerCell);
 
   const handleClick = (e) => {
     if (!placingLight || !onPlaceLight) return;
@@ -42,56 +51,85 @@ export function VttLightingSvg({
     if (!rect.width || !rect.height) return;
     const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    if (onRemoveLight && Array.isArray(extraLights) && extraLights.length > 0) {
+      const hitThreshold = 14 / Math.max(1, refW);
+      const hit = extraLights.find(lt => typeof lt?.x === 'number' && typeof lt?.y === 'number' && Math.hypot(lt.x - x, lt.y - y) <= hitThreshold);
+      if (hit) {
+        onRemoveLight(hit.id);
+        return;
+      }
+    }
     onPlaceLight({ x, y });
   };
+
+  const { brightSources, darkvisionSources, clipEntries } = useMemo(() => {
+    if (preset.opacity <= 0) {
+      return { brightSources: [], darkvisionSources: [], clipEntries: [] };
+    }
+    const torches = explorationCfg?.torches || {};
+    const viewerSet = viewerCreatureIds ? new Set(viewerCreatureIds) : null;
+    const bright = [];
+    const dv = [];
+    const clips = [];
+
+    const registerClip = (id, x, y, r) => {
+      const poly = computeVisibilityPolygonPoints({ x, y }, r, walls, refW, refH);
+      if (!poly) return null;
+      const clipId = `${maskId}-clip-${clips.length}-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      clips.push({ clipId, poly });
+      return clipId;
+    };
+
+    for (const c of creatures || []) {
+      if (!c) continue;
+      const pl = placements?.[c.id];
+      if (!pl || typeof pl.x !== 'number' || typeof pl.y !== 'number') continue;
+      const cx = pl.x * refW;
+      const cy = pl.y * refH;
+      const hasTorch = Boolean(torches[c.id]) || Boolean(pl.lightFt);
+      const lightFt = Math.max(Number(pl.lightFt) || 0, hasTorch ? 40 : 0);
+      if (lightFt > 0) {
+        const r = lightFt * pxPerFt;
+        const clipId = registerClip(`t-${c.id}`, pl.x, pl.y, r);
+        bright.push({ id: `t-${c.id}`, cx, cy, r, clipId });
+      }
+
+      const canShowDv = viewerSet ? viewerSet.has(c.id) : c.type === 'player';
+      if (canShowDv) {
+        const profile = getCreatureVisionProfile(c);
+        if (profile.bestDarkFt > 0) {
+          const r = profile.bestDarkFt * pxPerFt;
+          const clipId = registerClip(`dv-${c.id}`, pl.x, pl.y, r);
+          dv.push({ id: `dv-${c.id}`, cx, cy, r, clipId });
+        }
+      }
+    }
+
+    for (const lt of extraLights || []) {
+      if (!lt || typeof lt.x !== 'number' || typeof lt.y !== 'number') continue;
+      const r = (Number(lt.radiusFt) || 30) * pxPerFt;
+      const clipId = registerClip(`lt-${lt.id}`, lt.x, lt.y, r);
+      bright.push({ id: lt.id, cx: lt.x * refW, cy: lt.y * refH, r, clipId });
+    }
+
+    for (const prop of mapProps || []) {
+      if (!prop || prop.extinguished || prop.lit === false) continue;
+      const meta = VTT_PROP_MAP.get(prop.kind);
+      const lFt = Number(prop.lightFt || meta?.lightFt) || 0;
+      if (lFt > 0 && typeof prop.x === 'number' && typeof prop.y === 'number') {
+        const r = lFt * pxPerFt;
+        const clipId = registerClip(`prop-${prop.id}`, prop.x, prop.y, r);
+        bright.push({ id: `prop-${prop.id}`, cx: prop.x * refW, cy: prop.y * refH, r, clipId });
+      }
+    }
+
+    return { brightSources: bright, darkvisionSources: dv, clipEntries: clips };
+  }, [preset.opacity, creatures, placements, explorationCfg?.torches, viewerCreatureIds, extraLights, mapProps, walls, refW, refH, pxPerFt, maskId]);
 
   if (preset.opacity <= 0 && !placingLight) return null;
 
   // Keep DM view readable so the GM never loses sight of the battle map
   const effectiveOpacity = isDmView ? Math.min(0.62, preset.opacity) : preset.opacity;
-  const torches = explorationCfg?.torches || {};
-  const brightSources = [];
-  const darkvisionSources = [];
-
-  for (const c of creatures || []) {
-    const pl = placements?.[c.id];
-    if (!pl || typeof pl.x !== 'number' || typeof pl.y !== 'number') continue;
-    const cx = pl.x * refW;
-    const cy = pl.y * refH;
-    const hasTorch = Boolean(torches[c.id]) || Boolean(pl.lightFt);
-    const lightFt = Number(pl.lightFt) || (hasTorch ? 30 : 0);
-    if (lightFt > 0) {
-      brightSources.push({ id: `t-${c.id}`, cx, cy, r: lightFt * pxPerFt, warm: true });
-    }
-    const dvFt = getCreatureDarkvisionFt(c);
-    if (dvFt > 0 && (c.type === 'player' || !isDmView)) {
-      darkvisionSources.push({ id: `dv-${c.id}`, cx, cy, r: dvFt * pxPerFt });
-    }
-  }
-
-  for (const lt of extraLights || []) {
-    brightSources.push({
-      id: lt.id,
-      cx: lt.x * refW,
-      cy: lt.y * refH,
-      r: (Number(lt.radiusFt) || 30) * pxPerFt,
-      warm: true,
-    });
-  }
-
-  for (const prop of mapProps || []) {
-    const meta = VTT_PROP_MAP.get(prop.kind);
-    const lFt = Number(prop.lightFt || meta?.lightFt) || 0;
-    if (lFt > 0 && typeof prop.x === 'number' && typeof prop.y === 'number') {
-      brightSources.push({
-        id: `prop-${prop.id}`,
-        cx: prop.x * refW,
-        cy: prop.y * refH,
-        r: lFt * pxPerFt,
-        warm: true,
-      });
-    }
-  }
 
   return (
     <svg
@@ -106,26 +144,50 @@ export function VttLightingSvg({
       <defs>
         <radialGradient id={`${maskId}-warm`} cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="black" stopOpacity="1" />
-          <stop offset="55%" stopColor="black" stopOpacity="0.88" />
+          <stop offset="50%" stopColor="black" stopOpacity="0.92" />
           <stop offset="100%" stopColor="black" stopOpacity="0" />
         </radialGradient>
         <radialGradient id={`${maskId}-dv`} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="black" stopOpacity="0.65" />
-          <stop offset="70%" stopColor="black" stopOpacity="0.45" />
+          <stop offset="0%" stopColor="black" stopOpacity="0.72" />
+          <stop offset="68%" stopColor="black" stopOpacity="0.45" />
           <stop offset="100%" stopColor="black" stopOpacity="0" />
+        </radialGradient>
+        <radialGradient id={`${maskId}-dv-tint`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.10" />
+          <stop offset="70%" stopColor="#94a3b8" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#94a3b8" stopOpacity="0" />
         </radialGradient>
         <radialGradient id={`${maskId}-glow`} cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.22" />
           <stop offset="65%" stopColor="#f59e0b" stopOpacity="0.08" />
           <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
         </radialGradient>
+        {clipEntries.map(cl => (
+          <clipPath key={cl.clipId} id={cl.clipId}>
+            <polygon points={cl.poly} />
+          </clipPath>
+        ))}
         <mask id={`${maskId}-mask`}>
           <rect x="0" y="0" width={refW} height={refH} fill="white" />
           {darkvisionSources.map(s => (
-            <circle key={s.id} cx={s.cx} cy={s.cy} r={s.r} fill={`url(#${maskId}-dv)`} />
+            <circle
+              key={s.id}
+              cx={s.cx}
+              cy={s.cy}
+              r={s.r}
+              fill={`url(#${maskId}-dv)`}
+              clipPath={s.clipId ? `url(#${s.clipId})` : undefined}
+            />
           ))}
           {brightSources.map(s => (
-            <circle key={s.id} cx={s.cx} cy={s.cy} r={s.r} fill={`url(#${maskId}-warm)`} />
+            <circle
+              key={s.id}
+              cx={s.cx}
+              cy={s.cy}
+              r={s.r}
+              fill={`url(#${maskId}-warm)`}
+              clipPath={s.clipId ? `url(#${s.clipId})` : undefined}
+            />
           ))}
         </mask>
       </defs>
@@ -141,6 +203,17 @@ export function VttLightingSvg({
             opacity={effectiveOpacity}
             mask={`url(#${maskId}-mask)`}
           />
+          {/* Subtle cool monochrome tint for Darkvision (dim grayscale per D&D 2024 rules) */}
+          {darkvisionSources.map(s => (
+            <circle
+              key={`dv-tint-${s.id}`}
+              cx={s.cx}
+              cy={s.cy}
+              r={s.r}
+              fill={`url(#${maskId}-dv-tint)`}
+              clipPath={s.clipId ? `url(#${s.clipId})` : undefined}
+            />
+          ))}
           {/* Subtle warm flicker glow for active torches / braziers */}
           {brightSources.map(s => (
             <circle
@@ -149,12 +222,13 @@ export function VttLightingSvg({
               cy={s.cy}
               r={s.r * 0.92}
               fill={`url(#${maskId}-glow)`}
+              clipPath={s.clipId ? `url(#${s.clipId})` : undefined}
             />
           ))}
         </>
       )}
 
-      {/* Small marker dot for pinned lights so the DM can spot them */}
+      {/* Small marker dot for pinned lights so the DM can spot or remove them */}
       {isDmView && (extraLights || []).map(lt => (
         <g key={`pin-${lt.id}`}>
           <circle cx={lt.x * refW} cy={lt.y * refH} r="7" fill="#f59e0b" opacity="0.92" stroke="#1c1208" strokeWidth="1.5" />

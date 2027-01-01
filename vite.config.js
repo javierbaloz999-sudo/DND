@@ -28,7 +28,12 @@ export default defineConfig({
           if (id.includes('/src/data/monsters.json')) {
             return 'data-monsters';
           }
-          if (id.includes('/src/data/open5e_magicitems.json') || id.includes('/src/data/open5e_weapons.json')) {
+          if (
+            id.includes('/src/data/open5e_magicitems.json')
+            || id.includes('/src/data/open5e_weapons.json')
+            || id.includes('/src/data/srd_magicitems_es.json')
+            || id.includes('/src/data/srd_equipment_es.json')
+          ) {
             return 'data-magicitems';
           }
           if (id.includes('/src/data/spells.json')) {

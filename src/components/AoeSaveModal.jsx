@@ -76,6 +76,7 @@ export default function AoeSaveModal({
   onToggleCondition = null,
   onToggleBossStat = null,
   onUpdateClassResource = null,
+  rollLog = [],
   onSendLogEntry = null,
   onClose,
 }) {
@@ -97,6 +98,7 @@ export default function AoeSaveModal({
   const [manualPlayers, setManualPlayers] = useState(true); // true = No-PJs (PJs físicos), false = Todos (Full VTT)
   const [showConfig, setShowConfig] = useState(!hasSpellPreset);
   const [rollingKind, setRollingKind] = useState(null); // null | 'damage' | 'saves'
+  const [activeSaveReqId, setActiveSaveReqId] = useState(null);
 
   const [selectedIds, setSelectedIds] = useState(() => {
     if (Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0) {
@@ -113,6 +115,35 @@ export default function AoeSaveModal({
 
   // { [creatureId]: { d20: number|null, bonus: number, total: number|null, passed: boolean|null, physicalInput?: string, usedLr?: boolean, usedAbsorb?: boolean } }
   const [results, setResults] = useState({});
+
+  // Auto-populate player save rows when players roll an active save_request from their phones/browsers
+  useEffect(() => {
+    if (!activeSaveReqId || !Array.isArray(rollLog) || rollLog.length === 0) return;
+    const dcNum = Number(dc) || 10;
+    const matches = rollLog.filter(
+      e => e?.kind === 'save_result' && e.requestId === activeSaveReqId && e.playerCreatureId
+    );
+    if (matches.length === 0) return;
+    setResults(prev => {
+      let changed = false;
+      const next = { ...prev };
+      matches.forEach(entry => {
+        const cid = entry.playerCreatureId;
+        const tot = Number(entry.total) || 0;
+        if (next[cid]?.total === tot && next[cid]?.d20 === entry.d20) return;
+        changed = true;
+        next[cid] = {
+          ...(next[cid] || {}),
+          d20: entry.d20 ?? null,
+          bonus: Number(entry.totalMod) || 0,
+          total: tot,
+          passed: tot >= dcNum,
+          physicalInput: String(tot),
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [rollLog, activeSaveReqId, dc]);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
@@ -541,6 +572,40 @@ export default function AoeSaveModal({
                   Auto (Todos)
                 </button>
               </div>
+              {!isPlayerView && onSendLogEntry && selectedCreatures.some(c => c.type === 'player') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pjs = selectedCreatures.filter(c => c.type === 'player');
+                    const reqId = `savereq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                    setManualPlayers(true);
+                    setActiveSaveReqId(reqId);
+                    onSendLogEntry({
+                      id: reqId,
+                      kind: 'save_request',
+                      requestId: reqId,
+                      name: 'DM · Combate',
+                      saveType: ability,
+                      abilityLabel: abilLabel,
+                      sourceTitle: title || 'Salvación en Área',
+                      dc: Number(dc) || 14,
+                      allowedCreatureIds: pjs.map(p => p.id),
+                      allowedCreatureNames: pjs.map(p => p.name),
+                      text: `🛡️ El DM solicita una **Salvación de ${abilLabel}** (${title || 'Área'}) para: ${pjs.map(p => p.name).join(', ')}.`,
+                      ts: Date.now(),
+                    });
+                  }}
+                  title="Envía una tarjeta interactiva al chat/log para que los PJs tiren su salvación desde sus celulares"
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                    activeSaveReqId
+                      ? 'bg-[#14532d]/85 border-[#4ade80]/60 text-[#dcfce7]'
+                      : 'bg-[#b45309] hover:bg-[#d97706] border-[#fbbf24]/60 text-white'
+                  }`}
+                >
+                  <i className={`ph-bold ${activeSaveReqId ? 'ph-check-circle' : 'ph-paper-plane-tilt'} text-xs`}></i>
+                  <span>{activeSaveReqId ? 'Solicitud enviada' : 'Pedir a PJs'}</span>
+                </button>
+              )}
             </div>
           ) : (
             <span className="text-[11px] text-[#a08060]">Sin tirada de salvación</span>

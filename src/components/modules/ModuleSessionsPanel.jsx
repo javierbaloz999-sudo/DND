@@ -8,7 +8,7 @@ import { FACET_ICON_PRESETS } from '../CustomMechanicsPanel.jsx';
 
 const TokenEditorModal = lazy(() => import('../TokenEditorModal.jsx'));
 import ResourceShareBar from './ResourceShareBar.jsx';
-import SessionResourceAddModal from './SessionResourceAddModal.jsx';
+const SessionResourceAddModal = lazy(() => import('./SessionResourceAddModal.jsx'));
 import QuickGiveItemModal from './QuickGiveItemModal.jsx';
 import ItemWeaponStatsEditor from './ItemWeaponStatsEditor.jsx';
 import ItemContainerFieldsEditor from './ItemContainerFieldsEditor.jsx';
@@ -17,8 +17,8 @@ import SessionFlowGraph from './SessionFlowGraph.jsx';
 import SessionMapPlanner from './SessionMapPlanner.jsx';
 import SessionResourcesDrawer from './SessionResourcesDrawer.jsx';
 import TacticalPlanBanner from './TacticalPlanBanner.jsx';
-import EncounterGeneratorModal from '../EncounterGeneratorModal.jsx';
-import { interpolateScale } from '../../data/tacticalEncountersData.js';
+const EncounterGeneratorModal = lazy(() => import('../EncounterGeneratorModal.jsx'));
+import { interpolateScale, evaluateEncounterBudget2024 } from '../../data/tacticalEncountersData.js';
 import {
   VTT_PROP_MAP,
   TACTICAL_TREAT_TO_PROP_KIND,
@@ -27,6 +27,8 @@ import {
 import {
   readAllStagingStores,
   computeScenePlacementStats,
+  getZoneHazardId,
+  cleanupStagingForContainer,
   loadBoardsStore,
   saveBoardsStore,
   loadMapPinsStore,
@@ -244,6 +246,8 @@ export default function ModuleSessionsPanel({
     if (!selected) return;
     const nextContainers = (sc.containers || []).filter(c => c.id !== containerId);
     onUpdateScene?.(module.id, selected.id, sc.id, { containers: nextContainers });
+    cleanupStagingForContainer(containerId);
+    setStagingRevision(v => v + 1);
   };
 
   const handleRemoveItemFromContainer = (sc, containerId, itemId) => {
@@ -1038,18 +1042,25 @@ export default function ModuleSessionsPanel({
       }
       const zones = loadCheckZonesStore();
       const list = Array.isArray(zones[activeStageMapId]) ? zones[activeStageMapId] : [];
-      if (!list.some(z => z.zoneType === 'hazard' && (z.hazardResourceId === id || z.resourceId === id))) {
+      if (!list.some(z => z.zoneType === 'hazard' && getZoneHazardId(z) === id)) {
         zones[activeStageMapId] = [
           ...list,
           {
             id: `hz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             zoneType: 'hazard',
+            hazardId: id,
             hazardResourceId: id,
             resourceId: id,
+            title: res?.title || 'Peligro',
             label: res?.title || 'Peligro',
+            detectDc: res?.detectDc || '',
+            disarmDc: res?.disarmDc || '',
             dc: res?.detectDc || res?.disarmDc || '',
             damageOrEffect: res?.damageOrEffect || '',
+            note: res?.content || '',
             notes: res?.content || '',
+            dmNotes: res?.dmNotes || '',
+            triggered: false,
             shape: 'circle',
             cx: px,
             cy: py,
@@ -1642,7 +1653,7 @@ export default function ModuleSessionsPanel({
                   type="button"
                   onClick={() => {
                     const firstMap = linkedResources.find(r => r.type === 'map') || null;
-                    onOpenTacticalSession(selected, firstMap);
+                    onOpenTacticalSession(selected, firstMap, effectiveActiveSceneId || null);
                   }}
                   className="text-[11px] font-bold bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
                   title="Abrir el Tablero Táctico precargado con esta sesión"
@@ -1948,12 +1959,37 @@ export default function ModuleSessionsPanel({
                             <i className="ph-bold ph-lightning text-xs text-[#d4a84b]"></i>
                             <span>Taller Táctico</span>
                           </button>
+                          {(() => {
+                            const hostiles = blockCreatures.filter(c => c.type === 'enemy' || c.type === 'boss');
+                            const fallbackRows = hostiles.length > 0
+                              ? hostiles
+                              : blockEncounters.flatMap(enc => (Array.isArray(enc.enemies) ? enc.enemies : []));
+                            if (fallbackRows.length === 0) return null;
+                            const dmg = evaluateEncounterBudget2024({ players: combatPlayers, enemies: fallbackRows });
+                            if (dmg.totalXp <= 0) return null;
+                            const pillCls = dmg.tier.tone === 'emerald'
+                              ? 'bg-[#14532d]/85 border-[#4ade80]/55 text-[#bbf7d0]'
+                              : dmg.tier.tone === 'amber'
+                                ? 'bg-[#78350f]/85 border-[#fbbf24]/55 text-[#fde68a]'
+                                : dmg.tier.tone === 'orange'
+                                  ? 'bg-[#7c2d12]/85 border-[#fb923c]/55 text-[#ffedd5]'
+                                  : 'bg-[#7f1d1d]/85 border-[#f87171]/60 text-[#fecaca]';
+                            return (
+                              <span
+                                className={`text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-lg border inline-flex items-center gap-1 ${pillCls}`}
+                                title={`Presupuesto XP DMG 2024 (${dmg.partyCount} PJs, sin multiplicadores 2014): Baja ${dmg.budgets.low} · Moderada ${dmg.budgets.moderate} · Alta ${dmg.budgets.high} XP`}
+                              >
+                                <i className="ph-bold ph-scales text-[10px]"></i>
+                                <span>{dmg.tier.label} · {dmg.totalXp.toLocaleString('es-ES')} / {dmg.budgets.high.toLocaleString('es-ES')} XP</span>
+                              </span>
+                            );
+                          })()}
                           {blockMaps.length > 0 && onOpenTacticalSession && (
                             <button
                               type="button"
                               onClick={e => {
                                 e.stopPropagation();
-                                onOpenTacticalSession(selected, blockMaps[0]);
+                                onOpenTacticalSession(selected, blockMaps[0], sc.id);
                               }}
                               className="text-[10px] font-bold px-2 py-1 rounded-lg bg-[#1a5c2a] hover:bg-[#134520] text-[#faf4e8] flex items-center gap-1"
                               title="Abrir el escenario de este bloque en el VTT"
@@ -2015,7 +2051,7 @@ export default function ModuleSessionsPanel({
                               onUpdateResource={onUpdateResource}
                               onUpdateScene={(mid, sid, scid, patch) => onUpdateScene?.(mid, sid, scid, patch)}
                               onOpenCreatureSheet={onOpenCreatureSheet}
-                              onOpenInVtt={(m) => onOpenTacticalSession?.(selected, m)}
+                              onOpenInVtt={(m) => onOpenTacticalSession?.(selected, m, sc.id)}
                               onStagingChanged={() => setStagingRevision(v => v + 1)}
                               onAddPortalExitScene={(targetSceneId) => {
                                 const cur = Array.isArray(sc.connectedSceneIds) ? sc.connectedSceneIds : [];
@@ -2354,7 +2390,7 @@ export default function ModuleSessionsPanel({
                                         </div>
                                         <button
                                           type="button"
-                                          onClick={() => onOpenCreatureSheet?.(c.id)}
+                                          onClick={() => onOpenCreatureSheet?.(c.id, 'perfil')}
                                           className="text-[10px] font-bold text-[#1a3a6b] hover:underline"
                                         >
                                           Editar tienda / regateo
@@ -3141,18 +3177,20 @@ export default function ModuleSessionsPanel({
 
       {/* Taller de Encuentros Tácticos integrado en Sesiones */}
       {tacticalWorkshopOpen && activeSceneObj && (
-        <EncounterGeneratorModal
-          players={combatPlayers}
-          creatures={allCreatures}
-          sceneContext={{
-            sceneTitle: activeSceneObj.title || `Bloque ${activeSceneIndex + 1}`,
-            sceneCreatureIds: activeSceneObj.creatureIds || [],
-          }}
-          onApplyToScene={handleApplyTacticalEncounterToScene}
-          onUpdateCreature={onUpdateCreature}
-          onSendLogEntry={onSendLogEntry}
-          onClose={() => setTacticalWorkshopOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <EncounterGeneratorModal
+            players={combatPlayers}
+            creatures={allCreatures}
+            sceneContext={{
+              sceneTitle: activeSceneObj.title || `Bloque ${activeSceneIndex + 1}`,
+              sceneCreatureIds: activeSceneObj.creatureIds || [],
+            }}
+            onApplyToScene={handleApplyTacticalEncounterToScene}
+            onUpdateCreature={onUpdateCreature}
+            onSendLogEntry={onSendLogEntry}
+            onClose={() => setTacticalWorkshopOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Quick Give / Charge Item modal */}
@@ -3178,16 +3216,18 @@ export default function ModuleSessionsPanel({
 
       {/* Unified Create / Import from Module / Import from General modal */}
       {addModalType && selected && (
-        <SessionResourceAddModal
-          type={addModalType}
-          sessionNumber={selected.sessionNumber}
-          moduleResources={linkableResources}
-          sessionLinkedIds={new Set(selected.linkedResourceIds || [])}
-          onCreateBlank={handleCreateSessionResource}
-          onImportFromModule={handleImportModuleResourceToSession}
-          onImportFromGeneral={handleImportGeneralResourceToSession}
-          onClose={() => setAddModalType(null)}
-        />
+        <Suspense fallback={null}>
+          <SessionResourceAddModal
+            type={addModalType}
+            sessionNumber={selected.sessionNumber}
+            moduleResources={linkableResources}
+            sessionLinkedIds={new Set(selected.linkedResourceIds || [])}
+            onCreateBlank={handleCreateSessionResource}
+            onImportFromModule={handleImportModuleResourceToSession}
+            onImportFromGeneral={handleImportGeneralResourceToSession}
+            onClose={() => setAddModalType(null)}
+          />
+        </Suspense>
       )}
 
       {/* Quick resource editor modal (create/edit session-specific resources without leaving Sesiones) */}

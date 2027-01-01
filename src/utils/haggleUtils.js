@@ -1,3 +1,5 @@
+import { getExhaustionPenalty } from './combatHelpers.js';
+
 export const DEFAULT_HAGGLE_TIERS = [
   { dc: 12, pct: 5 },
   { dc: 14, pct: 10 },
@@ -133,15 +135,19 @@ export function formatCopperReadable(cp) {
 }
 
 export function getPersuasionDetails(player) {
-  if (!player) return { chaScore: 10, chaMod: 0, profMult: 0, profBonus: 2, totalMod: 0 };
+  if (!player) return { chaScore: 10, chaMod: 0, profMult: 0, profBonus: 2, exhaustionPenalty: 0, totalMod: 0 };
   const chaScore = Number(player.stats?.cha ?? 10);
   const chaMod = Math.floor((chaScore - 10) / 2);
   const rawLevel = Number(player.characterLevel || player.level || 1);
-  const profBonus = Number(player.profBonus ?? (Math.ceil(Math.max(1, rawLevel) / 4) + 1));
+  const parsedPb = parseInt(player.profBonus, 10);
+  const profBonus = !Number.isNaN(parsedPb) && parsedPb > 0
+    ? parsedPb
+    : (Math.ceil(Math.max(1, rawLevel) / 4) + 1);
   const skillVal = player.skillProfs?.persuasion;
-  const profMult = skillVal === 'expert' || skillVal === 2 ? 2 : (skillVal ? 1 : 0);
-  const totalMod = chaMod + profMult * profBonus;
-  return { chaScore, chaMod, profMult, profBonus, totalMod };
+  const profMult = skillVal === 'expert' || skillVal === 'expertise' || skillVal === 2 ? 2 : (skillVal ? 1 : 0);
+  const exhPen = getExhaustionPenalty(player);
+  const totalMod = chaMod + profMult * profBonus - exhPen;
+  return { chaScore, chaMod, profMult, profBonus, exhaustionPenalty: exhPen, totalMod };
 }
 
 export function formatMod(n) {

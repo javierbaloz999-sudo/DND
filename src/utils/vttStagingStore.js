@@ -132,6 +132,141 @@ export function readAllStagingStores() {
 }
 
 /**
+ * Reads the canonical hazard resource ID from a zone regardless of whether it was
+ * created by TacticalMapModal (hazardId) or SessionMapPlanner/ModuleSessionsPanel (hazardResourceId / resourceId).
+ */
+export function getZoneHazardId(zone) {
+  if (!zone) return '';
+  return zone.hazardId || zone.hazardResourceId || zone.resourceId || '';
+}
+
+/**
+ * Removes orphaned staging references (pins, check/hazard zones, props, and for maps
+ * the entire map entry plus portals pointing to it) when a module resource is deleted.
+ */
+export function cleanupStagingForResource(resourceId, resourceType = '') {
+  if (!resourceId) return { changedKeys: [] };
+  const changedKeys = [];
+
+  const pinsStore = loadMapPinsStore();
+  let pinsChanged = false;
+  if (resourceType === 'map' && Object.prototype.hasOwnProperty.call(pinsStore, resourceId)) {
+    delete pinsStore[resourceId];
+    pinsChanged = true;
+  }
+  Object.keys(pinsStore).forEach(mid => {
+    const list = pinsStore[mid];
+    if (!Array.isArray(list)) return;
+    const next = list.filter(p => {
+      if (p?.resourceId === resourceId) return false;
+      if (resourceType === 'map' && p?.kind === 'portal' && p?.targetMapId === resourceId) return false;
+      return true;
+    });
+    if (next.length !== list.length) {
+      pinsStore[mid] = next;
+      pinsChanged = true;
+    }
+  });
+  if (pinsChanged) {
+    saveMapPinsStore(pinsStore);
+    changedKeys.push('pins');
+  }
+
+  const zonesStore = loadCheckZonesStore();
+  let zonesChanged = false;
+  if (resourceType === 'map' && Object.prototype.hasOwnProperty.call(zonesStore, resourceId)) {
+    delete zonesStore[resourceId];
+    zonesChanged = true;
+  }
+  Object.keys(zonesStore).forEach(mid => {
+    const list = zonesStore[mid];
+    if (!Array.isArray(list)) return;
+    const next = list.filter(z => !(z?.zoneType === 'hazard' && getZoneHazardId(z) === resourceId));
+    if (next.length !== list.length) {
+      zonesStore[mid] = next;
+      zonesChanged = true;
+    }
+  });
+  if (zonesChanged) {
+    saveCheckZonesStore(zonesStore);
+    changedKeys.push('zones');
+  }
+
+  const propsStore = loadVttPropsStore();
+  let propsChanged = false;
+  if (resourceType === 'map' && Object.prototype.hasOwnProperty.call(propsStore, resourceId)) {
+    delete propsStore[resourceId];
+    propsChanged = true;
+  }
+  Object.keys(propsStore).forEach(mid => {
+    const list = propsStore[mid];
+    if (!Array.isArray(list)) return;
+    const next = list.filter(pr => pr?.resourceId !== resourceId);
+    if (next.length !== list.length) {
+      propsStore[mid] = next;
+      propsChanged = true;
+    }
+  });
+  if (propsChanged) {
+    saveVttPropsStore(propsStore);
+    changedKeys.push('props');
+  }
+
+  if (resourceType === 'map') {
+    const boardsStore = loadBoardsStore();
+    if (Object.prototype.hasOwnProperty.call(boardsStore, resourceId)) {
+      delete boardsStore[resourceId];
+      saveBoardsStore(boardsStore);
+      changedKeys.push('boards');
+    }
+    const layersStore = loadCellLayersStore();
+    if (Object.prototype.hasOwnProperty.call(layersStore, resourceId)) {
+      delete layersStore[resourceId];
+      saveCellLayersStore(layersStore);
+      changedKeys.push('layers');
+    }
+    const wallsStore = loadWallsStore();
+    if (Object.prototype.hasOwnProperty.call(wallsStore, resourceId)) {
+      delete wallsStore[resourceId];
+      saveWallsStore(wallsStore);
+      changedKeys.push('walls');
+    }
+  }
+
+  if (changedKeys.length > 0) {
+    notifyVttStoresUpdated({
+      source: 'cleanup',
+      mapId: resourceType === 'map' ? resourceId : null,
+      keys: changedKeys,
+    });
+  }
+  return { changedKeys };
+}
+
+/**
+ * Removes orphaned container pins across all maps when a scene container is deleted.
+ */
+export function cleanupStagingForContainer(containerId) {
+  if (!containerId) return false;
+  const pinsStore = loadMapPinsStore();
+  let changed = false;
+  Object.keys(pinsStore).forEach(mid => {
+    const list = pinsStore[mid];
+    if (!Array.isArray(list)) return;
+    const next = list.filter(p => p?.containerId !== containerId);
+    if (next.length !== list.length) {
+      pinsStore[mid] = next;
+      changed = true;
+    }
+  });
+  if (changed) {
+    saveMapPinsStore(pinsStore);
+    notifyVttStoresUpdated({ source: 'sessions', keys: ['pins'] });
+  }
+  return changed;
+}
+
+/**
  * Computes placement coverage for a single session scene/block across its assigned maps.
  */
 export function computeScenePlacementStats(scene, mapIds = [], allStores = null, allResources = []) {
@@ -159,13 +294,10 @@ export function computeScenePlacementStats(scene, mapIds = [], allStores = null,
     const mapZones = Array.isArray(stores.zones?.[mid]) ? stores.zones[mid] : [];
     mapZones.forEach(z => {
       if (z?.zoneType === 'hazard') {
-        if (z?.hazardResourceId) {
-          placedHazardIds.add(z.hazardResourceId);
-          placedResourceIds.add(z.hazardResourceId);
-        }
-        if (z?.resourceId) {
-          placedHazardIds.add(z.resourceId);
-          placedResourceIds.add(z.resourceId);
+        const hzId = getZoneHazardId(z);
+        if (hzId) {
+          placedHazardIds.add(hzId);
+          placedResourceIds.add(hzId);
         }
       } else if (z?.checkId) {
         placedCheckIds.add(z.checkId);

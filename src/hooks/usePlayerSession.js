@@ -12,6 +12,7 @@ import {
   appendRollEntry,
   updateActiveMerchantShop,
 } from '../firebase/sessionService.js';
+import { filterRollLogForPlayer } from '../utils/playerPrivacy.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // usePlayerSession
@@ -130,22 +131,9 @@ export function usePlayerSession(sessionId, shareToken) {
           .sort((a, b) => (b.revealedAt || 0) - (a.revealedAt || 0));
         setJournalEntries(myJournal);
 
-        // Public & targeted roll log / chat messages (strict whisper privacy)
+        // Public & targeted roll log / chat messages (strict whisper & private request privacy)
         const rawLog = data.rollLog || {};
-        const publicLog = Object.values(rawLog)
-          .filter(entry => {
-            if (!entry || entry.dmOnly || entry.secret) return false;
-            if (entry.toDmOnly) {
-              return entry.senderCreatureId === result.creatureId;
-            }
-            if (Array.isArray(entry.targetCreatureIds) && entry.targetCreatureIds.length > 0) {
-              return (
-                entry.senderCreatureId === result.creatureId
-                || entry.targetCreatureIds.includes(result.creatureId)
-              );
-            }
-            return true;
-          })
+        const publicLog = filterRollLogForPlayer(Object.values(rawLog), result.creatureId)
           .sort((a, b) => (a.ts || 0) - (b.ts || 0));
         setRollLog(publicLog);
 
@@ -228,7 +216,7 @@ export function usePlayerSession(sessionId, shareToken) {
             senses:       c.senses || '',
             racialTraits: c.racialTraits || '',
             traits:       c.traits || '',
-            notes:        c.notes || '',
+            notes:        c.id === result.creatureId ? (c.notes || '') : '',
             isSelf:       c.id === result.creatureId,
           }));
         setPartyInfo(party);
@@ -258,6 +246,14 @@ export function usePlayerSession(sessionId, shareToken) {
         setControlledCreatures(controlled);
 
         setLoading(false);
+      }, (err) => {
+        if (err?.code === 'permission-denied') {
+          setError('Sin permisos para acceder a esta sesión.');
+          setLoading(false);
+        } else if (!creatureNameRef.current) {
+          setError('Se perdió la conexión con la sesión. Recarga la página para reconectar.');
+          setLoading(false);
+        }
       });
     }).catch(err => {
       if (!cancelled) {
@@ -279,6 +275,7 @@ export function usePlayerSession(sessionId, shareToken) {
   const writeBack = useCallback(async (fields) => {
     if (!creatureIdRef.current) { console.warn('[player] writeBack: no creatureId'); return; }
     if (!canEditRef.current) return;
+    setMyCreature(prev => (prev ? { ...prev, ...fields } : prev));
     try {
       await updateSingleCreature(sessionId, creatureIdRef.current, fields);
     } catch (e) {
@@ -319,6 +316,8 @@ export function usePlayerSession(sessionId, shareToken) {
     const idToMove = targetCreatureId || creatureIdRef.current;
     const board = tacticalBoardRef.current;
     if (!idToMove || !pos || !board?.active || !board?.allowPlayerMove || !board?.tokens?.[idToMove]) return;
+    const isOwner = idToMove === creatureIdRef.current || board?.tokens?.[idToMove]?.controlledBy === creatureIdRef.current;
+    if (!isOwner) return;
     try {
       await updateTacticalBoardSingleToken(sessionId, idToMove, pos);
     } catch (e) {
